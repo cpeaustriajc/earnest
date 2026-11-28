@@ -47,13 +47,17 @@ impl Reader<'_> {
         let mut sound = true;
         for arm in &found.arms {
             let body = self.arm_body(arm);
-            match self.alternatives(&arm.pat, &scrutinees) {
+            let pat = match &arm.pat {
+                Pat::Guard(guarded) => &*guarded.pat,
+                pat => pat,
+            };
+            match self.alternatives(pat, &scrutinees) {
                 Some(listed) => arms.push((listed, body)),
                 None => sound = false,
             }
-            if let Some((guard, _)) = &arm.guard {
+            if let Pat::Guard(guarded) = &arm.pat {
                 self.refuse(
-                    guard.span,
+                    guarded.if_token.span,
                     "if",
                     "a guard is outside the library: nest an `if` in the arm, or match the \
                      variants alone",
