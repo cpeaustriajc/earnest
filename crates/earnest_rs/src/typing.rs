@@ -55,6 +55,7 @@ pub(crate) fn inside_option(ty: &Type) -> Option<&Type> {
 
 fn borrowed(ty: Type) -> Type {
     Type::Reference(TypeReference {
+        attrs: Vec::new(),
         and_token: syn::token::And::default(),
         lifetime: None,
         mutability: None,
@@ -64,6 +65,7 @@ fn borrowed(ty: Type) -> Type {
 
 fn infer() -> Type {
     Type::Infer(syn::TypeInfer {
+        attrs: Vec::new(),
         underscore_token: syn::token::Underscore::default(),
     })
 }
@@ -161,6 +163,7 @@ impl Reader<'_> {
 
 fn named(name: &str) -> Type {
     Type::Path(syn::TypePath {
+        attrs: Vec::new(),
         qself: None,
         path: syn::Path {
             leading_colon: None,

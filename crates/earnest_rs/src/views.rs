@@ -72,7 +72,7 @@ impl Reader<'_> {
         let Some(marked) = attribute(&block.attrs, "view") else {
             return Vec::new();
         };
-        if let Some((_, implemented, _)) = &block.trait_ {
+        if let Some((implemented, _)) = &block.trait_ {
             self.refuse(
                 implemented.span(),
                 &path_text(implemented),
