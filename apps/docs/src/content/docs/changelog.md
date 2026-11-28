@@ -9,6 +9,12 @@ Earnest ships as a nightly build of `main`. This page lists what changed, newest
 
 A check module that imports one name alone from a module that holds instances, as `module OneRun { import CounterTest.reachesMaxTest }` where `CounterTest` has `import Counter(Max = 2) as C`, was `unreadable`: it sees no `init` and `step`. `quint test --main OneRun` plays the run. Earnest now builds the check and plays `reachesMaxTest` alone, not the module's other runs, as `quint test` does. See [Instances of instances](/reference/quint/#instances-of-instances).
 
+## November 2026: Quint test modules with two instances of one spec
+
+A check that only imports a test module, `module CounterWitnesses { import CounterTest as T }`, was `unreadable` when `CounterTest` held two instances of one spec, `import Counter(Max = 2) as C` with `import Counter(Max = 4) as Big`, though `quint test --main CounterWitnesses` passes its runs. The message said the check imports no module with an `init` and a `step`, and its advice, `init = T::C::init`, names nothing the check sees. Earnest now builds a copy of the spec for each instance, at any depth, and plays every run `quint test` plays: `2 runs`. A spec that instantiates one module twice inside another, which was `unfinished`, is built the same way.
+
+A check of runs only that still can't be compiled points at its module's line, not at `1:1`. When the `init` and `step` it needs sit only inside an instance of a module it imports, the message names that module and says to put the mark on it. See [Instances of instances](/reference/quint/#instances-of-instances).
+
 ## November 2026: pin a nightly build
 
 Each nightly is now also published as `v0.1.0-nightly.YYYYMMDD`, a release that is never replaced. `install.sh` and `install.ps1` install it when `EARNEST_VERSION` names the tag, after checking its SHA-256. Dated nightlies older than 90 days are removed. See [Install](/start/install/#pin-a-build).

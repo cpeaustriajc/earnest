@@ -8,6 +8,7 @@ const WILDCARD: &str = "_";
 const MOST_ALIASES: usize = 64;
 const FIELD_NAMES: &str = "fieldNames";
 const MOST_IMPORTS: usize = 64;
+const MOST_MODULES: usize = 1024;
 
 type Fill<T> = Option<T>;
 
@@ -126,7 +127,7 @@ fn most_id(value: &Value) -> u64 {
 /// [`Typechecked::setup`] builds from it the module `quint compile --main <setup>` would give
 /// for a setup such as `module Small { import Spec(K = e).* }`, so that a file of many setups
 /// costs one Quint run.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Typechecked {
     modules: Vec<Value>,
     table: Map<String, Value>,
@@ -303,8 +304,122 @@ impl Typechecked {
     /// `q::init` nor `q::step`, and only [`crate::read_runs`] reads it.
     #[must_use]
     pub fn setup(&self, check: &Setup<'_>) -> Option<String> {
-        let filler = Filler::new(self, check)?;
+        let copied = self.with_repeats_copied(check.main)?;
+        let filler = Filler::new(copied.as_ref().unwrap_or(self), check)?;
         filler.filled(check)
+    }
+
+    fn with_repeats_copied(&self, main: &str) -> Fill<Option<Self>> {
+        let mut seen: HashSet<String> = self.module(main).map_or_else(HashSet::new, |module| {
+            list(module, "declarations")
+                .iter()
+                .filter(|each| text(each, "kind") == Some("instance"))
+                .filter_map(|each| text(each, "protoName").map(str::to_owned))
+                .collect()
+        });
+        let mut copied: Option<Self> = None;
+        let mut position = 0;
+        while let Some(module) = copied.as_ref().unwrap_or(self).modules.get(position) {
+            let repeats: Vec<usize> = if text(module, "name") == Some(main) {
+                Vec::new()
+            } else {
+                list(module, "declarations")
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, each)| text(each, "kind") == Some("instance"))
+                    .filter_map(|(index, each)| {
+                        let proto = text(each, "protoName")?;
+                        let repeated = !seen.insert(proto.to_owned());
+                        (repeated && each.get("qualifiedName").is_some()).then_some(index)
+                    })
+                    .collect()
+            };
+            if !repeats.is_empty() {
+                let owned = copied.get_or_insert_with(|| self.clone());
+                for index in repeats {
+                    owned.copy_instanced(position, index)?;
+                }
+                if owned.modules.len() > MOST_MODULES {
+                    return None;
+                }
+            }
+            position += 1;
+        }
+        Some(copied)
+    }
+
+    fn copy_instanced(&mut self, position: usize, index: usize) -> Fill<()> {
+        let instance = self
+            .modules
+            .get(position)?
+            .get("declarations")?
+            .get(index)?;
+        let instance_id = number(instance, "id")?;
+        let proto = text(instance, "protoName")?.to_owned();
+        let mut copy = self.module(&proto)?.clone();
+        let mut ids = HashSet::new();
+        ids_in(&copy, &mut ids);
+        let mut sorted: Vec<u64> = ids.into_iter().collect();
+        sorted.sort_unstable();
+        let mut fresh = HashMap::new();
+        for id in sorted {
+            fresh.insert(id, self.next);
+            self.next = self.next.checked_add(1)?;
+        }
+        renumbered(&mut copy, &fresh);
+        let name = format!("{proto}{SEPARATOR}{}", self.modules.len());
+        copy["name"] = Value::String(name.clone());
+        let mut added = Vec::new();
+        for (key, entry) in &mut self.table {
+            let used = key.parse::<u64>().ok().and_then(|id| fresh.get(&id));
+            if let Some(new) = used {
+                let mut moved = entry.clone();
+                renumbered(&mut moved, &fresh);
+                added.push((new.to_string(), moved));
+            } else if entry
+                .get("importedFrom")
+                .and_then(|from| number(from, "id"))
+                == Some(instance_id)
+            {
+                renumbered(entry, &fresh);
+            }
+        }
+        self.table.extend(added);
+        let types: Vec<(String, Value)> = fresh
+            .iter()
+            .filter_map(|(old, new)| {
+                let mut scheme = self.types.get(&old.to_string())?.clone();
+                renumbered(&mut scheme, &fresh);
+                Some((new.to_string(), scheme))
+            })
+            .collect();
+        self.types.extend(types);
+        let instance = self
+            .modules
+            .get_mut(position)?
+            .get_mut("declarations")?
+            .get_mut(index)?;
+        instance["protoName"] = Value::String(name);
+        self.modules.push(copy);
+        Some(())
+    }
+}
+
+fn renumbered(value: &mut Value, fresh: &HashMap<u64, u64>) {
+    match value {
+        Value::Object(fields) => {
+            for (key, field) in fields.iter_mut() {
+                if key == "id"
+                    && let Some(new) = field.as_u64().and_then(|id| fresh.get(&id))
+                {
+                    *field = json!(new);
+                } else {
+                    renumbered(field, fresh);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| renumbered(item, fresh)),
+        _ => {}
     }
 }
 

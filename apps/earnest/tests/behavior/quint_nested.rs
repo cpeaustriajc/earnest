@@ -6,7 +6,9 @@ use serde_json::Value;
 
 use crate::support::{Sandbox, model, repository, rule, steps, without_timings};
 
-const SAMPLES: [&str; 6] = ["nested", "deep", "broken", "imports", "unplayed", "alone"];
+const SAMPLES: [&str; 8] = [
+    "nested", "deep", "broken", "imports", "unplayed", "repeated", "alone", "pair",
+];
 
 fn sample(name: &str) -> String {
     let path = repository()
@@ -198,6 +200,42 @@ fn a_run_that_still_can_not_be_played_is_named_as_quint_test_names_it() {
 }
 
 #[test]
+fn a_check_that_imports_a_test_module_with_two_instances_of_one_spec_plays_every_run() {
+    let sandbox = with_samples();
+    let report = verified(&sandbox, "repeated");
+    let witnesses = model(&report, "CounterWitnesses");
+    assert_eq!(witnesses["status"], "pass", "{report}");
+    assert_eq!(
+        verdicts(witnesses),
+        pairs(&[
+            ("reachesMaxTest", "holds"),
+            ("bigReachesFourTest", "holds"),
+            ("bigPassesTwoTest", "holds"),
+            ("bothTest", "holds"),
+        ]),
+        "`quint test --main CounterWitnesses` passes these four, and `bigPassesTwoTest` holds \
+         only when `Big` keeps its own `Max`: {report}"
+    );
+    assert!(witnesses.get("runsNotPlayed").is_none(), "{report}");
+}
+
+#[test]
+fn a_check_of_runs_that_still_cannot_be_compiled_says_which_module_to_mark_at_its_line() {
+    let sandbox = with_samples();
+    let report = verified(&sandbox, "pair");
+    let unreadable = &report["unreadable"][0];
+    assert_eq!(unreadable["line"], 14, "{report}");
+    let message = unreadable["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(
+            "`TwoRuns` imports `CounterTest`, which has `C::init` and `C::step`, but no name \
+             that `TwoRuns` sees reaches them"
+        ) && message.contains("put the `/// @check` mark on `CounterTest` instead"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_second_run_comes_from_the_cache_with_the_same_answers() {
     let sandbox = with_samples();
     let first = sandbox.earnest(&["verify", "--json", "specs"]);
@@ -225,6 +263,6 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 7, "{one}");
+    assert_eq!(one["summary"]["models"], 8, "{one}");
     assert_eq!(one, answers("4"));
 }

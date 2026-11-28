@@ -498,7 +498,9 @@ These are the shapes compared, with Quint 0.33.1's answer (`quint test --backend
 | `OneRun { import CounterTest.reachesMaxTest }`, `CounterTest { import Counter(Max = 2) as C }` | `reachesMaxTest` passes; other runs not played | the same |
 | A spec with `import Lib.twice`, or with `import Counter.*` of a module with variables | compiled as earnest builds it | the same declarations, in Quint's order |
 
-A spec that instantiates one module twice, as `import Base(K = 2) as P` with `import Base(K = 3) as R` inside `Mid`, is not built, because its two instances share their definitions. Its check falls back to the compile, which loses the constants, and is `unreadable`: ``a constant without a value``. Two instances of `Mid` in the check itself, `import Mid(M = 2) as P` with `import Mid(M = 3) as R`, are built, each with its own copy of `Base`.
+A spec or a test module that instantiates one module twice, as `import Base(K = 2) as P` with `import Base(K = 3) as R` inside `Mid`, is built with a copy of `Base` for each instance, so `P::v` and `R::v` are two variables and each `K` keeps its own value. A check that only imports such a test module, `module Witnesses { import CounterTest as T }`, plays every run `quint test --main Witnesses` plays. Two instances of `Mid` in the check itself, `import Mid(M = 2) as P` with `import Mid(M = 3) as R`, are built the same way.
+
+A check of runs only that earnest still can't build is compiled as Quint, which needs an `init` and a `step` the check's module sees. When no `init` and `step` it sees compiles, the check is `unreadable` at the module's line. When a module it imports has them, but only inside an instance the import does not show, the message names that module: put the `/// @check` mark on it instead. Two names imported alone from one such module, as `import CounterTest.reachesMaxTest` with `import CounterTest.startsAtZeroTest`, are not built yet, and the check is `unreadable` this way.
 
 ### How deep a file may nest
 
