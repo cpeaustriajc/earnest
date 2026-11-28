@@ -318,15 +318,32 @@ fn lacks_a_search(check: &Check, places: Option<&Places>) -> bool {
         })
 }
 
-fn unbuilt(job: &Job, problem: Problem) -> Problem {
-    let check = &job.check;
+fn unbuilt(job: &Job, places: Option<&Places>, problem: Problem) -> Problem {
+    let main = &job.check.main;
+    let advice = match places.and_then(|found| found.imported_with_init_and_step(main)) {
+        Some((module, init, step)) => format!(
+            "`{main}` imports `{module}`, which has `{init}` and `{step}`, but no name that `{main}` \
+             sees reaches them, as an import does not show what an instance holds: put the \
+             `/// @check` mark on `{module}` instead"
+        ),
+        None => format!(
+            "no module that `{main}` imports has them: write `action init` and `action step` in \
+             `{main}`, or import a module that has them, as `import Spec as A`, and name them in \
+             the mark, as `/// @check init = A::init, step = A::step`"
+        ),
+    };
+    let place = places
+        .and_then(|found| found.module_spot(main))
+        .map(|(file, line, column)| (shown_in(Path::new(file), job), Place { line, column }));
+    let (file, place) = place.unwrap_or_else(|| (problem.file.clone(), problem.place()));
     Problem {
+        file,
+        line: place.line,
+        column: place.column,
         message: format!(
-            "the check lists only runs, and the module `{}` sees no `{}` and `{}`, which compiling \
-             it as Quint needs, nor does it import a module that has an `init` and a `step`: \
-             name an `init` and a `step` the module sees in its mark, as `/// @check init = \
-             A::init, step = A::step` under `import Spec as A`. Quint's message: {}",
-            check.main, check.init, check.step, problem.message
+            "the check lists only runs, and compiling `{main}` as Quint needs an `init` and a \
+             `step` that `{main}` sees, and none it sees compiles: {advice}. Quint's message: {}",
+            problem.message
         ),
         ..problem
     }
@@ -341,7 +358,12 @@ fn compiled_for_runs(job: &Job, places: Option<&Places>) -> Result<String, Probl
     {
         tried.push(entry.clone());
     }
-    for each in places.map_or_else(Vec::new, |found| found.imported_init_and_step(&check.main)) {
+    let found_pairs = places.map_or_else(Vec::new, |found| {
+        let mut pairs = found.imported_init_and_step(&check.main);
+        pairs.extend(found.seen_init_and_step(&check.main));
+        pairs
+    });
+    for each in found_pairs {
         if !tried.contains(&each) {
             tried.push(each);
         }
@@ -373,6 +395,7 @@ fn compiled_for_runs(job: &Job, places: Option<&Places>) -> Result<String, Probl
     }
     Err(unbuilt(
         job,
+        places,
         first.unwrap_or_else(|| {
             Problem::new(
                 &job.shown,
