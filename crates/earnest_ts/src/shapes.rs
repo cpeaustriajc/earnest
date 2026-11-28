@@ -133,12 +133,16 @@ impl Reader<'_> {
                 self.refuse(start, "...", "each part is written out by name here");
                 continue;
             };
-            match written.key.static_name() {
-                Some(name) if !written.computed && !written.method => {
+            match written
+                .key
+                .literal_name()
+                .map(|name| name.display().to_string())
+            {
+                Some(name) if !written.method => {
                     if found.iter().any(|(earlier, _, _)| *earlier == name) {
                         self.refuse(start, &name, WRITTEN_TWICE);
                     }
-                    found.push((name.into_owned(), start, &written.value));
+                    found.push((name, start, &written.value));
                 }
                 _ => {
                     let feature = self.quoted(written.key.span());

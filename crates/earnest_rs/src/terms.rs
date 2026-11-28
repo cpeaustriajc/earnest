@@ -368,7 +368,7 @@ impl Reader<'_> {
                 let inputs: Vec<&Pat> = closure.inputs.iter().collect();
                 let [input] = inputs.as_slice() else {
                     return Some(self.nothing(
-                        closure.or1_token.span,
+                        closure.inputs_begin.span,
                         "map_or",
                         "the function of `map_or` takes the one value inside: `|x| ..`",
                     ));
@@ -566,7 +566,7 @@ impl Reader<'_> {
         let body = self.term(&closure.body);
         self.bound.truncate(kept);
         at(
-            closure.or1_token.span,
+            closure.inputs_begin.span,
             TermKind::Lambda {
                 parameters,
                 body: Box::new(body),

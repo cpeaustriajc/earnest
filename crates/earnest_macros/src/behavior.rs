@@ -94,7 +94,7 @@ pub(crate) fn expand(arguments: &TokenStream, input: TokenStream) -> syn::Result
         ));
     }
     let mut block: ItemImpl = syn::parse2(input)?;
-    if let Some((_, path, _)) = &block.trait_ {
+    if let Some((path, _)) = &block.trait_ {
         return Err(syn::Error::new(
             path.span(),
             "`#[model]` goes on the model's own `impl` block, not on a trait's",
