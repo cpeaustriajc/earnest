@@ -262,19 +262,17 @@ impl Reader<'_> {
     fn picked_inputs(&mut self, pattern: &ObjectPattern<'_>) -> Vec<(String, String)> {
         let mut picked = Vec::with_capacity(pattern.properties.len());
         for property in &pattern.properties {
-            let key = property.key.static_name();
-            match (key, &property.value) {
-                (Some(input), BindingPattern::BindingIdentifier(local)) if !property.computed => {
-                    picked.push((local.name.to_string(), input.into_owned()));
-                }
-                _ => {
-                    let written = self.quoted(property.span);
-                    self.refuse(
-                        property.span.start,
-                        &written,
-                        "an input is picked by its name: `{ name }`",
-                    );
-                }
+            if let (Some(input), BindingPattern::BindingIdentifier(local)) =
+                (property.key.literal_name(), &property.value)
+            {
+                picked.push((local.name.to_string(), input.display().to_string()));
+            } else {
+                let written = self.quoted(property.span);
+                self.refuse(
+                    property.span.start,
+                    &written,
+                    "an input is picked by its name: `{ name }`",
+                );
             }
         }
         if let Some(rest) = &pattern.rest {

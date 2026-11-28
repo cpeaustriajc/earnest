@@ -73,7 +73,7 @@ fn library_bindings(program: &Program<'_>) -> Vec<String> {
         let Statement::ImportDeclaration(import) = statement else {
             continue;
         };
-        if import.import_kind.is_type() || import.source.value.as_str() != LIBRARY_MODULE {
+        if import.import_kind.is_type() || import.source.value.as_str() != Some(LIBRARY_MODULE) {
             continue;
         }
         for specifier in import.specifiers.iter().flatten() {
@@ -206,11 +206,11 @@ impl Reader<'_> {
         if import.import_kind.is_type() {
             return;
         }
-        let module = import.source.value.as_str();
-        if module != LIBRARY_MODULE {
+        let module = import.source.value;
+        if module.as_str() != Some(LIBRARY_MODULE) {
             self.refuse(
                 import.span.start,
-                &format!("import \"{module}\""),
+                &format!("import \"{}\"", module.display()),
                 "a model file imports only `@earnestjs/model`, and types with `import type`",
             );
             return;

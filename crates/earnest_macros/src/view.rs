@@ -100,7 +100,7 @@ fn label_call(method: &ImplItemFn) -> TokenStream {
 pub(crate) fn expand(arguments: TokenStream, input: TokenStream) -> syn::Result<TokenStream> {
     let settings = settings(arguments)?;
     let mut block: ItemImpl = syn::parse2(input)?;
-    if let Some((_, path, _)) = &block.trait_ {
+    if let Some((path, _)) = &block.trait_ {
         return Err(syn::Error::new(
             path.span(),
             "`#[view]` goes on an `impl` block of the model's own type, not on a trait's",
