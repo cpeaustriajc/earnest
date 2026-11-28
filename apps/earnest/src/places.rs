@@ -527,6 +527,57 @@ impl Places {
             .collect()
     }
 
+    /// Each `X::init` and `X::step` pair of actions that `main` sees, as `main` writes them.
+    pub(crate) fn seen_init_and_step(&self, main: &str) -> Vec<(String, String)> {
+        let visible = self.visible(main);
+        let action = |name: &str| {
+            visible
+                .iter()
+                .find(|each| each.name == name)
+                .is_some_and(|each| {
+                    self.qualifier_of(each.id) == Some("action") && !self.takes_parameters(each.id)
+                })
+        };
+        visible
+            .iter()
+            .filter_map(|each| each.name.strip_suffix(&format!("{QUALIFIED}init")))
+            .map(|prefix| {
+                (
+                    format!("{prefix}{QUALIFIED}init"),
+                    format!("{prefix}{QUALIFIED}step"),
+                )
+            })
+            .filter(|(init, step)| action(init) && action(step))
+            .collect()
+    }
+
+    /// A module that `main` imports and that has an `init` and a `step` of its own or of an
+    /// instance it holds, which `main` can't name: the module, then the pair as it writes them.
+    pub(crate) fn imported_with_init_and_step(&self, main: &str) -> Option<(&str, String, String)> {
+        self.module(main)?
+            .links
+            .iter()
+            .filter(|link| link.kind != "instance")
+            .find_map(|link| {
+                let module = self.module(&link.proto)?;
+                let pair =
+                    if in_module(module, "init").is_some() && in_module(module, "step").is_some() {
+                        ("init".to_owned(), "step".to_owned())
+                    } else {
+                        self.imported_init_and_step(&link.proto)
+                            .into_iter()
+                            .next()?
+                    };
+                Some((module.name.as_str(), pair.0, pair.1))
+            })
+    }
+
+    /// Where `module` is written: the file, then its line and column, counted from 1.
+    pub(crate) fn module_spot(&self, module: &str) -> Option<(&str, u32, u32)> {
+        let (file, line, column) = self.spot_of(self.module(module)?.id?)?;
+        Some((file, line.saturating_add(1), column.saturating_add(1)))
+    }
+
     fn of_file<'a>(&'a self, file: &Path) -> impl Iterator<Item = &'a Names> + 'a {
         let wanted = std::fs::canonicalize(file).ok();
         self.modules.iter().filter(move |module| {
