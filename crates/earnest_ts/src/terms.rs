@@ -58,7 +58,9 @@ impl Reader<'_> {
             Expression::BooleanLiteral(literal) => TermKind::Bool(literal.value),
             Expression::NullLiteral(_) => TermKind::Null,
             Expression::NumericLiteral(literal) => self.number(literal.value, expr),
-            Expression::StringLiteral(literal) => TermKind::Text(literal.value.to_string()),
+            Expression::StringLiteral(literal) => {
+                TermKind::Text(literal.value.display().to_string())
+            }
             Expression::TemplateLiteral(template) => self.template(template),
             Expression::Identifier(name) => self.name(name.name.as_str(), start),
             Expression::UnaryExpression(unary) => self.unary(unary),
@@ -257,11 +259,10 @@ impl Reader<'_> {
         let mut pieces = Vec::new();
         let mut holes = template.expressions.iter();
         for quasi in &template.quasis {
-            let text = quasi
-                .value
-                .cooked
-                .as_ref()
-                .map_or_else(|| quasi.value.raw.to_string(), ToString::to_string);
+            let text = quasi.value.cooked.as_ref().map_or_else(
+                || quasi.value.raw.to_string(),
+                |cooked| cooked.display().to_string(),
+            );
             if !text.is_empty() {
                 pieces.push(TemplatePiece::Text(text));
             }
@@ -374,14 +375,17 @@ impl Reader<'_> {
                     base = Some(Box::new(spread_in));
                 }
                 ObjectPropertyKind::ObjectProperty(written) => {
-                    let name = written.key.static_name();
-                    let plain = !written.computed && !written.method;
+                    let name = written
+                        .key
+                        .literal_name()
+                        .map(|name| name.display().to_string());
+                    let plain = !written.method;
                     match name {
                         Some(key) if plain => {
                             if fields.iter().any(|(earlier, _)| *earlier == key) {
                                 self.refuse(written.span.start, &key, WRITTEN_TWICE);
                             }
-                            fields.push((key.into_owned(), self.term(&written.value)));
+                            fields.push((key, self.term(&written.value)));
                         }
                         _ => {
                             let feature = self.quoted(written.key.span());

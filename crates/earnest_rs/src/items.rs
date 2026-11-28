@@ -12,8 +12,8 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
     Attribute, Block, Expr, Field, Fields, FieldsNamed, FnArg, ImplItem, ImplItemFn, Item,
-    ItemEnum, ItemFn, ItemImpl, ItemStruct, ItemUse, Pat, PatType, Path, ReturnType, Signature,
-    Token, Type, UseTree, Visibility,
+    ItemEnum, ItemFn, ItemImpl, ItemStruct, ItemUse, Pat, PatType, Path, ReceiverKind, ReturnType,
+    Safety, Signature, Token, Type, UseTree, Visibility,
 };
 
 const ROLES: [&str; 6] = ["action", "rule", "end", "eventually", "witness", "setup"];
@@ -598,7 +598,7 @@ impl Reader<'_> {
     }
 
     fn methods_of<'b>(&mut self, block: &'b ItemImpl) -> Vec<&'b ImplItemFn> {
-        if let Some((_, implemented, _)) = &block.trait_ {
+        if let Some((implemented, _)) = &block.trait_ {
             self.refuse(
                 implemented.span(),
                 &path_text(implemented),
@@ -790,9 +790,8 @@ impl Reader<'_> {
     pub(crate) fn reads_state(&mut self, signature: &Signature) {
         let reads_state = match signature.inputs.first() {
             Some(FnArg::Receiver(receiver)) => {
-                receiver.reference.is_some()
+                matches!(receiver.kind, ReceiverKind::Reference(_, _, None))
                     && receiver.mutability.is_none()
-                    && receiver.colon_token.is_none()
             }
             _ => false,
         };
@@ -881,7 +880,7 @@ impl Reader<'_> {
         if let Some(waits) = signature.asyncness {
             self.refuse(waits.span, "async", WAIT);
         }
-        if let Some(unchecked) = signature.unsafety {
+        if let Safety::Unsafe(unchecked) = signature.safety {
             self.refuse(
                 unchecked.span,
                 "unsafe",
