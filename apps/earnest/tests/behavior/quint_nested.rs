@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::support::{Sandbox, model, repository, rule, steps, without_timings};
 
-const SAMPLES: [&str; 5] = ["nested", "deep", "broken", "imports", "unplayed"];
+const SAMPLES: [&str; 6] = ["nested", "deep", "broken", "imports", "unplayed", "alone"];
 
 fn sample(name: &str) -> String {
     let path = repository()
@@ -168,6 +168,20 @@ fn a_check_that_only_imports_modules_holding_instances_judges_what_they_export()
 }
 
 #[test]
+fn a_check_that_imports_one_run_of_a_module_holding_instances_plays_that_run_alone() {
+    let sandbox = with_samples();
+    let report = verified(&sandbox, "alone");
+    let one = model(&report, "OneRun");
+    assert_eq!(one["status"], "pass", "{report}");
+    assert_eq!(
+        verdicts(one),
+        pairs(&[("reachesMaxTest", "holds")]),
+        "`notImportedTest` is not imported, and `quint test --main OneRun` does not play it: \
+         {report}"
+    );
+}
+
+#[test]
 fn a_run_that_still_can_not_be_played_is_named_as_quint_test_names_it() {
     let sandbox = with_samples();
     let report = verified(&sandbox, "unplayed");
@@ -211,6 +225,6 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 6, "{one}");
+    assert_eq!(one["summary"]["models"], 7, "{one}");
     assert_eq!(one, answers("4"));
 }

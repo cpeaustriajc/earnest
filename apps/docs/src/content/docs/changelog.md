@@ -5,6 +5,10 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## November 2026: a Quint check that imports one run of a module holding instances
+
+A check module that imports one name alone from a module that holds instances, as `module OneRun { import CounterTest.reachesMaxTest }` where `CounterTest` has `import Counter(Max = 2) as C`, was `unreadable`: it sees no `init` and `step`. `quint test --main OneRun` plays the run. Earnest now builds the check and plays `reachesMaxTest` alone, not the module's other runs, as `quint test` does. See [Instances of instances](/reference/quint/#instances-of-instances).
+
 ## November 2026: pin a nightly build
 
 Each nightly is now also published as `v0.1.0-nightly.YYYYMMDD`, a release that is never replaced. `install.sh` and `install.ps1` install it when `EARNEST_VERSION` names the tag, after checking its SHA-256. Dated nightlies older than 90 days are removed. See [Install](/start/install/#pin-a-build).

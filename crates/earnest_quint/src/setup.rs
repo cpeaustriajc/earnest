@@ -200,7 +200,13 @@ impl Typechecked {
                 "instance" => self
                     .module(text(each, "protoName")?)
                     .and_then(|spec| self.declaration_refused(spec, 0, Within::Instance)),
-                "import" if whole(each) => {
+                "import"
+                    if whole(each)
+                        || (named_alone(each)
+                            && self
+                                .module(text(each, "protoName")?)
+                                .is_some_and(holds_an_instance)) =>
+                {
                     let spec = self.module(text(each, "protoName")?)?;
                     let within = if holds_an_instance(spec) {
                         Within::Instance
@@ -286,7 +292,8 @@ impl Typechecked {
     /// instantiated modules that `check` plays kept, or `None` when the setup is of a shape this
     /// does not build. It builds a module made of instances (`import Spec(K = e).*` or
     /// `import Spec(K = e) as C`), `import Lib.*` of modules of definitions only, plain imports
-    /// of modules that hold instances, `export C.*` of its own instances, and definitions of its
+    /// of modules that hold instances, one name of such a module (`import Test.aTest`, which sees
+    /// and plays that name alone), `export C.*` of its own instances, and definitions of its
     /// own. A spec may import modules of definitions and variables, whole or one name alone, and
     /// hold instances itself, at any depth: each constant gets the expression its instance
     /// gives, read where that instance is written, so a constant passed down through several
@@ -355,6 +362,27 @@ impl Instance<'_> {
 
     fn prefix(&self, id: u64) -> &str {
         self.prefixes.get(&id).map_or("", String::as_str)
+    }
+
+    fn keep_only(&mut self, name: &str) -> Fill<()> {
+        let kept: Vec<u64> = self
+            .declarations
+            .iter()
+            .filter(|(id, _)| !self.imported.contains(id) && self.prefix(**id).is_empty())
+            .filter(|(_, declaration)| text(declaration, "name") == Some(name))
+            .map(|(id, _)| *id)
+            .collect();
+        let [kept] = kept.as_slice() else {
+            return None;
+        };
+        let hidden: Vec<u64> = self
+            .declarations
+            .keys()
+            .filter(|id| *id != kept)
+            .copied()
+            .collect();
+        self.imported.extend(hidden);
+        Some(())
     }
 }
 
@@ -704,7 +732,8 @@ fn imported_setup<'t>(
     main_name: &str,
     declaration: &'t Value,
 ) -> Fill<Instance<'t>> {
-    if !whole(declaration) {
+    let alone = text(declaration, "defName").filter(|_| named_alone(declaration));
+    if !whole(declaration) && alone.is_none() {
         return None;
     }
     let alias = text(declaration, "qualifiedName");
@@ -721,7 +750,11 @@ fn imported_setup<'t>(
     if !declared.is_empty() {
         return None;
     }
-    built_instance(gathered, main_name, (None, proto, alias))
+    let mut built = built_instance(gathered, main_name, (None, proto, alias))?;
+    if let Some(name) = alone {
+        built.keep_only(name)?;
+    }
+    Some(built)
 }
 
 fn aliased_import<'t>(alias: &'t str, found: PlainImport<'t>) -> Fill<Instance<'t>> {
