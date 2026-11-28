@@ -527,7 +527,6 @@ impl Places {
             .collect()
     }
 
-    /// Each `X::init` and `X::step` pair of actions that `main` sees, as `main` writes them.
     pub(crate) fn seen_init_and_step(&self, main: &str) -> Vec<(String, String)> {
         let visible = self.visible(main);
         let action = |name: &str| {
@@ -551,8 +550,6 @@ impl Places {
             .collect()
     }
 
-    /// A module that `main` imports and that has an `init` and a `step` of its own or of an
-    /// instance it holds, which `main` can't name: the module, then the pair as it writes them.
     pub(crate) fn imported_with_init_and_step(&self, main: &str) -> Option<(&str, String, String)> {
         self.module(main)?
             .links
@@ -572,7 +569,6 @@ impl Places {
             })
     }
 
-    /// Where `module` is written: the file, then its line and column, counted from 1.
     pub(crate) fn module_spot(&self, module: &str) -> Option<(&str, u32, u32)> {
         let (file, line, column) = self.spot_of(self.module(module)?.id?)?;
         Some((file, line.saturating_add(1), column.saturating_add(1)))
