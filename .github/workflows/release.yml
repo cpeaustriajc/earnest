@@ -115,7 +115,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm install --global bun@latest
+      - run: npm install --global --allow-scripts=bun bun@latest
       - run: cargo build --release --locked -p earnest-cli --target "$TARGET"
       - name: Smoke test
         if: matrix.runs_here
@@ -149,7 +149,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm install --global bun@latest
+      - run: npm install --global --allow-scripts=bun bun@latest
       - run: bun install --frozen-lockfile
       - name: Pack the launcher, the model library and the XState adapter
         run: |
