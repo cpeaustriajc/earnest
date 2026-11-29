@@ -11,7 +11,9 @@ const REPOSITORY = resolve(import.meta.dirname, "../../..");
 
 const targetFolder = (): string => process.env.CARGO_TARGET_DIR ?? join(REPOSITORY, "target");
 
-export const hasCargo = spawnSync("cargo", ["--version"], { stdio: "ignore" }).status === 0;
+export const hasCargo =
+  process.env.EARNEST_PREBUILT_BINARY !== undefined ||
+  spawnSync("cargo", ["--version"], { stdio: "ignore" }).status === 0;
 
 export const NO_CARGO = "skipped when cargo is not on the PATH to build the earnest binary";
 
@@ -19,6 +21,14 @@ let built = "";
 
 export const buildEarnest = (): string => {
   if (built === "") {
+    const prebuilt = process.env.EARNEST_PREBUILT_BINARY;
+    if (prebuilt !== undefined) {
+      if (!existsSync(prebuilt)) {
+        throw new Error(`EARNEST_PREBUILT_BINARY does not exist: ${prebuilt}`);
+      }
+      built = prebuilt;
+      return built;
+    }
     execFileSync("cargo", ["build", "--release", "--locked", "-p", "earnest-cli"], {
       cwd: REPOSITORY,
       stdio: "pipe",

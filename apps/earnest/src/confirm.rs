@@ -470,6 +470,123 @@ impl Checker<'_> {
         }
     }
 
+    fn combined_config(files: &Files, indices: &[usize]) -> String {
+        let mut text = files.config_checking(&[]);
+        for &index in indices {
+            for invariant in files.rules[index].names() {
+                text.push_str(INVARIANT);
+                text.push_str(invariant);
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    fn run_individual_rules(
+        &self,
+        files: &Files,
+        indices: &[usize],
+        resolved: &mut [Option<TlcRun>],
+    ) -> Result<(), String> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        let jobs: Vec<(String, String)> = indices
+            .iter()
+            .map(|&index| {
+                (
+                    format!("rule{index}.cfg"),
+                    files.config_judging(&files.rules[index]),
+                )
+            })
+            .collect();
+        for (&index, individual) in indices.iter().zip(self.run_many(files, &jobs)?) {
+            resolved[index] = Some(individual);
+        }
+        Ok(())
+    }
+
+    fn check_tlc(&self, files: &Files) -> Result<(TlcRun, Vec<RuleRun>), String> {
+        if files.rules.is_empty() {
+            let counting = self.run(files, "count.cfg", &files.config_checking(&[]))?;
+            return Ok((counting, Vec::new()));
+        }
+        let mut resolved: Vec<Option<TlcRun>> = vec![None; files.rules.len()];
+        let mut remaining: Vec<usize> = (0..files.rules.len()).collect();
+        let mut counting: Option<TlcRun> = None;
+        let mut round = 0_usize;
+        while !remaining.is_empty() {
+            let config_name = format!("batch{round}.cfg");
+            round += 1;
+            let config = Self::combined_config(files, &remaining);
+            let run = self.run(files, &config_name, &config)?;
+            if !run.errors.is_empty() || run.distinct_states.is_none() {
+                break;
+            }
+            if counting.is_none() {
+                counting = Some(TlcRun {
+                    distinct_states: run.distinct_states,
+                    violated: Vec::new(),
+                    errors: Vec::new(),
+                });
+            }
+            if run.violated.is_empty() {
+                for index in remaining.drain(..) {
+                    resolved[index] = Some(TlcRun {
+                        distinct_states: run.distinct_states,
+                        violated: Vec::new(),
+                        errors: Vec::new(),
+                    });
+                }
+                break;
+            }
+            let prev_len = remaining.len();
+            let mut still_uncertain = Vec::new();
+            let mut judged_only_violated = Vec::new();
+            for index in remaining {
+                let rule = &files.rules[index];
+                if run.violated.contains(&rule.holds) {
+                    resolved[index] = Some(TlcRun {
+                        distinct_states: run.distinct_states,
+                        violated: vec![rule.holds.clone()],
+                        errors: Vec::new(),
+                    });
+                } else if rule
+                    .judged
+                    .as_ref()
+                    .is_some_and(|judged| run.violated.contains(judged))
+                {
+                    judged_only_violated.push(index);
+                } else {
+                    still_uncertain.push(index);
+                }
+            }
+            self.run_individual_rules(files, &judged_only_violated, &mut resolved)?;
+            if still_uncertain.len() == prev_len {
+                remaining = still_uncertain;
+                break;
+            }
+            remaining = still_uncertain;
+        }
+        let counting = match counting {
+            Some(found) => found,
+            None => self.run(files, "count.cfg", &files.config_checking(&[]))?,
+        };
+        self.run_individual_rules(files, &remaining, &mut resolved)?;
+        let rules = files
+            .rules
+            .iter()
+            .zip(resolved)
+            .map(|(exported, run)| RuleRun {
+                id: exported.rule.clone(),
+                invariant: exported.holds.clone(),
+                judged: exported.judged.clone(),
+                run: run.unwrap_or_default(),
+            })
+            .collect();
+        Ok((counting, rules))
+    }
+
     pub(crate) fn check(&self, files: &Files) -> Result<(TlcRun, Vec<RuleRun>), String> {
         fs::create_dir_all(self.folder.join(JAVA_TEMPORARY_FILES)).map_err(|error| {
             format!(
@@ -488,25 +605,7 @@ impl Checker<'_> {
             )
         })?;
         if self.tool == Tool::Tlc {
-            let mut jobs = Vec::with_capacity(1 + files.rules.len());
-            jobs.push(("count.cfg".to_owned(), files.config_checking(&[])));
-            for (number, exported) in files.rules.iter().enumerate() {
-                jobs.push((format!("rule{number}.cfg"), files.config_judging(exported)));
-            }
-            let mut finished = self.run_many(files, &jobs)?.into_iter();
-            let counting = finished.next().unwrap_or_default();
-            let rules = files
-                .rules
-                .iter()
-                .zip(finished)
-                .map(|(exported, run)| RuleRun {
-                    id: exported.rule.clone(),
-                    invariant: exported.holds.clone(),
-                    judged: exported.judged.clone(),
-                    run,
-                })
-                .collect();
-            return Ok((counting, rules));
+            return self.check_tlc(files);
         }
         let counting = self.run(files, "count.cfg", &files.config_checking(&[]))?;
         let mut rules = Vec::new();

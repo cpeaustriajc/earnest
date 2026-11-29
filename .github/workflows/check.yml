@@ -84,10 +84,9 @@ jobs:
               bun run --cwd packages/model test
             ' &
             pid_model=$!
-            run_timed "packages/xstate" "$tmp_dir/xstate.log" bash -c '
+            run_timed "packages/xstate lint" "$tmp_dir/xstate.log" bash -c '
               bun run --cwd packages/xstate typecheck &&
-              bun run --cwd packages/xstate format &&
-              bun run --cwd packages/xstate test
+              bun run --cwd packages/xstate format
             ' &
             pid_xstate=$!
             run_timed "packages/cli lint" "$tmp_dir/cli_lint.log" bash -c '
@@ -100,7 +99,7 @@ jobs:
 
             wait_one "ts lint and licenses" "$pid_lint_ts" "$tmp_dir/lint_ts.log"
             wait_one "packages/model" "$pid_model" "$tmp_dir/model.log"
-            wait_one "packages/xstate" "$pid_xstate" "$tmp_dir/xstate.log"
+            wait_one "packages/xstate lint" "$pid_xstate" "$tmp_dir/xstate.log"
             wait_one "packages/cli lint" "$pid_cli_lint" "$tmp_dir/cli_lint.log"
             wait_one "docs build" "$pid_docs" "$tmp_dir/docs.log"
           fi
@@ -162,26 +161,23 @@ jobs:
     env:
       CARGO_PROFILE_DEV_OPT_LEVEL: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: 1G
     strategy:
       fail-fast: false
       matrix:
         include:
           - shard: core
-            needs_node: false
             needs_bun: false
             command: cargo test --locked --workspace --exclude earnest-cli --exclude earnest_models --exclude earnest_break_it --exclude earnest_quint --exclude earnest_quint_syntax
           - shard: quint
-            needs_node: false
             needs_bun: false
             command: cargo test --locked -p earnest_quint -p earnest_quint_syntax
           - shard: cli
-            needs_node: false
             needs_bun: true
-            command: cargo test --locked -p earnest-cli -p earnest_models
-          - shard: break-it
-            needs_node: true
-            needs_bun: false
-            command: cargo test --locked -p earnest_break_it
+            command: cargo test --locked -p earnest-cli
     steps:
       - uses: actions/checkout@v7
         with:
@@ -189,10 +185,10 @@ jobs:
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
           rustup default "$RUST_VERSION"
-      - uses: actions/setup-node@v7
-        if: matrix.needs_node
+          echo "RUSTC_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
         with:
-          node-version: latest
+          tool: sccache
       - uses: oven-sh/setup-bun@v2
         if: matrix.needs_bun
       - run: bun install --frozen-lockfile
@@ -201,11 +197,22 @@ jobs:
         with:
           shared-key: test-${{ matrix.shard }}
           cache-all-crates: true
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
+          restore-keys: sccache-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-
       - run: ${{ matrix.command }}
+      - run: sccache --show-stats
 
   build-release:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: 1G
     steps:
       - uses: actions/checkout@v7
         with:
@@ -213,24 +220,38 @@ jobs:
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
           rustup default "$RUST_VERSION"
+          echo "RUSTC_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: sccache
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release
           cache-all-crates: true
-      - name: Build release binaries, TLC test binary and check internal models
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: sccache-release-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
+          restore-keys: sccache-release-${{ env.RUSTC_VERSION }}-
+      - name: Build release binaries, test harnesses and check internal models
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifact"
           curl --fail --silent --show-error --location --output "$RUNNER_TEMP/ci-artifact/tla2tools.jar" \
             https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar &
           pid_tlc=$!
           cargo build --release --locked -p earnest-cli -p earnest_benchmark
-          tlc_bin=$(cargo test --release --no-run --locked -p earnest_break_it --features tlc --test tlc --message-format=json |
-            jq -r 'select(.target.name == "tlc" and .executable != null) | .executable')
+          cargo test --release --no-run --locked -p earnest_break_it --features tlc --test tlc --test break_it --message-format=json > "$RUNNER_TEMP/bins.json"
+          tlc_bin=$(jq -r 'select(.target.name == "tlc" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
+          break_it_bin=$(jq -r 'select(.target.name == "break_it" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
           cp target/release/earnest "$RUNNER_TEMP/ci-artifact/earnest"
           cp target/release/benchmark "$RUNNER_TEMP/ci-artifact/benchmark"
           cp "$tlc_bin" "$RUNNER_TEMP/ci-artifact/tlc-tests"
+          cp "$break_it_bin" "$RUNNER_TEMP/ci-artifact/break-it-tests"
           target/release/earnest verify --no-cache tasks/models
+          EARNEST_PREBUILT_BINARY="$PWD/target/release/earnest" cargo test --release --locked -p earnest_models
+          cargo test --release --locked -p earnest_break_it --lib --doc
           wait "$pid_tlc"
+      - run: sccache --show-stats
       - uses: actions/upload-artifact@v7
         with:
           name: ci-binaries
@@ -238,7 +259,7 @@ jobs:
           retention-days: 1
           compression-level: 1
 
-  cli-test:
+  js-integration:
     needs: build-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -255,9 +276,48 @@ jobs:
           node-version: latest
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: |
+      - name: Run CLI and XState package tests
+        run: |
+          set -uo pipefail
           chmod +x target/ci-artifact/earnest
-          EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest" bun run --cwd packages/cli test
+          export EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest"
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+          bun run --cwd packages/cli test >"$tmp_dir/cli.log" 2>&1 &
+          pid_cli=$!
+          bun run --cwd packages/xstate test >"$tmp_dir/xstate.log" 2>&1 &
+          pid_xstate=$!
+          failed=0
+          if ! wait "$pid_cli"; then
+            printf '\n=== packages/cli test failed ===\n' >&2
+            cat "$tmp_dir/cli.log" >&2
+            failed=1
+          fi
+          if ! wait "$pid_xstate"; then
+            printf '\n=== packages/xstate test failed ===\n' >&2
+            cat "$tmp_dir/xstate.log" >&2
+            failed=1
+          fi
+          exit "$failed"
+
+  break-it:
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-binaries
+          path: target/ci-artifact
+      - uses: actions/setup-node@v7
+        with:
+          node-version: latest
+      - run: |
+          chmod +x target/ci-artifact/earnest target/ci-artifact/break-it-tests
+          EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest" target/ci-artifact/break-it-tests
 
   benchmark:
     needs: build-release
@@ -321,7 +381,10 @@ jobs:
           - shard: tests-runs-generated
             needs_node: false
             java_opts: "-XX:TieredStopAtLevel=1"
-          - shard: tests-quint-random
+          - shard: tests-quint-random-seeded
+            needs_node: false
+            java_opts: ""
+          - shard: tests-quint-random-fold
             needs_node: false
             java_opts: ""
           - shard: tests-misc
@@ -386,8 +449,11 @@ jobs:
             tests-runs-generated)
               target/ci-artifact/tlc-tests runs:: --skip runs::tlc_confirms_every_model_and_setup_of_the_runs_and_setups_conformance_models
               ;;
-            tests-quint-random)
-              target/ci-artifact/tlc-tests quint_random::
+            tests-quint-random-seeded)
+              target/ci-artifact/tlc-tests quint_random::every_seeded_quint_model_has_the_states_and_verdicts_of_quint_s_tlc_run
+              ;;
+            tests-quint-random-fold)
+              target/ci-artifact/tlc-tests quint_random::tlc_on_the_export_folds_sets_in_the_order_earnest_folds_them
               ;;
             tests-misc)
               target/ci-artifact/tlc-tests --skip stutters:: --skip runs:: --skip quint_random::
