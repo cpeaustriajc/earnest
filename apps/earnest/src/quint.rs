@@ -1,7 +1,7 @@
 use crate::cache::folder_in;
 use crate::checks::{CHECKS_FILE, Check};
 use crate::discovery::Listed;
-use crate::marks::how_to_mark;
+use crate::marks::{how_to_mark, plays_no_run};
 use crate::migrate::migration;
 use crate::places::{Places, place_all};
 use crate::plan::{Labels, Plan, Spot, Viewing, planned};
@@ -45,6 +45,7 @@ struct Candidate {
 
 #[derive(Debug)]
 struct Job {
+    name: Option<String>,
     shown: String,
     real: PathBuf,
     check: Check,
@@ -56,7 +57,7 @@ struct Job {
 
 impl Job {
     fn model_name(&self) -> &str {
-        &self.check.main
+        self.name.as_deref().unwrap_or(&self.check.main)
     }
 }
 
@@ -318,9 +319,9 @@ fn lacks_a_search(check: &Check, places: Option<&Places>) -> bool {
         })
 }
 
-fn unbuilt(job: &Job, places: Option<&Places>, problem: Problem) -> Problem {
+fn unbuilt(job: &Job, (places, blocking): Seen<'_>, problem: Problem) -> Problem {
     let main = &job.check.main;
-    let advice = match places.and_then(|found| found.imported_with_init_and_step(main)) {
+    let advice = match places.and_then(|found| found.imported_with_init_and_step(main, blocking)) {
         Some((module, init, step)) => format!(
             "`{main}` imports `{module}`, which has `{init}` and `{step}`, but no name that `{main}` \
              sees reaches them, as an import does not show what an instance holds: put the \
@@ -349,7 +350,9 @@ fn unbuilt(job: &Job, places: Option<&Places>, problem: Problem) -> Problem {
     }
 }
 
-fn compiled_for_runs(job: &Job, places: Option<&Places>) -> Result<String, Problem> {
+type Seen<'a> = (Option<&'a Places>, Option<&'a str>);
+
+fn compiled_for_runs(job: &Job, (places, blocking): Seen<'_>) -> Result<String, Problem> {
     let check = &job.check;
     let entry = (check.init.clone(), check.step.clone());
     let mut tried: Vec<(String, String)> = Vec::new();
@@ -374,6 +377,7 @@ fn compiled_for_runs(job: &Job, places: Option<&Places>) -> Result<String, Probl
     let mut first = None;
     for (init, step) in tried {
         let attempt = Job {
+            name: job.name.clone(),
             shown: job.shown.clone(),
             real: job.real.clone(),
             check: Check {
@@ -395,7 +399,7 @@ fn compiled_for_runs(job: &Job, places: Option<&Places>) -> Result<String, Probl
     }
     Err(unbuilt(
         job,
-        places,
+        (places, blocking),
         first.unwrap_or_else(|| {
             Problem::new(
                 &job.shown,
@@ -467,10 +471,13 @@ fn builds(found: &Places, job: &Job) -> bool {
         || found.imports_whole(main)
 }
 
-fn filled(job: &Job, typechecked: Option<&Typechecked>) -> Option<Result<String, Problem>> {
+fn filled(
+    job: &Job,
+    typechecked: Option<&Typechecked>,
+) -> Option<Result<(String, Option<Runs>), Problem>> {
     let check = &job.check;
     let built = |labels: &[String]| {
-        typechecked?.setup(
+        typechecked?.built(
             &Setup::new(
                 &check.main,
                 (&check.init, &check.step),
@@ -482,7 +489,7 @@ fn filled(job: &Job, typechecked: Option<&Typechecked>) -> Option<Result<String,
     };
     let labels = label_names(job);
     match built(&labels) {
-        Some(json) => Some(Ok(json)),
+        Some(built) => Some(Ok(built)),
         None if !labels.is_empty() => built(&[]).map(|_| Err(label_unbuilt(job))),
         None => None,
     }
@@ -582,6 +589,7 @@ fn declared(job: &Job) -> Declared {
 
 fn job_of(candidate: &Candidate, plan: Plan) -> Job {
     Job {
+        name: plan.name,
         shown: shown_string(&candidate.shown),
         real: candidate.real.clone(),
         check: Check {
@@ -724,9 +732,14 @@ fn compiled_once(
 
 type ReadCheck = (Result<Compiled, Vec<Located>>, Vec<String>);
 
+enum Built {
+    ByQuint,
+    FromTypecheck(Option<Runs>),
+}
+
 fn read_compiled(
     checks: &[Job],
-    compiled: Vec<Result<(String, bool), Problem>>,
+    compiled: Vec<Result<(String, Built), Problem>>,
     places: &HashMap<PathBuf, Places>,
 ) -> Vec<ReadCheck> {
     let read = move || {
@@ -749,11 +762,11 @@ fn read_compiled(
 
 fn read_one(
     job: &Job,
-    compiled: Result<(String, bool), Problem>,
+    compiled: Result<(String, Built), Problem>,
     found: Option<&Places>,
 ) -> ReadCheck {
     let mut unplayed = match (&compiled, found) {
-        (Ok((json, false)), Some(found))
+        (Ok((json, Built::ByQuint)), Some(found))
             if matches!(job.check.runs, Runs::Tests | Runs::TestsAnd(_)) =>
         {
             found.runs_not_played(&job.check.main, json)
@@ -761,7 +774,8 @@ fn read_one(
         _ => Vec::new(),
     };
     let runs = match (&compiled, found) {
-        (Ok((json, false)), Some(found)) => compiled_runs(found, job, json, &mut unplayed),
+        (Ok((json, Built::ByQuint)), Some(found)) => compiled_runs(found, job, json, &mut unplayed),
+        (Ok((_, Built::FromTypecheck(Some(runs)))), _) => runs.clone(),
         _ => job.check.runs.clone(),
     };
     let read = read_check(job, compiled.map(|(json, _)| json), (&runs, &unplayed));
@@ -831,13 +845,13 @@ fn compiled_all(
     refusals: &[Option<Problem>],
     (typechecked, places): (&HashMap<PathBuf, Typechecked>, &HashMap<PathBuf, Places>),
     jobs: usize,
-) -> Vec<Result<(String, bool), Problem>> {
+) -> Vec<Result<(String, Built), Problem>> {
     let paired: Vec<(&Job, Option<&Problem>)> = checks
         .iter()
         .zip(refusals.iter().map(Option::as_ref))
         .collect();
     let built = run_each(&paired, jobs, |(job, refusal), _| match refusal {
-        Some(problem) => (Some(Err((*problem).clone())), false),
+        Some(problem) => (Some(Err((*problem).clone())), Built::ByQuint),
         None => match filled(
             job,
             typechecked.get(&job.real).filter(|_| {
@@ -846,15 +860,20 @@ fn compiled_all(
                     .is_some_and(|found| builds(found, job))
             }),
         ) {
-            Some(json) => (Some(json), true),
+            Some(Ok((json, runs))) => (Some(Ok(json)), Built::FromTypecheck(runs)),
+            Some(Err(problem)) => (Some(Err(problem)), Built::FromTypecheck(None)),
             None => (
-                lacks_a_search(&job.check, places.get(&job.real))
-                    .then(|| compiled_for_runs(job, places.get(&job.real))),
-                false,
+                lacks_a_search(&job.check, places.get(&job.real)).then(|| {
+                    let blocking = typechecked
+                        .get(&job.real)
+                        .and_then(|found| found.blocking_import(&job.check.main));
+                    compiled_for_runs(job, (places.get(&job.real), blocking))
+                }),
+                Built::ByQuint,
             ),
         },
     });
-    let (built, from_typecheck): (Vec<_>, Vec<bool>) = built.into_iter().unzip();
+    let (built, from_typecheck): (Vec<_>, Vec<Built>) = built.into_iter().unzip();
     blamed(checks, compiled_once(checks, built, jobs))
         .into_iter()
         .zip(from_typecheck)
@@ -935,6 +954,9 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
                 unread,
             }) => {
                 let unread = placed_all(unread, places.get(&job.real), job);
+                let quint_names = places.get(&job.real).map_or_else(Vec::new, |found| {
+                    quint_names(&model, &found.runs_quint_tests(&job.check.main))
+                });
                 ModelFile {
                     path: job.shown.clone(),
                     source: format!(
@@ -965,6 +987,8 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
                             })
                             .flatten(),
                         runs_not_played,
+                        quint_names,
+                        plays_none: plays_none(job, places.get(&job.real)),
                         not_judged,
                         unread,
                         quint: Some(as_asked(job)),
@@ -979,6 +1003,36 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
         });
     }
     one_per_file(files)
+}
+
+fn plays_none(job: &Job, places: Option<&Places>) -> Option<String> {
+    let check = &job.check;
+    let empty = check.invariants.is_empty()
+        && check.temporal.is_empty()
+        && matches!(&check.runs, Runs::Named(names) if names.is_empty());
+    let (imported, run) = places.filter(|_| empty)?.deeper_test(&check.main)?;
+    Some(plays_no_run(&check.main, imported, &run))
+}
+
+fn quint_names(model: &earnest_ir::Model, tested: &[String]) -> Vec<(String, String)> {
+    model
+        .runs
+        .scripts
+        .iter()
+        .filter_map(|script| {
+            let id = &script.id;
+            let ending = format!("{QUALIFIED}{id}");
+            let alike: Vec<&String> = tested
+                .iter()
+                .filter(|name| *name == id || name.ends_with(&ending))
+                .collect();
+            let named = match alike.as_slice() {
+                [only] => *only,
+                _ => alike.iter().find(|name| *name == &id)?,
+            };
+            Some((id.clone(), named.clone()))
+        })
+        .collect()
 }
 
 fn placed_all(located: Vec<Located>, places: Option<&Places>, job: &Job) -> Vec<Problem> {

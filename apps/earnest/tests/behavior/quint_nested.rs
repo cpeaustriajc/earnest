@@ -6,8 +6,26 @@ use serde_json::Value;
 
 use crate::support::{Sandbox, model, repository, rule, steps, without_timings};
 
-const SAMPLES: [&str; 7] = [
-    "nested", "deep", "broken", "imports", "unplayed", "repeated", "alone",
+const SAMPLES: [&str; 19] = [
+    "nested",
+    "deep",
+    "broken",
+    "imports",
+    "unplayed",
+    "repeated",
+    "alone",
+    "early",
+    "early_two",
+    "other",
+    "chain",
+    "unnamed",
+    "deeper",
+    "named_export",
+    "exported_as",
+    "from",
+    "from_lib",
+    "from_broken",
+    "from_broken_lib",
 ];
 
 fn sample(name: &str) -> String {
@@ -206,18 +224,128 @@ fn a_check_that_imports_a_test_module_with_two_instances_of_one_spec_plays_every
 }
 
 #[test]
-fn a_check_of_runs_that_still_cannot_be_compiled_says_which_module_to_mark_at_its_line() {
+fn a_check_that_imports_one_run_of_a_test_module_holding_an_instance_plays_it() {
     let sandbox = with_samples();
-    let report = verified(&sandbox, "alone");
-    let unreadable = &report["unreadable"][0];
-    assert_eq!(unreadable["line"], 14, "{report}");
-    let message = unreadable["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        played(&sandbox, "alone", "OneRun"),
+        ("pass".to_owned(), pairs(&[("reachesMaxTest", "holds")])),
+        "`quint test --main OneRun` passes `reachesMaxTest`"
+    );
+}
+
+fn played(sandbox: &Sandbox, file: &str, main: &str) -> (String, Vec<(String, String)>) {
+    let report = verified(sandbox, file);
+    let found = model(&report, main);
+    assert!(found.get("runsNotPlayed").is_none(), "{report}");
+    (
+        found["status"].as_str().unwrap_or_default().to_owned(),
+        verdicts(found),
+    )
+}
+
+#[test]
+fn a_check_that_imports_a_test_module_that_imports_another_holding_an_instance_plays_its_runs() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "early", "CounterWitnesses"),
+        ("pass".to_owned(), pairs(&[("reachesMaxTest", "holds")])),
+        "`quint test --main CounterWitnesses` passes `T::reachesMaxTest` alone"
+    );
+    assert_eq!(
+        played(&sandbox, "early_two", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[("reachesMaxTest", "holds"), ("bigTest", "holds")])
+        ),
+        "`bigTest` holds only when `Big` keeps its own `Max`"
+    );
+    assert_eq!(
+        played(&sandbox, "other", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[("reachesMaxTest", "holds"), ("otherTest", "holds")])
+        )
+    );
+}
+
+#[test]
+fn an_instance_imported_whole_beside_such_an_import_keeps_its_own_constant() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "unnamed", "W"),
+        ("pass".to_owned(), pairs(&[("tTest", "holds")])),
+        "`tTest` reaches 2 only with `Max = 2`, not the `Max = 1` of `Early`"
+    );
+}
+
+#[test]
+fn the_same_shape_imported_from_another_file_is_played_and_a_false_expect_is_broken() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "from", "W"),
+        ("pass".to_owned(), pairs(&[("tTest", "holds")]))
+    );
+    assert_eq!(
+        played(&sandbox, "from_broken", "W"),
+        ("fail".to_owned(), pairs(&[("tTest", "broken")]))
+    );
+}
+
+#[test]
+fn a_run_that_a_played_run_calls_from_deeper_down_is_not_played_itself() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "chain", "CounterWitnesses"),
+        ("pass".to_owned(), pairs(&[("suiteTest", "holds")])),
+        "`quint test --main CounterWitnesses` plays `S::suiteTest` and not `S::T::reachesMaxTest`"
+    );
+}
+
+#[test]
+fn a_check_whose_runs_sit_two_imports_down_plays_none_and_passes_as_quint_does() {
+    let sandbox = with_samples();
+    let report = verified(&sandbox, "deeper");
+    let w = model(&report, "W");
+    assert_eq!(
+        (w["status"].as_str(), verdicts(w)),
+        (Some("pass"), Vec::new()),
+        "`quint test --main W` plays no run and exits 0: {report}"
+    );
+    let reason = w["reason"].as_str().unwrap_or_default();
     assert!(
-        message.contains(
-            "`OneRun` imports `CounterTest`, which has `C::init` and `C::step`, but no name \
-             that `OneRun` sees reaches them"
-        ) && message.contains("put the `/// @check` mark on `CounterTest` instead"),
-        "{report}"
+        reason.starts_with("it plays no run, as `quint test --main W` plays none")
+            && reason
+                .contains("`W` imports `L2`, which sees `One::aTest` through an import of its own")
+            && reason.contains("put the `/// @check` mark on `L2` to play `One::aTest`"),
+        "{reason}"
+    );
+    sandbox
+        .earnest(&["verify", "--no-cache", "specs/deeper.qnt"])
+        .exits(0);
+}
+
+#[test]
+fn a_test_module_that_exports_one_name_or_a_module_under_a_name_is_played() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "named_export", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[("reachesMaxTest", "holds"), ("otherTest", "holds")])
+        ),
+        "`export Lib.double`: `quint test` passes these two"
+    );
+    assert_eq!(
+        played(&sandbox, "exported_as", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[
+                ("libTest", "holds"),
+                ("reachesMaxTest", "holds"),
+                ("otherTest", "holds")
+            ])
+        ),
+        "`export Lib as L` shows `Lib`'s run, which `quint test` plays as `T::L::libTest`"
     );
 }
 
@@ -249,6 +377,69 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 7, "{one}");
+    assert_eq!(one["summary"]["models"], 18, "{one}");
     assert_eq!(one, answers("4"));
+}
+
+#[test]
+fn each_run_carries_the_name_quint_test_prints_beside_its_short_name() {
+    let sandbox = with_samples();
+    let quint_names = |file: &str, main: &str| -> Vec<(String, String)> {
+        let report = verified(&sandbox, file);
+        model(&report, main)["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|rule| {
+                (
+                    rule["id"].as_str().unwrap_or_default().to_owned(),
+                    rule["quintName"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        quint_names("other", "CounterWitnesses"),
+        pairs(&[
+            ("reachesMaxTest", "T::reachesMaxTest"),
+            ("otherTest", "O::otherTest")
+        ]),
+        "`quint test --main CounterWitnesses` prints `O::otherTest` and `T::reachesMaxTest`"
+    );
+    assert_eq!(
+        quint_names("nested", "Top"),
+        pairs(&[
+            ("upTest", "Top::Mid::upTest"),
+            ("midTest", "Top::Mid::midTest"),
+            ("topTest", "topTest")
+        ]),
+        "an instance's runs are named after the check's module, as Quint names them"
+    );
+}
+
+#[test]
+fn a_report_of_a_check_with_runs_not_played_says_unfinished_and_fails_as_verify_does() {
+    let sandbox = with_samples();
+    let verify = sandbox.earnest(&["verify", "--model", "Twice", "specs/unplayed.qnt"]);
+    verify.exits(1);
+    assert!(
+        verify.stdout.starts_with("unfinished  Twice  4 states"),
+        "{verify}"
+    );
+    let report = sandbox.earnest(&["report", "--model", "Twice", "specs/unplayed.qnt"]);
+    report.exits(1);
+    let line = report
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("**"))
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        line.starts_with("**unfinished** · Twice · 4 states · runs not played"),
+        "the search passed, but a run was not played\n{report}"
+    );
+    assert!(
+        !line.contains("so far"),
+        "the search itself ended\n{report}"
+    );
 }

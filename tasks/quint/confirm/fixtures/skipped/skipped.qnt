@@ -18,6 +18,6 @@ module spec {
 /// @check
 module setup {
   import spec(N = 3).*
-  import lib.*
-  import lib as L
+  import helper.*
+  import helper as H
 }
