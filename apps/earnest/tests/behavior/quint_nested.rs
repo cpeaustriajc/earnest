@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::support::{Sandbox, model, repository, rule, steps, without_timings};
 
-const SAMPLES: [&str; 18] = [
+const SAMPLES: [&str; 19] = [
     "nested",
     "deep",
     "broken",
@@ -20,7 +20,8 @@ const SAMPLES: [&str; 18] = [
     "chain",
     "unnamed",
     "deeper",
-    "blame",
+    "named_export",
+    "exported_as",
     "from",
     "from_lib",
     "from_broken",
@@ -223,18 +224,12 @@ fn a_check_that_imports_a_test_module_with_two_instances_of_one_spec_plays_every
 }
 
 #[test]
-fn a_check_of_runs_that_still_cannot_be_compiled_says_which_module_to_mark_at_its_line() {
+fn a_check_that_imports_one_run_of_a_test_module_holding_an_instance_plays_it() {
     let sandbox = with_samples();
-    let report = verified(&sandbox, "alone");
-    let unreadable = &report["unreadable"][0];
-    assert_eq!(unreadable["line"], 14, "{report}");
-    let message = unreadable["message"].as_str().unwrap_or_default();
-    assert!(
-        message.contains(
-            "`OneRun` imports `CounterTest`, which has `C::init` and `C::step`, but no name \
-             that `OneRun` sees reaches them"
-        ) && message.contains("put the `/// @check` mark on `CounterTest` instead"),
-        "{report}"
+    assert_eq!(
+        played(&sandbox, "alone", "OneRun"),
+        ("pass".to_owned(), pairs(&[("reachesMaxTest", "holds")])),
+        "`quint test --main OneRun` passes `reachesMaxTest`"
     );
 }
 
@@ -328,13 +323,27 @@ fn a_check_whose_runs_sit_two_imports_down_says_why_quint_passes_it() {
 }
 
 #[test]
-fn a_check_that_still_cannot_be_built_names_the_import_that_blocks_it() {
+fn a_test_module_that_exports_one_name_or_a_module_under_a_name_is_played() {
     let sandbox = with_samples();
-    let message = unreadable_message(&sandbox, "blame");
-    assert!(
-        message.contains("`CounterWitnesses` imports `CounterTest`")
-            && message.contains("put the `/// @check` mark on `CounterTest` instead"),
-        "`CounterOther`, imported first, builds alone: {message}"
+    assert_eq!(
+        played(&sandbox, "named_export", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[("reachesMaxTest", "holds"), ("otherTest", "holds")])
+        ),
+        "`export Lib.double`: `quint test` passes these two"
+    );
+    assert_eq!(
+        played(&sandbox, "exported_as", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[
+                ("libTest", "holds"),
+                ("reachesMaxTest", "holds"),
+                ("otherTest", "holds")
+            ])
+        ),
+        "`export Lib as L` shows `Lib`'s run, which `quint test` plays as `T::L::libTest`"
     );
 }
 
@@ -366,7 +375,7 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 14, "{one}");
+    assert_eq!(one["summary"]["models"], 17, "{one}");
     assert_eq!(one, answers("4"));
 }
 

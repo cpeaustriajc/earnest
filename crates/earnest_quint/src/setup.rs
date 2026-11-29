@@ -224,7 +224,11 @@ impl Typechecked {
             "instance" => self
                 .module(text(each, "protoName")?)
                 .and_then(|spec| self.declaration_refused(spec, 0, Within::Instance)),
-            "import" if whole(each) => {
+            "import"
+                if whole(each)
+                    || (named_alone(each)
+                        && self.reaches_an_instance(text(each, "protoName")?)) =>
+            {
                 let spec = self.module(text(each, "protoName")?)?;
                 let within = if reaches_an_instance(self, spec, 0) {
                     Within::Instance
@@ -259,7 +263,8 @@ impl Typechecked {
                     self.declaration_refused(inner, depth + 1, next)
                 }
                 "export"
-                    if within == Within::Instance && exported_space(module, each).is_some() =>
+                    if within == Within::Instance
+                        && (named_alone(each) || exported_space(module, each).is_some()) =>
                 {
                     None
                 }
@@ -638,14 +643,13 @@ fn exported_space<'t>(module: &'t Value, export: &'t Value) -> Fill<&'t str> {
         (kind == Some("instance") || (kind == Some("import") && whole(each)))
             && text(each, "qualifiedName").or_else(|| text(each, "protoName")) == Some(space)
     });
-    (brought && text(export, "defName") == Some("*") && export.get("qualifiedName").is_none())
-        .then_some(space)
+    (brought && whole(export)).then_some(space)
 }
 
 fn exported_spaces(module: &Value) -> Fill<Vec<&str>> {
     list(module, "declarations")
         .iter()
-        .filter(|each| text(each, "kind") == Some("export"))
+        .filter(|each| text(each, "kind") == Some("export") && !named_alone(each))
         .map(|each| exported_space(module, each))
         .collect()
 }
@@ -674,6 +678,11 @@ fn gathered_into<'t>(
         return None;
     }
     let exported = exported_spaces(module)?;
+    let exported_alone: Vec<(&str, &str)> = list(module, "declarations")
+        .iter()
+        .filter(|each| text(each, "kind") == Some("export") && named_alone(each))
+        .filter_map(|each| Some((text(each, "protoName")?, text(each, "defName")?)))
+        .collect();
     let mut declared = HashMap::new();
     for each in list(module, "declarations") {
         let id = number(each, "id");
@@ -728,9 +737,12 @@ fn gathered_into<'t>(
                     1,
                     &mut into.imports,
                 )?;
-                if !hidden && whole(each) && exported.contains(&alias.unwrap_or(proto)) {
-                    let brought = into.imports.definitions.get(before..).unwrap_or_default();
-                    for (definition, _) in brought {
+                let space = alias.unwrap_or(proto);
+                let whole_shown = whole(each) && exported.contains(&space);
+                let brought = into.imports.definitions.get(before..).unwrap_or_default();
+                for (definition, _) in brought.iter().filter(|_| !hidden) {
+                    let name = text(definition, "name");
+                    if whole_shown || exported_alone.contains(&(space, name.unwrap_or_default())) {
                         into.shown.insert(number(definition, "id")?);
                     }
                 }
@@ -877,22 +889,25 @@ fn imported_setup<'t>(
     main_name: &str,
     declaration: &'t Value,
 ) -> Fill<Instance<'t>> {
-    if !whole(declaration) {
+    let alone = named_alone(declaration);
+    if !whole(declaration) && !alone {
         return None;
     }
     let alias = text(declaration, "qualifiedName");
     let proto = text(declaration, "protoName")?;
+    let module = typechecked.module(proto)?;
     let mut gathered = Gathered::default();
     gathered.module_seen(proto);
-    let declared = gathered_into(
-        typechecked,
-        typechecked.module(proto)?,
-        ("", false),
-        0,
-        &mut gathered,
-    )?;
+    let declared = gathered_into(typechecked, module, ("", alone), 0, &mut gathered)?;
     if !declared.is_empty() {
         return None;
+    }
+    if alone {
+        let name = text(declaration, "defName");
+        let named = list(module, "declarations")
+            .iter()
+            .find(|each| text(each, "kind") == Some("def") && text(each, "name") == name)?;
+        gathered.hidden.remove(&number(named, "id")?);
     }
     built_instance(gathered, main_name, (None, proto, alias))
 }
