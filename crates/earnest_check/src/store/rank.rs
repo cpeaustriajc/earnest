@@ -249,6 +249,7 @@ mod tests {
             ),
         ]);
         vec![
+            proc.clone(),
             Domain::Map(Box::new(pick.clone()), Box::new(proc)),
             Domain::Seq {
                 item: Box::new(Domain::Optional(Box::new(pick.clone()))),
