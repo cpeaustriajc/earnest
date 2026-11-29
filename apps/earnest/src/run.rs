@@ -572,6 +572,7 @@ pub(crate) fn reason_of(searched: Option<String>, readable: &Readable) -> Option
                 }
             })
         })
+        .or_else(|| readable.plays_none.clone())
 }
 
 pub(crate) fn not_played_reason(runs: &[String]) -> String {
