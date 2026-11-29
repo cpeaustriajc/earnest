@@ -175,7 +175,10 @@ jobs:
         include:
           - shard: core
             needs_bun: false
-            command: cargo test --locked --workspace --exclude earnest-cli --exclude earnest_models --exclude earnest_break_it --exclude earnest_quint --exclude earnest_quint_syntax
+            command: cargo test --locked --workspace --exclude earnest-cli --exclude earnest_models --exclude earnest_break_it --exclude earnest_quint --exclude earnest_quint_syntax --exclude earnest_check
+          - shard: check
+            needs_bun: false
+            command: cargo test --locked -p earnest_check
           - shard: quint
             needs_bun: false
             command: cargo test --locked -p earnest_quint -p earnest_quint_syntax
@@ -208,7 +211,7 @@ jobs:
         id: exact
         with:
           path: target
-          key: target-v2-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
+          key: target-v3-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
       - uses: Swatinem/rust-cache@v2
         if: steps.exact.outputs.cache-hit != 'true'
         with:
@@ -230,7 +233,14 @@ jobs:
           touch -t "$stamp" . .git/HEAD .git/logs/HEAD
       - name: Show what cargo rebuilds
         if: steps.exact.outputs.cache-hit == 'true'
-        run: ${{ matrix.command }} --no-run -v 2>&1 | grep -E "Dirty|Compiling" || echo "nothing to rebuild"
+        run: |
+          rebuilt=$( { ${{ matrix.command }} --no-run -v; } 2>&1 | grep -E "Dirty|Compiling" || true)
+          if [ -n "$rebuilt" ]; then
+            printf '%s\n' "$rebuilt"
+            echo "::warning::the exact cache hit, but cargo rebuilt $(printf '%s\n' "$rebuilt" | grep -c Compiling) units"
+          else
+            echo "nothing to rebuild"
+          fi
       - run: ${{ matrix.command }}
       - run: sccache --show-stats
         if: steps.exact.outputs.cache-hit != 'true'
@@ -240,7 +250,7 @@ jobs:
         if: steps.exact.outputs.cache-hit != 'true'
         with:
           path: target
-          key: target-v2-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
+          key: target-v3-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
 
   build-release:
     runs-on: ubuntu-latest
@@ -272,7 +282,7 @@ jobs:
         id: exact
         with:
           path: target
-          key: target-v2-release-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
+          key: target-v3-release-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
       - uses: Swatinem/rust-cache@v2
         if: steps.exact.outputs.cache-hit != 'true'
         with:
@@ -292,27 +302,34 @@ jobs:
           git ls-files -z | xargs -0 touch -h -t "$stamp"
           git ls-tree -r -d -z --name-only HEAD | xargs -0 touch -t "$stamp"
           touch -t "$stamp" . .git/HEAD .git/logs/HEAD
-      - name: Build release binaries, test harnesses and check internal models
+      - name: Show what cargo rebuilds
+        if: steps.exact.outputs.cache-hit == 'true'
+        run: |
+          rebuilt=$( { cargo build --release --locked -p earnest-cli -p earnest_benchmark -v; } 2>&1 | grep -E "Dirty|Compiling" || true)
+          if [ -n "$rebuilt" ]; then
+            printf '%s\n' "$rebuilt"
+            echo "::warning::the exact cache hit, but cargo rebuilt $(printf '%s\n' "$rebuilt" | grep -c Compiling) units"
+          else
+            echo "nothing to rebuild"
+          fi
+      - name: Build the release binaries and check the internal models
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifact"
           curl --fail --silent --show-error --location --output "$RUNNER_TEMP/ci-artifact/tla2tools.jar" \
             https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar &
           pid_tlc=$!
           cargo build --release --locked -p earnest-cli -p earnest_benchmark
-          cargo build --locked -p earnest-cli
-          cargo test --no-run --locked -p earnest_break_it --features tlc --test tlc --test break_it --message-format=json > "$RUNNER_TEMP/bins.json"
-          tlc_bin=$(jq -r 'select(.target.name == "tlc" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
-          break_it_bin=$(jq -r 'select(.target.name == "break_it" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
+          sha256sum target/release/earnest target/release/benchmark
           cp target/release/earnest "$RUNNER_TEMP/ci-artifact/earnest"
-          cp target/debug/earnest "$RUNNER_TEMP/ci-artifact/earnest-dev"
           cp target/release/benchmark "$RUNNER_TEMP/ci-artifact/benchmark"
-          cp "$tlc_bin" "$RUNNER_TEMP/ci-artifact/tlc-tests"
-          cp "$break_it_bin" "$RUNNER_TEMP/ci-artifact/break-it-tests"
           target/release/earnest verify --no-cache tasks/models
-          EARNEST_PREBUILT_BINARY="$PWD/target/debug/earnest" cargo test --locked -p earnest_models
-          cargo test --locked -p earnest_break_it --lib
-          cargo test --locked -p earnest_break_it --doc
           wait "$pid_tlc"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-binaries
+          path: ${{ runner.temp }}/ci-artifact/
+          retention-days: 1
+          compression-level: 1
       - run: sccache --show-stats
         if: steps.exact.outputs.cache-hit != 'true'
       - run: du -sh target
@@ -321,13 +338,100 @@ jobs:
         if: steps.exact.outputs.cache-hit != 'true'
         with:
           path: target
-          key: target-v2-release-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
+          key: target-v3-release-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
+
+  build-dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: /tmp/sccache
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          echo "RUSTC_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: sccache
+      - name: Key the build on the source tree
+        id: tree
+        run: |
+          set -euo pipefail
+          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).claude')
+          test -n "$tree"
+          echo "hash=$(printf '%s' "$tree" | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: exact
+        with:
+          path: target
+          key: target-v3-dev-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.exact.outputs.cache-hit != 'true'
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+          shared-key: dev
+          cache-all-crates: true
+      - uses: actions/cache@v6
+        if: steps.exact.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/sccache
+          key: sccache-dev-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
+          restore-keys: sccache-dev-${{ env.RUSTC_VERSION }}-
+      - name: Mark the restored build as newer than the sources
+        if: steps.exact.outputs.cache-hit == 'true'
+        run: |
+          stamp=200101010000
+          git ls-files -z | xargs -0 touch -h -t "$stamp"
+          git ls-tree -r -d -z --name-only HEAD | xargs -0 touch -t "$stamp"
+          touch -t "$stamp" . .git/HEAD .git/logs/HEAD
+      - name: Show what cargo rebuilds
+        if: steps.exact.outputs.cache-hit == 'true'
+        run: |
+          rebuilt=$( { cargo build --locked -p earnest-cli -v; cargo test --no-run --locked -p earnest_break_it --features tlc --test tlc --test break_it -v; cargo test --no-run --locked -p earnest_models -v; cargo test --no-run --locked -p earnest_break_it --lib -v; } 2>&1 | grep -E "Dirty|Compiling" || true)
+          if [ -n "$rebuilt" ]; then
+            printf '%s\n' "$rebuilt"
+            echo "::warning::the exact cache hit, but cargo rebuilt $(printf '%s\n' "$rebuilt" | grep -c Compiling) units"
+          else
+            echo "nothing to rebuild"
+          fi
+      - name: Build the dev binary and test harnesses, and test the internal models
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-artifact"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/ci-artifact/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar &
+          pid_tlc=$!
+          cargo build --locked -p earnest-cli
+          cargo test --no-run --locked -p earnest_break_it --features tlc --test tlc --test break_it --message-format=json > "$RUNNER_TEMP/bins.json"
+          tlc_bin=$(jq -r 'select(.target.name == "tlc" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
+          break_it_bin=$(jq -r 'select(.target.name == "break_it" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
+          cp target/debug/earnest "$RUNNER_TEMP/ci-artifact/earnest-dev"
+          cp "$tlc_bin" "$RUNNER_TEMP/ci-artifact/tlc-tests"
+          cp "$break_it_bin" "$RUNNER_TEMP/ci-artifact/break-it-tests"
+          EARNEST_PREBUILT_BINARY="$PWD/target/debug/earnest" cargo test --locked -p earnest_models
+          cargo test --locked -p earnest_break_it --lib
+          cargo test --locked -p earnest_break_it --doc
+          wait "$pid_tlc"
       - uses: actions/upload-artifact@v7
         with:
-          name: ci-binaries
+          name: dev-binaries
           path: ${{ runner.temp }}/ci-artifact/
           retention-days: 1
           compression-level: 1
+      - run: sccache --show-stats
+        if: steps.exact.outputs.cache-hit != 'true'
+      - run: du -sh target
+        if: steps.exact.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@v6
+        if: steps.exact.outputs.cache-hit != 'true'
+        with:
+          path: target
+          key: target-v3-dev-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
 
   js-integration:
     needs: build-release
@@ -339,7 +443,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: ci-binaries
+          name: release-binaries
           path: target/ci-artifact
       - uses: actions/setup-node@v7
         with:
@@ -375,7 +479,7 @@ jobs:
           exit "$failed"
 
   break-it:
-    needs: build-release
+    needs: build-dev
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -384,7 +488,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: ci-binaries
+          name: dev-binaries
           path: target/ci-artifact
       - uses: actions/setup-node@v7
         with:
@@ -403,7 +507,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: ci-binaries
+          name: release-binaries
           path: target/ci-artifact
       - run: |
           chmod +x target/ci-artifact/earnest target/ci-artifact/benchmark
@@ -419,69 +523,59 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: ci-binaries
+          name: release-binaries
           path: target/ci-artifact
-      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends valgrind
+      - name: Name the runner image
+        id: image
+        run: |
+          set -euo pipefail
+          test -n "${ImageOS:-}"
+          test -n "${ImageVersion:-}"
+          echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: valgrind
+        with:
+          path: ~/valgrind-debs
+          key: valgrind-${{ steps.image.outputs.version }}
+      - name: Install valgrind
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.valgrind.outputs.cache-hit }}" != "true" ]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends --download-only valgrind
+            mkdir -p ~/valgrind-debs
+            cp /var/cache/apt/archives/*.deb ~/valgrind-debs/
+          fi
+          if ! sudo dpkg -i ~/valgrind-debs/*.deb; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends valgrind
+          fi
+          valgrind --version
       - run: |
           chmod +x target/ci-artifact/earnest target/ci-artifact/benchmark
           target/ci-artifact/benchmark --counts --binary "$PWD/target/ci-artifact/earnest"
 
-  tlc:
+  tlc-models:
     needs: build-release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - shard: models-cache
-            needs_node: false
-            java_opts: ""
-          - shard: models-pool-outcome
-            needs_node: false
-            java_opts: ""
-          - shard: models-conformance-ts
-            needs_node: false
-            java_opts: "-XX:TieredStopAtLevel=1"
-          - shard: models-conformance-rs
-            needs_node: false
-            java_opts: "-XX:TieredStopAtLevel=1"
-          - shard: tests-stutters
-            needs_node: false
-            java_opts: "-XX:TieredStopAtLevel=1"
-          - shard: tests-runs-conformance
-            needs_node: false
-            java_opts: "-XX:TieredStopAtLevel=1"
-          - shard: tests-runs-generated
-            needs_node: false
-            java_opts: "-XX:TieredStopAtLevel=1"
-          - shard: tests-quint-random-seeded
-            needs_node: false
-            java_opts: ""
-          - shard: tests-quint-random-fold
-            needs_node: false
-            java_opts: ""
-          - shard: tests-misc
-            needs_node: true
-            java_opts: "-XX:TieredStopAtLevel=1"
+        shard: [cache, pool-outcome, conformance-ts, conformance-rs]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: ci-binaries
+          name: release-binaries
           path: target/ci-artifact
-      - uses: actions/setup-node@v7
-        if: matrix.needs_node
-        with:
-          node-version: latest
-      - name: Run TLC shard (${{ matrix.shard }})
+      - name: Confirm models with TLC (${{ matrix.shard }})
         env:
-          JAVA_TOOL_OPTIONS: ${{ matrix.java_opts }}
+          JAVA_TOOL_OPTIONS: ${{ (matrix.shard == 'conformance-ts' || matrix.shard == 'conformance-rs') && '-XX:TieredStopAtLevel=1' || '' }}
         run: |
-          chmod +x target/ci-artifact/earnest target/ci-artifact/earnest-dev target/ci-artifact/tlc-tests
-          export EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest-dev"
+          chmod +x target/ci-artifact/earnest
           export EARNEST_TLC_JAR="$PWD/target/ci-artifact/tla2tools.jar"
           release="$PWD/target/ci-artifact/earnest"
           root="$PWD"
@@ -493,14 +587,14 @@ jobs:
           export release root
           export -f run_model
           case "${{ matrix.shard }}" in
-            models-cache)
+            cache)
               "$release" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/cache.rs
               ;;
-            models-pool-outcome)
+            pool-outcome)
               "$release" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/pool.rs
               "$release" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/outcome.rs
               ;;
-            models-conformance-ts)
+            conformance-ts)
               printf '%s\0' \
                 tasks/conformance/models/*.model.ts \
                 tasks/conformance/twins/*.model.ts \
@@ -508,29 +602,77 @@ jobs:
                 packages/xstate/test/models/*.model.ts |
                 xargs -0 -P 4 -I {} bash -c 'run_model "$@"' _ {}
               ;;
-            models-conformance-rs)
+            conformance-rs)
               printf '%s\0' \
                 tasks/conformance/models/*.rs \
                 tasks/conformance/twins/*.rs \
                 tasks/conformance/agreement/*.rs |
                 xargs -0 -P 4 -I {} bash -c 'run_model "$@"' _ {}
               ;;
-            tests-stutters)
+          esac
+
+  tlc-tests:
+    needs: build-dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: stutters
+            needs_node: false
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: runs-conformance
+            needs_node: false
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: runs-generated
+            needs_node: false
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: quint-random-seeded
+            needs_node: false
+            java_opts: ""
+          - shard: quint-random-fold
+            needs_node: false
+            java_opts: ""
+          - shard: misc
+            needs_node: true
+            java_opts: "-XX:TieredStopAtLevel=1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dev-binaries
+          path: target/ci-artifact
+      - uses: actions/setup-node@v7
+        if: matrix.needs_node
+        with:
+          node-version: latest
+      - name: Run TLC tests (${{ matrix.shard }})
+        env:
+          JAVA_TOOL_OPTIONS: ${{ matrix.java_opts }}
+        run: |
+          chmod +x target/ci-artifact/earnest-dev target/ci-artifact/tlc-tests
+          export EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest-dev"
+          export EARNEST_TLC_JAR="$PWD/target/ci-artifact/tla2tools.jar"
+          case "${{ matrix.shard }}" in
+            stutters)
               target/ci-artifact/tlc-tests stutters::
               ;;
-            tests-runs-conformance)
+            runs-conformance)
               target/ci-artifact/tlc-tests runs::tlc_confirms_every_model_and_setup_of_the_runs_and_setups_conformance_models
               ;;
-            tests-runs-generated)
+            runs-generated)
               target/ci-artifact/tlc-tests runs:: --skip runs::tlc_confirms_every_model_and_setup_of_the_runs_and_setups_conformance_models
               ;;
-            tests-quint-random-seeded)
+            quint-random-seeded)
               target/ci-artifact/tlc-tests quint_random::every_seeded_quint_model_has_the_states_and_verdicts_of_quint_s_tlc_run
               ;;
-            tests-quint-random-fold)
+            quint-random-fold)
               target/ci-artifact/tlc-tests quint_random:: --skip quint_random::every_seeded_quint_model_has_the_states_and_verdicts_of_quint_s_tlc_run
               ;;
-            tests-misc)
+            misc)
               target/ci-artifact/tlc-tests --skip stutters:: --skip runs:: --skip quint_random::
               ;;
           esac
