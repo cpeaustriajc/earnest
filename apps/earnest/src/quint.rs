@@ -319,14 +319,21 @@ fn lacks_a_search(check: &Check, places: Option<&Places>) -> bool {
         })
 }
 
-fn unbuilt(job: &Job, (places, blocking): Seen<'_>, problem: Problem) -> Problem {
+fn unbuilt(job: &Job, seen: &Seen<'_>, problem: Problem) -> Problem {
     let main = &job.check.main;
-    let advice = match places.and_then(|found| found.imported_with_init_and_step(main, blocking)) {
-        Some((module, init, step)) => format!(
-            "`{main}` imports `{module}`, which has `{init}` and `{step}`, but no name that `{main}` \
-             sees reaches them, as an import does not show what an instance holds: put the \
-             `/// @check` mark on `{module}` instead"
-        ),
+    let places = seen.places;
+    let imported = places.and_then(|found| found.imported_with_init_and_step(main, seen.blocking));
+    let advice = match imported {
+        Some((module, init, step)) => {
+            let cause = seen.cause.clone().unwrap_or_else(|| {
+                format!("the checker could not build `{main}` from the file typechecked as Quint")
+            });
+            format!(
+                "{cause}, so it was compiled as Quint, where `{main}` sees nothing that reaches \
+                 `{init}` and `{step}` of `{module}`, as an import does not show what an instance \
+                 holds: put the `/// @check` mark on `{module}` instead"
+            )
+        }
         None => format!(
             "no module that `{main}` imports has them: write `action init` and `action step` in \
              `{main}`, or import a module that has them, as `import Spec as A`, and name them in \
@@ -350,10 +357,15 @@ fn unbuilt(job: &Job, (places, blocking): Seen<'_>, problem: Problem) -> Problem
     }
 }
 
-type Seen<'a> = (Option<&'a Places>, Option<&'a str>);
+struct Seen<'a> {
+    places: Option<&'a Places>,
+    blocking: Option<&'a str>,
+    cause: Option<String>,
+}
 
-fn compiled_for_runs(job: &Job, (places, blocking): Seen<'_>) -> Result<String, Problem> {
+fn compiled_for_runs(job: &Job, seen: &Seen<'_>) -> Result<String, Problem> {
     let check = &job.check;
+    let places = seen.places;
     let entry = (check.init.clone(), check.step.clone());
     let mut tried: Vec<(String, String)> = Vec::new();
     if places
@@ -399,7 +411,7 @@ fn compiled_for_runs(job: &Job, (places, blocking): Seen<'_>) -> Result<String, 
     }
     Err(unbuilt(
         job,
-        (places, blocking),
+        seen,
         first.unwrap_or_else(|| {
             Problem::new(
                 &job.shown,
@@ -864,10 +876,13 @@ fn compiled_all(
             Some(Err(problem)) => (Some(Err(problem)), Built::FromTypecheck(None)),
             None => (
                 lacks_a_search(&job.check, places.get(&job.real)).then(|| {
-                    let blocking = typechecked
-                        .get(&job.real)
-                        .and_then(|found| found.blocking_import(&job.check.main));
-                    compiled_for_runs(job, (places.get(&job.real), blocking))
+                    let found = typechecked.get(&job.real);
+                    let seen = Seen {
+                        places: places.get(&job.real),
+                        blocking: found.and_then(|found| found.blocking_import(&job.check.main)),
+                        cause: not_built(job, found, places.get(&job.real)),
+                    };
+                    compiled_for_runs(job, &seen)
                 }),
                 Built::ByQuint,
             ),
