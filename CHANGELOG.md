@@ -2,6 +2,29 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.1.0-nightly - 2026-11-29
+
+### Added
+- Check Quint models, and add witness runs, eventually rules and setups ([#21](https://github.com/cpeaustriajc/earnest/issues/21)) ([#102](https://github.com/cpeaustriajc/earnest/pull/102))
+
+### Changed
+- Build Quint test modules whose specs define types, and name the cause when a check is not built ([#113](https://github.com/cpeaustriajc/earnest/pull/113))
+- Merge pull request #112 (claude/relaxed-goldberg-a0vz56) ([#112](https://github.com/cpeaustriajc/earnest/pull/112))
+- Build Quint test modules that hold two instances of one spec ([#107](https://github.com/cpeaustriajc/earnest/issues/107)) ([#109](https://github.com/cpeaustriajc/earnest/pull/109))
+- Publish each nightly under a dated tag that is never replaced ([#75](https://github.com/cpeaustriajc/earnest/issues/75)) ([#81](https://github.com/cpeaustriajc/earnest/pull/81))
+- Quint reader fixes ([#105](https://github.com/cpeaustriajc/earnest/pull/105))
+- Stop claude from attributing itself on commits, PRs, and adding the session url ([d4caec5](https://github.com/cpeaustriajc/earnest/commit/d4caec52165dc7fc205173f68642b4f6851c629d))
+- Write an XState machine out as a model file with modelFileOf ([#41](https://github.com/cpeaustriajc/earnest/issues/41)) ([#55](https://github.com/cpeaustriajc/earnest/pull/55))
+
+### Fixed
+- Fix the checkout of `main` on Windows: no `:` in a fixture's file name ([#103](https://github.com/cpeaustriajc/earnest/issues/103)) ([#106](https://github.com/cpeaustriajc/earnest/pull/106))
+
+### Maintenance & Dependencies
+- Bump the cargo group across 1 directory with 8 updates ([#52](https://github.com/cpeaustriajc/earnest/issues/52))
+- Bump the github-actions group across 1 directory with 5 updates ([#28](https://github.com/cpeaustriajc/earnest/issues/28))
+- Bump the bun group across 1 directory with 2 updates ([#29](https://github.com/cpeaustriajc/earnest/issues/29))
+- Generate CHANGELOG.md and nightly release notes with git-cliff ([#104](https://github.com/cpeaustriajc/earnest/pull/104))
+
 ## v0.1.0-nightly - 2026-11-26
 
 ### Added
