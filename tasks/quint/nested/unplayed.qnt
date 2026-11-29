@@ -1,4 +1,5 @@
 module lib {
+  var y: int
   pure def same(x: int): int = x
 }
 module spec {
