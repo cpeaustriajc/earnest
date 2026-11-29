@@ -45,6 +45,7 @@ struct Candidate {
 
 #[derive(Debug)]
 struct Job {
+    name: Option<String>,
     shown: String,
     real: PathBuf,
     check: Check,
@@ -56,7 +57,7 @@ struct Job {
 
 impl Job {
     fn model_name(&self) -> &str {
-        &self.check.main
+        self.name.as_deref().unwrap_or(&self.check.main)
     }
 }
 
@@ -376,6 +377,7 @@ fn compiled_for_runs(job: &Job, (places, blocking): Seen<'_>) -> Result<String, 
     let mut first = None;
     for (init, step) in tried {
         let attempt = Job {
+            name: job.name.clone(),
             shown: job.shown.clone(),
             real: job.real.clone(),
             check: Check {
@@ -587,6 +589,7 @@ fn declared(job: &Job) -> Declared {
 
 fn job_of(candidate: &Candidate, plan: Plan) -> Job {
     Job {
+        name: plan.name,
         shown: shown_string(&candidate.shown),
         real: candidate.real.clone(),
         check: Check {

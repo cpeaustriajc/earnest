@@ -5,6 +5,14 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## November 2026: more than one Quint check per module, Quint's run names, and confirm on models with no end
+
+A module's doc can now hold more than one check. A mark that chooses an `init` or a `step`, as `/// @check broken init = bugInit, overflows` under a plain `/// @check`, starts a check of its own, `Tank (init = bugInit)`, which judges the names of its marks from that start, where it used to set the start of the whole module, so rules that must hold were searched from the bug start. A name may be listed under each check. See [Another start or step](/reference/quint/#another-start-or-step).
+
+Each run of a Quint check in `--json` now carries `quintName`, its name as `quint test --main` prints it (`T::reachesMaxTest`), beside its short `id`. See [JSON output](/reference/output/#json-output).
+
+`earnest confirm --quint` said `cannot` on a check whose model has no end, as its search of every state stops at the state limit. When every property of the check is expected to break, it now searches again as `earnest verify` does and compares each counterexample with `quint verify`.
+
 ## November 2026: Quint test modules that import other modules
 
 A check that only imports a test module, `module CounterWitnesses { import CounterTest as T }`, was `unreadable` when `CounterTest` held an instance and also imported a module holding one, `import CounterEarly as Early`, though `quint test --main CounterWitnesses` passes its runs. Earnest now builds it, from the same file or another, with the instance written `as C` or `.*`, and plays the runs `quint test` plays: `1 run` for one instance, `2 runs` for two, and a false `expect` is `broken`. A run that a played run calls from deeper down is not played itself, as `quint test` does not play it.

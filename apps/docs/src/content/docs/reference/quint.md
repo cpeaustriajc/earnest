@@ -76,7 +76,7 @@ pass        Large  6 states  0 ms  5 rules, 2 runs
 | `/// @check a, b` | a `module` | the module is a check, and it also judges `a` and `b`, which it sees, as if they were marked `/// @check`. Only this check judges them |
 | `/// @check broken a, b` | a `module` | the same, with `a` and `b` expected to break |
 | `/// @check reachable a` | a `module` | the same, with a state expected to make the value `a` true |
-| `/// @check init = a, step = b` | a `module` | the check starts from the action `a` and steps with the action `b`, as `quint verify --init a --step b` does. Either may be given alone; the other is the module's own `init` or `step`. It goes with the names the mark judges, as `/// @check init = badInit, step = badStep, guarded` |
+| `/// @check init = a, step = b` | a `module` | the check starts from the action `a` and steps with the action `b`, as `quint verify --init a --step b` does. Either may be given alone; the other is the module's own `init` or `step`. It goes with the names the mark judges, as `/// @check init = badInit, step = badStep, guarded`. On a module whose doc has marks before it, it starts a check of its own; see [Another start or step](#another-start-or-step) |
 | `/// @check` | a `val` or `def` of type `bool` with no parameters, or a `temporal` definition | the property must hold, in every check that sees it |
 | `/// @check broken` | the same | the property must have a counterexample. See [Expected counterexamples](#expected-counterexamples) |
 | `/// @check reachable` | a `val` or `def` of type `bool` | a reachable state must make it true. The result prints `reached  atTop` and the path to that state |
@@ -89,7 +89,7 @@ pass        Large  6 states  0 ms  5 rules, 2 runs
 - A check judges every marked property it sees: its own, and those of the modules it imports, instantiates or that are exported to it, as `quint compile --main` resolves them. `inRange` counts in `Small`, and as `C::inRange` in `Large`.
 - A property judged in one check and not in another is named in that check's doc comment, as `C::belowSix` in `Large`, and left unmarked in the spec. A name is written as the module sees it: `C::belowSix` under `import Clock(...) as C`, `belowSix` under `import Clock(...).*`.
 - A list of names goes on over the next doc line when its line ends with a comma: `/// @check inRange,` then `///   small, tiny` judges all three, and `/// @check,` or `/// @check broken,` then `/// small` starts the list on the next line. A mark whose comma is followed by a line that is not names, such as a sentence, is `unreadable` at the mark, and the message says the comma made the list go on. A comma with no name after it, at the end of the doc comment or before a blank doc line, is `unreadable` with a message that says no names follow it. A doc line of a check's module made only of names the module sees, with no comma at the end of the line before, is `unreadable` at that line: it would be read as the check's sentence and judge nothing.
-- A name a module's doc lists twice in one mark, as `/// @check small, small`, is `unreadable`, and the message says the name is listed twice. A name listed after two marks, as `/// @check small` and `/// @check broken small`, is `unreadable` too. A mark on the definition and another word for that name in a check's doc are not two marks: the check's doc wins, and that is how one setup says a property of the spec breaks there.
+- A name a module's doc lists twice in one mark, as `/// @check small, small`, is `unreadable`, and the message says the name is listed twice. A name listed after two marks of one check, as `/// @check small` and `/// @check broken small`, is `unreadable` too; two checks of one module, as [Another start or step](#another-start-or-step) shows, may each name it. A mark on the definition and another word for that name in a check's doc are not two marks: the check's doc wins, and that is how one setup says a property of the spec breaks there.
 - A mark on a `val` that does not give a boolean, such as `pure val K = 3`, is judged and is a `fault`: the message names the definition and its mark and says it does not give a boolean. The check fails.
 - A check plays every run it sees whose name ends in `Test`, as `quint test --main` plays them, and every marked or named run. The runs of a module it imports are played as described in [Runs](#runs).
 - A check whose module sees an `init` and a `step`, by those names or by the names its mark gives them, searches every reachable state. A check with no property to judge plays its runs and searches nothing: a check of runs only, whose line has no states field: `pass  OnlyRuns  0 ms  0 rules, 4 runs`. Its JSON keeps `"states": 0`.
@@ -139,7 +139,29 @@ module Bad {
 }
 ```
 
-`Bad` searches 3 states, as `quint verify --main Bad --backend tlc --init badInit --step badStep --invariants guarded` does. A second check of one module with other properties is a module of its own that imports the spec under a name, and names what it sees under that name:
+`Bad` searches 3 states, as `quint verify --main Bad --backend tlc --init badInit --step badStep --invariants guarded` does. The marks that follow a mark choosing an `init` or a `step`, up to the next such mark, belong to its check: here `broken small` is judged from `badInit` too.
+
+A module's doc can hold more than one check. Each mark that chooses an `init` or a `step`, after marks that don't or after another such mark, starts a check of its own, named after the module and what it chooses:
+
+```quint title="specs/tank.qnt"
+/// @check
+/// @check broken init = bugInit, overflows
+module Tank {
+  var level: int
+  action init = level' = 0
+  action bugInit = level' = 4
+  action step = level' = if (level < 5) level + 1 else level
+
+  /// @check
+  val bounded = level <= 5
+  val overflows = level <= 4
+  run fillTest = init.then(step).expect(level == 1)
+}
+```
+
+`Tank` judges `bounded` from `init` and plays `fillTest`. `Tank (init = bugInit)` judges only `overflows`, from `bugInit`, as `quint verify --main Tank --init bugInit --invariants overflows` does, and plays no run, unless its marks name one. A check that chooses its start and names nothing judges the marked definitions the module sees, as the module's own check does. A name may be listed under each check. `--model "Tank (init = bugInit)"` chooses that check.
+
+A second check can also be a module of its own that imports the spec under a name, and names what it sees under that name:
 
 ```quint title="specs/vault.qnt"
 /// @check init = V::init, step = V::stepForever
