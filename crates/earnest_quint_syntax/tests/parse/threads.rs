@@ -81,12 +81,14 @@ fn eight_threads_read_typecheck_and_compile_at_once() {
     assert!(refused.is_empty(), "{refused:?}");
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug)]
 enum Callers {
     Small,
     Large,
 }
 
+#[cfg(target_os = "linux")]
 fn refused_under(kib: u64, callers: Callers) -> usize {
     let binary = env::current_exe().expect("the test binary");
     let mut command = Command::new("sh");
