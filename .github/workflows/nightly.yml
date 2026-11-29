@@ -11,6 +11,8 @@ on:
       - cliff.toml
       - install.sh
       - install.ps1
+      - install-nightly.sh
+      - install-nightly.ps1
 
 permissions:
   contents: read
@@ -39,8 +41,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             Cargo.toml
-            install.sh
-            install.ps1
+            install-nightly.sh
+            install-nightly.ps1
           sparse-checkout-cone-mode: false
       - id: tag
         name: Name the tag from the workspace version
@@ -48,7 +50,7 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           [ -n "$version" ] || { echo "no workspace version in Cargo.toml"; exit 1; }
           tag="v$version-nightly"
-          for script in install.sh install.ps1; do
+          for script in install-nightly.sh install-nightly.ps1; do
             grep -qE "[\"']${tag}[\"']" "$script" ||
               { echo "$script does not default to the $tag release"; exit 1; }
           done

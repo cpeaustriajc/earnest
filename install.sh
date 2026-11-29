@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-RELEASES_URL="https://github.com/cpeaustriajc/earnest/releases/download"
-DEFAULT_VERSION="v0.2.1-nightly"
+RELEASES_URL="https://github.com/cpeaustriajc/earnest/releases"
 
 fail() {
   echo "earnest install: $*" >&2
@@ -15,17 +14,17 @@ platform() {
   case "$machine" in
     x86_64 | amd64) arch=x64 ;;
     arm64 | aarch64) arch=arm64 ;;
-    *) fail "no nightly build for the cpu $machine" ;;
+    *) fail "no prebuilt binary for the cpu $machine" ;;
   esac
   case "$os" in
     Darwin) echo "darwin-$arch" ;;
     Linux)
       if ldd --version 2>&1 | grep -qi musl; then
-        fail "no nightly build for Linux with musl; only glibc is built"
+        fail "no prebuilt binary for Linux with musl; only glibc is built"
       fi
       echo "linux-$arch-gnu"
       ;;
-    *) fail "no nightly build for $os; on Windows use install.ps1" ;;
+    *) fail "no prebuilt binary for $os; on Windows use install.ps1" ;;
   esac
 }
 
@@ -41,8 +40,12 @@ sha256() {
 
 main() {
   command -v curl >/dev/null 2>&1 || fail "curl is needed to download earnest"
-  version=${EARNEST_VERSION:-$DEFAULT_VERSION}
-  download_url=${EARNEST_DOWNLOAD_URL:-$RELEASES_URL/$version}
+  if [ -n "${EARNEST_VERSION:-}" ]; then
+    release_url="$RELEASES_URL/download/$EARNEST_VERSION"
+  else
+    release_url="$RELEASES_URL/latest/download"
+  fi
+  download_url=${EARNEST_DOWNLOAD_URL:-$release_url}
   install_dir=${EARNEST_INSTALL_DIR:-$HOME/.local/bin}
   archive="earnest-$(platform).tar.gz"
 
