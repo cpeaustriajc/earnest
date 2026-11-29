@@ -65,7 +65,7 @@ jobs:
               cat "$3" >&2
               failed=1
             else
-              tail -n 5 "$3"
+              tail -n 8 "$3"
             fi
           }
 
@@ -363,14 +363,14 @@ jobs:
             cat "$tmp_dir/cli.log" >&2
             failed=1
           else
-            tail -n 5 "$tmp_dir/cli.log"
+            tail -n 8 "$tmp_dir/cli.log"
           fi
           if ! wait "$pid_xstate"; then
             printf '\n=== packages/xstate test failed ===\n' >&2
             cat "$tmp_dir/xstate.log" >&2
             failed=1
           else
-            tail -n 5 "$tmp_dir/xstate.log"
+            tail -n 8 "$tmp_dir/xstate.log"
           fi
           exit "$failed"
 
