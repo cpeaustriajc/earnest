@@ -903,6 +903,32 @@ mod tests {
     }
 
     #[test]
+    fn the_import_named_as_blocking_the_build_comes_before_the_others_that_hold_an_init() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tasks/quint/nested/other.qnt");
+        let shown = path.to_string_lossy().into_owned();
+        let places = crate::quint::parsed(&path, &shown).expect("the sample is read");
+        let module = |blocking| {
+            places
+                .imported_with_init_and_step("CounterWitnesses", blocking)
+                .map(|(module, init, step)| (module.to_owned(), init, step))
+        };
+        let pair = |module: &str, space: &str| {
+            Some((
+                module.to_owned(),
+                format!("{space}::init"),
+                format!("{space}::step"),
+            ))
+        };
+        assert_eq!(module(None), pair("CounterOther", "D"), "the first import");
+        assert_eq!(
+            module(Some("CounterTest")),
+            pair("CounterTest", "C"),
+            "the import that blocks the build, though imported second"
+        );
+    }
+
+    #[test]
     fn a_module_sees_exactly_the_values_quint_compile_accepts_for_every_import_shape() {
         let table: serde_json::Value =
             serde_json::from_str(&shapes("accepted.json")).expect("the table is JSON");
