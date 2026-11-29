@@ -187,6 +187,11 @@ impl Crate {
             found.is_empty() || !output.status.success(),
             "clippy reports a diagnostic and still succeeds"
         );
+        assert!(
+            output.status.success() || !found.is_empty(),
+            "clippy fails without a diagnostic:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         found
     }
 

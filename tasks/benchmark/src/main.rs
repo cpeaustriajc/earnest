@@ -208,6 +208,20 @@ impl Bench<'_> {
         ))
     }
 
+    fn measure_once_on_as_many_cores_as_the_target(
+        &mut self,
+        file: &Path,
+        cores: usize,
+    ) -> Result<(), String> {
+        if cores != report::TARGET_WORKERS {
+            return Ok(());
+        }
+        let files = vec![file.to_path_buf()];
+        let target = self.measure(&files, Some(report::TARGET_WORKERS))?;
+        self.cache.insert((files, None), target);
+        Ok(())
+    }
+
     fn limits(&mut self, repository: &Path) -> Result<Vec<Limit>, String> {
         let workers = report::TARGET_WORKERS;
         let largest = models::scaled_path(repository, LARGEST, Language::TypeScript);
@@ -300,6 +314,9 @@ fn benchmark(options: &Options) -> Result<Benchmarked, String> {
         scratch: scratch.path(),
         cache: HashMap::new(),
     };
+    let largest = models::scaled_path(&repository, LARGEST, Language::TypeScript);
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    bench.measure_once_on_as_many_cores_as_the_target(&largest, cores)?;
 
     let mut scaled = Vec::new();
     for entry in SCALED {
@@ -327,8 +344,6 @@ fn benchmark(options: &Options) -> Result<Benchmarked, String> {
         .max()
         .unwrap_or(Duration::ZERO);
 
-    let largest = models::scaled_path(&repository, LARGEST, Language::TypeScript);
-    let cores = thread::available_parallelism().map_or(1, usize::from);
     let processor = processor_name();
     let all = bench.measure(std::slice::from_ref(&largest), None)?;
     let one = bench.measure(std::slice::from_ref(&largest), Some(1))?;
