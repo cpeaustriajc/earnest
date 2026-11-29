@@ -668,6 +668,7 @@ State 1: <Initial predicate>
                         kind: None,
                         reason: None,
                         repeats_from: None,
+                        quint_name: None,
                     })
                     .collect(),
                 findings: Vec::new(),
