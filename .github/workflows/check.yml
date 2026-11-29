@@ -203,9 +203,9 @@ jobs:
           path: |
             ~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
             ~/.rustup/update-hashes/stable-x86_64-unknown-linux-gnu
-          key: rustup-minimal-${{ steps.rust.outputs.manifest }}
+          key: rustup-rustfmt-clippy-${{ steps.rust.outputs.manifest }}
       - run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
           rustup default "$RUST_VERSION"
           echo "RUSTC_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
@@ -293,9 +293,9 @@ jobs:
           path: |
             ~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
             ~/.rustup/update-hashes/stable-x86_64-unknown-linux-gnu
-          key: rustup-minimal-${{ steps.rust.outputs.manifest }}
+          key: rustup-rustfmt-clippy-${{ steps.rust.outputs.manifest }}
       - run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
           rustup default "$RUST_VERSION"
           echo "RUSTC_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
@@ -396,9 +396,9 @@ jobs:
           path: |
             ~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
             ~/.rustup/update-hashes/stable-x86_64-unknown-linux-gnu
-          key: rustup-minimal-${{ steps.rust.outputs.manifest }}
+          key: rustup-rustfmt-clippy-${{ steps.rust.outputs.manifest }}
       - run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
           rustup default "$RUST_VERSION"
           echo "RUSTC_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
