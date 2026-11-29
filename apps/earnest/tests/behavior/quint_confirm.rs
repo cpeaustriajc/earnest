@@ -710,3 +710,53 @@ fn a_range_in_another_module_of_the_file_does_not_hide_a_model_changed_by_hand()
         "only the module `ranges` uses `range`, and Quint's compile of `lift` lists it in its table\n{run}"
     );
 }
+
+const ENDLESS: &str = "/// @check\nmodule endless {\n  var n: int\n  action init = n' = 0\n  \
+     action step = n' = n + 1\n\n  /// @check broken\n  val small = n < 3\n}\n";
+
+fn endless(quint: &Quint, max_states: &str) -> Run {
+    quint.sandbox.write("specs/endless.qnt", ENDLESS);
+    Run::of(
+        quint
+            .sandbox
+            .command()
+            .env("EARNEST_QUINT", quint.sandbox.path().join("fake/quint"))
+            .env("PATH", quint.sandbox.path().join("java"))
+            .args([
+                "confirm",
+                "--quint",
+                "specs/endless.qnt",
+                "--max-states",
+                max_states,
+            ]),
+    )
+}
+
+#[test]
+fn a_model_with_no_end_is_compared_as_far_as_its_expected_counterexample() {
+    let quint = Quint::new();
+    quint.answer("endless+small", &violated(4));
+    let run = endless(&quint, "1000");
+    run.exits(0);
+    assert_eq!(
+        run.stdout.trim_end(),
+        "same     endless  5 states  pass  (Quint)",
+        "`earnest verify` stops once `small` is broken, at 5 states, and so does Quint: {run}"
+    );
+    assert!(
+        quint
+            .calls("verify")
+            .iter()
+            .all(|call| call.ends_with("--invariants small")),
+        "no job without a property, which would never end: {:?}",
+        quint.calls("verify")
+    );
+    quint.answer("endless+small", &holds(4));
+    let run = endless(&quint, "1000");
+    run.exits(1);
+    assert!(
+        run.stdout
+            .contains("property small: the checker says broken, `quint verify` says holds"),
+        "{run}"
+    );
+}
