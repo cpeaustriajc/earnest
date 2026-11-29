@@ -96,7 +96,9 @@ The 12 mixed models that stand in for the app's 12 are the next ten (in `models/
 ## Budget
 
 The release this budget was set on must stay this fast; `just benchmark` fails on any line it
-misses. Times are medians; "all cores" is the default number of workers.
+misses. Times are medians; "all cores" is the default number of workers. On a machine with exactly
+4 cores that default is 4 workers, so `grid_10m` runs once with `--jobs 4`, and that measurement
+also gives its rows on all cores.
 
 | What | Measured when the budget was set | Limit |
 |---|---|---|

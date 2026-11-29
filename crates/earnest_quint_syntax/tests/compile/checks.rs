@@ -54,7 +54,7 @@ fn every(folder: &Path, base: &Path) -> Tally {
     for (at, outcome) in outcomes {
         let each = &recorded[at];
         match outcome {
-            Ok(Outcome::Equal) => tally.equal += 1,
+            Ok(Outcome::Equal(_)) => tally.equal += 1,
             Ok(Outcome::BothRefuse) => tally.refused += 1,
             Err(found) => tally
                 .differences

@@ -1,4 +1,4 @@
-use super::{TLC_DEADLINE, TLC_JAR_VARIABLE, run_for, tlc_jar};
+use super::{TLC_DEADLINE, TLC_JAR_VARIABLE, run_for, run_parallel, tlc_jar};
 
 const SAMPLES: [(&str, &str, &str); 3] = [
     (
@@ -28,10 +28,10 @@ fn tlc_confirms_all_of_conditions_and_actions_given_as_arguments() {
         jar.display()
     );
     let jar = jar.to_string_lossy().into_owned();
-    for (file, source, states) in SAMPLES {
+    run_parallel(&SAMPLES, |&(file, source, states)| {
         let confirmed = run_for(
             &[(file, source)],
-            &["confirm", "--tlc", &jar, file],
+            &["confirm", "--jobs", "1", "--tlc", &jar, file],
             TLC_DEADLINE,
         )
         .expect("TLC checks a model of 9 states in minutes");
@@ -40,5 +40,5 @@ fn tlc_confirms_all_of_conditions_and_actions_given_as_arguments() {
             "TLC finds the {states} and the verdicts the checker finds in {file}\n{}",
             confirmed.stdout
         );
-    }
+    });
 }

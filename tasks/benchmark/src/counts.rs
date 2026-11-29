@@ -8,8 +8,11 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use crate::models::FOLDER;
 use crate::run::{check_counts, parse_results};
@@ -257,6 +260,46 @@ fn progress(case: &Case) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+const LONGEST_FIRST: [usize; CASES.len()] = [3, 6, 2, 1, 0, 5, 4];
+
+fn run_all<T, F>(work: F) -> Result<Vec<T>, String>
+where
+    T: Send,
+    F: Fn(Case) -> Result<T, String> + Sync,
+{
+    let next = AtomicUsize::new(0);
+    let workers = thread::available_parallelism()
+        .map_or(4, NonZeroUsize::get)
+        .min(CASES.len());
+    let mut results: Vec<(usize, Result<T, String>)> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                earnest_threads::start(scope, None, || {
+                    let mut done = Vec::new();
+                    loop {
+                        let slot = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&index) = LONGEST_FIRST.get(slot) else {
+                            break done;
+                        };
+                        done.push((index, work(CASES[index])));
+                    }
+                })
+                .map_err(|error| error.to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        let mut collected = Vec::with_capacity(CASES.len());
+        for handle in handles {
+            let chunk = handle
+                .join()
+                .map_err(|_| "a counting worker panicked".to_owned())?;
+            collected.extend(chunk);
+        }
+        Ok::<_, String>(collected)
+    })?;
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, outcome)| outcome).collect()
+}
+
 /// Counts every case and compares it with its record; a case above its limit is counted once more
 /// and judged by the smaller count.
 pub(crate) fn compare(binary: &Path, repository: &Path) -> Result<Vec<Tally>, String> {
@@ -264,8 +307,7 @@ pub(crate) fn compare(binary: &Path, repository: &Path) -> Result<Vec<Tally>, St
     let text = fs::read_to_string(repository.join(RECORD))
         .map_err(|error| format!("{RECORD} cannot be read: {error}"))?;
     let record = parse_record(&text)?;
-    let mut counted = Vec::new();
-    for case in CASES {
+    run_all(|case| {
         progress(&case)?;
         let mut each = Tally {
             case,
@@ -277,19 +319,17 @@ pub(crate) fn compare(binary: &Path, repository: &Path) -> Result<Vec<Tally>, St
             progress(&case)?;
             each.again = Some(count_once(&binary, repository, &case)?);
         }
-        counted.push(each);
-    }
-    Ok(counted)
+        Ok(each)
+    })
 }
 
 /// Counts every case and writes the counts to the record.
 pub(crate) fn record(binary: &Path, repository: &Path) -> Result<String, String> {
     let binary = canonical(binary)?;
-    let mut counted = Vec::new();
-    for case in CASES {
+    let counted = run_all(|case| {
         progress(&case)?;
-        counted.push((case, count_once(&binary, repository, &case)?));
-    }
+        Ok((case, count_once(&binary, repository, &case)?))
+    })?;
     let text = record_text(&counted);
     fs::write(repository.join(RECORD), &text)
         .map_err(|error| format!("{RECORD} cannot be written: {error}"))?;
@@ -499,5 +539,13 @@ summary: 130
                 case.key()
             );
         }
+        let mut ordered = LONGEST_FIRST;
+        ordered.sort_unstable();
+        let expected: Vec<usize> = (0..CASES.len()).collect();
+        assert_eq!(
+            ordered.as_slice(),
+            expected.as_slice(),
+            "every case runs once"
+        );
     }
 }

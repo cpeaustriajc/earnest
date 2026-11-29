@@ -222,7 +222,7 @@ pub(crate) fn first_difference(ours: &Json, theirs: &Json, path: &str) -> Option
 }
 
 pub(crate) enum Outcome {
-    Equal,
+    Equal(Box<Compiled>),
     BothRefuse,
 }
 
@@ -290,5 +290,5 @@ pub(crate) fn compared(recorded: &Recorded, base: &Path) -> Result<Outcome, Stri
             ));
         }
     }
-    Ok(Outcome::Equal)
+    Ok(Outcome::Equal(Box::new(ours)))
 }
