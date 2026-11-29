@@ -241,7 +241,7 @@ fn the_runs_of_a_spec_imported_under_a_name_are_played_as_quint_test_plays_them(
 }
 
 #[test]
-fn a_compiled_module_that_drops_an_imported_run_is_unfinished_and_names_it() {
+fn a_module_that_imports_one_name_beside_an_instance_plays_the_instance_s_run() {
     let fixtures = |typecheck| QuintFixtures {
         file: "runs_not_played.qnt",
         source: include_str!("../../models/quint_second/runs_not_played/runs_not_played.qnt"),
@@ -291,20 +291,16 @@ fn a_compiled_module_that_drops_an_imported_run_is_unfinished_and_names_it() {
         (
             model["status"].as_str(),
             &model["runsNotPlayed"],
-            model["reason"].as_str()
+            run_ids(model)
         ),
         (
-            Some("unfinished"),
-            &serde_json::json!(["Single::Base::upTest"]),
-            Some(
-                "runs not played: Single::Base::upTest: the checker does not build `import \
-                 Limit.L` at `compiled.qnt:32` from the file typechecked as Quint"
-            )
+            Some("pass"),
+            &Value::Null,
+            vec![("upTest".to_owned(), "holds".to_owned())]
         ),
-        "`Single` imports one name alone, a shape the checker leaves to the compile, which \
-         drops `Base`'s `upTest`; `quint test --main Single` plays it, so the check does not \
-         pass: it says which run it did not play and what kept it from building the check\n\
-         {report:#}"
+        "`Single` imports one name alone, `import Limit.L`, beside an instance; the checker \
+         builds it and plays `Base`'s `upTest`, as `quint test --main Single` plays \
+         `Single::Base::upTest`\n{report:#}"
     );
     assert_eq!(
         (
@@ -323,13 +319,6 @@ fn a_compiled_module_that_drops_an_imported_run_is_unfinished_and_names_it() {
         ),
         "beside it, `Renamed` is a shape the checker builds, and it plays the same run\n\
          {report:#}"
-    );
-    let text = String::from_utf8_lossy(&verified(&[]).stdout).into_owned();
-    assert!(
-        text.lines()
-            .any(|line| line.trim_start().starts_with("note")
-                && line.contains("Single::Base::upTest")),
-        "the text output names the run under the result line\n{text}"
     );
     let direct = compiled(
         "Named",

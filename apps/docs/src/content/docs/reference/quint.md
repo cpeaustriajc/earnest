@@ -76,7 +76,7 @@ pass        Large  6 states  0 ms  5 rules, 2 runs
 | `/// @check a, b` | a `module` | the module is a check, and it also judges `a` and `b`, which it sees, as if they were marked `/// @check`. Only this check judges them |
 | `/// @check broken a, b` | a `module` | the same, with `a` and `b` expected to break |
 | `/// @check reachable a` | a `module` | the same, with a state expected to make the value `a` true |
-| `/// @check init = a, step = b` | a `module` | the check starts from the action `a` and steps with the action `b`, as `quint verify --init a --step b` does. Either may be given alone; the other is the module's own `init` or `step`. It goes with the names the mark judges, as `/// @check init = badInit, step = badStep, guarded` |
+| `/// @check init = a, step = b` | a `module` | the check starts from the action `a` and steps with the action `b`, as `quint verify --init a --step b` does. Either may be given alone; the other is the module's own `init` or `step`. It goes with the names the mark judges, as `/// @check init = badInit, step = badStep, guarded`. On a module whose doc has marks before it, it starts a check of its own; see [Another start or step](#another-start-or-step) |
 | `/// @check` | a `val` or `def` of type `bool` with no parameters, or a `temporal` definition | the property must hold, in every check that sees it |
 | `/// @check broken` | the same | the property must have a counterexample. See [Expected counterexamples](#expected-counterexamples) |
 | `/// @check reachable` | a `val` or `def` of type `bool` | a reachable state must make it true. The result prints `reached  atTop` and the path to that state |
@@ -89,7 +89,7 @@ pass        Large  6 states  0 ms  5 rules, 2 runs
 - A check judges every marked property it sees: its own, and those of the modules it imports, instantiates or that are exported to it, as `quint compile --main` resolves them. `inRange` counts in `Small`, and as `C::inRange` in `Large`.
 - A property judged in one check and not in another is named in that check's doc comment, as `C::belowSix` in `Large`, and left unmarked in the spec. A name is written as the module sees it: `C::belowSix` under `import Clock(...) as C`, `belowSix` under `import Clock(...).*`.
 - A list of names goes on over the next doc line when its line ends with a comma: `/// @check inRange,` then `///   small, tiny` judges all three, and `/// @check,` or `/// @check broken,` then `/// small` starts the list on the next line. A mark whose comma is followed by a line that is not names, such as a sentence, is `unreadable` at the mark, and the message says the comma made the list go on. A comma with no name after it, at the end of the doc comment or before a blank doc line, is `unreadable` with a message that says no names follow it. A doc line of a check's module made only of names the module sees, with no comma at the end of the line before, is `unreadable` at that line: it would be read as the check's sentence and judge nothing.
-- A name a module's doc lists twice in one mark, as `/// @check small, small`, is `unreadable`, and the message says the name is listed twice. A name listed after two marks, as `/// @check small` and `/// @check broken small`, is `unreadable` too. A mark on the definition and another word for that name in a check's doc are not two marks: the check's doc wins, and that is how one setup says a property of the spec breaks there.
+- A name a module's doc lists twice in one mark, as `/// @check small, small`, is `unreadable`, and the message says the name is listed twice. A name listed after two marks of one check, as `/// @check small` and `/// @check broken small`, is `unreadable` too; two checks of one module, as [Another start or step](#another-start-or-step) shows, may each name it. A mark on the definition and another word for that name in a check's doc are not two marks: the check's doc wins, and that is how one setup says a property of the spec breaks there.
 - A mark on a `val` that does not give a boolean, such as `pure val K = 3`, is judged and is a `fault`: the message names the definition and its mark and says it does not give a boolean. The check fails.
 - A check plays every run it sees whose name ends in `Test`, as `quint test --main` plays them, and every marked or named run. The runs of a module it imports are played as described in [Runs](#runs).
 - A check whose module sees an `init` and a `step`, by those names or by the names its mark gives them, searches every reachable state. A check with no property to judge plays its runs and searches nothing: a check of runs only, whose line has no states field: `pass  OnlyRuns  0 ms  0 rules, 4 runs`. Its JSON keeps `"states": 0`.
@@ -139,7 +139,29 @@ module Bad {
 }
 ```
 
-`Bad` searches 3 states, as `quint verify --main Bad --backend tlc --init badInit --step badStep --invariants guarded` does. A second check of one module with other properties is a module of its own that imports the spec under a name, and names what it sees under that name:
+`Bad` searches 3 states, as `quint verify --main Bad --backend tlc --init badInit --step badStep --invariants guarded` does. The marks that follow a mark choosing an `init` or a `step`, up to the next such mark, belong to its check: here `broken small` is judged from `badInit` too.
+
+A module's doc can hold more than one check. Each mark that chooses an `init` or a `step`, after marks that don't or after another such mark, starts a check of its own, named after the module and what it chooses:
+
+```quint title="specs/tank.qnt"
+/// @check
+/// @check broken init = bugInit, overflows
+module Tank {
+  var level: int
+  action init = level' = 0
+  action bugInit = level' = 4
+  action step = level' = if (level < 5) level + 1 else level
+
+  /// @check
+  val bounded = level <= 5
+  val overflows = level <= 4
+  run fillTest = init.then(step).expect(level == 1)
+}
+```
+
+`Tank` judges `bounded` from `init` and plays `fillTest`. `Tank (init = bugInit)` judges only `overflows`, from `bugInit`, as `quint verify --main Tank --init bugInit --invariants overflows` does, and plays no run, unless its marks name one. A check that chooses its start and names nothing judges the marked definitions the module sees, as the module's own check does. A name may be listed under each check. `--model "Tank (init = bugInit)"` chooses that check.
+
+A second check can also be a module of its own that imports the spec under a name, and names what it sees under that name:
 
 ```quint title="specs/vault.qnt"
 /// @check init = V::init, step = V::stepForever
@@ -257,7 +279,7 @@ When every property the check judges is marked `broken` or `reachable` and is an
 
 A check that also lists an invariant that must hold, or a temporal property about runs such as `eventually(P)`, searches every state: `vaultKnownBugs` above counts all 5. With `--rule nonNegative`, only that rule is judged, so `vaultKnownBugs` stops too. `--rule` that names a run plays the run from the start states with no search, as a check that lists only runs does, so a model without end gives the run's verdict and counts its start states only.
 
-`earnest report` and `earnest chart` stop in the same way. `earnest confirm` always searches every state, so its count can be set beside TLC's, and on a model with no end it does not finish. On `vaultKnownBugs` it gives `same`.
+`earnest report` and `earnest chart` stop in the same way. `earnest confirm` searches every state, so its count can be set beside TLC's. On a model with no end that search stops at the state or time limit; `earnest confirm --quint` then searches again, stopping as `earnest verify` does, and compares each expected counterexample with `quint verify`, without comparing state counts, as a count of the whole model never comes. On `vaultKnownBugs` it gives `same`.
 
 ## Chart labels
 
@@ -497,9 +519,9 @@ These are the shapes compared, with Quint 0.33.1's answer (`quint test --backend
 | `Inside { import Hidden as H }`, `Hidden { import Base(K = 4).* }` | `H::hiddenTest` passes; 4 states | the same |
 | A spec with `import Lib.twice`, or with `import Counter.*` of a module with variables | compiled as earnest builds it | the same declarations, in Quint's order |
 
-A spec or a test module that instantiates one module twice, as `import Base(K = 2) as P` with `import Base(K = 3) as R` inside `Mid`, is built with a copy of `Base` for each instance, so `P::v` and `R::v` are two variables and each `K` keeps its own value. A check that only imports such a test module, `module Witnesses { import CounterTest as T }`, plays every run `quint test --main Witnesses` plays. Two instances of `Mid` in the check itself, `import Mid(M = 2) as P` with `import Mid(M = 3) as R`, are built the same way.
+A spec or a test module that instantiates one module twice, as `import Base(K = 2) as P` with `import Base(K = 3) as R` inside `Mid`, is built with a copy of `Base` for each instance, so `P::v` and `R::v` are two variables and each `K` keeps its own value. A check that only imports such a test module, `module Witnesses { import CounterTest as T }`, plays every run `quint test --main Witnesses` plays, also when the test module imports a module that holds an instance of its own, exports one name (`export Lib.double`) or a module under a name (`export Lib as L`, whose runs Quint plays as `T::L::libTest`), and when the check imports one run alone, `import CounterTest.reachesMaxTest`. Like `quint test`, it plays the runs of the modules it imports, not those of modules they import: a run that a played run calls is not played itself, and a check whose runs all sit two imports down plays none and passes, as `quint test` does, and its result line says so (`it plays no run, ...`) and names the module to mark to play them; a check that sees no property and no run in any other way is `unreadable`. Two instances of `Mid` in the check itself, `import Mid(M = 2) as P` with `import Mid(M = 3) as R`, are built the same way.
 
-A check of runs only that earnest still can't build is compiled as Quint, which needs an `init` and a `step` the check's module sees. When no `init` and `step` it sees compiles, the check is `unreadable` at the module's line. When a module it imports has them, but only inside an instance the import does not show, the message names that module: put the `/// @check` mark on it instead.
+A check of runs only that earnest still can't build is compiled as Quint, which needs an `init` and a `step` the check's module sees. When no `init` and `step` it sees compiles, the check is `unreadable` at the module's line. When a module it imports has them, but only inside an instance the import does not show, the message names that module, the one that keeps the check from being built when there is one: put the `/// @check` mark on it instead.
 
 ### How deep a file may nest
 
@@ -772,10 +794,7 @@ With two instances of one spec, `import Base(K = 2) as P` and `import Base(K = 3
 
 A check that plays a run declared in a module it imports, one whose name ends in `Test` or one that is marked or named, is built from the file typechecked as Quint when its imports are of a shape earnest builds, `import Spec.*` among them, so the run is played as `quint test --main` plays it. A setup that is compiled holds only the runs written in the checked module itself, because `quint compile` drops the runs of the modules it imports. Those runs are not played there, so the check does not pass: a check that would pass is `unfinished`, with `(runs not played: specTest)` on its line, followed by the declaration that kept the checker from building it and its line when the checker knows it, and exits `1`; a broken rule still makes it `fail`. A marked or named run the compiled module does not hold is one of those runs, and the check's properties are still judged. The check plays the runs the compiled module holds that `quint test --main` plays (a module that writes `export Spec.specTest` holds `Spec`'s other runs too, and they are not played), and says which runs `quint test --main` would play that it did not, named as `quint test` names them: for `import Spec.specTest` only `specTest`, for `import Spec.*`, `import Spec as S` and an instance every run of `Spec` whose name ends in `Test`, and the runs a module reaches through `export`; a module reached only through another module's imports adds none: a `note` line under the result line, and the [`runsNotPlayed`](/reference/output/#json-output) key in JSON. A compiled `.json` named on the command line plays the runs it holds, with no note. A module that writes `import Spec as S` and `export S.*` holds each run of `Spec` once, and earnest plays it once, under its short name (`specTest`), where `quint test` plays it twice, as `S::specTest` and `specTest`: the two are one run, with one verdict.
 
-```text
-unfinished  OneName  0 ms  0 rules, 1 run  (runs not played: specTest: the checker does not build `import Spec.specTest` at `one_name.qnt:10` from the file typechecked as Quint)
-  note  runs not played: specTest (written in a module this one imports, whose runs are dropped when it is compiled as Quint: the checker plays them only in a setup it builds itself; as a last resort, write them in this module to play them here)
-```
+A check that imports a module one name at a time, as `import Spec.specTest` with `import Spec.init`, `import Spec.step` and `import Spec.v`, is built, and plays `specTest` and its own runs, as `quint test --main` does, and not the runs of `Spec` it does not name.
 
 ## How values print
 

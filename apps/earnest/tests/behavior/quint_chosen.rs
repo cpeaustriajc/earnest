@@ -54,8 +54,8 @@ module NotActions {
   import Door.*
 }
 
-/// @check init = badInit, small
-/// @check broken init = init, small
+/// @check init = badInit, init = init, small
+/// @check broken small
 module Twice {
   import Door.*
 }
@@ -197,7 +197,7 @@ fn each_mistake_in_a_chosen_init_or_step_is_unreadable_at_the_mark_and_says_what
             "`jump` is an `action` with parameters: `step =` names an `action`",
         ),
         (
-            23,
+            22,
             "`module Twice`",
             "the doc comment chooses `init =` twice",
         ),
@@ -277,4 +277,59 @@ fn a_left_over_entry_with_another_init_or_step_is_told_to_name_them_in_the_mark(
         !message.contains("action init"),
         "no `action init` is written for a name\n{message}"
     );
+}
+
+const TANK: &str = "/// @check
+/// @check bounded
+/// @check broken init = bugInit, overflows
+/// @check bounded
+module Tank {
+  var level: int
+  action init = level' = 0
+  action bugInit = level' = 4
+  action step = level' = if (level < 5) level + 1 else level
+
+  /// @check
+  val small = level <= 5
+  val bounded = level <= 5
+  val overflows = level <= 4
+  run fillTest = init.then(step).expect(level == 1)
+}
+";
+
+#[test]
+fn a_mark_that_chooses_its_own_start_on_a_module_with_marks_is_a_check_of_its_own() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/tank.qnt", TANK);
+    let run = sandbox.earnest(&["verify", "--json", "--no-cache", "specs"]);
+    let report = run.exits(0).json();
+    assert_eq!(
+        verdicts(&report, "Tank"),
+        pairs(&[
+            ("small", "holds"),
+            ("bounded", "holds"),
+            ("fillTest", "holds")
+        ]),
+        "the module's own `init` and `step`, with its runs: {report}"
+    );
+    let bug = model(&report, "Tank (init = bugInit)");
+    assert_eq!(
+        verdicts(&report, "Tank (init = bugInit)"),
+        pairs(&[("overflows", "broken"), ("bounded", "holds")]),
+        "only the names of its own lines, searched from `bugInit`, and no runs: {report}"
+    );
+    assert_eq!(rule(bug, "overflows")["expected"], "broken", "{report}");
+    assert_eq!(
+        bug["states"], 2,
+        "as `quint verify --init bugInit --invariants bounded` finds: {report}"
+    );
+    sandbox
+        .earnest(&[
+            "verify",
+            "--no-cache",
+            "specs",
+            "--model",
+            "Tank (init = bugInit)",
+        ])
+        .exits(0);
 }

@@ -276,9 +276,11 @@ fn counts_of(model: &Model) -> String {
 }
 
 fn model_line(result: &ModelResult, counts: Option<(&str, bool)>) -> String {
-    let so_far = if result.reason.as_deref().is_some_and(|reason| {
-        reason != EVERY_EXPECTED_FOUND && !only_runs_not_played(reason, &result.runs_not_played)
-    }) {
+    let searched_nothing = result.rules.is_empty() && result.states == 0;
+    let so_far = if !searched_nothing
+        && result.reason.as_deref().is_some_and(|reason| {
+            reason != EVERY_EXPECTED_FOUND && !only_runs_not_played(reason, &result.runs_not_played)
+        }) {
         " so far"
     } else {
         ""
@@ -488,6 +490,7 @@ mod tests {
                 kind: None,
                 reason: None,
                 repeats_from: None,
+                quint_name: None,
             }],
             findings: Vec::new(),
         }
