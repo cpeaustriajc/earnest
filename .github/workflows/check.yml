@@ -163,7 +163,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_DIR: /tmp/sccache
       SCCACHE_CACHE_SIZE: 1G
     strategy:
       fail-fast: false
@@ -199,7 +199,7 @@ jobs:
           cache-all-crates: true
       - uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/sccache
+          path: /tmp/sccache
           key: sccache-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
           restore-keys: sccache-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-
       - run: ${{ matrix.command }}
@@ -211,7 +211,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_DIR: /tmp/sccache
       SCCACHE_CACHE_SIZE: 1G
     steps:
       - uses: actions/checkout@v7
@@ -230,7 +230,7 @@ jobs:
           cache-all-crates: true
       - uses: actions/cache@v6
         with:
-          path: ${{ runner.temp }}/sccache
+          path: /tmp/sccache
           key: sccache-release-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
           restore-keys: sccache-release-${{ env.RUSTC_VERSION }}-
       - name: Build release binaries, test harnesses and check internal models
