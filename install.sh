@@ -2,7 +2,7 @@
 set -eu
 
 RELEASES_URL="https://github.com/cpeaustriajc/earnest/releases/download"
-DEFAULT_VERSION="v0.2.0-nightly"
+DEFAULT_VERSION="v0.2.1-nightly"
 
 fail() {
   echo "earnest install: $*" >&2
