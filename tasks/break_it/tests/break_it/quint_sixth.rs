@@ -209,31 +209,28 @@ fn the_report_of_a_check_failed_by_its_marks_says_why_and_does_not_call_a_met_ma
 }
 
 #[test]
-fn a_run_marked_broken_that_a_compiled_check_can_t_play_leaves_it_unfinished_with_its_properties_judged()
- {
+fn a_run_marked_broken_imported_one_name_at_a_time_is_played_and_breaks_as_marked() {
     let report = verified("broken_run_one_name", &[]);
     let checked = model(&report, "One");
     assert_eq!(
-        (&checked["status"], &rule(checked, "small")["verdict"]),
-        (&Value::from("unfinished"), &Value::from("holds")),
+        (
+            &checked["status"],
+            &rule(checked, "small")["verdict"],
+            &rule(checked, "badRun")["verdict"],
+            &rule(checked, "fineTest")["verdict"],
+            &checked["runsNotPlayed"],
+        ),
+        (
+            &Value::from("pass"),
+            &Value::from("holds"),
+            &Value::from("broken"),
+            &Value::from("holds"),
+            &Value::Null,
+        ),
         "`One` imports `Spec.badRun`, `Spec.fineTest`, `init`, `step` and `small` one name at a \
-         time, so it is compiled and holds none of `Spec`'s runs. `quint verify --backend tlc \
-         --main One --invariant small` says `[ok]`; with `badRun` marked `@check` the check is \
-         `unfinished` with `runs not played: fineTest, badRun`. The docs: \"A marked or named run \
-         the compiled module does not hold is one of those runs, and the check's properties are \
-         still judged\". Marked `@check broken`, the run is read as a property `One` lacks (`the \
-         module `One` has no property `badRun` to judge`, at line 1) and nothing is judged\n\
+         time. `quint verify --backend tlc --main One --invariant small` says `[ok]`, `quint test \
+         --main One` passes `fineTest`, and `badRun`, marked `@check broken`, breaks as marked\n\
          {report:#}"
-    );
-    let not_played: Vec<&str> = checked["runsNotPlayed"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(
-        not_played.contains(&"badRun") && not_played.contains(&"fineTest"),
-        "both runs are named as not played, as with a plain `@check` on `badRun`\n{report:#}"
     );
 }
 

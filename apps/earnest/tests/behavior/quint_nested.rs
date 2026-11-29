@@ -416,3 +416,30 @@ fn each_run_carries_the_name_quint_test_prints_beside_its_short_name() {
         "an instance's runs are named after the check's module, as Quint names them"
     );
 }
+
+#[test]
+fn a_report_of_a_check_with_runs_not_played_says_unfinished_and_fails_as_verify_does() {
+    let sandbox = with_samples();
+    let verify = sandbox.earnest(&["verify", "--model", "Twice", "specs/unplayed.qnt"]);
+    verify.exits(1);
+    assert!(
+        verify.stdout.starts_with("unfinished  Twice  4 states"),
+        "{verify}"
+    );
+    let report = sandbox.earnest(&["report", "--model", "Twice", "specs/unplayed.qnt"]);
+    report.exits(1);
+    let line = report
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("**"))
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        line.starts_with("**unfinished** · Twice · 4 states · runs not played"),
+        "the search passed, but a run was not played\n{report}"
+    );
+    assert!(
+        !line.contains("so far"),
+        "the search itself ended\n{report}"
+    );
+}

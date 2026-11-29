@@ -220,6 +220,9 @@ impl Typechecked {
         imported: &mut HashSet<&'v str>,
     ) -> Option<(u64, String)> {
         match text(each, "kind")? {
+            "import" if imported_by_name(self, each) => self
+                .module(text(each, "protoName")?)
+                .and_then(|spec| self.declaration_refused(spec, 0, Within::Import)),
             "import" if !imported.insert(text(each, "protoName")?) => written(each),
             "instance" => self
                 .module(text(each, "protoName")?)
@@ -307,6 +310,17 @@ impl Typechecked {
             table,
             types,
             next,
+        })
+    }
+
+    fn only_definitions(&self, name: &str) -> bool {
+        self.module(name).is_some_and(|module| {
+            list(module, "declarations").iter().all(|each| {
+                text(each, "kind") == Some("typedef")
+                    || (text(each, "kind") == Some("def")
+                        && text(each, "qualifier")
+                            .is_some_and(|qualifier| qualifier.starts_with("pure")))
+            })
         })
     }
 
@@ -553,10 +567,36 @@ fn plain_import<'t>(
     declaration: &'t Value,
     kept: &[&str],
 ) -> Fill<PlainImport<'t>> {
-    if !whole(declaration) {
-        return None;
+    if whole(declaration) {
+        plain_module(typechecked, text(declaration, "protoName")?, kept)
+    } else {
+        None
     }
-    let proto = text(declaration, "protoName")?;
+}
+
+fn named_from<'t>(main: &'t Value, proto: &str) -> Vec<&'t str> {
+    list(main, "declarations")
+        .iter()
+        .filter(|each| {
+            text(each, "kind") == Some("import")
+                && named_alone(each)
+                && text(each, "protoName") == Some(proto)
+        })
+        .filter_map(|each| text(each, "defName"))
+        .collect()
+}
+
+fn imported_by_name(typechecked: &Typechecked, declaration: &Value) -> bool {
+    named_alone(declaration)
+        && text(declaration, "protoName")
+            .is_some_and(|proto| !typechecked.reaches_an_instance(proto))
+}
+
+fn plain_module<'t>(
+    typechecked: &'t Typechecked,
+    proto: &'t str,
+    kept: &[&str],
+) -> Fill<PlainImport<'t>> {
     let module = typechecked.module(proto)?;
     let mut found = PlainImport {
         definitions: Vec::new(),
@@ -953,6 +993,41 @@ fn aliased_import<'t>(alias: &'t str, found: PlainImport<'t>) -> Fill<Instance<'
     })
 }
 
+#[derive(Default)]
+struct Unqualified<'t> {
+    own: HashMap<u64, &'t Value>,
+    prefixes: HashMap<u64, String>,
+    typedefs: HashMap<String, &'t Value>,
+    hidden: HashSet<u64>,
+}
+
+impl<'t> Unqualified<'t> {
+    fn take(&mut self, found: PlainImport<'t>, names: Option<&[&str]>) -> Fill<()> {
+        for definition in found.definitions {
+            let id = number(definition, "id")?;
+            self.own.insert(id, definition);
+            let name = text(definition, "name").unwrap_or_default();
+            if names.is_some_and(|names| !names.contains(&name)) {
+                self.hidden.insert(id);
+            }
+        }
+        for (definition, prefix) in found.nested {
+            let id = number(definition, "id")?;
+            if self.own.insert(id, definition).is_none() {
+                self.hidden.insert(id);
+                if !prefix.is_empty() {
+                    self.prefixes.insert(id, prefix);
+                }
+            }
+        }
+        for (typedef, prefix) in found.typedefs {
+            self.typedefs
+                .insert(format!("{prefix}{}", text(typedef, "name")?), typedef);
+        }
+        Some(())
+    }
+}
+
 type Indexes = (HashMap<u64, usize>, HashMap<u64, usize>);
 
 fn indexed<'t>(
@@ -1001,10 +1076,7 @@ impl<'t> Filler<'t> {
         let main_name = check.main;
         let main = typechecked.module(main_name)?;
         let mut instances: Vec<Instance<'t>> = Vec::new();
-        let mut own = HashMap::new();
-        let mut own_prefixes: HashMap<u64, String> = HashMap::new();
-        let mut own_typedefs: HashMap<String, &'t Value> = HashMap::new();
-        let mut hidden = HashSet::new();
+        let mut taken = Unqualified::default();
         let mut copies: HashMap<&str, usize> = HashMap::new();
         let mut spaces: HashMap<&str, Option<&str>> = HashMap::new();
         let mut exports = Vec::new();
@@ -1017,50 +1089,47 @@ impl<'t> Filler<'t> {
                 }
                 "import" => {
                     let proto = text(declaration, "protoName")?;
-                    *protos.entry(proto).or_insert(0) += 1;
-                    if protos.get(proto).copied().unwrap_or(0) > 1 {
+                    let by_name = imported_by_name(typechecked, declaration);
+                    if by_name && protos.contains_key(proto) {
+                        continue;
+                    }
+                    let again = protos.contains_key(proto);
+                    if again && !typechecked.only_definitions(proto) {
                         return None;
                     }
+                    *protos.entry(proto).or_insert(0) += 1;
                     if typechecked.reaches_an_instance(proto) {
                         instances.push(imported_setup(typechecked, main_name, declaration)?);
                         continue;
                     }
-                    let found = plain_import(typechecked, declaration, &["def", "var"])?;
+                    let kept = ["def", "var"];
+                    let found = if by_name {
+                        plain_module(typechecked, proto, &kept)?
+                    } else {
+                        plain_import(typechecked, declaration, &kept)?
+                    };
+                    let names = by_name.then(|| named_from(main, proto));
                     let space = text(declaration, "qualifiedName");
                     for module in &found.modules {
                         *copies.entry(module).or_insert(0) += 1;
-                        if *spaces.entry(module).or_insert(space) != space {
+                        let pure = typechecked.only_definitions(module);
+                        if *spaces.entry(module).or_insert(space) != space && !pure {
                             return None;
                         }
                     }
                     match text(declaration, "qualifiedName") {
-                        None => {
-                            for definition in found.definitions {
-                                own.insert(number(definition, "id")?, definition);
-                            }
-                            for (definition, prefix) in found.nested {
-                                let id = number(definition, "id")?;
-                                if own.insert(id, definition).is_none() {
-                                    hidden.insert(id);
-                                    if !prefix.is_empty() {
-                                        own_prefixes.insert(id, prefix);
-                                    }
-                                }
-                            }
-                            for (typedef, prefix) in found.typedefs {
-                                own_typedefs
-                                    .insert(format!("{prefix}{}", text(typedef, "name")?), typedef);
-                            }
-                        }
+                        None => taken.take(found, names.as_deref())?,
                         Some(alias) => instances.push(aliased_import(alias, found)?),
                     }
                 }
                 "export" => exports.push(declaration),
                 "def" | "var" => {
-                    own.insert(number(declaration, "id")?, declaration);
+                    taken.own.insert(number(declaration, "id")?, declaration);
                 }
                 "typedef" => {
-                    own_typedefs.insert(text(declaration, "name")?.to_owned(), declaration);
+                    taken
+                        .typedefs
+                        .insert(text(declaration, "name")?.to_owned(), declaration);
                 }
                 "assume" => {}
                 _ => return None,
@@ -1084,10 +1153,10 @@ impl<'t> Filler<'t> {
             instances,
             by_declaration,
             by_instance,
-            own,
-            own_prefixes,
-            own_typedefs,
-            hidden,
+            own: taken.own,
+            own_prefixes: taken.prefixes,
+            own_typedefs: taken.typedefs,
+            hidden: taken.hidden,
             renamed: HashMap::new(),
             refreshed: HashMap::new(),
             pushed: Vec::new(),
