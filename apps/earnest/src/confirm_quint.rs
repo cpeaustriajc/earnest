@@ -1,6 +1,7 @@
 use crate::checks::is_a_name;
 use crate::confirm::read_tlc;
 use crate::confirm_reach::where_backends_differ;
+use crate::marks::PLAYS_NO_RUN;
 use crate::quint::{QuintCheck, segments_end_alike};
 use crate::run::only_runs_not_played;
 use crate::run::{Checked, RuleResult, whole_of};
@@ -700,7 +701,7 @@ pub(crate) fn quint_differences(asked: &Asked<'_>) -> Vec<Difference> {
         .reason
         .as_ref()
         .filter(|reason| !only_runs_not_played(reason, &checked.result.runs_not_played))
-        .filter(|reason| *reason != EVERY_EXPECTED_FOUND)
+        .filter(|reason| *reason != EVERY_EXPECTED_FOUND && !reason.starts_with(PLAYS_NO_RUN))
     {
         return vec![cannot(
             "not compared".to_owned(),
