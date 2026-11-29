@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::support::{Sandbox, model, repository, rule, steps, without_timings};
 
-const SAMPLES: [&str; 19] = [
+const SAMPLES: [&str; 24] = [
     "nested",
     "deep",
     "broken",
@@ -22,6 +22,11 @@ const SAMPLES: [&str; 19] = [
     "deeper",
     "named_export",
     "exported_as",
+    "typed",
+    "typed_unused",
+    "typed_records",
+    "typed_clash",
+    "still",
     "from",
     "from_lib",
     "from_broken",
@@ -377,7 +382,7 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 18, "{one}");
+    assert_eq!(one["summary"]["models"], 22, "{one}");
     assert_eq!(one, answers("4"));
 }
 
@@ -441,5 +446,42 @@ fn a_report_of_a_check_with_runs_not_played_says_unfinished_and_fails_as_verify_
     assert!(
         !line.contains("so far"),
         "the search itself ended\n{report}"
+    );
+}
+
+#[test]
+fn a_spec_s_types_do_not_keep_two_of_its_instances_in_an_imported_test_module_from_being_played() {
+    let sandbox = with_samples();
+    let both = pairs(&[("cTest", "holds"), ("bTest", "holds")]);
+    for file in ["typed", "typed_unused", "typed_records"] {
+        assert_eq!(
+            played(&sandbox, file, "CounterWitnesses"),
+            ("pass".to_owned(), both.clone()),
+            "`quint test --main CounterWitnesses` passes `T::cTest` and `T::bTest` in `{file}`"
+        );
+    }
+    assert_eq!(
+        played(&sandbox, "typed_clash", "W"),
+        (
+            "pass".to_owned(),
+            pairs(&[("pTest", "holds"), ("qTest", "holds"), ("rTest", "holds")])
+        ),
+        "two specs that both define `type T`, one an `int` and one a `str`"
+    );
+}
+
+#[test]
+fn a_check_of_runs_that_still_cannot_be_built_names_the_cause_before_the_advice() {
+    let sandbox = with_samples();
+    let report = verified(&sandbox, "still");
+    let message = report["unreadable"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        message.contains(
+            "the checker does not build `import helper as H` at `specs/still.qnt:25` from the file \
+             typechecked as Quint, so it was compiled as Quint"
+        ) && message.contains("put the `/// @check` mark on `CounterTest` instead"),
+        "{report}"
     );
 }
