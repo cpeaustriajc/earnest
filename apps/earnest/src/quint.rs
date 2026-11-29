@@ -1,7 +1,7 @@
 use crate::cache::folder_in;
 use crate::checks::{CHECKS_FILE, Check};
 use crate::discovery::Listed;
-use crate::marks::how_to_mark;
+use crate::marks::{how_to_mark, plays_no_run};
 use crate::migrate::migration;
 use crate::places::{Places, place_all};
 use crate::plan::{Labels, Plan, Spot, Viewing, planned};
@@ -988,6 +988,7 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
                             .flatten(),
                         runs_not_played,
                         quint_names,
+                        plays_none: plays_none(job, places.get(&job.real)),
                         not_judged,
                         unread,
                         quint: Some(as_asked(job)),
@@ -1002,6 +1003,15 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
         });
     }
     one_per_file(files)
+}
+
+fn plays_none(job: &Job, places: Option<&Places>) -> Option<String> {
+    let check = &job.check;
+    let empty = check.invariants.is_empty()
+        && check.temporal.is_empty()
+        && matches!(&check.runs, Runs::Named(names) if names.is_empty());
+    let (imported, run) = places.filter(|_| empty)?.deeper_test(&check.main)?;
+    Some(plays_no_run(&check.main, imported, &run))
 }
 
 fn quint_names(model: &earnest_ir::Model, tested: &[String]) -> Vec<(String, String)> {

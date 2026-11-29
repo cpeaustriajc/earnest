@@ -243,14 +243,6 @@ fn played(sandbox: &Sandbox, file: &str, main: &str) -> (String, Vec<(String, St
     )
 }
 
-fn unreadable_message(sandbox: &Sandbox, file: &str) -> String {
-    let report = verified(sandbox, file);
-    report["unreadable"][0]["message"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
-}
-
 #[test]
 fn a_check_that_imports_a_test_module_that_imports_another_holding_an_instance_plays_its_runs() {
     let sandbox = with_samples();
@@ -310,16 +302,26 @@ fn a_run_that_a_played_run_calls_from_deeper_down_is_not_played_itself() {
 }
 
 #[test]
-fn a_check_whose_runs_sit_two_imports_down_says_why_quint_passes_it() {
+fn a_check_whose_runs_sit_two_imports_down_plays_none_and_passes_as_quint_does() {
     let sandbox = with_samples();
-    let message = unreadable_message(&sandbox, "deeper");
-    assert!(
-        message.contains("`W` imports `L2`, which sees `One::aTest` through an import of its own")
-            && message
-                .contains("`quint test --main W` plays only the runs of the modules `W` imports")
-            && message.contains("put the `/// @check` mark on `L2` instead"),
-        "{message}"
+    let report = verified(&sandbox, "deeper");
+    let w = model(&report, "W");
+    assert_eq!(
+        (w["status"].as_str(), verdicts(w)),
+        (Some("pass"), Vec::new()),
+        "`quint test --main W` plays no run and exits 0: {report}"
     );
+    let reason = w["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.starts_with("it plays no run, as `quint test --main W` plays none")
+            && reason
+                .contains("`W` imports `L2`, which sees `One::aTest` through an import of its own")
+            && reason.contains("put the `/// @check` mark on `L2` to play `One::aTest`"),
+        "{reason}"
+    );
+    sandbox
+        .earnest(&["verify", "--no-cache", "specs/deeper.qnt"])
+        .exits(0);
 }
 
 #[test]
@@ -375,7 +377,7 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 17, "{one}");
+    assert_eq!(one["summary"]["models"], 18, "{one}");
     assert_eq!(one, answers("4"));
 }
 
