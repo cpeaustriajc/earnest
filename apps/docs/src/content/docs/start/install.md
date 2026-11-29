@@ -1,9 +1,9 @@
 ---
 title: Install
-description: Install the nightly build of the earnest checker, or build it from source.
+description: Install the newest release of the earnest checker, a nightly build, or build it from source.
 ---
 
-Early access ships as nightly builds of `main`. The install script downloads the archive for your machine and checks its SHA-256 against the `.sha256` file beside it. Then it installs `earnest` in `~/.local/bin`, or in `%LOCALAPPDATA%\Programs\earnest` on Windows.
+The install script downloads the newest release for your machine and checks its SHA-256 against the `.sha256` file beside it. Then it installs `earnest` in `~/.local/bin`, or in `%LOCALAPPDATA%\Programs\earnest` on Windows.
 
 ```sh title="macOS and Linux"
 curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh | sh
@@ -13,7 +13,9 @@ curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.s
 irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex
 ```
 
-Set `EARNEST_INSTALL_DIR` to install in another folder. Run the script again to update to the newest night.
+Set `EARNEST_INSTALL_DIR` to install in another folder. Run the script again to update to the newest release.
+
+## Install a nightly build
 
 Each night that `main` changes more than `CHANGELOG.md`, the [GitHub Releases](https://github.com/cpeaustriajc/earnest/releases) page gets two pre-releases built from that commit:
 
@@ -22,18 +24,26 @@ Each night that `main` changes more than `CHANGELOG.md`, the [GitHub Releases](h
 | `v0.2.1-nightly` | Every night that `main` changes more than `CHANGELOG.md` |
 | `v0.2.1-nightly.YYYYMMDD` (UTC date) | Never |
 
-Dated releases older than 90 days are removed by the nightly workflow. Pin one that is newer than that.
-
-## Pin a build
-
-Set `EARNEST_VERSION` for `install.sh` or `install.ps1`, putting a dated tag from the [GitHub Releases](https://github.com/cpeaustriajc/earnest/releases) page in place of `v0.2.1-nightly.YYYYMMDD`. The script downloads that release's archive for your machine and checks its SHA-256 against the `.sha256` file beside it. Every machine that names the tag gets the same binary.
+Dated releases older than 90 days are removed by the nightly workflow. A nightly has had no more checking than `main` itself. To install the newest one:
 
 ```sh title="macOS and Linux"
-curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh | EARNEST_VERSION=v0.2.1-nightly.YYYYMMDD sh
+curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install-nightly.sh | sh
 ```
 
 ```powershell title="Windows"
-$env:EARNEST_VERSION = 'v0.2.1-nightly.YYYYMMDD'; irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install-nightly.ps1 | iex
+```
+
+## Pin a build
+
+Set `EARNEST_VERSION` for `install.sh` or `install.ps1` to a tag from the [GitHub Releases](https://github.com/cpeaustriajc/earnest/releases) page, such as `v0.2.1` or a dated nightly. The script downloads that release's archive for your machine and checks its SHA-256 against the `.sha256` file beside it. Every machine that names the tag gets the same binary.
+
+```sh title="macOS and Linux"
+curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh | EARNEST_VERSION=v0.2.1 sh
+```
+
+```powershell title="Windows"
+$env:EARNEST_VERSION = 'v0.2.1'; irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex
 ```
 
 To fetch the archive yourself, download it and its `.sha256` file from `https://github.com/cpeaustriajc/earnest/releases/download/<tag>/`, keep both in one folder, and run:

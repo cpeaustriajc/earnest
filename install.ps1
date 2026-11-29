@@ -2,15 +2,14 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 function Install-Earnest {
-    $releasesUrl = 'https://github.com/cpeaustriajc/earnest/releases/download'
-    $defaultVersion = 'v0.2.1-nightly'
-    $version = if ($env:EARNEST_VERSION) { $env:EARNEST_VERSION } else { $defaultVersion }
-    $downloadUrl = if ($env:EARNEST_DOWNLOAD_URL) { $env:EARNEST_DOWNLOAD_URL } else { "$releasesUrl/$version" }
+    $releasesUrl = 'https://github.com/cpeaustriajc/earnest/releases'
+    $releaseUrl = if ($env:EARNEST_VERSION) { "$releasesUrl/download/$env:EARNEST_VERSION" } else { "$releasesUrl/latest/download" }
+    $downloadUrl = if ($env:EARNEST_DOWNLOAD_URL) { $env:EARNEST_DOWNLOAD_URL } else { $releaseUrl }
     $installDir = if ($env:EARNEST_INSTALL_DIR) { $env:EARNEST_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\earnest' }
 
     $cpu = $env:PROCESSOR_ARCHITECTURE
     if ($cpu -ne 'AMD64' -and $cpu -ne 'ARM64') {
-        throw "earnest install: no nightly build for the cpu $cpu"
+        throw "earnest install: no prebuilt binary for the cpu $cpu"
     }
     $archive = 'earnest-win32-x64-msvc.zip'
 
