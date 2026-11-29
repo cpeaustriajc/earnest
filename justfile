@@ -1,7 +1,61 @@
 default: check
 
-# One recipe per check. To add a check, write its recipe and name it here.
-check: format unused-dependencies dependencies lint lint-library typescript docs test verify models
+check:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    tmp_dir=$(mktemp -d)
+    trap 'rm -rf "$tmp_dir"' EXIT
+
+    just format >"$tmp_dir/format.log" 2>&1 &
+    pid_format=$!
+    just unused-dependencies >"$tmp_dir/machete.log" 2>&1 &
+    pid_machete=$!
+    just dependencies >"$tmp_dir/deny.log" 2>&1 &
+    pid_deny=$!
+    bun install --frozen-lockfile >"$tmp_dir/bun.log" 2>&1 &
+    pid_bun=$!
+
+    fast_failed=0
+    for entry in \
+      "format|$pid_format|$tmp_dir/format.log" \
+      "unused-dependencies|$pid_machete|$tmp_dir/machete.log" \
+      "dependencies|$pid_deny|$tmp_dir/deny.log" \
+      "bun install|$pid_bun|$tmp_dir/bun.log"
+    do
+      IFS='|' read -r name pid log <<< "$entry"
+      if ! wait "$pid"; then
+        printf '\n=== %s failed ===\n' "$name" >&2
+        cat "$log" >&2
+        fast_failed=1
+      fi
+    done
+    [ "$fast_failed" -eq 0 ] || exit 1
+
+    just _typescript-non-cli >"$tmp_dir/ts.log" 2>&1 &
+    pid_ts=$!
+    just _docs-build >"$tmp_dir/docs.log" 2>&1 &
+    pid_docs=$!
+
+    cargo_rc=0
+    for step in lint lint-library test verify models _cli-test; do
+      just "$step" || { cargo_rc=1; break; }
+    done
+
+    failed=$cargo_rc
+    for entry in \
+      "typescript|$pid_ts|$tmp_dir/ts.log" \
+      "docs|$pid_docs|$tmp_dir/docs.log"
+    do
+      IFS='|' read -r name pid log <<< "$entry"
+      if ! wait "$pid"; then
+        printf '\n=== %s failed ===\n' "$name" >&2
+        cat "$log" >&2
+        failed=1
+      fi
+    done
+
+    [ "$failed" -eq 0 ] || exit 1
+    [ ! -f .claude/hooks/stop_check.sh ] || bash .claude/hooks/stop_check.sh --record
 
 format:
     cargo fmt --check
@@ -19,27 +73,64 @@ dependencies:
 unused-dependencies:
     cargo machete
 
+_typescript-fast:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    cmp LICENSE packages/cli/LICENSE &&
+      cmp LICENSE packages/model/LICENSE &&
+      cmp LICENSE.LESSER packages/model/LICENSE.LESSER &&
+      cmp LICENSE packages/xstate/LICENSE &&
+      cmp LICENSE.LESSER packages/xstate/LICENSE.LESSER || exit 1
+    tmp_dir=$(mktemp -d)
+    trap 'rm -rf "$tmp_dir"' EXIT
+    pids=()
+    logs=()
+    cmds=(
+      "bunx oxlint packages tasks/conformance tasks/benchmark tasks/models"
+      "bun run --cwd packages/model typecheck"
+      "bun run --cwd packages/model format"
+      "bun run --cwd packages/cli typecheck"
+      "bun run --cwd packages/cli format"
+      "bun run --cwd packages/xstate typecheck"
+      "bun run --cwd packages/xstate format"
+    )
+    i=0
+    for cmd in "${cmds[@]}"; do
+      log="$tmp_dir/ts_$i.log"
+      eval "$cmd" >"$log" 2>&1 &
+      pids+=($!)
+      logs+=("$log")
+      i=$((i + 1))
+    done
+    rc=0
+    idx=0
+    while [ "$idx" -lt "${#pids[@]}" ]; do
+      if ! wait "${pids[$idx]}"; then
+        cat "${logs[$idx]}" >&2
+        rc=1
+      fi
+      idx=$((idx + 1))
+    done
+    exit "$rc"
+
+_typescript-non-cli: _typescript-fast
+    bun run --cwd packages/model test
+    bun run --cwd packages/xstate test
+
+_cli-test:
+    bun run --cwd packages/cli test
+
 typescript:
     bun install --frozen-lockfile
-    cmp LICENSE packages/cli/LICENSE
-    cmp LICENSE packages/model/LICENSE
-    cmp LICENSE.LESSER packages/model/LICENSE.LESSER
-    cmp LICENSE packages/xstate/LICENSE
-    cmp LICENSE.LESSER packages/xstate/LICENSE.LESSER
-    bunx oxlint packages tasks/conformance tasks/benchmark tasks/models
-    bun run --cwd packages/model typecheck
-    bun run --cwd packages/model format
-    bun run --cwd packages/model test
-    bun run --cwd packages/cli typecheck
-    bun run --cwd packages/cli format
-    bun run --cwd packages/cli test
-    bun run --cwd packages/xstate typecheck
-    bun run --cwd packages/xstate format
-    bun run --cwd packages/xstate test
+    just _typescript-non-cli
+    just _cli-test
+
+_docs-build:
+    ASTRO_TELEMETRY_DISABLED=1 bun run --cwd apps/docs build
 
 docs:
     bun install --frozen-lockfile
-    ASTRO_TELEMETRY_DISABLED=1 bun run --cwd apps/docs build
+    just _docs-build
 
 test:
     cargo test --locked
