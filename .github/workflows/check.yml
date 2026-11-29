@@ -29,24 +29,33 @@ jobs:
           rustup default "$RUST_VERSION"
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny,cargo-machete
+          tool: cargo-machete
       - uses: actions/setup-node@v7
         with:
           node-version: latest
       - uses: oven-sh/setup-bun@v2
-      - name: Format, dependencies, TypeScript and docs
+      - name: Format, unused dependencies, TypeScript and docs
         run: |
           set -uo pipefail
           tmp_dir=$(mktemp -d)
           trap 'rm -rf "$tmp_dir"' EXIT
 
-          cargo fmt --check >"$tmp_dir/fmt.log" 2>&1 &
+          run_timed() {
+            local name="$1"
+            local log="$2"
+            shift 2
+            local start=$SECONDS
+            "$@" >"$log" 2>&1
+            local rc=$?
+            printf '[%3ds] %s (exit %d)\n' "$((SECONDS - start))" "$name" "$rc"
+            return "$rc"
+          }
+
+          run_timed "cargo fmt" "$tmp_dir/fmt.log" cargo fmt --check &
           pid_fmt=$!
-          cargo deny check >"$tmp_dir/deny.log" 2>&1 &
-          pid_deny=$!
-          cargo machete >"$tmp_dir/machete.log" 2>&1 &
+          run_timed "cargo machete" "$tmp_dir/machete.log" cargo machete &
           pid_machete=$!
-          bun install --frozen-lockfile >"$tmp_dir/bun.log" 2>&1 &
+          run_timed "bun install" "$tmp_dir/bun.log" bun install --frozen-lockfile &
           pid_bun=$!
 
           failed=0
@@ -60,33 +69,33 @@ jobs:
 
           wait_one "bun install" "$pid_bun" "$tmp_dir/bun.log"
           if [ "$failed" -eq 0 ]; then
-            (
+            run_timed "ts lint and licenses" "$tmp_dir/lint_ts.log" bash -c '
               cmp LICENSE packages/cli/LICENSE &&
               cmp LICENSE packages/model/LICENSE &&
               cmp LICENSE.LESSER packages/model/LICENSE.LESSER &&
               cmp LICENSE packages/xstate/LICENSE &&
               cmp LICENSE.LESSER packages/xstate/LICENSE.LESSER &&
               bunx oxlint packages tasks/conformance tasks/benchmark tasks/models
-            ) >"$tmp_dir/lint_ts.log" 2>&1 &
+            ' &
             pid_lint_ts=$!
-            (
+            run_timed "packages/model" "$tmp_dir/model.log" bash -c '
               bun run --cwd packages/model typecheck &&
               bun run --cwd packages/model format &&
               bun run --cwd packages/model test
-            ) >"$tmp_dir/model.log" 2>&1 &
+            ' &
             pid_model=$!
-            (
+            run_timed "packages/xstate" "$tmp_dir/xstate.log" bash -c '
               bun run --cwd packages/xstate typecheck &&
               bun run --cwd packages/xstate format &&
               bun run --cwd packages/xstate test
-            ) >"$tmp_dir/xstate.log" 2>&1 &
+            ' &
             pid_xstate=$!
-            (
+            run_timed "packages/cli lint" "$tmp_dir/cli_lint.log" bash -c '
               bun run --cwd packages/cli typecheck &&
               bun run --cwd packages/cli format
-            ) >"$tmp_dir/cli_lint.log" 2>&1 &
+            ' &
             pid_cli_lint=$!
-            ASTRO_TELEMETRY_DISABLED=1 bun run --cwd apps/docs build >"$tmp_dir/docs.log" 2>&1 &
+            run_timed "docs build" "$tmp_dir/docs.log" env ASTRO_TELEMETRY_DISABLED=1 bun run --cwd apps/docs build &
             pid_docs=$!
 
             wait_one "ts lint and licenses" "$pid_lint_ts" "$tmp_dir/lint_ts.log"
@@ -97,7 +106,6 @@ jobs:
           fi
 
           wait_one "cargo fmt" "$pid_fmt" "$tmp_dir/fmt.log"
-          wait_one "cargo deny" "$pid_deny" "$tmp_dir/deny.log"
           wait_one "cargo machete" "$pid_machete" "$tmp_dir/machete.log"
           exit "$failed"
 
@@ -111,10 +119,14 @@ jobs:
       - run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
           rustup default "$RUST_VERSION"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: clippy
           cache-all-crates: true
+      - run: cargo deny check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: CLIPPY_CONF_DIR=lints/threads cargo clippy --workspace --exclude earnest_threads --exclude earnest_check --exclude earnest_ir --lib --bins --no-deps --locked -- -D warnings
       - run: CLIPPY_CONF_DIR=lints/search cargo clippy -p earnest_check -p earnest_ir --lib --no-deps --locked -- -D warnings
@@ -154,14 +166,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: crates
+          - shard: core
             needs_node: false
-            command: cargo test --locked --workspace --exclude earnest-cli --exclude earnest_break_it
+            needs_bun: false
+            command: cargo test --locked --workspace --exclude earnest-cli --exclude earnest_models --exclude earnest_break_it --exclude earnest_quint --exclude earnest_quint_syntax
+          - shard: quint
+            needs_node: false
+            needs_bun: false
+            command: cargo test --locked -p earnest_quint -p earnest_quint_syntax
           - shard: cli
             needs_node: false
-            command: cargo test --locked -p earnest-cli
+            needs_bun: true
+            command: cargo test --locked -p earnest-cli -p earnest_models
           - shard: break-it
             needs_node: true
+            needs_bun: false
             command: cargo test --locked -p earnest_break_it
     steps:
       - uses: actions/checkout@v7
@@ -174,6 +193,10 @@ jobs:
         if: matrix.needs_node
         with:
           node-version: latest
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.needs_bun
+      - run: bun install --frozen-lockfile
+        if: matrix.needs_bun
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: test-${{ matrix.shard }}
@@ -273,24 +296,37 @@ jobs:
     needs: build-release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      JAVA_TOOL_OPTIONS: "-XX:TieredStopAtLevel=1"
     strategy:
       fail-fast: false
       matrix:
         include:
           - shard: models-cache
             needs_node: false
+            java_opts: ""
           - shard: models-pool-outcome
             needs_node: false
-          - shard: models-conformance
+            java_opts: ""
+          - shard: models-conformance-ts
             needs_node: false
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: models-conformance-rs
+            needs_node: false
+            java_opts: "-XX:TieredStopAtLevel=1"
           - shard: tests-stutters
             needs_node: false
-          - shard: tests-runs
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: tests-runs-conformance
             needs_node: false
-          - shard: tests-other
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: tests-runs-generated
+            needs_node: false
+            java_opts: "-XX:TieredStopAtLevel=1"
+          - shard: tests-quint-random
+            needs_node: false
+            java_opts: ""
+          - shard: tests-misc
             needs_node: true
+            java_opts: "-XX:TieredStopAtLevel=1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -304,10 +340,20 @@ jobs:
         with:
           node-version: latest
       - name: Run TLC shard (${{ matrix.shard }})
+        env:
+          JAVA_TOOL_OPTIONS: ${{ matrix.java_opts }}
         run: |
           chmod +x target/ci-artifact/earnest target/ci-artifact/tlc-tests
           export EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest"
           export EARNEST_TLC_JAR="$PWD/target/ci-artifact/tla2tools.jar"
+          root="$PWD"
+          run_model() {
+            tmp=$(mktemp -d)
+            trap 'rm -rf "$tmp"' RETURN
+            (cd "$tmp" && "$EARNEST_PREBUILT_BINARY" confirm --jobs 1 --tlc "$EARNEST_TLC_JAR" "$root/$1")
+          }
+          export root
+          export -f run_model
           case "${{ matrix.shard }}" in
             models-cache)
               "$EARNEST_PREBUILT_BINARY" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/cache.rs
@@ -316,32 +362,34 @@ jobs:
               "$EARNEST_PREBUILT_BINARY" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/pool.rs
               "$EARNEST_PREBUILT_BINARY" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/outcome.rs
               ;;
-            models-conformance)
-              root="$PWD"
-              run_model() {
-                tmp=$(mktemp -d)
-                trap 'rm -rf "$tmp"' RETURN
-                (cd "$tmp" && "$EARNEST_PREBUILT_BINARY" confirm --jobs 1 --tlc "$EARNEST_TLC_JAR" "$root/$1")
-              }
-              export root
-              export -f run_model
+            models-conformance-ts)
               printf '%s\0' \
                 tasks/conformance/models/*.model.ts \
-                tasks/conformance/models/*.rs \
                 tasks/conformance/twins/*.model.ts \
-                tasks/conformance/twins/*.rs \
                 tasks/conformance/agreement/*.model.ts \
-                tasks/conformance/agreement/*.rs \
                 packages/xstate/test/models/*.model.ts |
+                xargs -0 -P 4 -I {} bash -c 'run_model "$@"' _ {}
+              ;;
+            models-conformance-rs)
+              printf '%s\0' \
+                tasks/conformance/models/*.rs \
+                tasks/conformance/twins/*.rs \
+                tasks/conformance/agreement/*.rs |
                 xargs -0 -P 4 -I {} bash -c 'run_model "$@"' _ {}
               ;;
             tests-stutters)
               target/ci-artifact/tlc-tests stutters::
               ;;
-            tests-runs)
-              target/ci-artifact/tlc-tests runs::
+            tests-runs-conformance)
+              target/ci-artifact/tlc-tests runs::tlc_confirms_every_model_and_setup_of_the_runs_and_setups_conformance_models
               ;;
-            tests-other)
-              target/ci-artifact/tlc-tests --skip stutters:: --skip runs::
+            tests-runs-generated)
+              target/ci-artifact/tlc-tests runs:: --skip runs::tlc_confirms_every_model_and_setup_of_the_runs_and_setups_conformance_models
+              ;;
+            tests-quint-random)
+              target/ci-artifact/tlc-tests quint_random::
+              ;;
+            tests-misc)
+              target/ci-artifact/tlc-tests --skip stutters:: --skip runs:: --skip quint_random::
               ;;
           esac
