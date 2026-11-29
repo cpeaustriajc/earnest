@@ -195,18 +195,46 @@ jobs:
         if: matrix.needs_bun
       - run: bun install --frozen-lockfile
         if: matrix.needs_bun
+      - name: Key the build on the source tree
+        id: tree
+        run: echo "hash=$(git ls-tree -r HEAD -- . ':(exclude).github' ':(exclude).claude' | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: exact
+        with:
+          path: target
+          key: target-v1-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.exact.outputs.cache-hit != 'true'
         with:
           key: ${{ hashFiles('Cargo.toml') }}
           shared-key: test-${{ matrix.shard }}
           cache-all-crates: true
       - uses: actions/cache@v6
+        if: steps.exact.outputs.cache-hit != 'true'
         with:
           path: /tmp/sccache
           key: sccache-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
           restore-keys: sccache-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-
+      - name: Mark the restored build as newer than the sources
+        if: steps.exact.outputs.cache-hit == 'true'
+        run: |
+          stamp=200101010000
+          git ls-files -z | xargs -0 touch -h -t "$stamp"
+          git ls-tree -r -d -z --name-only HEAD | xargs -0 touch -t "$stamp"
+          touch -t "$stamp" . .git/HEAD .git/logs/HEAD
+      - name: Show what cargo rebuilds
+        if: steps.exact.outputs.cache-hit == 'true'
+        run: ${{ matrix.command }} --no-run -v 2>&1 | grep -E "Dirty|Compiling" || echo "nothing to rebuild"
       - run: ${{ matrix.command }}
       - run: sccache --show-stats
+        if: steps.exact.outputs.cache-hit != 'true'
+      - run: du -sh target
+        if: steps.exact.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@v6
+        if: steps.exact.outputs.cache-hit != 'true'
+        with:
+          path: target
+          key: target-v1-test-${{ matrix.shard }}-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
 
   build-release:
     runs-on: ubuntu-latest
@@ -227,16 +255,33 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: sccache
+      - name: Key the build on the source tree
+        id: tree
+        run: echo "hash=$(git ls-tree -r HEAD -- . ':(exclude).github' ':(exclude).claude' | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        id: exact
+        with:
+          path: target
+          key: target-v1-release-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.exact.outputs.cache-hit != 'true'
         with:
           key: ${{ hashFiles('Cargo.toml') }}
           shared-key: release
           cache-all-crates: true
       - uses: actions/cache@v6
+        if: steps.exact.outputs.cache-hit != 'true'
         with:
           path: /tmp/sccache
           key: sccache-release-${{ env.RUSTC_VERSION }}-${{ github.run_id }}
           restore-keys: sccache-release-${{ env.RUSTC_VERSION }}-
+      - name: Mark the restored build as newer than the sources
+        if: steps.exact.outputs.cache-hit == 'true'
+        run: |
+          stamp=200101010000
+          git ls-files -z | xargs -0 touch -h -t "$stamp"
+          git ls-tree -r -d -z --name-only HEAD | xargs -0 touch -t "$stamp"
+          touch -t "$stamp" . .git/HEAD .git/logs/HEAD
       - name: Build release binaries, test harnesses and check internal models
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifact"
@@ -259,6 +304,14 @@ jobs:
           cargo test --locked -p earnest_break_it --doc
           wait "$pid_tlc"
       - run: sccache --show-stats
+        if: steps.exact.outputs.cache-hit != 'true'
+      - run: du -sh target
+        if: steps.exact.outputs.cache-hit != 'true'
+      - uses: actions/cache/save@v6
+        if: steps.exact.outputs.cache-hit != 'true'
+        with:
+          path: target
+          key: target-v1-release-${{ env.RUSTC_VERSION }}-${{ steps.tree.outputs.hash }}
       - uses: actions/upload-artifact@v7
         with:
           name: ci-binaries
