@@ -458,6 +458,20 @@ impl Typechecked {
     }
 }
 
+fn without_ids(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| *key != "id")
+                .map(|(key, field)| (key.clone(), without_ids(field)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_ids).collect()),
+        other => other.clone(),
+    }
+}
+
 fn renumbered(value: &mut Value, fresh: &HashMap<u64, u64>) {
     match value {
         Value::Object(fields) => {
@@ -657,13 +671,13 @@ struct Gathered<'t> {
 }
 
 impl<'t> Gathered<'t> {
-    fn nested_typedef(&mut self, name: String, typedef: &'t Value) -> Fill<()> {
-        match self.typedefs.get(&name) {
-            Some(before) if *before != typedef => None,
-            _ => {
-                self.typedefs.insert(name, typedef);
-                Some(())
-            }
+    fn nested_typedef(&mut self, name: String, typedef: &'t Value) {
+        let differs = self
+            .typedefs
+            .get(&name)
+            .is_some_and(|before| without_ids(before) != without_ids(typedef));
+        if !differs {
+            self.typedefs.insert(name, typedef);
         }
     }
 
@@ -747,8 +761,8 @@ fn gathered_into<'t>(
             }
             "typedef" => {
                 let name = text(each, "name")?;
-                into.nested_typedef(name.to_owned(), each)?;
-                into.nested_typedef(format!("{prefix}{name}"), each)?;
+                into.nested_typedef(name.to_owned(), each);
+                into.nested_typedef(format!("{prefix}{name}"), each);
             }
             "assume" | "export" => {}
             "import" if whole(each) || named_alone(each) => {
@@ -1208,17 +1222,23 @@ impl<'t> Filler<'t> {
             .map(|each| each.namespace.clone())
     }
 
-    fn inlined(&self, within: Option<usize>, annotation: &Value) -> Fill<Value> {
-        let typedefs = match within {
-            Some(position) => &self.instances.get(position)?.typedefs,
-            None => &self.own_typedefs,
+    fn inlined(&self, (within, target): (Option<usize>, u64), annotation: &Value) -> Fill<Value> {
+        let (typedefs, prefix) = match within {
+            Some(position) => {
+                let instance = self.instances.get(position)?;
+                (&instance.typedefs, instance.prefix(target))
+            }
+            None => (&self.own_typedefs, ""),
         };
         let mut annotation = annotation.clone();
         for _ in 0..MOST_ALIASES {
             if text(&annotation, "kind") != Some("const") {
                 return Some(annotation);
             }
-            let alias = typedefs.get(text(&annotation, "name")?)?;
+            let name = text(&annotation, "name")?;
+            let alias = typedefs
+                .get(&format!("{prefix}{name}"))
+                .or_else(|| typedefs.get(name))?;
             annotation = alias.get("type")?.clone();
         }
         None
@@ -1228,7 +1248,7 @@ impl<'t> Filler<'t> {
         if let Some(scheme) = self.typechecked.types.get(&id.to_string()) {
             let mut scheme = scheme.clone();
             let shape = scheme.get("type")?;
-            scheme["type"] = self.inlined(within, shape)?;
+            scheme["type"] = self.inlined((within, id), shape)?;
             let key = self.id_in(within, id).to_string();
             self.types.insert(key, scheme);
         }
@@ -1283,7 +1303,7 @@ impl<'t> Filler<'t> {
         copy["id"] = json!(self.id_in(within, target));
         if text(declaration, "kind") == Some("var") {
             let annotation = declaration.get("typeAnnotation")?;
-            copy["typeAnnotation"] = self.inlined(within, annotation)?;
+            copy["typeAnnotation"] = self.inlined((within, target), annotation)?;
             self.keep_type(within, target)?;
         } else {
             copy["expr"] = self.expr(declaration.get("expr")?, within)?;
