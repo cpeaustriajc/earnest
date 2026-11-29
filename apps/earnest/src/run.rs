@@ -101,7 +101,7 @@ fn is_expected(expected: &[String], rule: &earnest_check::RuleOutcome) -> bool {
     expected.iter().any(|name| name == base_id(rule))
 }
 
-fn stop_once_broken(search: &Search<'_>, expected: &[String]) -> Vec<String> {
+pub(crate) fn stop_once_broken(search: &Search<'_>, expected: &[String]) -> Vec<String> {
     let wanted = |id: &str| search.only_rule.is_none_or(|only| only == id);
     let model = search.model;
     let eventually_wanted = model
@@ -311,6 +311,8 @@ pub(crate) struct RuleResult {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) repeats_from: Option<usize>,
+    #[serde(default, rename = "quintName", skip_serializing_if = "Option::is_none")]
+    pub(crate) quint_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,6 +432,16 @@ fn status_of(searched: Status, readable: &Readable) -> Status {
     }
 }
 
+fn with_quint_names(mut rules: Vec<RuleResult>, names: &[(String, String)]) -> Vec<RuleResult> {
+    for rule in &mut rules {
+        rule.quint_name = names
+            .iter()
+            .find(|(id, _)| *id == rule.id)
+            .map(|(_, name)| name.clone());
+    }
+    rules
+}
+
 pub(crate) fn checked(readable: &Readable, ran: &Ran) -> Result<Checked, String> {
     let model = &readable.model;
     let searched: Searched = serde_json::to_value(&ran.outcome)
@@ -454,7 +466,7 @@ pub(crate) fn checked(readable: &Readable, ran: &Ran) -> Result<Checked, String>
             milliseconds: milliseconds(ran.elapsed),
             cached: false,
             reason: reason_of(searched.reason, readable),
-            rules: searched.rules,
+            rules: with_quint_names(searched.rules, &readable.quint_names),
             findings: searched.findings,
             runs_not_played: readable.runs_not_played.clone(),
             not_judged: readable.not_judged.clone(),
@@ -560,6 +572,7 @@ pub(crate) fn reason_of(searched: Option<String>, readable: &Readable) -> Option
                 }
             })
         })
+        .or_else(|| readable.plays_none.clone())
 }
 
 pub(crate) fn not_played_reason(runs: &[String]) -> String {

@@ -436,6 +436,17 @@ fn nothing_because(module: &str, why: &str) -> String {
     )
 }
 
+pub(crate) const PLAYS_NO_RUN: &str = "it plays no run";
+
+pub(crate) fn plays_no_run(module: &str, imported: &str, run: &str) -> String {
+    format!(
+        "{PLAYS_NO_RUN}, as `quint test --main {module}` plays none: `{module}` imports \
+         `{imported}`, which sees `{run}` through an import of its own, and Quint plays only the \
+         runs of the modules `{module}` imports; put the `/// {MARK}` mark on `{imported}` to \
+         play `{run}`"
+    )
+}
+
 pub(crate) fn nothing_to_judge(module: &str) -> String {
     nothing_because(module, "it sees no marked property and no run to play")
 }
