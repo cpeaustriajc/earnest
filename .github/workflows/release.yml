@@ -226,7 +226,7 @@ jobs:
             if npm view "$name@$VERSION" version >/dev/null 2>&1; then
               echo "$name@$VERSION is on npm already"
             else
-              npm publish "$1" --access public --provenance
+              npm publish "./$1" --access public --provenance
             fi
           }
           for tarball in npm/earnestjs-cli-*-"$VERSION".tgz; do publish "$tarball"; done
