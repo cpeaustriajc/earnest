@@ -208,7 +208,7 @@ fn the_runs_a_check_plays_are_kept_from_the_spec_module_after_quints_declaration
 fn a_setup_of_any_other_shape_is_left_to_quint_compile() {
     let compiled = typechecked("compiled");
     let ok = owned(&["ok"]);
-    for main in ["Single", "Mid", "Base", "Limit", "Nowhere"] {
+    for main in ["Mid", "Base", "Limit", "Nowhere"] {
         let setup = Setup::new(main, ("init", "step"), (&ok, &[]), &Runs::None);
         assert_eq!(compiled.setup(&setup), None, "{main}");
     }
@@ -291,11 +291,11 @@ fn typechecked_import(file: &str) -> Typechecked {
 }
 
 #[test]
-fn a_module_imported_both_whole_and_under_a_name_is_left_to_quint_compile() {
+fn a_module_of_pure_definitions_imported_both_whole_and_under_a_name_is_built() {
     let compiled = typechecked_import("compiled");
     let ok = owned(&["ok"]);
     let setup = Setup::new("Twice", ("init", "step"), (&ok, &[]), &Runs::None);
-    assert_eq!(compiled.setup(&setup), None);
+    assert!(compiled.setup(&setup).is_some());
 }
 
 #[test]

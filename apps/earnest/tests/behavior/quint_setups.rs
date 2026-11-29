@@ -224,9 +224,9 @@ fn every_setup_built_from_one_typecheck_checks_as_the_model_quint_compile_flatte
     );
     assert_eq!(
         unplayed(&ours),
-        names(&["Single"]),
-        "of the setups of other shapes, which are compiled, only `Single` sees a run of its spec, \
-         which it can't play; every setup built from the typecheck plays them\n{ours}"
+        names(&[]),
+        "every setup is built from the typecheck and plays the runs of its spec, `Single`'s \
+         `import Limit.L` among them\n{ours}"
     );
     let theirs = quint.flattened_by_quint();
     let mut compared = 0;
@@ -337,9 +337,13 @@ fn the_runs_of_the_spec_module_are_played_in_a_setup_built_from_the_typecheck() 
         );
     }
     assert_eq!(
-        model(&report, "Single")["runsNotPlayed"],
-        serde_json::json!(["Single::Base::upTest"]),
-        "a compiled setup can't play an imported run, and says so\n{report}"
+        (
+            &model(&report, "Single")["runsNotPlayed"],
+            verdicts("Single")
+        ),
+        (&Value::Null, pairs(&[("upTest", "holds")])),
+        "`import Limit.L` beside an instance is built, and plays `Single::Base::upTest` as `quint \
+         test --main Single` does\n{report}"
     );
     assert_eq!(
         verdicts("Pair"),
@@ -401,9 +405,9 @@ fn a_setup_of_another_shape_is_compiled_and_a_second_run_comes_from_the_cache() 
     let json: Vec<&str> = files.iter().copied().chain(["--json"]).collect();
     assert_eq!(
         unplayed(&quint.earnest(&json).json()),
-        names(&["Single"]),
-        "a name imported alone is compiled and can't play the spec's run; `Small` and `Large` \
-         are built and play theirs\n{run}"
+        names(&[]),
+        "a name imported alone is built and plays the spec's run, as `Small` and `Large` play \
+         theirs\n{run}"
     );
     let again = quint.earnest(&files);
     again.exits(1);
@@ -466,31 +470,4 @@ fn search_reason(model: &Value) -> Value {
         "the reason names the runs not played: {model}"
     );
     Value::Null
-}
-
-#[test]
-fn a_report_of_a_check_with_runs_not_played_says_unfinished_and_fails_as_verify_does() {
-    let quint = Quint::new();
-    let verify = quint.earnest(&["verify", "--model", "Single", "specs/compiled.qnt"]);
-    verify.exits(1);
-    assert!(
-        verify.stdout.starts_with("unfinished  Single  3 states"),
-        "{verify}"
-    );
-    let report = quint.earnest(&["report", "--model", "Single", "specs/compiled.qnt"]);
-    report.exits(1);
-    let line = report
-        .stdout
-        .lines()
-        .find(|line| line.starts_with("**"))
-        .unwrap_or_default()
-        .to_owned();
-    assert!(
-        line.starts_with("**unfinished** · Single · 3 states · runs not played"),
-        "the search passed, but a run was not played\n{report}"
-    );
-    assert!(
-        !line.contains("so far"),
-        "the search itself ended\n{report}"
-    );
 }

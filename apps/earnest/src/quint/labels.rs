@@ -66,6 +66,7 @@ pub(super) fn label_unbuilt(job: &Job) -> Problem {
 
 fn unlabelled(job: &Job) -> Job {
     Job {
+        name: job.name.clone(),
         shown: job.shown.clone(),
         real: job.real.clone(),
         check: job.check.clone(),

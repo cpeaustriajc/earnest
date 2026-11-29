@@ -311,7 +311,7 @@ impl Places {
             .map_or_else(Vec::new, |_| runs_held(main, compiled))
     }
 
-    fn runs_quint_tests(&self, main: &str) -> Vec<String> {
+    pub(crate) fn runs_quint_tests(&self, main: &str) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
         for each in self.reached(main) {
             let tested = each.tested;
@@ -550,10 +550,21 @@ impl Places {
             .collect()
     }
 
-    pub(crate) fn imported_with_init_and_step(&self, main: &str) -> Option<(&str, String, String)> {
-        self.module(main)?
-            .links
+    pub(crate) fn imported_with_init_and_step(
+        &self,
+        main: &str,
+        blocking: Option<&str>,
+    ) -> Option<(&str, String, String)> {
+        let links = &self.module(main)?.links;
+        let blocking_first = links
             .iter()
+            .filter(|link| Some(link.proto.as_str()) == blocking)
+            .chain(
+                links
+                    .iter()
+                    .filter(|link| Some(link.proto.as_str()) != blocking),
+            );
+        blocking_first
             .filter(|link| link.kind != "instance")
             .find_map(|link| {
                 let module = self.module(&link.proto)?;
@@ -638,6 +649,21 @@ impl Places {
             })
             .map(|each| each.name)
             .collect()
+    }
+
+    /// A module that `main` imports and that sees a run whose name ends in `Test` through an
+    /// import of its own, which `quint test --main` does not play for `main`: the module, then
+    /// the run as it writes it.
+    pub(crate) fn deeper_test(&self, main: &str) -> Option<(&str, String)> {
+        self.module(main)?
+            .links
+            .iter()
+            .filter(|link| link.kind == "import")
+            .find_map(|link| {
+                let module = self.module(&link.proto)?;
+                let run = self.test_runs(&link.proto).into_iter().next()?;
+                Some((module.name.as_str(), run))
+            })
     }
 
     pub(crate) fn imported(&self, main: &str) -> Vec<Imported<'_>> {
@@ -874,6 +900,32 @@ mod tests {
             .join(name);
         std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{} can't be read: {error}", path.display()))
+    }
+
+    #[test]
+    fn the_import_named_as_blocking_the_build_comes_before_the_others_that_hold_an_init() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tasks/quint/nested/other.qnt");
+        let shown = path.to_string_lossy().into_owned();
+        let places = crate::quint::parsed(&path, &shown).expect("the sample is read");
+        let module = |blocking| {
+            places
+                .imported_with_init_and_step("CounterWitnesses", blocking)
+                .map(|(module, init, step)| (module.to_owned(), init, step))
+        };
+        let pair = |module: &str, space: &str| {
+            Some((
+                module.to_owned(),
+                format!("{space}::init"),
+                format!("{space}::step"),
+            ))
+        };
+        assert_eq!(module(None), pair("CounterOther", "D"), "the first import");
+        assert_eq!(
+            module(Some("CounterTest")),
+            pair("CounterTest", "C"),
+            "the import that blocks the build, though imported second"
+        );
     }
 
     #[test]
