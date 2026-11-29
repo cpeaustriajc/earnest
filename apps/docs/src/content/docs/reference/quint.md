@@ -257,7 +257,7 @@ When every property the check judges is marked `broken` or `reachable` and is an
 
 A check that also lists an invariant that must hold, or a temporal property about runs such as `eventually(P)`, searches every state: `vaultKnownBugs` above counts all 5. With `--rule nonNegative`, only that rule is judged, so `vaultKnownBugs` stops too. `--rule` that names a run plays the run from the start states with no search, as a check that lists only runs does, so a model without end gives the run's verdict and counts its start states only.
 
-`earnest report` and `earnest chart` stop in the same way. `earnest confirm` always searches every state, so its count can be set beside TLC's, and on a model with no end it does not finish. On `vaultKnownBugs` it gives `same`.
+`earnest report` and `earnest chart` stop in the same way. `earnest confirm` searches every state, so its count can be set beside TLC's. On a model with no end that search stops at the state or time limit; `earnest confirm --quint` then searches again, stopping as `earnest verify` does, and compares each expected counterexample with `quint verify`, without comparing state counts, as a count of the whole model never comes. On `vaultKnownBugs` it gives `same`.
 
 ## Chart labels
 

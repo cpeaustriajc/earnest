@@ -4,6 +4,7 @@ use crate::confirm_reach::where_backends_differ;
 use crate::quint::{QuintCheck, segments_end_alike};
 use crate::run::only_runs_not_played;
 use crate::run::{Checked, RuleResult, whole_of};
+use earnest_check::EVERY_EXPECTED_FOUND;
 use earnest_quint::Runs;
 use std::env;
 use std::ffi::OsString;
@@ -470,6 +471,14 @@ fn searched(
 ) -> Vec<Difference> {
     let (expected, rest): (Vec<&Property>, Vec<&Property>) =
         properties.iter().partition(|property| property.expected);
+    if rest.is_empty() && checked.result.reason.as_deref() == Some(EVERY_EXPECTED_FOUND) {
+        return expected
+            .into_iter()
+            .filter_map(|property| {
+                compared_property(property, &runner.verify(&[property]), reasons)
+            })
+            .collect();
+    }
     let together = runner.verify(&rest);
     let mut runs: Vec<(Vec<&Property>, Verified)> = Vec::new();
     if matches!(together, Verified::Violated | Verified::Stopped(_)) && rest.len() > 1 {
@@ -691,6 +700,7 @@ pub(crate) fn quint_differences(asked: &Asked<'_>) -> Vec<Difference> {
         .reason
         .as_ref()
         .filter(|reason| !only_runs_not_played(reason, &checked.result.runs_not_played))
+        .filter(|reason| *reason != EVERY_EXPECTED_FOUND)
     {
         return vec![cannot(
             "not compared".to_owned(),
