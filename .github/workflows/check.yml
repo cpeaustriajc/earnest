@@ -249,7 +249,8 @@ jobs:
           cp "$break_it_bin" "$RUNNER_TEMP/ci-artifact/break-it-tests"
           target/release/earnest verify --no-cache tasks/models
           EARNEST_PREBUILT_BINARY="$PWD/target/release/earnest" cargo test --release --locked -p earnest_models
-          cargo test --release --locked -p earnest_break_it --lib --doc
+          cargo test --release --locked -p earnest_break_it --lib
+          cargo test --release --locked -p earnest_break_it --doc
           wait "$pid_tlc"
       - run: sccache --show-stats
       - uses: actions/upload-artifact@v7
