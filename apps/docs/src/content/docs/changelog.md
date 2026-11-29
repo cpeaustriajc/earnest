@@ -5,6 +5,12 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## November 2026: Quint test modules that import other modules
+
+A check that only imports a test module, `module CounterWitnesses { import CounterTest as T }`, was `unreadable` when `CounterTest` held an instance and also imported a module holding one, `import CounterEarly as Early`, though `quint test --main CounterWitnesses` passes its runs. Earnest now builds it, from the same file or another, with the instance written `as C` or `.*`, and plays the runs `quint test` plays: `1 run` for one instance, `2 runs` for two, and a false `expect` is `broken`. A run that a played run calls from deeper down is not played itself, as `quint test` does not play it.
+
+A check whose runs sit two imports down, `W` importing `L2` importing `L1`, is still `unreadable`, as it has nothing to judge, where Quint plays no run and exits `0`. The message now says so and names the module to mark. When a check of runs only still can't be built, its message names the import that blocks it, not the first one it lists. See [Instances of instances](/reference/quint/#instances-of-instances).
+
 ## November 2026: Quint test modules with two instances of one spec
 
 A check that only imports a test module, `module CounterWitnesses { import CounterTest as T }`, was `unreadable` when `CounterTest` held two instances of one spec, `import Counter(Max = 2) as C` with `import Counter(Max = 4) as Big`, though `quint test --main CounterWitnesses` passes its runs. The message said the check imports no module with an `init` and a `step`, and its advice, `init = T::C::init`, names nothing the check sees. Earnest now builds a copy of the spec for each instance, at any depth, and plays every run `quint test` plays: `2 runs`. A spec that instantiates one module twice inside another, which was `unfinished`, is built the same way.
