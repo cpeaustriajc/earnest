@@ -6,8 +6,25 @@ use serde_json::Value;
 
 use crate::support::{Sandbox, model, repository, rule, steps, without_timings};
 
-const SAMPLES: [&str; 7] = [
-    "nested", "deep", "broken", "imports", "unplayed", "repeated", "alone",
+const SAMPLES: [&str; 18] = [
+    "nested",
+    "deep",
+    "broken",
+    "imports",
+    "unplayed",
+    "repeated",
+    "alone",
+    "early",
+    "early_two",
+    "other",
+    "chain",
+    "unnamed",
+    "deeper",
+    "blame",
+    "from",
+    "from_lib",
+    "from_broken",
+    "from_broken_lib",
 ];
 
 fn sample(name: &str) -> String {
@@ -221,6 +238,106 @@ fn a_check_of_runs_that_still_cannot_be_compiled_says_which_module_to_mark_at_it
     );
 }
 
+fn played(sandbox: &Sandbox, file: &str, main: &str) -> (String, Vec<(String, String)>) {
+    let report = verified(sandbox, file);
+    let found = model(&report, main);
+    assert!(found.get("runsNotPlayed").is_none(), "{report}");
+    (
+        found["status"].as_str().unwrap_or_default().to_owned(),
+        verdicts(found),
+    )
+}
+
+fn unreadable_message(sandbox: &Sandbox, file: &str) -> String {
+    let report = verified(sandbox, file);
+    report["unreadable"][0]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn a_check_that_imports_a_test_module_that_imports_another_holding_an_instance_plays_its_runs() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "early", "CounterWitnesses"),
+        ("pass".to_owned(), pairs(&[("reachesMaxTest", "holds")])),
+        "`quint test --main CounterWitnesses` passes `T::reachesMaxTest` alone"
+    );
+    assert_eq!(
+        played(&sandbox, "early_two", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[("reachesMaxTest", "holds"), ("bigTest", "holds")])
+        ),
+        "`bigTest` holds only when `Big` keeps its own `Max`"
+    );
+    assert_eq!(
+        played(&sandbox, "other", "CounterWitnesses"),
+        (
+            "pass".to_owned(),
+            pairs(&[("reachesMaxTest", "holds"), ("otherTest", "holds")])
+        )
+    );
+}
+
+#[test]
+fn an_instance_imported_whole_beside_such_an_import_keeps_its_own_constant() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "unnamed", "W"),
+        ("pass".to_owned(), pairs(&[("tTest", "holds")])),
+        "`tTest` reaches 2 only with `Max = 2`, not the `Max = 1` of `Early`"
+    );
+}
+
+#[test]
+fn the_same_shape_imported_from_another_file_is_played_and_a_false_expect_is_broken() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "from", "W"),
+        ("pass".to_owned(), pairs(&[("tTest", "holds")]))
+    );
+    assert_eq!(
+        played(&sandbox, "from_broken", "W"),
+        ("fail".to_owned(), pairs(&[("tTest", "broken")]))
+    );
+}
+
+#[test]
+fn a_run_that_a_played_run_calls_from_deeper_down_is_not_played_itself() {
+    let sandbox = with_samples();
+    assert_eq!(
+        played(&sandbox, "chain", "CounterWitnesses"),
+        ("pass".to_owned(), pairs(&[("suiteTest", "holds")])),
+        "`quint test --main CounterWitnesses` plays `S::suiteTest` and not `S::T::reachesMaxTest`"
+    );
+}
+
+#[test]
+fn a_check_whose_runs_sit_two_imports_down_says_why_quint_passes_it() {
+    let sandbox = with_samples();
+    let message = unreadable_message(&sandbox, "deeper");
+    assert!(
+        message.contains("`W` imports `L2`, which sees `One::aTest` through an import of its own")
+            && message
+                .contains("`quint test --main W` plays only the runs of the modules `W` imports")
+            && message.contains("put the `/// @check` mark on `L2` instead"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_check_that_still_cannot_be_built_names_the_import_that_blocks_it() {
+    let sandbox = with_samples();
+    let message = unreadable_message(&sandbox, "blame");
+    assert!(
+        message.contains("`CounterWitnesses` imports `CounterTest`")
+            && message.contains("put the `/// @check` mark on `CounterTest` instead"),
+        "`CounterOther`, imported first, builds alone: {message}"
+    );
+}
+
 #[test]
 fn a_second_run_comes_from_the_cache_with_the_same_answers() {
     let sandbox = with_samples();
@@ -249,6 +366,6 @@ fn one_job_and_four_give_the_same_answers() {
         without_timings(&run.json())
     };
     let one = answers("1");
-    assert_eq!(one["summary"]["models"], 7, "{one}");
+    assert_eq!(one["summary"]["models"], 14, "{one}");
     assert_eq!(one, answers("4"));
 }
