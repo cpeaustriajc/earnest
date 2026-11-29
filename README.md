@@ -15,7 +15,7 @@ Teams at AWS, Microsoft Azure and MongoDB check designs this way with TLA+ and i
 All three checked the same models and found the same distinct states, on one 4-vCPU Linux VM ([method and commands](https://earnest.cpeaustriajc.dev/compare/tla/#scaling-from-1000-to-10000000-states)).
 
 > [!WARNING]
-> **Early access.** Only nightly builds of `main` ship today. Nothing is on npm or crates.io, and the model API and CLI can change between nights. TLC 1.8.0 confirms every conformance model in CI, but adversarial passes still find missed bugs, so treat earnest as unproven.
+> **Early access.** Releases ship on crates.io, npm and GitHub Releases, with nightly builds of `main` between them. The model API and CLI can change between releases. TLC 1.8.0 confirms every conformance model in CI, but adversarial passes still find missed bugs, so treat earnest as unproven.
 
 ## Speed and features
 

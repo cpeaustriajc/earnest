@@ -1,6 +1,6 @@
 Check one part of this project with Earnest, a model checker.
 
-A model is a small TypeScript or Rust file, in this project's language, with fields, actions and rules. `earnest verify` visits every reachable state and prints the shortest path to each broken rule. Earnest is in early access: nightly builds only, nothing on npm. Fetch the language reference for this project before writing the model:
+A model is a small TypeScript or Rust file, in this project's language, with fields, actions and rules. `earnest verify` visits every reachable state and prints the shortest path to each broken rule. Earnest is in early access: the model API and CLI can change between releases. Fetch the language reference for this project before writing the model:
 
 - TypeScript: https://earnest.cpeaustriajc.dev/_llms-txt/typescript-models.txt
 - Rust: https://earnest.cpeaustriajc.dev/_llms-txt/rust-models.txt

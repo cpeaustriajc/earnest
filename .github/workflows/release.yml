@@ -70,30 +70,35 @@ jobs:
             target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
             binary: earnest
+            archive: earnest-linux-x64-gnu.tar.gz
             arch: x64
             runs_here: true
           - platform: linux-arm64-gnu
             target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             binary: earnest
+            archive: earnest-linux-arm64-gnu.tar.gz
             arch: arm64
             runs_here: true
           - platform: darwin-arm64
             target: aarch64-apple-darwin
             runner: macos-latest
             binary: earnest
+            archive: earnest-darwin-arm64.tar.gz
             arch: arm64
             runs_here: true
           - platform: darwin-x64
             target: x86_64-apple-darwin
             runner: macos-latest
             binary: earnest
+            archive: earnest-darwin-x64.tar.gz
             arch: x64
             runs_here: false
           - platform: win32-x64-msvc
             target: x86_64-pc-windows-msvc
             runner: windows-latest
             binary: earnest.exe
+            archive: earnest-win32-x64-msvc.zip
             arch: x64
             runs_here: true
     runs-on: ${{ matrix.runner }}
@@ -106,6 +111,7 @@ jobs:
       BINARY: ${{ matrix.binary }}
       ARCH: ${{ matrix.arch }}
       PLATFORM: ${{ matrix.platform }}
+      ARCHIVE: ${{ matrix.archive }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -135,6 +141,37 @@ jobs:
         with:
           name: npm-${{ matrix.platform }}
           path: npm/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Pack the archive for the install scripts
+        run: |
+          mkdir -p stage dist
+          cp "target/$TARGET/release/$BINARY" stage/
+          case "$ARCHIVE" in
+            *.zip) pwsh -NoProfile -Command "Compress-Archive -Path 'stage/$BINARY' -DestinationPath 'dist/$ARCHIVE'" ;;
+            *) tar -czf "dist/$ARCHIVE" -C stage "$BINARY" ;;
+          esac
+      - name: Write the checksum
+        working-directory: dist
+        run: |
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          else
+            shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
+          fi
+          cat "$ARCHIVE.sha256"
+      - name: Install from the archive with install.sh
+        if: matrix.runs_here && runner.os != 'Windows'
+        env:
+          EARNEST_DOWNLOAD_URL: file://${{ github.workspace }}/dist
+          EARNEST_INSTALL_DIR: ${{ runner.temp }}/installed
+        run: |
+          sh install.sh
+          "$EARNEST_INSTALL_DIR/earnest" verify --no-cache "$SMOKE_MODEL"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.platform }}
+          path: dist/
           if-no-files-found: error
           retention-days: 7
 
@@ -233,3 +270,32 @@ jobs:
           publish "npm/earnestjs-model-$VERSION.tgz"
           publish "npm/earnestjs-xstate-$VERSION.tgz"
           publish "npm/earnestjs-cli-$VERSION.tgz"
+
+  github:
+    needs: [versions, build, crates, npm]
+    if: needs.versions.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: v${{ needs.versions.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Check the downloaded files
+        working-directory: dist
+        run: sha256sum --check ./*.sha256
+      - name: Attach the archives to the release of the tag, which install.sh and install.ps1 install
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --generate-notes
+          fi
