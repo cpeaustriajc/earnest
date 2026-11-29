@@ -115,11 +115,16 @@ beforeAll(() => {
   mkdirSync(packed);
   mkdirSync(join(project, "models"), { recursive: true });
 
-  execFileSync("cargo", ["build", "--release", "--locked", "-p", "earnest-cli"], {
-    cwd: REPOSITORY,
-    stdio: "pipe",
-  });
-  const binary = join(targetFolder(), "release", binaryFile(machine.platform));
+  const prebuilt = process.env.EARNEST_PREBUILT_BINARY;
+  const binary =
+    prebuilt ??
+    (() => {
+      execFileSync("cargo", ["build", "--release", "--locked", "-p", "earnest-cli"], {
+        cwd: REPOSITORY,
+        stdio: "pipe",
+      });
+      return join(targetFolder(), "release", binaryFile(machine.platform));
+    })();
   expect(existsSync(binary)).toBe(true);
 
   execFileSync(

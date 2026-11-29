@@ -51,6 +51,15 @@ fn profile_folder() -> PathBuf {
 fn earnest() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
+        if let Some(prebuilt) = env::var_os("EARNEST_PREBUILT_BINARY") {
+            let binary = PathBuf::from(prebuilt);
+            assert!(
+                binary.is_file(),
+                "the earnest binary is missing at {}",
+                binary.display()
+            );
+            return binary;
+        }
         let folder = profile_folder();
         let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut build = Command::new(cargo);

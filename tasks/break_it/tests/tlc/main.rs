@@ -13,9 +13,11 @@ mod stutters;
 use std::env;
 use std::fmt;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -32,33 +34,42 @@ const OVERLAPPING_CONFIRMS: u32 = 8;
 const ROUNDS_OF_OVERLAPPING_CONFIRMS: usize = 3;
 const BETWEEN_CONFIRM_STARTS: Duration = Duration::from_millis(300);
 
-fn binary() -> PathBuf {
-    let test = env::current_exe().expect("a test knows where its own binary is");
-    let folder = test
-        .ancestors()
-        .find(|folder| {
-            folder
-                .file_name()
-                .is_some_and(|name| name == "deps" || name == "build")
-        })
-        .and_then(Path::parent)
-        .expect("a test binary sits in `deps` or `build` under the folder of its build profile");
-    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut build = Command::new(cargo);
-    build
-        .args(["build", "--locked", "--package", "earnest-cli"])
-        .args(["--bin", "earnest"])
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    if folder.file_name().is_some_and(|name| name == "release") {
-        build.arg("--release");
-    }
-    let compiled = build.output().expect("cargo starts");
-    assert!(
-        compiled.status.success(),
-        "the earnest binary does not build:\n{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    folder.join(format!("earnest{}", env::consts::EXE_SUFFIX))
+pub(crate) fn run_parallel<T, R, F>(items: &[T], work: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    let workers = thread::available_parallelism()
+        .map_or(4, NonZeroUsize::get)
+        .min(items.len().max(1));
+    let next = AtomicUsize::new(0);
+    let mut results: Vec<(usize, R)> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            break done;
+                        };
+                        done.push((index, work(item)));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("a tlc test worker ends"))
+            .collect()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
+fn binary() -> &'static Path {
+    earnest()
 }
 
 struct Finished {
@@ -204,6 +215,15 @@ fn profile_folder() -> PathBuf {
 fn earnest() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
+        if let Some(prebuilt) = env::var_os("EARNEST_PREBUILT_BINARY") {
+            let binary = PathBuf::from(prebuilt);
+            assert!(
+                binary.is_file(),
+                "the earnest binary is missing at {}",
+                binary.display()
+            );
+            return binary;
+        }
         let folder = profile_folder();
         let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut build = Command::new(cargo);
