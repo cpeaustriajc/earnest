@@ -101,7 +101,7 @@ fn is_expected(expected: &[String], rule: &earnest_check::RuleOutcome) -> bool {
     expected.iter().any(|name| name == base_id(rule))
 }
 
-fn stop_once_broken(search: &Search<'_>, expected: &[String]) -> Vec<String> {
+pub(crate) fn stop_once_broken(search: &Search<'_>, expected: &[String]) -> Vec<String> {
     let wanted = |id: &str| search.only_rule.is_none_or(|only| only == id);
     let model = search.model;
     let eventually_wanted = model
