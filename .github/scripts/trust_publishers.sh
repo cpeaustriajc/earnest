@@ -38,7 +38,10 @@ for crate in $crates; do
 done
 
 for package in $packages; do
-  if npm trust list "$package" 2>/dev/null | grep -q "$OWNER/$REPO"; then
+  if npm trust list "$package" --json 2>/dev/null |
+    jq -se --arg r "$OWNER/$REPO" --arg w "$WORKFLOW" --arg e "$ENVIRONMENT" \
+      'flatten | any(.[]; .repository == $r and .file == $w and .environment == $e
+                         and (.permissions | index("createPackage")))' >/dev/null; then
     echo "npm $package: trusted publisher set already"
     continue
   fi
