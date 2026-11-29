@@ -1,8 +1,6 @@
 #![cfg(unix)]
 
-use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::time::{Duration, Instant};
 
 use crate::support::{Run, Sandbox};
@@ -83,9 +81,13 @@ fn a_string_with_a_byte_that_is_not_utf8_is_read_as_quint_reads_it_and_the_check
     run.exits(0);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_qnt_file_whose_name_is_not_utf8_is_refused_with_the_message_and_place_of_the_build_before_the_switch()
  {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
     let sandbox = Sandbox::empty();
     let folder = sandbox.path().join("specs");
     fs::create_dir_all(&folder).expect("the folder can be made");

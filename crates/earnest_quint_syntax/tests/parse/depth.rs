@@ -232,6 +232,7 @@ fn a_chain_of_twenty_thousand_method_calls_is_refused_by_the_tree_s_bound_in_sec
     );
 }
 
+#[cfg(target_os = "linux")]
 fn peak_resident_kib() -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .unwrap_or_default()
@@ -282,6 +283,7 @@ fn a_match_of_two_thousand_five_hundred_cases_is_refused_before_its_types_fill_t
     assert!(peak < 2 * 1024 * 1024, "{peak} KiB");
 }
 
+#[cfg(target_os = "linux")]
 fn match_of(cases: usize) -> String {
     let variants: Vec<String> = (0..cases).map(|at| format!("V{at}")).collect();
     let branches: Vec<String> = (0..cases).map(|at| format!("| V{at} => {at}")).collect();
