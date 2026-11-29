@@ -19,7 +19,7 @@ A check that only imports a test module, `module CounterWitnesses { import Count
 
 The same check is built when the test module exports one name, `export Lib.double`, or a module under a name, `export Lib as L`, whose runs are then played as `quint test` plays them, and when the check imports one run alone, `import CounterTest.reachesMaxTest`, which was `unreadable`.
 
-A check whose runs sit two imports down, `W` importing `L2` importing `L1`, is still `unreadable`, as it has nothing to judge, where Quint plays no run and exits `0`. The message now says so and names the module to mark. When a check of runs only still can't be built, its message names the import that blocks it, not the first one it lists. See [Instances of instances](/reference/quint/#instances-of-instances).
+A check whose runs sit two imports down, `W` importing `L2` importing `L1`, was `unreadable`, as it has nothing to judge, where Quint plays no run and exits `0`. It now passes with `0 runs`, as Quint does, and its result line says why it plays none and which module to mark to play them. When a check of runs only still can't be built, its message names the import that blocks it, not the first one it lists. See [Instances of instances](/reference/quint/#instances-of-instances).
 
 ## November 2026: Quint test modules with two instances of one spec
 
