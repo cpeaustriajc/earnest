@@ -1,4 +1,4 @@
-use super::{TLC_DEADLINE, TLC_JAR_VARIABLE, run_for, tlc_jar};
+use super::{TLC_DEADLINE, TLC_JAR_VARIABLE, run_for, run_parallel, tlc_jar};
 
 const GUARDED: [(&str, &str); 3] = [
     (
@@ -25,10 +25,10 @@ fn tlc_judges_the_export_of_fairness_of_a_guarded_action_as_the_checker_does() {
         jar.display()
     );
     let jar = jar.to_string_lossy().into_owned();
-    for (file, json) in GUARDED {
+    run_parallel(&GUARDED, |&(file, json)| {
         let confirmed = run_for(
             &[(file, json)],
-            &["confirm", "--tlc", &jar, file],
+            &["confirm", "--jobs", "1", "--tlc", &jar, file],
             TLC_DEADLINE,
         )
         .expect("TLC checks a model of at most 8 states in minutes");
@@ -40,5 +40,5 @@ fn tlc_judges_the_export_of_fairness_of_a_guarded_action_as_the_checker_does() {
              checker said broken, and the two agreed on the wrong answer\n{}",
             confirmed.stdout
         );
-    }
+    });
 }

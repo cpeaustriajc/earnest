@@ -4,7 +4,7 @@ use std::process::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{TLC_JAR_VARIABLE, earnest, tlc_jar};
+use super::{TLC_JAR_VARIABLE, earnest, run_parallel, tlc_jar};
 
 const EXPECTED: &str = include_str!("../../models/quint_first/random/expected.json");
 
@@ -87,7 +87,7 @@ fn differences(file: &str, json: &str, expected: &Value, jar: &str) -> Vec<Strin
             ));
         }
     }
-    let (confirmed, success) = said(&folder, &["confirm", "--tlc", jar, file]);
+    let (confirmed, success) = said(&folder, &["confirm", "--jobs", "1", "--tlc", jar, file]);
     if !success || !confirmed.starts_with("same") {
         found.push(format!("{file}: `earnest confirm --tlc` says\n{confirmed}"));
     }
@@ -106,15 +106,17 @@ fn every_seeded_quint_model_has_the_states_and_verdicts_of_quint_s_tlc_run() {
     let jar = jar.to_string_lossy().into_owned();
     let expected: Value =
         serde_json::from_str(EXPECTED).expect("the answers of Quint's TLC run are JSON");
-    let mut found = Vec::new();
-    for (file, json) in COMPILED {
+    let found: Vec<String> = run_parallel(&COMPILED, |&(file, json)| {
         let model = file.trim_end_matches(".json");
         let answer = expected
             .as_array()
             .and_then(|all| all.iter().find(|each| each["model"] == model))
             .unwrap_or_else(|| panic!("expected.json has no answer for {model}"));
-        found.extend(differences(file, json, answer, &jar));
-    }
+        differences(file, json, answer, &jar)
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     assert!(
         found.is_empty(),
         "`quint verify --backend tlc` gave each state count and verdict in expected.json, and \
@@ -148,15 +150,19 @@ fn tlc_on_the_export_folds_sets_in_the_order_earnest_folds_them() {
         jar.display()
     );
     let jar = jar.to_string_lossy().into_owned();
-    let mut found = Vec::new();
-    for (file, json) in EXPORTED_IN_TLC_ORDER {
+    let found: Vec<String> = run_parallel(&EXPORTED_IN_TLC_ORDER, |&(file, json)| {
         let folder = TempDir::new().expect("a temporary folder can be made");
         fs::write(folder.path().join(file), json).expect("the compiled module can be written");
-        let (confirmed, success) = said(&folder, &["confirm", "--tlc", &jar, file]);
+        let (confirmed, success) = said(&folder, &["confirm", "--jobs", "1", "--tlc", &jar, file]);
         if !success || !confirmed.starts_with("same") {
-            found.push(format!("{file}: `earnest confirm --tlc` says\n{confirmed}"));
+            Some(format!("{file}: `earnest confirm --tlc` says\n{confirmed}"))
+        } else {
+            None
         }
-    }
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     assert!(
         found.is_empty(),
         "the export writes a fold over a set of collections in TLC's order, sizes first, and a \

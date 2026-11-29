@@ -2,22 +2,13 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{TLC_JAR_VARIABLE, earnest, repository, tlc_jar};
-
-static ONE_TLC_AT_A_TIME: Mutex<()> = Mutex::new(());
+use super::{TLC_JAR_VARIABLE, earnest, repository, run_parallel, tlc_jar};
 
 const SEEDS: std::ops::RangeInclusive<u64> = 1..=40;
-
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    ONE_TLC_AT_A_TIME
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-}
 
 fn jar() -> String {
     let jar = tlc_jar();
@@ -76,8 +67,10 @@ fn confirmed(name: &str, source: &str, jar: &str) -> Confirmed {
         .filter(|rule| rule["kind"] == "eventually")
         .map(|rule| rule["verdict"].as_str().unwrap_or_default().to_owned())
         .collect();
-    let _tlc = one_at_a_time();
-    let said = run(folder.path(), &["confirm", "--tlc", jar, name]);
+    let said = run(
+        folder.path(),
+        &["confirm", "--jobs", "1", "--tlc", jar, name],
+    );
     let results: Vec<&str> = said
         .stdout
         .lines()
@@ -123,15 +116,18 @@ fn conformance_models() -> Vec<PathBuf> {
 #[test]
 fn tlc_confirms_every_model_and_setup_of_the_runs_and_setups_conformance_models() {
     let jar = jar();
-    let mut runs = 0_usize;
-    let mut verdicts = Vec::new();
-    for file in conformance_models() {
+    let files = conformance_models();
+    let outcomes = run_parallel(&files, |file| {
         let name = file
             .file_name()
             .map_or_default(|name| name.to_string_lossy().into_owned());
-        let source = fs::read_to_string(&file)
+        let source = fs::read_to_string(file)
             .unwrap_or_else(|error| panic!("{} can't be read: {error}", file.display()));
-        let found = confirmed(&name, &source, &jar);
+        confirmed(&name, &source, &jar)
+    });
+    let mut runs = 0_usize;
+    let mut verdicts = Vec::new();
+    for found in outcomes {
         runs += found.runs;
         verdicts.extend(found.verdicts);
     }
@@ -289,15 +285,21 @@ fn the_generator_writes_the_same_model_for_the_same_seed() {
 #[test]
 fn tlc_judges_every_rule_about_runs_of_small_generated_models_as_earnest_does() {
     let jar = jar();
+    let seeds: Vec<u64> = SEEDS.collect();
+    let outcomes = run_parallel(&seeds, |&seed| {
+        let source = generated(seed);
+        let has_fair = usize::from(source.contains("fair: true"));
+        let has_after = usize::from(source.contains("after:"));
+        let found = confirmed(&format!("m{seed}.model.ts"), &source, &jar);
+        (has_fair, has_after, found.verdicts)
+    });
     let mut verdicts = Vec::new();
     let mut fair = 0_usize;
     let mut after = 0_usize;
-    for seed in SEEDS {
-        let source = generated(seed);
-        fair += usize::from(source.contains("fair: true"));
-        after += usize::from(source.contains("after:"));
-        let found = confirmed(&format!("m{seed}.model.ts"), &source, &jar);
-        verdicts.extend(found.verdicts);
+    for (has_fair, has_after, found_verdicts) in outcomes {
+        fair += has_fair;
+        after += has_after;
+        verdicts.extend(found_verdicts);
     }
     let count = |wanted: &str| verdicts.iter().filter(|verdict| *verdict == wanted).count();
     assert!(

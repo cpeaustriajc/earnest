@@ -4,7 +4,7 @@ use std::process::Command;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
-use super::{TLC_JAR_VARIABLE, earnest, tlc_jar};
+use super::{TLC_JAR_VARIABLE, earnest, run_parallel, tlc_jar};
 
 const SEEDS: std::ops::RangeInclusive<u64> = 1..=40;
 const COMPARISONS: [&str; 4] = ["eq", "neq", "ilt", "igte"];
@@ -94,7 +94,7 @@ fn confirmed(name: &str, source: &str, jar: &str) -> Vec<String> {
         .filter(|rule| rule["kind"] == "eventually")
         .map(|rule| rule["verdict"].as_str().unwrap_or_default().to_owned())
         .collect();
-    let (tlc, success) = said(&folder, &["confirm", "--tlc", jar, name]);
+    let (tlc, success) = said(&folder, &["confirm", "--jobs", "1", "--tlc", jar, name]);
     assert!(
         success && tlc.starts_with("same "),
         "TLC must find the state count and every verdict earnest finds for {name}:\n{tlc}\n{source}"
@@ -381,9 +381,8 @@ fn the_quint_generator_writes_the_same_module_for_the_same_seed() {
 #[test]
 fn tlc_judges_every_quint_temporal_property_with_its_own_fairness_as_earnest_does() {
     let jar = jar();
-    let mut verdicts = Vec::new();
-    let mut fairness = Vec::new();
-    for seed in SEEDS {
+    let seeds: Vec<u64> = SEEDS.collect();
+    let outcomes = run_parallel(&seeds, |&seed| {
         let made = generated(seed);
         let found = confirmed(&format!("m{seed}.json"), &made.source, &jar);
         assert_eq!(
@@ -391,7 +390,12 @@ fn tlc_judges_every_quint_temporal_property_with_its_own_fairness_as_earnest_doe
             made.fairness.len(),
             "each temporal property of m{seed} is one rule about runs"
         );
-        for (fair, verdict) in made.fairness.into_iter().zip(found) {
+        made.fairness.into_iter().zip(found).collect::<Vec<_>>()
+    });
+    let mut verdicts = Vec::new();
+    let mut fairness = Vec::new();
+    for pairs in outcomes {
+        for (fair, verdict) in pairs {
             fairness.push(fair);
             verdicts.push((fair, verdict));
         }
