@@ -1,4 +1,5 @@
 use super::layout::Place;
+use super::rank::Ranks;
 use earnest_ir::{Coding, Slot};
 use earnest_value::{Domain, Value};
 use rustc_hash::FxHashMap;
@@ -33,6 +34,7 @@ pub(super) enum Kind {
     Int { lo: i64, hi: i64 },
     Bool,
     Listed(Dict),
+    Ranked(Ranks),
     Grown { dict: Dict, domain: Domain },
 }
 
@@ -65,13 +67,19 @@ impl Codec {
                 let bits = bits_for(u128::try_from(dict.values.len()).unwrap_or(u128::MAX));
                 (Kind::Listed(dict), bits)
             }
-            _ => (
-                Kind::Grown {
-                    dict: Dict::default(),
-                    domain: domain.clone(),
-                },
-                GROWN_BITS,
-            ),
+            _ => match Ranks::of(domain) {
+                Some(ranks) => {
+                    let bits = bits_for(u128::from(ranks.count()));
+                    (Kind::Ranked(ranks), bits)
+                }
+                None => (
+                    Kind::Grown {
+                        dict: Dict::default(),
+                        domain: domain.clone(),
+                    },
+                    GROWN_BITS,
+                ),
+            },
         }
     }
 
@@ -84,6 +92,7 @@ impl Codec {
             (Kind::Listed(dict) | Kind::Grown { dict, .. }, found) => {
                 dict.codes.get(found).copied()
             }
+            (Kind::Ranked(ranks), found) => ranks.rank(found),
             (Kind::Int { .. } | Kind::Bool, _) => None,
         }
     }
@@ -94,7 +103,7 @@ impl Codec {
         }
         match &mut self.kind {
             Kind::Grown { dict, domain } => dict.add(value.clone(), Some(domain)),
-            Kind::Int { .. } | Kind::Bool | Kind::Listed(_) => None,
+            Kind::Int { .. } | Kind::Bool | Kind::Listed(_) | Kind::Ranked(_) => None,
         }
     }
 
@@ -109,6 +118,7 @@ impl Codec {
                 .and_then(|at| dict.values.get(at))
                 .cloned()
                 .unwrap_or(Value::Null),
+            Kind::Ranked(ranks) => ranks.unrank(code).unwrap_or(Value::Null),
         }
     }
 
@@ -133,7 +143,7 @@ impl Codec {
             },
             Kind::Bool => Coding::Truth,
             Kind::Listed(dict) => Coding::Listed(dict.values.clone()),
-            Kind::Grown { .. } => return None,
+            Kind::Ranked(_) | Kind::Grown { .. } => return None,
         };
         Some(Slot {
             word: self.place.word,
@@ -150,7 +160,7 @@ impl Codec {
                 .and_then(|at| dict.inside.get(at))
                 .copied()
                 .unwrap_or(false),
-            Kind::Int { .. } | Kind::Bool | Kind::Listed(_) => true,
+            Kind::Int { .. } | Kind::Bool | Kind::Listed(_) | Kind::Ranked(_) => true,
         }
     }
 
