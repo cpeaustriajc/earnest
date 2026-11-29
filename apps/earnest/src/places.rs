@@ -550,10 +550,21 @@ impl Places {
             .collect()
     }
 
-    pub(crate) fn imported_with_init_and_step(&self, main: &str) -> Option<(&str, String, String)> {
-        self.module(main)?
-            .links
+    pub(crate) fn imported_with_init_and_step(
+        &self,
+        main: &str,
+        blocking: Option<&str>,
+    ) -> Option<(&str, String, String)> {
+        let links = &self.module(main)?.links;
+        let blocking_first = links
             .iter()
+            .filter(|link| Some(link.proto.as_str()) == blocking)
+            .chain(
+                links
+                    .iter()
+                    .filter(|link| Some(link.proto.as_str()) != blocking),
+            );
+        blocking_first
             .filter(|link| link.kind != "instance")
             .find_map(|link| {
                 let module = self.module(&link.proto)?;
@@ -638,6 +649,21 @@ impl Places {
             })
             .map(|each| each.name)
             .collect()
+    }
+
+    /// A module that `main` imports and that sees a run whose name ends in `Test` through an
+    /// import of its own, which `quint test --main` does not play for `main`: the module, then
+    /// the run as it writes it.
+    pub(crate) fn deeper_test(&self, main: &str) -> Option<(&str, String)> {
+        self.module(main)?
+            .links
+            .iter()
+            .filter(|link| link.kind == "import")
+            .find_map(|link| {
+                let module = self.module(&link.proto)?;
+                let run = self.test_runs(&link.proto).into_iter().next()?;
+                Some((module.name.as_str(), run))
+            })
     }
 
     pub(crate) fn imported(&self, main: &str) -> Vec<Imported<'_>> {
