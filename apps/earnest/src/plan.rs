@@ -568,7 +568,11 @@ fn plan_of(
         if faulty {
             return Err(problems);
         }
-        problems.push(locator.at_module((main, doc_text), 0, &nothing_to_judge(main)));
+        problems.push(locator.at_module(
+            (main, doc_text),
+            0,
+            &nothing_to_judge(main, places.deeper_test(main)),
+        ));
     }
     if problems.is_empty() {
         Ok(plan)

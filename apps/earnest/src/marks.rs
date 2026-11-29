@@ -436,8 +436,17 @@ fn nothing_because(module: &str, why: &str) -> String {
     )
 }
 
-pub(crate) fn nothing_to_judge(module: &str) -> String {
-    nothing_because(module, "it sees no marked property and no run to play")
+pub(crate) fn nothing_to_judge(module: &str, deeper: Option<(&str, String)>) -> String {
+    let Some((imported, run)) = deeper else {
+        return nothing_because(module, "it sees no marked property and no run to play");
+    };
+    format!(
+        "the module `{module}` is marked `{MARK}`, and it sees no marked property and no run to \
+         play: `{module}` imports `{imported}`, which sees `{run}` through an import of its own, \
+         and `quint test --main {module}` plays only the runs of the modules `{module}` imports, \
+         so Quint plays none and passes, where the checker refuses a check with nothing to \
+         judge: put the `/// {MARK}` mark on `{imported}` instead"
+    )
 }
 
 pub(crate) fn not_seen(name: &str) -> String {
