@@ -64,6 +64,8 @@ jobs:
               printf '\n=== %s failed ===\n' "$1" >&2
               cat "$3" >&2
               failed=1
+            else
+              tail -n 5 "$3"
             fi
           }
 
@@ -360,11 +362,15 @@ jobs:
             printf '\n=== packages/cli test failed ===\n' >&2
             cat "$tmp_dir/cli.log" >&2
             failed=1
+          else
+            tail -n 5 "$tmp_dir/cli.log"
           fi
           if ! wait "$pid_xstate"; then
             printf '\n=== packages/xstate test failed ===\n' >&2
             cat "$tmp_dir/xstate.log" >&2
             failed=1
+          else
+            tail -n 5 "$tmp_dir/xstate.log"
           fi
           exit "$failed"
 
@@ -522,7 +528,7 @@ jobs:
               target/ci-artifact/tlc-tests quint_random::every_seeded_quint_model_has_the_states_and_verdicts_of_quint_s_tlc_run
               ;;
             tests-quint-random-fold)
-              target/ci-artifact/tlc-tests quint_random::tlc_on_the_export_folds_sets_in_the_order_earnest_folds_them
+              target/ci-artifact/tlc-tests quint_random:: --skip quint_random::every_seeded_quint_model_has_the_states_and_verdicts_of_quint_s_tlc_run
               ;;
             tests-misc)
               target/ci-artifact/tlc-tests --skip stutters:: --skip runs:: --skip quint_random::
