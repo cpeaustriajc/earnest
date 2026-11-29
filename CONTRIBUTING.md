@@ -86,7 +86,7 @@ just docs                                # builds apps/docs and llms.txt sets
 
 ## Releasing to crates.io and npm
 
-`.github/workflows/release.yml` publishes all 15 crates and the eight `@earnestjs` npm packages. A tag `v<version>` that matches the workspace version starts it. The checker is under the GPL (`LICENSE`); the `earnest`, `earnest_macros` and `earnest_smlang` crates, `@earnestjs/model` and `@earnestjs/xstate` are under the LGPL (`LICENSE.LESSER`).
+`.github/workflows/release.yml` publishes all 17 crates and the eight `@earnestjs` npm packages. A tag `v<version>` that matches the workspace version starts it. The checker is under the GPL (`LICENSE`); the `earnest`, `earnest_macros` and `earnest_smlang` crates, `@earnestjs/model` and `@earnestjs/xstate` are under the LGPL (`LICENSE.LESSER`).
 
 1. Set one version in `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), in each `earnest = { path = ... }` line of `crates/earnest_rs`, `crates/earnest_smlang`, `tasks/break_it` and `tasks/models`, in `packages/cli/package.json` with its `optionalDependencies`, in `packages/model/package.json`, in `packages/xstate/package.json` with its `@earnestjs/model` dependency, and in each `packages/cli/platforms/*/package.json`. Update the nightly tag in `install.sh` and `install.ps1` too.
 2. Run the workflow by hand with **publish** off. It builds the five binaries, packs every npm tarball and runs `cargo publish --workspace --dry-run`.
@@ -106,7 +106,7 @@ Both registries set up trusted publishing only on a crate or package that alread
 1. Run the workflow by hand with **publish** off, and download its npm tarballs: `gh run download <run id> --pattern 'npm-*' --dir <folder>`.
 2. Check out the commit that run built. Log in with `cargo login` and a crates.io token that may publish new crates, then run `python3 -I .github/scripts/publish_crates.py`. crates.io limits how fast new crate names appear, so the script waits between crates and can take over an hour. Revoke the token afterwards.
 3. Log in with `npm login`, and publish each tarball from step 1 with `npm publish <tarball> --access public --provenance=false`: the platform packages first, then `@earnestjs/model`, then `@earnestjs/xstate`, then `@earnestjs/cli`. Provenance needs CI, so only later releases carry it.
-4. Set up the trusted publisher on each new crate and package, with the settings above.
+4. Make a crates.io token that may change trusted publishers, and log in to npm. Run `CRATES_IO_TOKEN=<token> .github/scripts/trust_publishers.sh`. It sets the trusted publisher from the table above on every crate and package, and skips any that has one already. Revoke the token afterwards.
 5. Push the tag `v<version>` on that commit. The workflow finds every crate and package already published and skips them.
 
 A rerun skips each crate and package that already has this version, so a release that stopped halfway can finish.
