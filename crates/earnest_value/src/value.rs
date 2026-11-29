@@ -301,8 +301,8 @@ impl Symbols {
                 .filter(|digits| !digits.starts_with('0'))?
                 .parse()
                 .ok()?;
-            let entry = items.get_mut(position.checked_sub(1)?)?;
-            *entry = Some(inner);
+            let slot = items.get_mut(position.checked_sub(1)?)?;
+            *slot = Some(inner);
         }
         items
             .into_iter()

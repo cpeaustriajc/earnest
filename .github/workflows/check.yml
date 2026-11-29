@@ -211,6 +211,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: sccache
+      - uses: actions/setup-node@v7
+        if: matrix.needs_bun
+        with:
+          node-version: latest
       - uses: oven-sh/setup-bun@v2
         if: matrix.needs_bun
       - run: bun install --frozen-lockfile
