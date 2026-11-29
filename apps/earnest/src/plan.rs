@@ -30,6 +30,7 @@ pub(crate) type Spot = (PathBuf, u32, u32);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Plan {
+    pub(crate) name: Option<String>,
     pub(crate) main: String,
     pub(crate) init: String,
     pub(crate) step: String,
@@ -488,9 +489,62 @@ fn module_doc_names(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Whole,
+    OwnStart,
+}
+
+struct Grouped {
+    doc: Doc,
+    name: Option<String>,
+    group: Group,
+}
+
+fn grouped(main: &str, doc: &Doc) -> Vec<Grouped> {
+    let mut runs: Vec<(Option<String>, Vec<Mark>)> = Vec::new();
+    for mark in &doc.marks {
+        if !mark.chosen.is_empty() {
+            let chosen: Vec<String> = mark
+                .chosen
+                .iter()
+                .map(|each| format!("{} = {}", each.role.word(), each.name))
+                .collect();
+            runs.push((Some(format!("{main} ({})", chosen.join(", "))), Vec::new()));
+        } else if runs.is_empty() {
+            runs.push((None, Vec::new()));
+        }
+        if let Some((_, marks)) = runs.last_mut() {
+            marks.push(mark.clone());
+        }
+    }
+    if runs.len() < 2 {
+        return vec![Grouped {
+            doc: doc.clone(),
+            name: None,
+            group: Group::Whole,
+        }];
+    }
+    runs.into_iter()
+        .map(|(name, marks)| Grouped {
+            group: if name.is_some() {
+                Group::OwnStart
+            } else {
+                Group::Whole
+            },
+            name,
+            doc: Doc {
+                marks,
+                ..doc.clone()
+            },
+        })
+        .collect()
+}
+
 fn plan_of(
     locator: &Placer<'_>,
     (main, doc_text, doc): (&str, &str, &Doc),
+    group: Group,
     seen: &mut BTreeSet<Spot>,
 ) -> Result<Plan, Vec<Problem>> {
     let places = locator.places;
@@ -500,6 +554,11 @@ fn plan_of(
     let mut faulty = false;
     let mut visible = places.visible(main);
     visible.sort_by_key(|each| each.id);
+    let names_its_own =
+        group == Group::OwnStart && doc.marks.iter().any(|mark| !mark.names.is_empty());
+    if names_its_own {
+        visible.clear();
+    }
     for each in visible {
         let Some(doc) = places.doc_of(each.id).map(read_doc) else {
             continue;
@@ -554,7 +613,13 @@ fn plan_of(
             plan.said.push((each.name.clone(), says.clone()));
         }
     }
-    plan.runs = if !marked_runs.is_empty() {
+    plan.runs = if group == Group::OwnStart {
+        if marked_runs.is_empty() {
+            Runs::None
+        } else {
+            Runs::Named(marked_runs)
+        }
+    } else if !marked_runs.is_empty() {
         Runs::TestsAnd(marked_runs)
     } else if places.sees_a_test(main) {
         Runs::Tests
@@ -586,6 +651,24 @@ fn hands_over_unspaced(doc: &Doc) -> bool {
         text.strip_prefix(UNSPACED_MARK)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
     })
+}
+
+fn plan_each_group(
+    locator: &Placer<'_>,
+    (main, text, doc): (&str, &str, &Doc),
+    planned: &mut Planned,
+    problems: &mut Vec<Problem>,
+) {
+    for Grouped { doc, name, group } in grouped(main, doc) {
+        let plan = plan_of(locator, (main, text, &doc), group, &mut planned.seen);
+        if !problems.is_empty() {
+            continue;
+        }
+        match plan {
+            Ok(plan) => views::push_labelled(locator, Plan { name, ..plan }, planned, problems),
+            Err(found) => problems.extend(found),
+        }
+    }
 }
 
 pub(crate) fn planned(places: &Places, real_file: &Path, shown: &str) -> Planned {
@@ -673,14 +756,12 @@ pub(crate) fn planned(places: &Places, real_file: &Path, shown: &str) -> Planned
         if module.constants {
             problems.push(at(0, &constant_unset(module.name)));
         }
-        if problems.is_empty() {
-            match plan_of(&locator, (module.name, text, &doc), &mut planned.seen) {
-                Ok(plan) => views::push_labelled(&locator, plan, &mut planned, &mut problems),
-                Err(found) => problems.extend(found),
-            }
-        } else {
-            let _ = plan_of(&locator, (module.name, text, &doc), &mut planned.seen);
-        }
+        plan_each_group(
+            &locator,
+            (module.name, text, &doc),
+            &mut planned,
+            &mut problems,
+        );
         views::seen_if_refused(&locator, (module.name, &problems), &mut planned.viewing);
         planned.problems.extend(
             problems
