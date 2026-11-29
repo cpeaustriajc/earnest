@@ -134,7 +134,7 @@ fn a_temporal_property_that_is_a_forall_over_an_empty_set_is_still_a_rule() {
 }
 
 #[test]
-fn the_note_of_runs_not_played_names_only_runs_quint_test_plays() {
+fn a_check_that_imports_runs_one_name_at_a_time_plays_only_those_quint_test_plays() {
     let recorded = RecordedQuint::new(&QuintFixtures {
         file: "one_name.qnt",
         source: include_str!("../../models/quint_third/one_name/one_name.qnt"),
@@ -144,27 +144,18 @@ fn the_note_of_runs_not_played_names_only_runs_quint_test_plays() {
     });
     let report = recorded.verify(&["--no-cache"]);
     let model = model_named(&report, "OneName");
-    let named: Vec<&str> = model["runsNotPlayed"]
+    let played: Vec<&str> = model["rules"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
+        .filter_map(|rule| rule["id"].as_str())
         .collect();
-    assert!(
-        model["reason"].as_str().is_some_and(|reason| {
-            reason.contains(
-            "the checker does not build `import Spec.specTest` at `one_name.qnt:10` from the file \
-             typechecked as Quint"
-        )
-        }),
-        "the reason names the declaration that keeps the check from being built, at its line\n\
-         {report:#}"
-    );
-    assert!(
-        !named.contains(&"specOverTest"),
+    assert_eq!(
+        (model["status"].as_str(), &model["runsNotPlayed"], played),
+        (Some("pass"), &Value::Null, vec!["specTest", "ownTest"]),
         "`OneName` imports `Spec.specTest` alone (with `init`, `step` and `v`), so `quint test \
-         --main OneName` plays `specTest` and `ownTest` and never `specOverTest`; the note says \
-         it did not play `specOverTest`, which no Quint command plays here\n{report:#}"
+         --main OneName` plays `specTest` and `ownTest` and never `specOverTest`, and so does \
+         the checker\n{report:#}"
     );
 }
 
