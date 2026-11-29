@@ -2,6 +2,7 @@ mod codec;
 mod index;
 mod layout;
 mod level;
+mod rank;
 mod rows;
 
 use codec::{Codec, Kind};
