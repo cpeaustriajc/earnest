@@ -3,6 +3,8 @@ use earnest_tla::{Files, Invariants};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 const INVARIANT_ERROR: &str = "Error: Invariant ";
 const VIOLATED: &str = " is violated";
@@ -326,14 +328,15 @@ fn merged(runs: Vec<TlcRun>) -> TlcRun {
 }
 
 impl Checker<'_> {
-    fn command(&self, files: &Files, config_name: &str) -> Command {
+    fn command(&self, files: &Files, config_name: &str, workers: usize) -> Command {
         let module = format!("{}.tla", files.name);
-        let workers = self.workers.max(1).to_string();
+        let workers = workers.max(1).to_string();
         match self.tool {
             Tool::Tlc => {
+                let java_tmp = Path::new(JAVA_TEMPORARY_FILES).join(config_name);
                 let mut command = Command::new("java");
                 command
-                    .arg(format!("-Djava.io.tmpdir={JAVA_TEMPORARY_FILES}"))
+                    .arg(format!("-Djava.io.tmpdir={}", java_tmp.to_string_lossy()))
                     .arg("-cp")
                     .arg(self.program)
                     .args(["tlc2.TLC", "-continue", "-workers"])
@@ -355,15 +358,26 @@ impl Checker<'_> {
         }
     }
 
-    fn run(&self, files: &Files, config_name: &str, config: &str) -> Result<TlcRun, String> {
+    fn run_with_workers(
+        &self,
+        files: &Files,
+        config_name: &str,
+        config: &str,
+        workers: usize,
+    ) -> Result<TlcRun, String> {
         let name = self.tool.name();
         let failed = |what: &str, error: std::io::Error| {
             format!("{what} in {}: {error}", self.folder.to_string_lossy())
         };
+        if self.tool == Tool::Tlc {
+            let java_tmp = self.folder.join(JAVA_TEMPORARY_FILES).join(config_name);
+            fs::create_dir_all(&java_tmp)
+                .map_err(|error| failed("a temporary folder can't be made", error))?;
+        }
         fs::write(self.folder.join(config_name), config)
             .map_err(|error| failed(&format!("a {name} configuration can't be written"), error))?;
         let output = self
-            .command(files, config_name)
+            .command(files, config_name, workers)
             .current_dir(&self.folder)
             .stdin(Stdio::null())
             .output()
@@ -377,6 +391,55 @@ impl Checker<'_> {
             );
         }
         Ok(run)
+    }
+
+    fn run(&self, files: &Files, config_name: &str, config: &str) -> Result<TlcRun, String> {
+        self.run_with_workers(files, config_name, config, self.workers)
+    }
+
+    fn run_many(&self, files: &Files, jobs: &[(String, String)]) -> Result<Vec<TlcRun>, String> {
+        let available = self.workers.max(1);
+        if self.tool != Tool::Tlc || jobs.len() <= 1 || available <= 1 {
+            return jobs
+                .iter()
+                .map(|(config_name, config)| {
+                    self.run_with_workers(files, config_name, config, available)
+                })
+                .collect();
+        }
+        let concurrency = available.min(jobs.len());
+        let per_run_workers = (available / concurrency).max(1);
+        let next = AtomicUsize::new(0);
+        let mut results: Vec<(usize, Result<TlcRun, String>)> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..concurrency)
+                .map(|_| {
+                    earnest_threads::start(scope, None, || {
+                        let mut done = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some((config_name, config)) = jobs.get(index) else {
+                                break done;
+                            };
+                            done.push((
+                                index,
+                                self.run_with_workers(files, config_name, config, per_run_workers),
+                            ));
+                        }
+                    })
+                    .map_err(|error| error.to_string())
+                })
+                .collect::<Result<_, _>>()?;
+            let mut collected = Vec::with_capacity(jobs.len());
+            for handle in handles {
+                let chunk = handle
+                    .join()
+                    .map_err(|_| "a confirm worker panicked".to_owned())?;
+                collected.extend(chunk);
+            }
+            Ok::<_, String>(collected)
+        })?;
+        results.sort_by_key(|(index, _)| *index);
+        results.into_iter().map(|(_, run)| run).collect()
     }
 
     fn program_word(&self) -> String {
@@ -407,6 +470,123 @@ impl Checker<'_> {
         }
     }
 
+    fn combined_config(files: &Files, indices: &[usize]) -> String {
+        let mut text = files.config_checking(&[]);
+        for &index in indices {
+            for invariant in files.rules[index].names() {
+                text.push_str(INVARIANT);
+                text.push_str(invariant);
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    fn run_individual_rules(
+        &self,
+        files: &Files,
+        indices: &[usize],
+        resolved: &mut [Option<TlcRun>],
+    ) -> Result<(), String> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        let jobs: Vec<(String, String)> = indices
+            .iter()
+            .map(|&index| {
+                (
+                    format!("rule{index}.cfg"),
+                    files.config_judging(&files.rules[index]),
+                )
+            })
+            .collect();
+        for (&index, individual) in indices.iter().zip(self.run_many(files, &jobs)?) {
+            resolved[index] = Some(individual);
+        }
+        Ok(())
+    }
+
+    fn check_tlc(&self, files: &Files) -> Result<(TlcRun, Vec<RuleRun>), String> {
+        if files.rules.is_empty() {
+            let counting = self.run(files, "count.cfg", &files.config_checking(&[]))?;
+            return Ok((counting, Vec::new()));
+        }
+        let mut resolved: Vec<Option<TlcRun>> = vec![None; files.rules.len()];
+        let mut remaining: Vec<usize> = (0..files.rules.len()).collect();
+        let mut counting: Option<TlcRun> = None;
+        let mut round = 0_usize;
+        while !remaining.is_empty() {
+            let config_name = format!("batch{round}.cfg");
+            round += 1;
+            let config = Self::combined_config(files, &remaining);
+            let run = self.run(files, &config_name, &config)?;
+            if !run.errors.is_empty() || run.distinct_states.is_none() {
+                break;
+            }
+            if counting.is_none() {
+                counting = Some(TlcRun {
+                    distinct_states: run.distinct_states,
+                    violated: Vec::new(),
+                    errors: Vec::new(),
+                });
+            }
+            if run.violated.is_empty() {
+                for index in remaining.drain(..) {
+                    resolved[index] = Some(TlcRun {
+                        distinct_states: run.distinct_states,
+                        violated: Vec::new(),
+                        errors: Vec::new(),
+                    });
+                }
+                break;
+            }
+            let prev_len = remaining.len();
+            let mut still_uncertain = Vec::new();
+            let mut judged_only_violated = Vec::new();
+            for index in remaining {
+                let rule = &files.rules[index];
+                if run.violated.contains(&rule.holds) {
+                    resolved[index] = Some(TlcRun {
+                        distinct_states: run.distinct_states,
+                        violated: vec![rule.holds.clone()],
+                        errors: Vec::new(),
+                    });
+                } else if rule
+                    .judged
+                    .as_ref()
+                    .is_some_and(|judged| run.violated.contains(judged))
+                {
+                    judged_only_violated.push(index);
+                } else {
+                    still_uncertain.push(index);
+                }
+            }
+            self.run_individual_rules(files, &judged_only_violated, &mut resolved)?;
+            if still_uncertain.len() == prev_len {
+                remaining = still_uncertain;
+                break;
+            }
+            remaining = still_uncertain;
+        }
+        let counting = match counting {
+            Some(found) => found,
+            None => self.run(files, "count.cfg", &files.config_checking(&[]))?,
+        };
+        self.run_individual_rules(files, &remaining, &mut resolved)?;
+        let rules = files
+            .rules
+            .iter()
+            .zip(resolved)
+            .map(|(exported, run)| RuleRun {
+                id: exported.rule.clone(),
+                invariant: exported.holds.clone(),
+                judged: exported.judged.clone(),
+                run: run.unwrap_or_default(),
+            })
+            .collect();
+        Ok((counting, rules))
+    }
+
     pub(crate) fn check(&self, files: &Files) -> Result<(TlcRun, Vec<RuleRun>), String> {
         fs::create_dir_all(self.folder.join(JAVA_TEMPORARY_FILES)).map_err(|error| {
             format!(
@@ -424,6 +604,9 @@ impl Checker<'_> {
                 self.folder.to_string_lossy()
             )
         })?;
+        if self.tool == Tool::Tlc {
+            return self.check_tlc(files);
+        }
         let counting = self.run(files, "count.cfg", &files.config_checking(&[]))?;
         let mut rules = Vec::new();
         for (number, exported) in files.rules.iter().enumerate() {
@@ -439,17 +622,30 @@ impl Checker<'_> {
     }
 
     pub(crate) fn check_runs(&self, files: &Files) -> Result<Vec<RunsRun>, String> {
-        let mut rules = Vec::new();
-        for (number, property) in files.eventually.iter().enumerate() {
-            let Some(config) = files.config_living(property) else {
-                continue;
-            };
-            rules.push(RunsRun {
-                id: property.rule.clone(),
-                run: self.run(files, &format!("eventually{number}.cfg"), &config)?,
-            });
-        }
-        Ok(rules)
+        let planned: Vec<(String, String, String)> = files
+            .eventually
+            .iter()
+            .enumerate()
+            .filter_map(|(number, property)| {
+                files.config_living(property).map(|config| {
+                    (
+                        property.rule.clone(),
+                        format!("eventually{number}.cfg"),
+                        config,
+                    )
+                })
+            })
+            .collect();
+        let jobs: Vec<(String, String)> = planned
+            .iter()
+            .map(|(_, config_name, config)| (config_name.clone(), config.clone()))
+            .collect();
+        let finished = self.run_many(files, &jobs)?;
+        Ok(planned
+            .into_iter()
+            .zip(finished)
+            .map(|((id, _, _), run)| RunsRun { id, run })
+            .collect())
     }
 }
 

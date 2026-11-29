@@ -1,31 +1,14 @@
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::support::{Sandbox, is_broken_after, rule};
+use crate::support::{Sandbox, binary, is_broken_after, rule};
 
 const RUST_FILE: &str = "case.rs";
 const TYPESCRIPT_FILE: &str = "case.model.ts";
 const CLIMB: &str = include_str!("../../models/fifth_a/climb.ts");
-
-fn binary() -> PathBuf {
-    Sandbox::with(&[]).verify(&[]);
-    let test = env::current_exe().expect("a test knows where its own binary is");
-    let folder = test
-        .ancestors()
-        .find(|folder| {
-            folder
-                .file_name()
-                .is_some_and(|name| name == "deps" || name == "build")
-        })
-        .and_then(Path::parent)
-        .expect("a test binary sits in `deps` or `build` under the folder of its build profile");
-    folder.join(format!("earnest{}", env::consts::EXE_SUFFIX))
-}
 
 struct Ran {
     stdout: String,
