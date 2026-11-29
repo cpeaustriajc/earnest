@@ -21,6 +21,8 @@ The same check is built when the test module exports one name, `export Lib.doubl
 
 A check that imports a module one name at a time, `import Spec.specTest` with `import Spec.init` and others, or one name beside an instance, `import Limit.L` with `import Base(K = L).*`, was compiled, which drops the imported runs, and was `unfinished` with `runs not played`. It is now built, and plays the runs `quint test --main` plays. So is a check that imports a module of pure definitions both whole and under a name, `import lib.*` with `import lib as L`. A module with variables imported both ways is still compiled, as Quint's own TLC run stops on it, and its runs are still listed as not played.
 
+A spec that defines a `type`, with two instances in the test module, kept the check from being built, whether the type was used or not, and two specs that each define a `type` of one name did too. Both are now built. When a check of runs only still can't be built, its message names the cause, the declaration the checker does not build, before the advice to mark the test module.
+
 A check whose runs sit two imports down, `W` importing `L2` importing `L1`, was `unreadable`, as it has nothing to judge, where Quint plays no run and exits `0`. It now passes with `0 runs`, as Quint does, and its result line says why it plays none and which module to mark to play them. When a check of runs only still can't be built, its message names the import that blocks it, not the first one it lists. See [Instances of instances](/reference/quint/#instances-of-instances).
 
 ## November 2026: Quint test modules with two instances of one spec
