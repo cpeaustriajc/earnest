@@ -951,6 +951,9 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
                 unread,
             }) => {
                 let unread = placed_all(unread, places.get(&job.real), job);
+                let quint_names = places.get(&job.real).map_or_else(Vec::new, |found| {
+                    quint_names(&model, &found.runs_quint_tests(&job.check.main))
+                });
                 ModelFile {
                     path: job.shown.clone(),
                     source: format!(
@@ -981,6 +984,7 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
                             })
                             .flatten(),
                         runs_not_played,
+                        quint_names,
                         not_judged,
                         unread,
                         quint: Some(as_asked(job)),
@@ -995,6 +999,27 @@ pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
         });
     }
     one_per_file(files)
+}
+
+fn quint_names(model: &earnest_ir::Model, tested: &[String]) -> Vec<(String, String)> {
+    model
+        .runs
+        .scripts
+        .iter()
+        .filter_map(|script| {
+            let id = &script.id;
+            let ending = format!("{QUALIFIED}{id}");
+            let alike: Vec<&String> = tested
+                .iter()
+                .filter(|name| *name == id || name.ends_with(&ending))
+                .collect();
+            let named = match alike.as_slice() {
+                [only] => *only,
+                _ => alike.iter().find(|name| *name == &id)?,
+            };
+            Some((id.clone(), named.clone()))
+        })
+        .collect()
 }
 
 fn placed_all(located: Vec<Located>, places: Option<&Places>, job: &Job) -> Vec<Problem> {

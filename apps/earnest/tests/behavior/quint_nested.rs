@@ -369,3 +369,39 @@ fn one_job_and_four_give_the_same_answers() {
     assert_eq!(one["summary"]["models"], 14, "{one}");
     assert_eq!(one, answers("4"));
 }
+
+#[test]
+fn each_run_carries_the_name_quint_test_prints_beside_its_short_name() {
+    let sandbox = with_samples();
+    let quint_names = |file: &str, main: &str| -> Vec<(String, String)> {
+        let report = verified(&sandbox, file);
+        model(&report, main)["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|rule| {
+                (
+                    rule["id"].as_str().unwrap_or_default().to_owned(),
+                    rule["quintName"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        quint_names("other", "CounterWitnesses"),
+        pairs(&[
+            ("reachesMaxTest", "T::reachesMaxTest"),
+            ("otherTest", "O::otherTest")
+        ]),
+        "`quint test --main CounterWitnesses` prints `O::otherTest` and `T::reachesMaxTest`"
+    );
+    assert_eq!(
+        quint_names("nested", "Top"),
+        pairs(&[
+            ("upTest", "Top::Mid::upTest"),
+            ("midTest", "Top::Mid::midTest"),
+            ("topTest", "topTest")
+        ]),
+        "an instance's runs are named after the check's module, as Quint names them"
+    );
+}
