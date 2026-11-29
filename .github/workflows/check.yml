@@ -123,6 +123,7 @@ jobs:
           tool: cargo-deny
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           shared-key: clippy
           cache-all-crates: true
       - run: cargo deny check
@@ -151,6 +152,7 @@ jobs:
           echo "VERUS_VERSION=$version" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           shared-key: verus-${{ env.VERUS_VERSION }}
           cache-all-crates: true
       - run: cargo verus focus
@@ -195,6 +197,7 @@ jobs:
         if: matrix.needs_bun
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           shared-key: test-${{ matrix.shard }}
           cache-all-crates: true
       - uses: actions/cache@v6
@@ -226,6 +229,7 @@ jobs:
           tool: sccache
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ hashFiles('Cargo.toml') }}
           shared-key: release
           cache-all-crates: true
       - uses: actions/cache@v6
@@ -240,17 +244,19 @@ jobs:
             https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar &
           pid_tlc=$!
           cargo build --release --locked -p earnest-cli -p earnest_benchmark
-          cargo test --release --no-run --locked -p earnest_break_it --features tlc --test tlc --test break_it --message-format=json > "$RUNNER_TEMP/bins.json"
+          cargo build --locked -p earnest-cli
+          cargo test --no-run --locked -p earnest_break_it --features tlc --test tlc --test break_it --message-format=json > "$RUNNER_TEMP/bins.json"
           tlc_bin=$(jq -r 'select(.target.name == "tlc" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
           break_it_bin=$(jq -r 'select(.target.name == "break_it" and .executable != null) | .executable' "$RUNNER_TEMP/bins.json")
           cp target/release/earnest "$RUNNER_TEMP/ci-artifact/earnest"
+          cp target/debug/earnest "$RUNNER_TEMP/ci-artifact/earnest-dev"
           cp target/release/benchmark "$RUNNER_TEMP/ci-artifact/benchmark"
           cp "$tlc_bin" "$RUNNER_TEMP/ci-artifact/tlc-tests"
           cp "$break_it_bin" "$RUNNER_TEMP/ci-artifact/break-it-tests"
           target/release/earnest verify --no-cache tasks/models
-          EARNEST_PREBUILT_BINARY="$PWD/target/release/earnest" cargo test --release --locked -p earnest_models
-          cargo test --release --locked -p earnest_break_it --lib
-          cargo test --release --locked -p earnest_break_it --doc
+          EARNEST_PREBUILT_BINARY="$PWD/target/debug/earnest" cargo test --locked -p earnest_models
+          cargo test --locked -p earnest_break_it --lib
+          cargo test --locked -p earnest_break_it --doc
           wait "$pid_tlc"
       - run: sccache --show-stats
       - uses: actions/upload-artifact@v7
@@ -317,8 +323,8 @@ jobs:
         with:
           node-version: latest
       - run: |
-          chmod +x target/ci-artifact/earnest target/ci-artifact/break-it-tests
-          EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest" target/ci-artifact/break-it-tests
+          chmod +x target/ci-artifact/earnest-dev target/ci-artifact/break-it-tests
+          EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest-dev" target/ci-artifact/break-it-tests
 
   benchmark:
     needs: build-release
@@ -407,24 +413,25 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: ${{ matrix.java_opts }}
         run: |
-          chmod +x target/ci-artifact/earnest target/ci-artifact/tlc-tests
-          export EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest"
+          chmod +x target/ci-artifact/earnest target/ci-artifact/earnest-dev target/ci-artifact/tlc-tests
+          export EARNEST_PREBUILT_BINARY="$PWD/target/ci-artifact/earnest-dev"
           export EARNEST_TLC_JAR="$PWD/target/ci-artifact/tla2tools.jar"
+          release="$PWD/target/ci-artifact/earnest"
           root="$PWD"
           run_model() {
             tmp=$(mktemp -d)
             trap 'rm -rf "$tmp"' RETURN
-            (cd "$tmp" && "$EARNEST_PREBUILT_BINARY" confirm --jobs 1 --tlc "$EARNEST_TLC_JAR" "$root/$1")
+            (cd "$tmp" && "$release" confirm --jobs 1 --tlc "$EARNEST_TLC_JAR" "$root/$1")
           }
-          export root
+          export release root
           export -f run_model
           case "${{ matrix.shard }}" in
             models-cache)
-              "$EARNEST_PREBUILT_BINARY" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/cache.rs
+              "$release" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/cache.rs
               ;;
             models-pool-outcome)
-              "$EARNEST_PREBUILT_BINARY" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/pool.rs
-              "$EARNEST_PREBUILT_BINARY" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/outcome.rs
+              "$release" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/pool.rs
+              "$release" confirm --tlc "$EARNEST_TLC_JAR" tasks/models/src/outcome.rs
               ;;
             models-conformance-ts)
               printf '%s\0' \
