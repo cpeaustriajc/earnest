@@ -311,7 +311,7 @@ impl Places {
             .map_or_else(Vec::new, |_| runs_held(main, compiled))
     }
 
-    fn runs_quint_tests(&self, main: &str) -> Vec<String> {
+    pub(crate) fn runs_quint_tests(&self, main: &str) -> Vec<String> {
         let mut found: Vec<String> = Vec::new();
         for each in self.reached(main) {
             let tested = each.tested;

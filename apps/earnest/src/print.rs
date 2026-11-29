@@ -488,6 +488,7 @@ mod tests {
                 kind: None,
                 reason: None,
                 repeats_from: None,
+                quint_name: None,
             }],
             findings: Vec::new(),
         }
