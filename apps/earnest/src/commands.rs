@@ -12,15 +12,15 @@ use crate::print::{
 use crate::quint;
 use crate::reading::{ModelFile, load, read};
 use crate::run::{
-    Bounds, ExpectedPaths, Expecting, Graphs, Ran, Search, Stops, checked, detail_of,
-    explore_expecting, reason_of,
+    Bounds, Checked, ExpectedPaths, Expecting, Graphs, Ran, Search, Stops, checked, detail_of,
+    explore_expecting, reason_of, stop_once_broken,
 };
 use crate::select::{Target, held_back, select, select_with_removed};
 use earnest_chart::{
     Answered, Charted, Detailed, RuleChange, RuleChanges, Section, Unreadable, detail_lines,
     one_line, report_with_details, rule_changes_section, skipped_section,
 };
-use earnest_check::Status;
+use earnest_check::{EVERY_EXPECTED_FOUND, Status};
 use earnest_tla::{BEYOND_32_BITS_COMPUTED, Files, limits, write, write_apart_from};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -532,8 +532,9 @@ pub(crate) fn confirm_command(arguments: &Confirm) -> Result<Exit, String> {
         bounds,
         Graphs::Dropped,
     );
+    let early = searched_early_where_endless(arguments, &targets, &ran, bounds);
     let mut everything_agrees = true;
-    for (position, (target, ran)) in targets.iter().zip(&ran).enumerate() {
+    for (position, ((target, ran), early)) in targets.iter().zip(&ran).zip(&early).enumerate() {
         let model = &target.readable.model;
         let ours = match checked(target.readable, ran) {
             Ok(ours) => ours,
@@ -582,16 +583,13 @@ pub(crate) fn confirm_command(arguments: &Confirm) -> Result<Exit, String> {
             to_stdout(&confirm_lines(&ours, &found, &beyond, *tool).join("\n"));
         }
         if arguments.quint {
-            let found = quint_differences(&Asked {
-                checked: &ours,
-                quint: target.readable.quint.as_ref(),
-                expected: &target.readable.expected,
-                beyond_tlc,
-                compiled: &target.file.source,
-                folder: quint_folder(),
-            });
-            everything_agrees &= found.is_empty();
-            to_stdout(&quint_lines(&ours, &found).join("\n"));
+            match quint_agrees(target, ours, early.as_ref(), beyond_tlc) {
+                Ok(agrees) => everything_agrees &= agrees,
+                Err(error) => {
+                    to_stderr(&format!("error: {error}"));
+                    return Ok(Exit::Failed);
+                }
+            }
         }
     }
     say_what_was_skipped(&skipped, &no_model);
@@ -602,6 +600,67 @@ pub(crate) fn confirm_command(arguments: &Confirm) -> Result<Exit, String> {
     } else {
         Exit::Failed
     })
+}
+
+fn quint_agrees(
+    target: &Target<'_>,
+    ours: Checked,
+    early: Option<&Ran>,
+    beyond_tlc: Vec<String>,
+) -> Result<bool, String> {
+    let ours = match early {
+        Some(early) => checked(target.readable, early)?,
+        None => ours,
+    };
+    let found = quint_differences(&Asked {
+        checked: &ours,
+        quint: target.readable.quint.as_ref(),
+        expected: &target.readable.expected,
+        beyond_tlc,
+        compiled: &target.file.source,
+        folder: quint_folder(),
+    });
+    to_stdout(&quint_lines(&ours, &found).join("\n"));
+    Ok(found.is_empty())
+}
+
+fn searched_early_where_endless(
+    arguments: &Confirm,
+    targets: &[Target<'_>],
+    ran: &[Ran],
+    bounds: Bounds,
+) -> Vec<Option<Ran>> {
+    if !arguments.quint {
+        return targets.iter().map(|_| None).collect();
+    }
+    let every = searched(targets, None, Stops::Early);
+    let again: Vec<Expecting<'_>> = every
+        .iter()
+        .zip(ran)
+        .filter(|(expecting, ran)| cut_short_with_only_expected(expecting, ran))
+        .map(|(expecting, _)| *expecting)
+        .collect();
+    let mut early = explore_expecting(&again, bounds, Graphs::Dropped).into_iter();
+    every
+        .iter()
+        .zip(ran)
+        .map(|(expecting, ran)| {
+            if !cut_short_with_only_expected(expecting, ran) {
+                return None;
+            }
+            early
+                .next()
+                .filter(|early| early.outcome.reason.as_deref() == Some(EVERY_EXPECTED_FOUND))
+        })
+        .collect()
+}
+
+fn cut_short_with_only_expected(expecting: &Expecting<'_>, ran: &Ran) -> bool {
+    ran.outcome
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason != EVERY_EXPECTED_FOUND)
+        && !stop_once_broken(&expecting.search, expecting.expected).is_empty()
 }
 
 fn warn_of_read_in_part(targets: &[Target<'_>]) -> bool {
