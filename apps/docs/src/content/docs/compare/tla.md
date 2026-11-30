@@ -140,26 +140,30 @@ Limits:
 
 [everystate](https://github.com/mattzcarey/everystate) is a TLA+ model checker written in Rust. It reads `.tla` and `.cfg` files and needs no Java. Its `BENCHMARK.md` times 15 TLA+ models against TLC. Agents ported 14 of them to earnest Rust models (`tasks/benchmark/models/everystate/`), so that each port finds the same number of distinct states as everystate.
 
-With 4 workers, earnest was faster on 8 of the 14 models, and the two tools took the same time on Barriers. everystate was faster on the other 5: Philosophers, SimpleRegular, MCNanoMedium, MCLamportMutex and MCbtree. Earnest used less memory on all 14, with 1 worker and with 4.
+With 4 workers, earnest was faster on 9 of the 14 models, and the two tools took the same time on SimpleRegular. everystate was faster on the other 4: Philosophers, MCNanoMedium, MCLamportMutex and MCbtree. Earnest used less memory on all 14, with 1 worker and with 4.
 
 | Model | Distinct states | everystate, 1 worker | earnest, 1 worker | everystate, 4 workers | earnest, 4 workers | everystate time / earnest time, 4 workers | Peak memory, 4 workers: everystate / earnest |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Commit | 282,251 | 1.60 s | 1.21 s | 698 ms | 404 ms | 1.7 | 106 / 30 MiB |
-| Philosophers | 128,889 | 343 ms | 1.02 s | 187 ms | 338 ms | 0.6 | 53 / 14 MiB |
-| Queue | 44,044 | 57 ms | 13 ms | 57 ms | 11 ms | 5.4 | 53 / 17 MiB |
-| TCommit | 34 | 28 ms | 5 ms | 28 ms | 5 ms | 5.6 | 53 / 7 MiB |
-| ACP_SB_TLC | 54,944 | 144 ms | 62 ms | 115 ms | 30 ms | 3.8 | 53 / 12 MiB |
-| StaleShrinkV6Wait2x | 43,348 | 145 ms | 218 ms | 116 ms | 98 ms | 1.2 | 53 / 11 MiB |
-| Barriers, no `PROPERTY` | 29,279 | 336 ms | 631 ms | 226 ms | 223 ms | 1.0 | 53 / 11 MiB |
-| SimpleRegular | 277,726 | 1.52 s | 3.19 s | 821 ms | 1.07 s | 0.8 | 121 / 28 MiB |
-| Paxos, no `SYMMETRY` or `PROPERTY` | 48,514 | 2.33 s | 1.63 s | 724 ms | 510 ms | 1.4 | 53 / 13 MiB |
-| VoteProof, no `PROPERTIES` | 6,962 | 1.24 s | 704 ms | 493 ms | 209 ms | 2.4 | 53 / 10 MiB |
-| MCNanoMedium, no `VIEW` | 552,991 | 9.06 s | 26.45 s | 3.44 s | 8.44 s | 0.4 | 522 / 183 MiB |
-| MCLamportMutex | 724,274 | 4.18 s | 11.51 s | 1.56 s | 4.51 s | 0.3 | 216 / 134 MiB |
-| MCbtree | 374,727 | 5.23 s | 7.51 s | 2.12 s | 3.02 s | 0.7 | 393 / 54 MiB |
-| GameOfLife | 65,536 | 4.89 s | 2.46 s | 4.83 s | 711 ms | 6.8 | 53 / 15 MiB |
+| Commit | 282,251 | 4.63 s | 3.11 s | 1.92 s | 941 ms | 2.0 | 109 / 19 MiB |
+| Philosophers | 128,889 | 949 ms | 2.56 s | 432 ms | 760 ms | 0.6 | 63 / 15 MiB |
+| Queue | 44,044 | 132 ms | 48 ms | 112 ms | 23 ms | 4.8 | 40 / 15 MiB |
+| TCommit | 34 | 48 ms | 10 ms | 46 ms | 9 ms | 4.9 | 40 / 15 MiB |
+| ACP_SB_TLC | 54,944 | 391 ms | 165 ms | 252 ms | 81 ms | 3.1 | 57 / 15 MiB |
+| StaleShrinkV6Wait2x | 43,348 | 378 ms | 548 ms | 227 ms | 211 ms | 1.1 | 56 / 15 MiB |
+| Barriers, no `PROPERTY` | 29,279 | 993 ms | 1.75 s | 612 ms | 554 ms | 1.1 | 47 / 15 MiB |
+| SimpleRegular | 277,726 | 4.20 s | 7.31 s | 2.38 s | 2.36 s | 1.0 | 135 / 18 MiB |
+| Paxos, no `SYMMETRY` or `PROPERTY` | 48,514 | 6.02 s | 3.75 s | 1.94 s | 1.27 s | 1.5 | 59 / 15 MiB |
+| VoteProof, no `PROPERTIES` | 6,962 | 3.49 s | 1.84 s | 1.07 s | 536 ms | 2.0 | 47 / 15 MiB |
+| MCNanoMedium, no `VIEW` | 552,991 | 25.76 s | 82.35 s | 8.31 s | 23.67 s | 0.4 | 436 / 175 MiB |
+| MCLamportMutex | 724,274 | 12.23 s | 33.50 s | 3.91 s | 12.76 s | 0.3 | 222 / 124 MiB |
+| MCbtree | 374,727 | 14.25 s | 22.34 s | 5.56 s | 7.72 s | 0.7 | 379 / 47 MiB |
+| GameOfLife | 65,536 | 12.13 s | 6.28 s | 3.33 s | 1.76 s | 1.9 | 65 / 15 MiB |
 
 A ratio above 1 means earnest was faster. With 1 worker, earnest was faster on 7 of the 14.
+
+Where earnest's time goes on the 4 models everystate wins: their states are maps, sets and sequences of records, such as `network: Map<Link, Seq<Msg, 3>>` in MCLamportMutex. Earnest runs actions on such fields as trees of values, not on its packed rows. Under callgrind, 65% to 75% of the instructions are this evaluation of guards and updates. Each helper method is lowered into the caller as a chain of bindings, and a lookup with a record key, such as `self.req.get(link(p, q))`, builds that record first.
+
+Two engine changes came from these profiles. A record or collection of constants, such as the default of an `unwrap_or`, is now built once, not on every evaluation: 12% fewer instructions on Philosophers. A worker now reuses the local slots of its last state, not allocating and clearing them for every state: MCNanoMedium has 3,119 slots, and this saves 12% of its instructions. Measured run for run on the same VM, 5 rounds, the two together took Philosophers from 2.94 s to 2.57 s with 1 worker and SimpleRegular from 8.78 s to 7.48 s.
 
 What the ports leave out:
 
@@ -171,8 +175,8 @@ What the ports leave out:
 
 Method:
 
-- Machine: an Apple M4 Mac with 10 cores. This is not the Linux VM of the section above, so don't compare the times across the two sections.
-- Tools: earnest 0.2.1 (`ee4bedd1`) built with `cargo build --release -p earnest-cli`, and everystate 0.4.2 from npm.
+- Machine: the cloud Linux VM of the section above, with 4 vCPUs (Intel Xeon @ 2.10GHz) and 15.7 GiB of memory.
+- Tools: earnest 0.2.1 (`613a89ec`) built with `cargo build --release -p earnest-cli` and rustc 1.100.1, and everystate 0.4.2 from npm.
 - Models: the TLA+ files are the commits that everystate's `scripts/fetch-refs.sh` pins: `aidenybai/tla-ts` at `779361f` for Commit, Philosophers and Queue, and `tlaplus/Examples` at `334c398` for the rest.
 - Runs: each tool runs once unmeasured, then 3 times in turn. The table gives the median wall time and the largest peak resident set. Before timing, the script stops if the two tools find different numbers of distinct states.
 - earnest ran `earnest verify --no-cache --json --jobs <n> --max-states 20000000`. everystate ran `everystate -json -workers <n> -config <cfg> <module>.tla` in the spec's folder.
@@ -190,8 +194,8 @@ The raw times of every run are in `tasks/benchmark/everystate_suite.json`.
 Limits:
 
 - Agents wrote the ports from the TLA+ files, and nobody tuned them for speed. A port written another way can be faster or slower.
-- This is one Mac on one day, with 3 measured runs a row.
-- everystate's own tables were measured on a 4-core Linux VM, so its published times differ from the times here.
+- This is one VM on one day, with 3 measured runs a row. Rows under 100 ms mostly measure process start.
+- everystate's own tables were measured on another 4-core Linux VM, so its published times differ from the times here.
 
 ## Other checkers
 
