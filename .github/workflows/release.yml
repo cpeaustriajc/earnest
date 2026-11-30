@@ -329,18 +329,14 @@ jobs:
           cat tap/Formula/earnest.rb
       - name: Push the formula to the tap
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          git clone "https://x-access-token:$TAP_TOKEN@github.com/$TAP.git" checkout
-          mkdir -p checkout/Formula
-          cp tap/Formula/earnest.rb checkout/Formula/earnest.rb
-          cd checkout
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/earnest.rb
-          if git diff --cached --quiet; then
+          path=Formula/earnest.rb
+          current=$(gh api "repos/$TAP/contents/$path" --jq '.sha + " " + .content' 2>/dev/null || true)
+          if [ -n "$current" ] && [ "$(echo "${current#* }" | base64 --decode)" = "$(cat tap/$path)" ]; then
             echo "The tap already holds earnest $VERSION"
-          else
-            git commit --message "earnest $VERSION"
-            git push
+            exit 0
           fi
+          args=(--method PUT "repos/$TAP/contents/$path" --field "message=earnest $VERSION" --field "content=$(base64 --wrap=0 < tap/$path)")
+          if [ -n "$current" ]; then args+=(--field "sha=${current%% *}"); fi
+          gh api "${args[@]}"
