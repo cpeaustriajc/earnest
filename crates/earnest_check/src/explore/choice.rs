@@ -125,7 +125,7 @@ impl Search<'_> {
             values: &state,
             row: is_row.then_some(row.as_slice()),
         };
-        self.expand(None, Asked::Everything).state(
+        self.expand(None, Asked::Everything).state_any(
             base,
             outside,
             &mut choice,
@@ -152,7 +152,7 @@ impl Search<'_> {
             values: &state,
             row: is_row.then_some(row.as_slice()),
         };
-        self.expand(None, Asked::Everything).state(
+        self.expand(None, Asked::Everything).state_any(
             base,
             outside,
             &mut inputs,

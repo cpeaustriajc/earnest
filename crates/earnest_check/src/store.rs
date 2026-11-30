@@ -6,7 +6,7 @@ mod rank;
 mod rows;
 
 use codec::{Codec, Kind};
-use earnest_ir::{Field, Slot};
+use earnest_ir::{BagLayout, Bags, Field, Slot};
 use earnest_value::{Domain, Value};
 use index::{Claim, Index};
 pub(crate) use index::{Found, Lookup, SHARD_COUNT, shard_of};
@@ -15,6 +15,7 @@ use level::Level;
 pub(crate) use level::{Fresh, Spread};
 use rows::{Parents, Rows};
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Placed {
@@ -54,16 +55,29 @@ fn decode(codecs: &[Codec], row: &[u64], values: &mut Vec<Value>) {
         }
     } else {
         values.clear();
-        values.extend(codecs.iter().map(|codec| codec.value(codec.read(row))));
+        values.extend(codecs.iter().map(|codec| codec.get(row)));
     }
 }
 
 impl Store {
     pub(crate) fn new(fields: &[Field], most: usize, lookup: Lookup) -> Self {
         let domains: Vec<&Domain> = fields.iter().map(|field| &field.domain).collect();
+        let bags = Arc::new(Bags::default());
         let kinds: Vec<(Kind, u32)> = domains
             .iter()
-            .map(|domain| Codec::kind_of(domain))
+            .map(|domain| match Codec::kind_of(domain) {
+                (Kind::Grown { dict, domain }, width) => match BagLayout::of(&domain) {
+                    Some(layout) => (
+                        Kind::Bag {
+                            layout,
+                            bags: Arc::clone(&bags),
+                        },
+                        codec::BAG_BITS,
+                    ),
+                    None => (Kind::Grown { dict, domain }, width),
+                },
+                other => other,
+            })
             .collect();
         let widths: Vec<u32> = kinds.iter().map(|(_, width)| *width).collect();
         let layout = RowLayout::of(&domains, &widths);
@@ -125,6 +139,10 @@ impl Store {
         self.codecs.iter().map(Codec::slot).collect()
     }
 
+    pub(crate) fn laid(&self) -> Vec<Option<earnest_ir::Placed<'_>>> {
+        self.codecs.iter().map(Codec::laid).collect()
+    }
+
     pub(crate) fn decoder(&self) -> Option<Decoder> {
         self.grown.is_empty().then(|| Decoder {
             codecs: self.codecs.clone(),
@@ -132,10 +150,7 @@ impl Store {
     }
 
     pub(crate) fn values_of(&self, row: &[u64]) -> Box<[Value]> {
-        self.codecs
-            .iter()
-            .map(|codec| codec.value(codec.read(row)))
-            .collect()
+        self.codecs.iter().map(|codec| codec.get(row)).collect()
     }
 
     pub(crate) fn read_state(
@@ -199,14 +214,9 @@ impl Store {
         if let (Some(slot), Value::Int(number)) = (self.layout.number(position), value) {
             return slot.write(row, *number);
         }
-        let Some(codec) = self.codecs.get(position) else {
-            return false;
-        };
-        let Some(code) = codec.code(value) else {
-            return false;
-        };
-        codec.write(row, code);
-        true
+        self.codecs
+            .get(position)
+            .is_some_and(|codec| codec.put(row, value))
     }
 
     pub(crate) fn encode(&self, values: &[Value], row: &mut Vec<u64>) -> bool {
@@ -224,6 +234,9 @@ impl Store {
         row.resize(self.layout.words(), 0);
         values.len() == self.codecs.len()
             && self.codecs.iter_mut().zip(values).all(|(codec, value)| {
+                if codec.put(row, value) {
+                    return true;
+                }
                 let Some(code) = codec.code_or_add(value) else {
                     return false;
                 };
