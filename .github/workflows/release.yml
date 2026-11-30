@@ -299,3 +299,48 @@ jobs:
           else
             gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --generate-notes
           fi
+
+  homebrew:
+    needs: [versions, github]
+    if: needs.versions.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.versions.outputs.version }}
+      TAP: cpeaustriajc/homebrew-tap
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Check the downloaded files
+        working-directory: dist
+        run: sha256sum --check ./*.sha256
+      - name: Write the formula for this release
+        run: |
+          mkdir -p tap/Formula
+          python3 -I .github/scripts/render_formula.py packaging/homebrew/earnest.rb.in "$VERSION" dist > tap/Formula/earnest.rb
+          cat tap/Formula/earnest.rb
+      - name: Push the formula to the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          git clone "https://x-access-token:$TAP_TOKEN@github.com/$TAP.git" checkout
+          mkdir -p checkout/Formula
+          cp tap/Formula/earnest.rb checkout/Formula/earnest.rb
+          cd checkout
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/earnest.rb
+          if git diff --cached --quiet; then
+            echo "The tap already holds earnest $VERSION"
+          else
+            git commit --message "earnest $VERSION"
+            git push
+          fi
