@@ -113,7 +113,7 @@ A rerun skips each crate and package that already has this version, so a release
 
 ### The Homebrew tap
 
-The `homebrew` job runs after the archives are on the release. It fills `packaging/homebrew/earnest.rb.in` with the version and the SHA-256 of each archive, and pushes `Formula/earnest.rb` to the `cpeaustriajc/homebrew-tap` repository. It needs the repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained token with read and write access to the contents of that one repository. Create the tap repository before the first release, with a `Formula` folder.
+The `homebrew` job runs after the archives are on the release. It fills `packaging/homebrew/earnest.rb.in` with the version and the SHA-256 of each archive, and writes `Formula/earnest.rb` to the `cpeaustriajc/homebrew-tap` repository with `gh api`. It needs the repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained token with read and write access to the contents of that one repository. Create the tap repository before the first release, with a `Formula` folder.
 
 ## Benchmarks and speed changes
 
