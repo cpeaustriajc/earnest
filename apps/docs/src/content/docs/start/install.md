@@ -13,6 +13,14 @@ curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.s
 irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex
 ```
 
+With Homebrew, on macOS or Linux, install the newest release from the `cpeaustriajc/tap` tap. Homebrew checks the SHA-256 of each archive.
+
+```sh title="Homebrew"
+brew install cpeaustriajc/tap/earnest
+```
+
+Run `brew upgrade earnest` to update.
+
 Set `EARNEST_INSTALL_DIR` to install in another folder. Run the script again to update to the newest release.
 
 ## Install a nightly build
