@@ -122,9 +122,14 @@ pub(crate) trait Successors {
 
 #[derive(Debug, Default)]
 pub(crate) struct Scratch {
+    buffers: Buffers,
+    work: Work,
+}
+
+#[derive(Debug, Default)]
+struct Buffers {
     values: Vec<Value>,
     frame: Spare,
-    work: Work,
 }
 
 #[derive(Debug, Default)]
@@ -740,8 +745,7 @@ fn next_updates(
 struct Values<'v> {
     row: Option<&'v [u64]>,
     given: &'v [Value],
-    spare: Option<&'v mut Vec<Value>>,
-    left: &'v mut Spare,
+    spare: Option<&'v mut Buffers>,
     decoder: Option<&'v Decoder>,
     fields: usize,
     slots: usize,
@@ -756,7 +760,6 @@ impl<'v> Values<'v> {
             row,
             given,
             spare,
-            left,
             decoder,
             fields,
             slots,
@@ -765,7 +768,11 @@ impl<'v> Values<'v> {
             frame,
         } = self;
         frame.get_or_insert_with(|| {
-            let values: &'v [Value] = match (*row, spare.take()) {
+            let (buffer, left) = match spare.take() {
+                Some(Buffers { values, frame }) => (Some(values), std::mem::take(frame)),
+                None => (None, Spare::default()),
+            };
+            let values: &'v [Value] = match (*row, buffer) {
                 (Some(row), Some(buffer)) if given.len() != *fields => {
                     match decoder {
                         Some(decoder) => decoder.decode(row, buffer),
@@ -777,7 +784,7 @@ impl<'v> Values<'v> {
                 _ => given,
             };
             *state = values;
-            Frame::reusing(values, *slots, std::mem::take(*left)).until(*deadline)
+            Frame::reusing(values, *slots, left).until(*deadline)
         })
     }
 
@@ -810,12 +817,10 @@ impl<'v> Values<'v> {
     }
 }
 
-impl Drop for Values<'_> {
-    fn drop(&mut self) {
-        if let Some(frame) = self.frame.take() {
-            *self.left = frame.into_spare();
-        }
-    }
+#[cold]
+#[inline(never)]
+fn released(frame: Frame<'_>) -> Spare {
+    frame.into_spare()
 }
 
 const TICKS_BETWEEN_CLOCK_READS: u32 = 1024;
@@ -1397,8 +1402,7 @@ impl Expand<'_> {
         let mut values = Values {
             row: base.row,
             given: base.values,
-            spare: Some(&mut scratch.values),
-            left: &mut scratch.frame,
+            spare: Some(&mut scratch.buffers),
             decoder: self.from_rows.decoder.as_ref(),
             fields: model.fields.len(),
             slots: self.slots,
@@ -1406,57 +1410,62 @@ impl Expand<'_> {
             state: base.values,
             frame: None,
         };
-        for (position, rule) in model.rules.iter().enumerate() {
-            if !asked(self.only_rule, &rule.id) {
-                continue;
-            }
-            let packed = self.from_rows.rules.get(position).and_then(Option::as_ref);
-            match values.judge(packed, &rule.holds) {
-                Ok(true) => {}
-                Ok(false) => found.broken.push(position),
-                Err(fault) => {
-                    let fault = values.told_apart(fault, &rule.holds);
-                    found.note(Whence::Rule(position), fault);
-                    found.unjudged.push(position);
+        'judged: {
+            for (position, rule) in model.rules.iter().enumerate() {
+                if !asked(self.only_rule, &rule.id) {
+                    continue;
+                }
+                let packed = self.from_rows.rules.get(position).and_then(Option::as_ref);
+                match values.judge(packed, &rule.holds) {
+                    Ok(true) => {}
+                    Ok(false) => found.broken.push(position),
+                    Err(fault) => {
+                        let fault = values.told_apart(fault, &rule.holds);
+                        found.note(Whence::Rule(position), fault);
+                        found.unjudged.push(position);
+                    }
                 }
             }
-        }
-        found.width = values.width();
-        if self.asked == Asked::RulesOnly || found.clock == Clock::Stopped {
-            return found;
-        }
-        let mut expansion = Expansion {
-            values: &mut values,
-            tally: Tally {
-                timer: Timer {
-                    deadline: self.budget.deadline,
-                    ticks: 0,
-                    expired: false,
+            found.width = values.width();
+            if self.asked == Asked::RulesOnly || found.clock == Clock::Stopped {
+                break 'judged;
+            }
+            let mut expansion = Expansion {
+                values: &mut values,
+                tally: Tally {
+                    timer: Timer {
+                        deadline: self.budget.deadline,
+                        ticks: 0,
+                        expired: false,
+                    },
+                    moving: Enabling::default(),
+                    most: self.budget.successors,
+                    offered: 0,
                 },
-                moving: Enabling::default(),
-                most: self.budget.successors,
-                offered: 0,
-            },
-            found: &mut found,
-            sink,
-            scratch: &mut scratch.work,
-        };
-        for (position, planned) in self.moves.iter().enumerate() {
-            expansion.action(position, planned);
-            if expansion.found.clock == Clock::Stopped {
-                return found;
+                found: &mut found,
+                sink,
+                scratch: &mut scratch.work,
+            };
+            for (position, planned) in self.moves.iter().enumerate() {
+                expansion.action(position, planned);
+                if expansion.found.clock == Clock::Stopped {
+                    break 'judged;
+                }
+                if expansion.sink.done() {
+                    break;
+                }
             }
-            if expansion.sink.done() {
-                break;
+            let moving = expansion.tally.moving;
+            if !moving.enabled {
+                let ending = expansion.marked_end(model, &self.from_rows.ends);
+                expansion.found.ended = ending.enabled;
+                expansion.found.stuck = !ending.enabled && !ending.unsure && !moving.unsure;
             }
+            found.width = values.width();
         }
-        let moving = expansion.tally.moving;
-        if !moving.enabled {
-            let ending = expansion.marked_end(model, &self.from_rows.ends);
-            expansion.found.ended = ending.enabled;
-            expansion.found.stuck = !ending.enabled && !ending.unsure && !moving.unsure;
+        if let Some(frame) = values.frame.take() {
+            scratch.buffers.frame = released(frame);
         }
-        found.width = values.width();
         found
     }
 }
