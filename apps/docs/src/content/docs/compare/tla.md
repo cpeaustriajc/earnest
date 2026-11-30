@@ -1,6 +1,6 @@
 ---
 title: Earnest, TLA+ and Quint on real apps
-description: Five open-source apps, the bugs earnest found in them, and 18 models checked by earnest, TLC and Quint.
+description: Compare earnest with TLC, Quint and everystate on five open-source apps, scaling models and everystate's own benchmark.
 ---
 
 We gave an agent one sentence for each of four open-source apps: "find all implicit state machines to the <app> using `earnest`". Nothing else: no models to start from, no hints about where to look. Each agent cloned the app, read its code, wrote the machines it found as earnest models in the app's own language, and ran `earnest verify`. We then ran TLC on earnest's TLA+ export of every model.
@@ -135,6 +135,68 @@ Limits:
 - TLC and Quint ran with their own defaults. Their memory follows the JVM heap: a quarter of the machine's memory for plain TLC, 8 GiB under Quint. Another `-Xmx` changes their peak memory and can change their time.
 - Apalache answers a different question well: it checks bounded paths symbolically and can handle values too large to list. A wide grid of small numbers is a poor fit for it.
 - This is one machine on one day. A shared cloud VM adds noise, and the [benchmark notes](https://github.com/cpeaustriajc/earnest/blob/main/tasks/benchmark/README.md) show the same earnest build running up to 1.9 times slower on another machine of the same size.
+
+## everystate on its own benchmark
+
+[everystate](https://github.com/mattzcarey/everystate) is a TLA+ model checker written in Rust. It reads `.tla` and `.cfg` files and needs no Java. Its `BENCHMARK.md` times 15 TLA+ models against TLC. Agents ported 14 of them to earnest Rust models (`tasks/benchmark/models/everystate/`), so that each port finds the same number of distinct states as everystate.
+
+With 4 workers, earnest was faster on 8 of the 14 models, and the two tools took the same time on Barriers. everystate was faster on the other 5: Philosophers, SimpleRegular, MCNanoMedium, MCLamportMutex and MCbtree. Earnest used less memory on all 14, with 1 worker and with 4.
+
+| Model | Distinct states | everystate, 1 worker | earnest, 1 worker | everystate, 4 workers | earnest, 4 workers | everystate time / earnest time, 4 workers | Peak memory, 4 workers: everystate / earnest |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Commit | 282,251 | 1.60 s | 1.21 s | 698 ms | 404 ms | 1.7 | 106 / 30 MiB |
+| Philosophers | 128,889 | 343 ms | 1.02 s | 187 ms | 338 ms | 0.6 | 53 / 14 MiB |
+| Queue | 44,044 | 57 ms | 13 ms | 57 ms | 11 ms | 5.4 | 53 / 17 MiB |
+| TCommit | 34 | 28 ms | 5 ms | 28 ms | 5 ms | 5.6 | 53 / 7 MiB |
+| ACP_SB_TLC | 54,944 | 144 ms | 62 ms | 115 ms | 30 ms | 3.8 | 53 / 12 MiB |
+| StaleShrinkV6Wait2x | 43,348 | 145 ms | 218 ms | 116 ms | 98 ms | 1.2 | 53 / 11 MiB |
+| Barriers, no `PROPERTY` | 29,279 | 336 ms | 631 ms | 226 ms | 223 ms | 1.0 | 53 / 11 MiB |
+| SimpleRegular | 277,726 | 1.52 s | 3.19 s | 821 ms | 1.07 s | 0.8 | 121 / 28 MiB |
+| Paxos, no `SYMMETRY` or `PROPERTY` | 48,514 | 2.33 s | 1.63 s | 724 ms | 510 ms | 1.4 | 53 / 13 MiB |
+| VoteProof, no `PROPERTIES` | 6,962 | 1.24 s | 704 ms | 493 ms | 209 ms | 2.4 | 53 / 10 MiB |
+| MCNanoMedium, no `VIEW` | 552,991 | 9.06 s | 26.45 s | 3.44 s | 8.44 s | 0.4 | 522 / 183 MiB |
+| MCLamportMutex | 724,274 | 4.18 s | 11.51 s | 1.56 s | 4.51 s | 0.3 | 216 / 134 MiB |
+| MCbtree | 374,727 | 5.23 s | 7.51 s | 2.12 s | 3.02 s | 0.7 | 393 / 54 MiB |
+| GameOfLife | 65,536 | 4.89 s | 2.46 s | 4.83 s | 711 ms | 6.8 | 53 / 15 MiB |
+
+A ratio above 1 means earnest was faster. With 1 worker, earnest was faster on 7 of the 14.
+
+What the ports leave out:
+
+- **MCBakery** is not ported. Its `.cfg` uses `SPECIFICATION ISpec`, so every one of its 655,200 states that satisfies `Inv` is a start state. Earnest builds start states only from each field's `#[initial]` values.
+- **Paxos** uses `SYMMETRY` and **MCNanoMedium** uses `VIEW`. Earnest has neither, so both tools ran a copy of the `.cfg` without that entry. With it, everystate finds 1,207 and 530,587 states.
+- **Barriers**, **Paxos** and **VoteProof** each have a temporal property in the `.cfg` (`BSpec`, `PaxosConsistency`, `Refines`). Earnest can't state them, so both tools ran a copy of the `.cfg` without them and checked the invariants only.
+- **`TypeOK`** is shorter in most ports. A Rust type already limits what a field can hold, so a port's `type_ok` rule checks only what the type doesn't, and in GameOfLife it is `true`. everystate evaluates the whole TLA+ `TypeOK` in every state, which is more work per state.
+- **`CONSTRAINT`** has no earnest form. Queue and MCLamportMutex write it as a guard on the action. In MCLamportMutex that guard leaves some states with no action, which earnest reports as stuck, so the port marks those states as ends.
+
+Method:
+
+- Machine: an Apple M4 Mac with 10 cores. This is not the Linux VM of the section above, so don't compare the times across the two sections.
+- Tools: earnest 0.2.1 (`ee4bedd1`) built with `cargo build --release -p earnest-cli`, and everystate 0.4.2 from npm.
+- Models: the TLA+ files are the commits that everystate's `scripts/fetch-refs.sh` pins: `aidenybai/tla-ts` at `779361f` for Commit, Philosophers and Queue, and `tlaplus/Examples` at `334c398` for the rest.
+- Runs: each tool runs once unmeasured, then 3 times in turn. The table gives the median wall time and the largest peak resident set. Before timing, the script stops if the two tools find different numbers of distinct states.
+- earnest ran `earnest verify --no-cache --json --jobs <n> --max-states 20000000`. everystate ran `everystate -json -workers <n> -config <cfg> <module>.tla` in the spec's folder.
+
+Rerun it with these commands. Clone the two checkouts into `<refs>` as `tla-ts` and `Examples`, at the commits above:
+
+```sh
+cargo build --release -p earnest-cli
+npm install --prefix target/tools everystate@0.4.2
+python3 -I tasks/benchmark/everystate_suite.py measure target/release/earnest target/tools/node_modules/.bin/everystate <refs> 1,4 tasks/benchmark/everystate_suite.json
+```
+
+The raw times of every run are in `tasks/benchmark/everystate_suite.json`.
+
+Limits:
+
+- Agents wrote the ports from the TLA+ files, and nobody tuned them for speed. A port written another way can be faster or slower.
+- This is one Mac on one day, with 3 measured runs a row.
+- everystate's own tables were measured on a 4-core Linux VM, so its published times differ from the times here.
+
+## Other checkers
+
+- **TLA+ checkers in Rust or TypeScript.** [tlx](https://github.com/tlaplus-x/tlx), [TLA++](https://github.com/zoratu/tlaplusplus), [statehound](https://github.com/allthingssecurity/statehound), [tlc-rs](https://github.com/polvi/tlc-rs) and [tla-ts](https://github.com/aidenybai/tla-ts) also check `.tla` files without Java. Like everystate, they take a TLA+ spec, not a model in the app's language. We haven't measured them.
+- **The Stately skill.** [Stately's skill for coding agents](https://stately.ai/blog/2026-11-23-stately-skill) finds state machines in code, reviews pull requests for state bugs and checks rules on a flow. Its default checker uses XState v6 semantics and "tries every sequence of events within its bounds". Earnest runs under XState's own tests through the [XState integration](/integrations/xstate/). We haven't measured the skill.
 
 ## The same machine in three tools
 
