@@ -1,7 +1,6 @@
 class Earnest < Formula
   desc "Model checker for models written in TypeScript or Rust"
   homepage "https://earnest.cpeaustriajc.dev"
-  version "@VERSION@"
   license "GPL-3.0-or-later"
 
   on_macos do
