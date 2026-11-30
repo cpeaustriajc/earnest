@@ -1,4 +1,5 @@
 use crate::{Expr, Op};
+use rustc_hash::FxHashMap;
 
 impl Expr {
     pub(crate) fn plain(&self) -> &Self {
@@ -82,14 +83,14 @@ pub(crate) enum Binder<'e> {
 }
 
 pub(crate) struct Binders<'e> {
-    of_slot: Vec<Vec<Binder<'e>>>,
+    of_slot: FxHashMap<usize, Vec<Binder<'e>>>,
     sweeping: usize,
 }
 
 impl<'e> Binders<'e> {
     pub(crate) fn of(exprs: impl IntoIterator<Item = &'e Expr>) -> Self {
         let mut binders = Self {
-            of_slot: Vec::new(),
+            of_slot: FxHashMap::default(),
             sweeping: 0,
         };
         for expr in exprs {
@@ -137,20 +138,17 @@ impl<'e> Binders<'e> {
     }
 
     fn add(&mut self, slot: usize, binder: Binder<'e>) {
-        if self.of_slot.len() <= slot {
-            self.of_slot.resize(slot.saturating_add(1), Vec::new());
-        }
-        if let Some(all) = self.of_slot.get_mut(slot) {
-            all.push(binder);
-        }
+        self.of_slot.entry(slot).or_default().push(binder);
     }
 
-    pub(crate) fn of_slot(&self) -> &[Vec<Binder<'e>>] {
-        &self.of_slot
+    pub(crate) fn of_slot(&self) -> impl Iterator<Item = (usize, &[Binder<'e>])> {
+        self.of_slot
+            .iter()
+            .map(|(slot, all)| (*slot, all.as_slice()))
     }
 
     pub(crate) fn bound(&self, slot: usize) -> bool {
-        self.of_slot.get(slot).is_some_and(|all| !all.is_empty())
+        self.of_slot.get(&slot).is_some_and(|all| !all.is_empty())
     }
 }
 

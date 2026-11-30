@@ -3,7 +3,8 @@ use super::cond::Cond;
 use super::num::{Num, Stop};
 use super::shared::Shared;
 use crate::eval::{
-    Folding, Test, applied, changed, each, field_of, fields_of, mapped, named, wrong_or_null,
+    Folding, OWN_SLOT, Test, applied, changed, each, field_of, fields_of, mapped, named,
+    wrong_or_null,
 };
 use crate::{Expr, Fault, Frame, Op, Shelf, Sweep};
 use earnest_value::{Sym, Value};
@@ -12,14 +13,23 @@ use earnest_value::{Sym, Value};
 pub(super) enum Place {
     Field(usize),
     Local(usize),
+    Own(usize),
     Get(Box<Self>, Sym),
 }
 
 impl Place {
+    fn local(slot: usize) -> Self {
+        if slot & OWN_SLOT == 0 {
+            Self::Local(slot)
+        } else {
+            Self::Own(slot ^ OWN_SLOT)
+        }
+    }
+
     pub(super) fn of(expr: &Expr) -> Option<Self> {
         match expr.plain() {
             Expr::Field(index) => Some(Self::Field(*index)),
-            Expr::Local(slot) => Some(Self::Local(*slot)),
+            Expr::Local(slot) => Some(Self::local(*slot)),
             Expr::Get(inner, name) => Some(Self::Get(Box::new(Self::of(inner)?), *name)),
             _ => None,
         }
@@ -29,6 +39,7 @@ impl Place {
         match self {
             Self::Field(index) => frame.state.get(*index).ok_or(Fault::WrongKind),
             Self::Local(slot) => frame.locals.get(*slot).ok_or(Fault::WrongKind),
+            Self::Own(at) => frame.own(*at).ok_or(Fault::WrongKind),
             Self::Get(inner, name) => {
                 let record = inner.find(frame)?;
                 record.field(*name).ok_or_else(|| wrong_or_null(record))
@@ -133,7 +144,7 @@ impl Val {
             Expr::Const(Value::Bool(flag)) => Self::Cond(Cond::Const(*flag)),
             Expr::Const(value) => Self::Const(value.clone()),
             Expr::Field(index) => Self::Read(Place::Field(*index)),
-            Expr::Local(slot) => Self::Read(Place::Local(*slot)),
+            Expr::Local(slot) => Self::Read(Place::local(*slot)),
             Expr::Get(inner, name) => match Place::of(inner) {
                 Some(place) => Self::Read(Place::Get(Box::new(place), *name)),
                 None => Self::Get(Box::new(Self::of(inner, shared)), *name),
