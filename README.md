@@ -39,7 +39,7 @@ The [full comparison](https://earnest.cpeaustriajc.dev/compare/tla/) has the bug
 curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh | sh
 ```
 
-On Windows, run `irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex` in PowerShell. To build from source, run `cargo install --git https://github.com/cpeaustriajc/earnest earnest-cli`. The [Install guide](https://earnest.cpeaustriajc.dev/start/install/) covers checksums and the model libraries.
+With Homebrew on macOS or Linux, run `brew install cpeaustriajc/tap/earnest`. On Windows, run `irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex` in PowerShell. To build from source, run `cargo install --git https://github.com/cpeaustriajc/earnest earnest-cli`. The [Install guide](https://earnest.cpeaustriajc.dev/start/install/) covers checksums and the model libraries.
 
 You don't need to write models by hand. Paste the prompt from [Quickstart](https://earnest.cpeaustriajc.dev/start/quickstart/) into a coding agent. It installs earnest, models your code and reports each broken rule with its shortest path. Agents can also read [`llms.txt`](https://earnest.cpeaustriajc.dev/llms.txt).
 
