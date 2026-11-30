@@ -12,7 +12,7 @@ mod tlc_order;
 mod told;
 
 pub use code::{Code, Coding, PackedTest, PackedUpdate, Scalar, Slot};
-pub use eval::{Fault, Frame, MOST_RANGE_VALUES, eval, truth};
+pub use eval::{Fault, Frame, MOST_RANGE_VALUES, Spare, eval, truth};
 
 use earnest_value::{Domain, IntType, Sym, Symbols, Value};
 
