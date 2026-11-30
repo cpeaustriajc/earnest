@@ -8,7 +8,10 @@ use earnest_value::{Symbols, Value};
 fn agreed(expr: &Expr, state: &[Value]) -> Value {
     let reference = eval(expr, &mut Frame::new(state, 1));
     let prepared = Code::new(expr.clone()).eval(&mut Frame::new(state, 1));
-    assert_eq!(reference, prepared, "the walk and the code agree on {expr:?}");
+    assert_eq!(
+        reference, prepared,
+        "the walk and the code agree on {expr:?}"
+    );
     reference.expect("a constant has a value")
 }
 
@@ -59,7 +62,10 @@ fn a_set_sequence_and_map_of_constants_keep_what_building_them_each_time_keeps()
         Value::map([(Value::Int(1), Value::Int(6))].into_iter().collect())
     );
     assert_eq!(
-        agreed(&Expr::SetOf(vec![Expr::SeqOf(vec![]), Expr::SeqOf(vec![])]), &[]),
+        agreed(
+            &Expr::SetOf(vec![Expr::SeqOf(vec![]), Expr::SeqOf(vec![])]),
+            &[]
+        ),
         Value::set([Value::seq(vec![])].into_iter().collect())
     );
 }

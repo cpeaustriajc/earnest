@@ -38,7 +38,11 @@ fn a_frame_built_from_the_last_one_binds_again_what_the_last_one_kept() {
         let mut reused = Frame::reusing(&state, 1, spare);
         let found = (guard.truth(&mut reused), update.eval(&mut reused));
         assert_eq!(found, expected, "state {number}");
-        assert_eq!(found.1, Ok(Value::Int(number)), "the update reads this state");
+        assert_eq!(
+            found.1,
+            Ok(Value::Int(number)),
+            "the update reads this state"
+        );
         spare = reused.into_spare();
     }
 }
