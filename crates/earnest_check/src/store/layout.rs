@@ -110,6 +110,10 @@ impl RowLayout {
                 highest: 1,
             }));
             used += width;
+            while used > WORD_BITS {
+                word += 1;
+                used -= WORD_BITS;
+            }
         }
         let words = if used > 0 { word + 1 } else { word };
         let stride =

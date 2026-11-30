@@ -1,4 +1,4 @@
-mod canon;
+pub(crate) mod canon;
 mod chain;
 mod cond;
 mod num;

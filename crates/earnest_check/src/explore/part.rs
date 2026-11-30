@@ -598,7 +598,11 @@ impl Search<'_> {
                 values: &kit.state,
                 row: is_row.then_some(kit.base.as_slice()),
             };
-            let mark = expand.state(base, outside, &mut sink, &mut kit.scratch);
+            let mark = if expand.uses_flat() {
+                expand.state_flat(base, outside, &mut sink, &mut kit.scratch)
+            } else {
+                expand.state(base, outside, &mut sink, &mut kit.scratch)
+            };
             if mark.clock == Clock::Stopped {
                 sink.part.stopped = true;
                 return sink.part;

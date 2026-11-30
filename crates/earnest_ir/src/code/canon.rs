@@ -120,6 +120,10 @@ pub(super) fn prepared(exprs: &[Expr]) -> Option<Vec<Expr>> {
     if !exprs.iter().any(|expr| sketch.repeats(expr)) {
         return None;
     }
+    Some(canonical(exprs))
+}
+
+pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
     let mut free = FxHashSet::default();
     let mut open = Vec::new();
     for expr in exprs {
@@ -146,12 +150,10 @@ pub(super) fn prepared(exprs: &[Expr]) -> Option<Vec<Expr>> {
             canon.held_slot(id);
         }
     }
-    Some(
-        roots
-            .iter()
-            .map(|root| canon.build(*root, &counts))
-            .collect(),
-    )
+    roots
+        .iter()
+        .map(|root| canon.build(*root, &counts))
+        .collect()
 }
 
 #[derive(Default)]
