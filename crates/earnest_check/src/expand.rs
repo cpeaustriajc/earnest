@@ -2,7 +2,7 @@ use crate::limits::asked;
 use crate::picks::{Cursor, Next, sets_of};
 use crate::store::{Decoder, RangeSlot, RowLayout, Store, hash_words};
 use earnest_ir::{
-    Action, Code, Fault, Frame, Input, Model, PackedTest, PackedUpdate, Scalar, Slot,
+    Action, Code, Fault, Frame, Input, Model, PackedTest, PackedUpdate, Scalar, Slot, Spare,
 };
 use earnest_value::Value;
 use hashbrown::HashTable;
@@ -123,6 +123,7 @@ pub(crate) trait Successors {
 #[derive(Debug, Default)]
 pub(crate) struct Scratch {
     values: Vec<Value>,
+    frame: Spare,
     work: Work,
 }
 
@@ -740,6 +741,7 @@ struct Values<'v> {
     row: Option<&'v [u64]>,
     given: &'v [Value],
     spare: Option<&'v mut Vec<Value>>,
+    left: &'v mut Spare,
     decoder: Option<&'v Decoder>,
     fields: usize,
     slots: usize,
@@ -754,6 +756,7 @@ impl<'v> Values<'v> {
             row,
             given,
             spare,
+            left,
             decoder,
             fields,
             slots,
@@ -774,7 +777,7 @@ impl<'v> Values<'v> {
                 _ => given,
             };
             *state = values;
-            Frame::new(values, *slots).until(*deadline)
+            Frame::reusing(values, *slots, std::mem::take(*left)).until(*deadline)
         })
     }
 
@@ -804,6 +807,14 @@ impl<'v> Values<'v> {
             return Ok(answer);
         }
         code.truth(self.frame())
+    }
+}
+
+impl Drop for Values<'_> {
+    fn drop(&mut self) {
+        if let Some(frame) = self.frame.take() {
+            *self.left = frame.into_spare();
+        }
     }
 }
 
@@ -1387,6 +1398,7 @@ impl Expand<'_> {
             row: base.row,
             given: base.values,
             spare: Some(&mut scratch.values),
+            left: &mut scratch.frame,
             decoder: self.from_rows.decoder.as_ref(),
             fields: model.fields.len(),
             slots: self.slots,
