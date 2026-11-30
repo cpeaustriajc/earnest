@@ -1,8 +1,9 @@
-use super::layout::Place;
+use super::layout::{Place, WORD_BITS};
 use super::rank::Ranks;
-use earnest_ir::{Coding, Slot};
+use earnest_ir::{BagLayout, Bags, Coding, Layout, Placed, Slot};
 use earnest_value::{Domain, Value};
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 const MOST_LISTED_VALUES: u128 = 1 << 12;
 const GROWN_BITS: u32 = 32;
@@ -35,8 +36,12 @@ pub(super) enum Kind {
     Bool,
     Listed(Dict),
     Ranked(Ranks),
+    Flat(Layout),
+    Bag { layout: BagLayout, bags: Arc<Bags> },
     Grown { dict: Dict, domain: Domain },
 }
+
+pub(super) const BAG_BITS: u32 = 32;
 
 #[derive(Clone, Debug)]
 pub(super) struct Codec {
@@ -67,12 +72,16 @@ impl Codec {
                 let bits = bits_for(u128::try_from(dict.values.len()).unwrap_or(u128::MAX));
                 (Kind::Listed(dict), bits)
             }
-            _ => match Ranks::of(domain) {
-                Some(ranks) => {
+            _ => match (Layout::of(domain), Ranks::of(domain)) {
+                (Some(flat), _) => {
+                    let bits = flat.bits();
+                    (Kind::Flat(flat), bits)
+                }
+                (None, Some(ranks)) => {
                     let bits = bits_for(u128::from(ranks.count()));
                     (Kind::Ranked(ranks), bits)
                 }
-                None => (
+                (None, None) => (
                     Kind::Grown {
                         dict: Dict::default(),
                         domain: domain.clone(),
@@ -93,7 +102,58 @@ impl Codec {
                 dict.codes.get(found).copied()
             }
             (Kind::Ranked(ranks), found) => ranks.rank(found),
-            (Kind::Int { .. } | Kind::Bool, _) => None,
+            (Kind::Int { .. } | Kind::Bool | Kind::Flat(_) | Kind::Bag { .. }, _) => None,
+        }
+    }
+
+    pub(super) fn laid(&self) -> Option<Placed<'_>> {
+        match &self.kind {
+            Kind::Flat(layout) => Some(Placed::Laid {
+                at: self.at(),
+                layout,
+            }),
+            Kind::Bag { bags, .. } => Some(Placed::Bag {
+                at: self.at(),
+                bags,
+            }),
+            _ => None,
+        }
+    }
+
+    fn at(&self) -> u32 {
+        u32::try_from(self.place.word)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(WORD_BITS)
+            .saturating_add(self.place.shift)
+    }
+
+    pub(super) fn put(&self, row: &mut [u64], value: &Value) -> bool {
+        match &self.kind {
+            Kind::Flat(flat) => return flat.encode(value, row, self.at()),
+            Kind::Bag { layout, bags } => {
+                let Some(id) = layout.encode(value, bags) else {
+                    return false;
+                };
+                self.write(row, u64::from(id));
+                return true;
+            }
+            _ => {}
+        }
+        let Some(code) = self.code(value) else {
+            return false;
+        };
+        self.write(row, code);
+        true
+    }
+
+    pub(super) fn get(&self, row: &[u64]) -> Value {
+        match &self.kind {
+            Kind::Flat(flat) => flat.decode(row, self.at()),
+            Kind::Bag { layout, bags } => u32::try_from(self.read(row))
+                .ok()
+                .and_then(|id| layout.decode(id, bags))
+                .unwrap_or(Value::Null),
+            _ => self.value(self.read(row)),
         }
     }
 
@@ -103,7 +163,12 @@ impl Codec {
         }
         match &mut self.kind {
             Kind::Grown { dict, domain } => dict.add(value.clone(), Some(domain)),
-            Kind::Int { .. } | Kind::Bool | Kind::Listed(_) | Kind::Ranked(_) => None,
+            Kind::Int { .. }
+            | Kind::Bool
+            | Kind::Listed(_)
+            | Kind::Ranked(_)
+            | Kind::Flat(_)
+            | Kind::Bag { .. } => None,
         }
     }
 
@@ -119,6 +184,7 @@ impl Codec {
                 .cloned()
                 .unwrap_or(Value::Null),
             Kind::Ranked(ranks) => ranks.unrank(code).unwrap_or(Value::Null),
+            Kind::Flat(_) | Kind::Bag { .. } => Value::Null,
         }
     }
 
@@ -131,6 +197,7 @@ impl Codec {
                 *number = lo.saturating_add_unsigned(code);
             }
             (Kind::Bool, Value::Bool(truth)) => *truth = code != 0,
+            (Kind::Flat(_) | Kind::Bag { .. }, slot) => *slot = self.get(row),
             (_, slot) => *slot = self.value(code),
         }
     }
@@ -143,7 +210,7 @@ impl Codec {
             },
             Kind::Bool => Coding::Truth,
             Kind::Listed(dict) => Coding::Listed(dict.values.clone()),
-            Kind::Ranked(_) | Kind::Grown { .. } => return None,
+            Kind::Ranked(_) | Kind::Flat(_) | Kind::Bag { .. } | Kind::Grown { .. } => return None,
         };
         Some(Slot {
             word: self.place.word,
@@ -160,7 +227,12 @@ impl Codec {
                 .and_then(|at| dict.inside.get(at))
                 .copied()
                 .unwrap_or(false),
-            Kind::Int { .. } | Kind::Bool | Kind::Listed(_) | Kind::Ranked(_) => true,
+            Kind::Int { .. }
+            | Kind::Bool
+            | Kind::Listed(_)
+            | Kind::Ranked(_)
+            | Kind::Flat(_)
+            | Kind::Bag { .. } => true,
         }
     }
 

@@ -2,13 +2,18 @@ use crate::limits::asked;
 use crate::picks::{Cursor, Next, sets_of};
 use crate::store::{Decoder, RangeSlot, RowLayout, Store, hash_words};
 use earnest_ir::{
-    Action, Code, Fault, Frame, Input, Model, PackedTest, PackedUpdate, Scalar, Slot, Spare,
+    Action, Code, Expr, Fault, Flat, Frame, Input, Machine, Model, PackedTest, PackedUpdate,
+    Placed, Scalar, Slot, Spare, Wanted,
 };
 use earnest_value::Value;
 use hashbrown::HashTable;
 use rustc_hash::FxBuildHasher;
 use std::hash::BuildHasher;
 use std::time::Instant;
+
+mod flat;
+
+use flat::{FlatScratch, OnFlat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Whence {
@@ -124,6 +129,7 @@ pub(crate) trait Successors {
 pub(crate) struct Scratch {
     buffers: Buffers,
     work: Work,
+    flat: Option<FlatScratch>,
 }
 
 #[derive(Debug, Default)]
@@ -293,11 +299,17 @@ pub(crate) struct FromRows {
     rules: Vec<Option<PackedTest>>,
     ends: Vec<Option<PackedTest>>,
     decoder: Option<Decoder>,
+    flat: OnFlat,
 }
 
 impl FromRows {
-    pub(crate) fn of(model: &Model, store: &Store, slots: &[Option<Slot>]) -> Self {
-        Self {
+    pub(crate) fn of(
+        model: &Model,
+        store: &Store,
+        slots: &[Option<Slot>],
+        moves: &[Move<'_>],
+    ) -> Self {
+        let mut from_rows = Self {
             rules: model
                 .rules
                 .iter()
@@ -309,7 +321,16 @@ impl FromRows {
                 .map(|end| end.when.packed_test(slots, &[]))
                 .collect(),
             decoder: store.decoder(),
-        }
+            flat: OnFlat {
+                flat: Flat::of(model, &[], Wanted::default()),
+                rules: Box::new([]),
+                ends: Box::new([]),
+                actions: Box::new([]),
+                used: false,
+            },
+        };
+        from_rows.flat = OnFlat::of(model, store, (slots, moves), &from_rows);
+        from_rows
     }
 }
 
@@ -1383,6 +1404,24 @@ pub(crate) struct Expand<'a> {
 }
 
 impl Expand<'_> {
+    pub(crate) fn uses_flat(&self) -> bool {
+        self.from_rows.flat.used
+    }
+
+    pub(crate) fn state_any<S: Successors>(
+        &self,
+        base: Base<'_>,
+        outside: Option<usize>,
+        sink: &mut S,
+        scratch: &mut Scratch,
+    ) -> Mark {
+        if self.uses_flat() {
+            self.state_flat(base, outside, sink, scratch)
+        } else {
+            self.state(base, outside, sink, scratch)
+        }
+    }
+
     pub(crate) fn state<S: Successors>(
         &self,
         base: Base<'_>,
@@ -1472,6 +1511,8 @@ impl Expand<'_> {
 
 #[cfg(test)]
 mod tests {
+    mod structured;
+
     use super::{Asked, Base, Budget, Expand, FromRows, Move, Scratch, Successors, Whence, Width};
     use super::{Seen, chosen, input_count, told_apart_from_earlier, turn};
     use crate::store::{Lookup, Store};
@@ -1650,8 +1691,17 @@ mod tests {
         }
 
         fn offer_row(&mut self, action: usize, input: usize, row: &[u64], _: u64) -> bool {
-            self.next
-                .push((action, input, self.store.values_of(row).into_vec()));
+            let values = self.store.values_of(row).into_vec();
+            let mut again = Vec::new();
+            assert!(
+                self.store.encode(&values, &mut again),
+                "an offered row is in the domain"
+            );
+            assert_eq!(
+                again, row,
+                "an offered row has the one pattern of bits of its values"
+            );
+            self.next.push((action, input, values));
             true
         }
     }
@@ -1734,7 +1784,7 @@ mod tests {
         let store = Store::new(&model.fields, 100, Lookup::Presence);
         let slots = store.slots();
         let moves = Move::all(model, store.layout(), &slots);
-        let from_rows = FromRows::of(model, &store, &slots);
+        let from_rows = FromRows::of(model, &store, &slots, &moves);
         let expand = Expand {
             model,
             moves: &moves,
@@ -1764,7 +1814,7 @@ mod tests {
                         Handed::AsValues => None,
                     },
                 };
-                let mark = expand.state(base, None, &mut sink, &mut scratch);
+                let mark = expand.state_any(base, None, &mut sink, &mut scratch);
                 Expanded {
                     next: sink.next,
                     trouble: mark.trouble,
@@ -2305,11 +2355,18 @@ mod tests {
         };
         let moves = Move::all(model, store.layout(), &slots);
         let from_rows = match path {
-            Path::FromRows => FromRows::of(model, &store, &slots),
+            Path::FromRows => FromRows::of(model, &store, &slots, &moves),
             Path::General => FromRows {
                 rules: vec![None; model.rules.len()],
                 ends: vec![None; model.ends.len()],
                 decoder: store.decoder(),
+                flat: super::OnFlat {
+                    flat: earnest_ir::Flat::of(model, &[], earnest_ir::Wanted::default()),
+                    rules: Box::new([]),
+                    ends: Box::new([]),
+                    actions: Box::new([]),
+                    used: false,
+                },
             },
         };
         let expand = Expand {
@@ -2317,7 +2374,13 @@ mod tests {
             moves: &moves,
             from_rows: &from_rows,
             only_rule: None,
-            slots: SEARCH_SLOTS,
+            slots: model
+                .actions
+                .iter()
+                .map(|action| action.slots)
+                .chain(model.rules.iter().map(|rule| rule.slots))
+                .chain(model.ends.iter().map(|end| end.slots))
+                .fold(SEARCH_SLOTS, usize::max),
             asked: Asked::Everything,
             budget: Budget {
                 deadline: None,
@@ -2348,7 +2411,7 @@ mod tests {
                         row: None,
                     },
                 };
-                let mark = expand.state(base, None, &mut sink, &mut scratch);
+                let mark = expand.state_any(base, None, &mut sink, &mut scratch);
                 Judged {
                     next: sink.next,
                     broken: mark.broken,

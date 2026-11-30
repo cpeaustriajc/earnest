@@ -145,7 +145,11 @@ impl Search<'_> {
                 values: &state,
                 row: is_row.then_some(row.as_slice()),
             };
-            let mark = expand.state(base, outside, &mut sink, &mut scratch);
+            let mark = if expand.uses_flat() {
+                expand.state_flat(base, outside, &mut sink, &mut scratch)
+            } else {
+                expand.state(base, outside, &mut sink, &mut scratch)
+            };
             if mark.clock == Clock::Stopped {
                 here.end = Round::Stopped;
                 break;

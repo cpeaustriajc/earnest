@@ -1,3 +1,4 @@
+pub(crate) mod canon;
 mod chain;
 mod cond;
 mod num;
@@ -31,9 +32,11 @@ pub enum Scalar {
 ///
 /// Build one with [`Code::new`] once, before the search, and evaluate it in every state with
 /// [`Code::eval`] or [`Code::truth`]. Both give the value or the [`Fault`] that [`crate::eval`] and
-/// [`crate::truth`] give for [`Code::expr`], with the same effects on the frame; they are faster
-/// because numbers and booleans are computed, and fields and records are read where they are,
-/// without building a [`Value`] for each step.
+/// [`crate::truth`] give for [`Code::expr`] when it reads each slot it binds only inside that
+/// binding, as a lowered model does; they are faster because numbers and booleans are computed,
+/// fields and records are read where they are, without building a [`Value`] for each step, and a
+/// part the expression repeats is computed once. A code keeps its bindings in slots of its own
+/// and leaves the slots the expression names as they are.
 #[derive(Clone)]
 pub struct Code {
     expr: Expr,
@@ -45,31 +48,41 @@ impl Code {
     /// Prepares `expr` for evaluation. The cost is one walk over the expression.
     #[must_use]
     pub fn new(expr: Expr) -> Self {
-        let shared = Shared::of(std::slice::from_ref(&expr));
-        Self::prepared(expr, &shared)
+        let canonical = canon::prepared(std::slice::from_ref(&expr));
+        let run = canonical
+            .as_ref()
+            .and_then(|all| all.first())
+            .unwrap_or(&expr);
+        let shared = Shared::of(std::slice::from_ref(run));
+        let value = Val::of(run, &shared);
+        let test = Cond::of(run, &shared);
+        Self { expr, value, test }
     }
 
     /// Prepares expressions that are evaluated one after another in one frame, such as an
     /// action's guard and updates, and gives their codes in the order given.
     ///
-    /// A binding that several of them repeat, with the same slot and the same value, is
-    /// computed once and then read from its slot, until [`Frame::put`] or a code prepared apart
-    /// writes to the frame. Each code still gives what [`crate::eval`] gives for its expression, with
-    /// the same effects on the frame, whatever order the codes run in.
+    /// A part that several of them repeat, the same expression over the same inputs, is
+    /// computed once and then read back, until [`Frame::put`] or a code prepared apart writes to
+    /// the frame. The codes keep their bindings in slots of their own that no expression names,
+    /// so each gives what [`crate::eval`] gives for its expression, whatever order the codes run
+    /// in, as long as every expression reads a slot it binds only inside that binding. The
+    /// slots they read as inputs are left as they are.
     #[must_use]
     pub fn together(exprs: impl IntoIterator<Item = Expr>) -> Vec<Self> {
         let exprs: Vec<Expr> = exprs.into_iter().collect();
-        let shared = Shared::of(&exprs);
+        let canonical = canon::prepared(&exprs);
+        let runs = canonical.as_deref().unwrap_or(&exprs);
+        let shared = Shared::of(runs);
+        let codes: Vec<(Val, Cond)> = runs
+            .iter()
+            .map(|run| (Val::of(run, &shared), Cond::of(run, &shared)))
+            .collect();
         exprs
             .into_iter()
-            .map(|expr| Self::prepared(expr, &shared))
+            .zip(codes)
+            .map(|(expr, (value, test))| Self { expr, value, test })
             .collect()
-    }
-
-    fn prepared(expr: Expr, shared: &Shared) -> Self {
-        let value = Val::of(&expr, shared);
-        let test = Cond::of(&expr, shared);
-        Self { expr, value, test }
     }
 
     /// The same code with whole numbers of any size, as a Quint model's integers are:
