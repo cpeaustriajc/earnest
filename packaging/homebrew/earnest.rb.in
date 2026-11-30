@@ -1,0 +1,36 @@
+class Earnest < Formula
+  desc "Model checker for models written in TypeScript or Rust"
+  homepage "https://earnest.cpeaustriajc.dev"
+  version "@VERSION@"
+  license "GPL-3.0-or-later"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/cpeaustriajc/earnest/releases/download/v@VERSION@/earnest-darwin-arm64.tar.gz"
+      sha256 "@SHA_DARWIN_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/cpeaustriajc/earnest/releases/download/v@VERSION@/earnest-darwin-x64.tar.gz"
+      sha256 "@SHA_DARWIN_X64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/cpeaustriajc/earnest/releases/download/v@VERSION@/earnest-linux-arm64-gnu.tar.gz"
+      sha256 "@SHA_LINUX_ARM64_GNU@"
+    end
+    on_intel do
+      url "https://github.com/cpeaustriajc/earnest/releases/download/v@VERSION@/earnest-linux-x64-gnu.tar.gz"
+      sha256 "@SHA_LINUX_X64_GNU@"
+    end
+  end
+
+  def install
+    bin.install "earnest"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/earnest --version")
+  end
+end

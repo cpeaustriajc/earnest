@@ -111,6 +111,10 @@ Both registries set up trusted publishing only on a crate or package that alread
 
 A rerun skips each crate and package that already has this version, so a release that stopped halfway can finish.
 
+### The Homebrew tap
+
+The `homebrew` job runs after the archives are on the release. It fills `packaging/homebrew/earnest.rb.in` with the version and the SHA-256 of each archive, and pushes `Formula/earnest.rb` to the `cpeaustriajc/homebrew-tap` repository. It needs the repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained token with read and write access to the contents of that one repository. Create the tap repository before the first release, with a `Formula` folder.
+
 ## Benchmarks and speed changes
 
 Read [`tasks/benchmark/TRIED.md`](tasks/benchmark/TRIED.md) before changing search or evaluator performance. Speed budgets live in [`tasks/benchmark/README.md`](tasks/benchmark/README.md) and instruction budgets in `tasks/benchmark/instructions.txt`.
