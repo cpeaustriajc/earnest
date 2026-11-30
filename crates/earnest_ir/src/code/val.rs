@@ -115,6 +115,10 @@ fn all_of(items: &[Expr], shared: &Shared) -> Box<[Val]> {
     items.iter().map(|item| Val::of(item, shared)).collect()
 }
 
+fn constants(items: &[Val]) -> Option<Vec<Value>> {
+    items.iter().map(Val::constant).collect()
+}
+
 fn all_named(fields: &[(Sym, Expr)], shared: &Shared) -> Box<[(Sym, Val)]> {
     fields
         .iter()
@@ -143,18 +147,40 @@ impl Val {
                 let binding = Binding::of(*slot, value, Self::of(body, shared), shared);
                 Self::Bind(Box::new(binding))
             }
-            Expr::Record(fields) => Self::Record(all_named(fields, shared)),
+            Expr::Record(fields) => {
+                let fields = all_named(fields, shared);
+                fields
+                    .iter()
+                    .map(|(name, inner)| Some((*name, inner.constant()?)))
+                    .collect::<Option<Vec<_>>>()
+                    .map_or(Self::Record(fields), |built| {
+                        Self::Const(Value::record(built))
+                    })
+            }
             Expr::With(base, changes) => {
                 Self::With(Box::new(Self::of(base, shared)), all_named(changes, shared))
             }
-            Expr::SetOf(items) => Self::SetOf(all_of(items, shared)),
-            Expr::SeqOf(items) => Self::SeqOf(all_of(items, shared)),
-            Expr::MapOf(entries) => Self::MapOf(
-                entries
+            Expr::SetOf(items) => {
+                let items = all_of(items, shared);
+                constants(&items).map_or(Self::SetOf(items), |built| {
+                    Self::Const(Value::set(built.into_iter().collect()))
+                })
+            }
+            Expr::SeqOf(items) => {
+                let items = all_of(items, shared);
+                constants(&items).map_or(Self::SeqOf(items), |built| Self::Const(Value::seq(built)))
+            }
+            Expr::MapOf(entries) => {
+                let entries: Box<[(Self, Self)]> = entries
                     .iter()
                     .map(|(key, value)| (Self::of(key, shared), Self::of(value, shared)))
-                    .collect(),
-            ),
+                    .collect();
+                entries
+                    .iter()
+                    .map(|(key, value)| Some((key.constant()?, value.constant()?)))
+                    .collect::<Option<_>>()
+                    .map_or(Self::MapOf(entries), |built| Self::Const(Value::map(built)))
+            }
             Expr::Sweep {
                 sweep,
                 shelf,
@@ -195,6 +221,14 @@ impl Val {
                     Self::Apply(*op, all_of(arguments, shared))
                 }
             }
+        }
+    }
+
+    fn constant(&self) -> Option<Value> {
+        match self {
+            Self::Const(value) => Some(value.clone()),
+            Self::Cond(Cond::Const(flag)) => Some(Value::Bool(*flag)),
+            _ => None,
         }
     }
 
