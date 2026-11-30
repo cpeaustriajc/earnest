@@ -124,6 +124,14 @@ pub struct Frame<'a> {
     kept_in: Vec<u64>,
 }
 
+/// The local slots a [`Frame`] leaves behind, kept for [`Frame::reusing`].
+#[derive(Debug, Default)]
+pub struct Spare {
+    locals: Vec<Value>,
+    kept_in: Vec<u64>,
+    round: u64,
+}
+
 impl<'a> Frame<'a> {
     /// A frame over `state` with `slots` local slots, all `null`.
     ///
@@ -141,6 +149,38 @@ impl<'a> Frame<'a> {
             round: FIRST_ROUND,
             writer: NO_UNIT,
             kept_in: Vec::new(),
+        }
+    }
+
+    /// A frame over `state` with `slots` local slots, built from the buffers an earlier frame
+    /// left in `spare`, so that a search does not allocate and clear them for every state.
+    ///
+    /// The slots hold what the earlier frame left in them, not `null`: use it only for code in
+    /// which every local is bound before it is read, as in the actions, rules and ends of a
+    /// [`crate::Model`]. No slot counts as kept from the earlier frame.
+    #[must_use]
+    pub fn reusing(state: &'a [Value], slots: usize, spare: Spare) -> Self {
+        let Spare {
+            mut locals,
+            kept_in,
+            round,
+        } = spare;
+        locals.resize(slots, Value::Null);
+        Self {
+            locals,
+            kept_in,
+            round: round.wrapping_add(1).max(FIRST_ROUND),
+            ..Self::new(state, 0)
+        }
+    }
+
+    /// The buffers of this frame, for [`Frame::reusing`] to build the next frame from.
+    #[must_use]
+    pub fn into_spare(self) -> Spare {
+        Spare {
+            locals: self.locals,
+            kept_in: self.kept_in,
+            round: self.round,
         }
     }
 
