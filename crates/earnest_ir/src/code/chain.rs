@@ -1,3 +1,4 @@
+use crate::eval::OWN_SLOT;
 use crate::{Expr, Frame, Math, Op};
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Value};
 
@@ -13,6 +14,7 @@ impl Leaf {
         match expr {
             Expr::Const(Value::Int(number)) => Some(Self::Int(*number)),
             Expr::Field(index) => Some(Self::Field(*index)),
+            Expr::Local(slot) if slot & OWN_SLOT != 0 => None,
             Expr::Local(slot) => Some(Self::Local(*slot)),
             _ => None,
         }

@@ -297,14 +297,14 @@ dependencies = [
 
 [[package]]
 name = "earnest"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_macros",
 ]
 
 [[package]]
 name = "earnest-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_ast"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_diagnostics",
  "earnest_value",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_benchmark"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_threads",
  "serde_json",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_break_it"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest",
  "serde_json",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_chart"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_check",
  "earnest_ir",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_check"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_ast",
  "earnest_diagnostics",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_diagnostics"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_ir"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_value",
  "proptest",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_macros"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_models"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest",
  "serde_json",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_quint"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_diagnostics",
  "earnest_ir",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_quint_syntax"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_check",
  "earnest_quint",
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_rs"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest",
  "earnest_ast",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_semantic"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_ast",
  "earnest_diagnostics",
@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_smlang"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest",
  "smlang",
@@ -471,11 +471,11 @@ dependencies = [
 
 [[package]]
 name = "earnest_threads"
-version = "0.2.1"
+version = "0.3.0"
 
 [[package]]
 name = "earnest_tla"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_ir",
  "earnest_value",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_ts"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "earnest_ast",
  "earnest_check",
@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "earnest_value"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "num-bigint",
  "proptest",
@@ -1511,9 +1511,9 @@ dependencies = [
 
 [[package]]
 name = "verus_state_machines_macros"
-version = "0.0.0-2026-11-22-0344"
+version = "0.0.0-2026-11-29-0413"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed47dcce51e4881a43825d2fab07089bf90a3df53ec887be86171a0114abb61"
+checksum = "6115749e4ca647343b434a98bc7c053978c57f3cf0235cf9c3097210f7473d8e"
 dependencies = [
  "indexmap",
  "proc-macro2",
@@ -1534,9 +1534,9 @@ dependencies = [
 
 [[package]]
 name = "vstd"
-version = "0.0.0-2026-11-22-0344"
+version = "0.0.0-2026-11-29-0413"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66760ffdbcefb8a21dd2fb99d72c4bad27b4bd3217bcab50f36dc9f6b7dbe330"
+checksum = "5a393f809bd8e9a34371dc54e8715af43677a4596d04738f941a93483eb7f80d"
 dependencies = [
  "verus_builtin",
  "verus_builtin_macros",

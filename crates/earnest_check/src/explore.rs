@@ -142,12 +142,14 @@ fn searched(model: &Model, limits: &Limits, asked: &Limits) -> Outcome {
         },
     );
     let field_slots = store.slots();
+    let moves = Move::all(model, store.layout(), &field_slots);
+    let from_rows = FromRows::of(model, &store, &field_slots, &moves);
     let mut search = Search {
         model,
         limits,
         expander: Expander {
-            moves: Move::all(model, store.layout(), &field_slots),
-            from_rows: FromRows::of(model, &store, &field_slots),
+            moves,
+            from_rows,
             slots,
         },
         store,

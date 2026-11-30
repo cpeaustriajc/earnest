@@ -1,6 +1,9 @@
 //! Every operation of the expression language gives the value its definition says, and every
 //! fault is reported as a fault. Each case is evaluated by the reference walk and by the
-//! prepared [`Code`], which must agree on the value, the fault and the effects on the frame.
+//! prepared [`Code`], which must agree on the value, the fault and the slots the expression
+//! does not bind. The generated expressions are first made well scoped, as a lowered model is:
+//! a slot is read only inside the binding that gives it, no binding hides another of its slot,
+//! and the inputs are slots no expression binds.
 
 use earnest_ir::{
     Code, Expr, Fault, Frame, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep, eval, truth,
@@ -10,6 +13,8 @@ use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 const SLOTS: usize = 4;
+const BOUND_FROM: usize = SLOTS + 1;
+const SCOPED_SLOTS: usize = 128;
 
 struct Ran<T> {
     answer: Result<T, Fault>,
@@ -18,11 +23,11 @@ struct Ran<T> {
 }
 
 fn ran<T>(
-    state: &[Value],
-    locals: &[Value],
+    (state, locals, slots): (&[Value], &[Value], usize),
+    unbound: &[usize],
     evaluate: impl FnOnce(&mut Frame<'_>) -> Result<T, Fault>,
 ) -> Ran<T> {
-    let mut frame = Frame::new(state, SLOTS);
+    let mut frame = Frame::new(state, slots);
     for (slot, value) in locals.iter().enumerate() {
         frame.put(slot, value.clone());
     }
@@ -30,9 +35,188 @@ fn ran<T>(
     Ran {
         answer,
         beyond_32_bits: frame.computed_beyond_32_bits(),
-        locals: (0..SLOTS)
-            .map(|slot| eval(&Expr::Local(slot), &mut frame))
+        locals: unbound
+            .iter()
+            .map(|slot| eval(&Expr::Local(*slot), &mut frame))
             .collect(),
+    }
+}
+
+fn unbound_by(expr: &Expr) -> Vec<usize> {
+    let mut bound = BTreeSet::new();
+    binds(expr, &mut bound);
+    (0..SLOTS).filter(|slot| !bound.contains(slot)).collect()
+}
+
+fn binds(expr: &Expr, bound: &mut BTreeSet<usize>) {
+    match expr {
+        Expr::Bind { slot, .. } | Expr::Sweep { slot, .. } => {
+            bound.insert(*slot);
+        }
+        Expr::Fold { total, item, .. } => {
+            bound.extend([*total, *item]);
+        }
+        _ => {}
+    }
+    for part in parts(expr) {
+        binds(part, bound);
+    }
+}
+
+fn parts(expr: &Expr) -> Vec<&Expr> {
+    match expr {
+        Expr::Apply(_, items) | Expr::SetOf(items) | Expr::SeqOf(items) => items.iter().collect(),
+        Expr::And(left, right) | Expr::Or(left, right) => vec![left, right],
+        Expr::Choose(test, yes, no) => vec![test, yes, no],
+        Expr::Bind { value, body, .. } => vec![value, body],
+        Expr::Record(fields) => fields.iter().map(|(_, inner)| inner).collect(),
+        Expr::Get(inner, _) => vec![inner],
+        Expr::With(base, changes) => std::iter::once(&**base)
+            .chain(changes.iter().map(|(_, inner)| inner))
+            .collect(),
+        Expr::MapOf(entries) => entries
+            .iter()
+            .flat_map(|(key, value)| [key, value])
+            .collect(),
+        Expr::Sweep { source, body, .. } => vec![source, body],
+        Expr::Fold {
+            source,
+            start,
+            body,
+            ..
+        } => vec![source, start, body],
+        _ => Vec::new(),
+    }
+}
+
+struct Scoping {
+    open: Vec<(usize, usize)>,
+    fresh: usize,
+}
+
+fn scoped(expr: &Expr) -> Expr {
+    Scoping {
+        open: Vec::new(),
+        fresh: BOUND_FROM + SLOTS + 1,
+    }
+    .of(expr)
+}
+
+fn scoped_all(exprs: &[Expr]) -> Vec<Expr> {
+    exprs.iter().map(scoped).collect()
+}
+
+impl Scoping {
+    fn binder(&mut self, slot: usize) -> usize {
+        let wanted = BOUND_FROM + slot;
+        if self.open.iter().any(|(_, open)| *open == wanted) {
+            self.fresh += 1;
+            self.fresh
+        } else {
+            wanted
+        }
+    }
+
+    fn within(&mut self, opened: &[(usize, usize)], expr: &Expr) -> Expr {
+        self.open.extend_from_slice(opened);
+        let inner = self.of(expr);
+        self.open.truncate(self.open.len() - opened.len());
+        inner
+    }
+
+    fn of(&mut self, expr: &Expr) -> Expr {
+        let boxed = |scoping: &mut Self, inner: &Expr| Box::new(scoping.of(inner));
+        match expr {
+            Expr::Local(slot) => Expr::Local(
+                self.open
+                    .iter()
+                    .rev()
+                    .find(|(original, _)| original == slot)
+                    .map_or_else(|| (*slot).min(SLOTS), |(_, renamed)| *renamed),
+            ),
+            Expr::Bind { slot, value, body } => {
+                let value = boxed(self, value);
+                let renamed = self.binder(*slot);
+                Expr::Bind {
+                    slot: renamed,
+                    value,
+                    body: Box::new(self.within(&[(*slot, renamed)], body)),
+                }
+            }
+            Expr::Sweep {
+                sweep,
+                shelf,
+                slot,
+                source,
+                body,
+            } => {
+                let source = boxed(self, source);
+                let renamed = self.binder(*slot);
+                Expr::Sweep {
+                    sweep: *sweep,
+                    shelf: *shelf,
+                    slot: renamed,
+                    source,
+                    body: Box::new(self.within(&[(*slot, renamed)], body)),
+                }
+            }
+            Expr::Fold {
+                shelf,
+                source,
+                start,
+                total,
+                item,
+                body,
+            } => {
+                let source = boxed(self, source);
+                let start = boxed(self, start);
+                let renamed_total = self.binder(*total);
+                self.open.push((*total, renamed_total));
+                let renamed_item = self.binder(*item);
+                self.open.pop();
+                Expr::Fold {
+                    shelf: *shelf,
+                    source,
+                    start,
+                    total: renamed_total,
+                    item: renamed_item,
+                    body: Box::new(
+                        self.within(&[(*total, renamed_total), (*item, renamed_item)], body),
+                    ),
+                }
+            }
+            Expr::Apply(op, items) => {
+                Expr::Apply(*op, items.iter().map(|item| self.of(item)).collect())
+            }
+            Expr::SetOf(items) => Expr::SetOf(items.iter().map(|item| self.of(item)).collect()),
+            Expr::SeqOf(items) => Expr::SeqOf(items.iter().map(|item| self.of(item)).collect()),
+            Expr::And(left, right) => Expr::And(boxed(self, left), boxed(self, right)),
+            Expr::Or(left, right) => Expr::Or(boxed(self, left), boxed(self, right)),
+            Expr::Choose(test, yes, no) => {
+                Expr::Choose(boxed(self, test), boxed(self, yes), boxed(self, no))
+            }
+            Expr::Record(fields) => Expr::Record(
+                fields
+                    .iter()
+                    .map(|(name, inner)| (*name, self.of(inner)))
+                    .collect(),
+            ),
+            Expr::Get(inner, name) => Expr::Get(boxed(self, inner), *name),
+            Expr::With(base, changes) => Expr::With(
+                boxed(self, base),
+                changes
+                    .iter()
+                    .map(|(name, inner)| (*name, self.of(inner)))
+                    .collect(),
+            ),
+            Expr::MapOf(entries) => Expr::MapOf(
+                entries
+                    .iter()
+                    .map(|(key, value)| (self.of(key), self.of(value)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
     }
 }
 
@@ -50,18 +234,28 @@ fn agreed<T: PartialEq + std::fmt::Debug>(reference: Ran<T>, prepared: &Ran<T>) 
 }
 
 fn both_values(state: &[Value], locals: &[Value], expr: &Expr) -> Ran<Value> {
+    both_values_in(SLOTS, state, locals, expr)
+}
+
+fn both_values_in(slots: usize, state: &[Value], locals: &[Value], expr: &Expr) -> Ran<Value> {
     let code = Code::new(expr.clone());
+    let unbound = unbound_by(expr);
     agreed(
-        ran(state, locals, |frame| eval(expr, frame)),
-        &ran(state, locals, |frame| code.eval(frame)),
+        ran((state, locals, slots), &unbound, |frame| eval(expr, frame)),
+        &ran((state, locals, slots), &unbound, |frame| code.eval(frame)),
     )
 }
 
 fn both_truths(state: &[Value], locals: &[Value], expr: &Expr) -> Ran<bool> {
+    both_truths_in(SLOTS, state, locals, expr)
+}
+
+fn both_truths_in(slots: usize, state: &[Value], locals: &[Value], expr: &Expr) -> Ran<bool> {
     let code = Code::new(expr.clone());
+    let unbound = unbound_by(expr);
     agreed(
-        ran(state, locals, |frame| truth(expr, frame)),
-        &ran(state, locals, |frame| code.truth(frame)),
+        ran((state, locals, slots), &unbound, |frame| truth(expr, frame)),
+        &ran((state, locals, slots), &unbound, |frame| code.truth(frame)),
     )
 }
 
@@ -1149,8 +1343,9 @@ proptest! {
         state in proptest::collection::vec(any_value(), FIELDS),
         locals in proptest::collection::vec(any_value(), SLOTS),
     ) {
-        both_values(&state, &locals, &expr);
-        both_truths(&state, &locals, &expr);
+        let expr = scoped(&expr);
+        both_values_in(SCOPED_SLOTS, &state, &locals, &expr);
+        both_truths_in(SCOPED_SLOTS, &state, &locals, &expr);
     }
 }
 
@@ -1247,6 +1442,7 @@ fn agreed_in_turn(
     (exprs, others): (&[Expr], &[Expr]),
     steps: &[Step],
 ) {
+    let (exprs, others) = (&scoped_all(exprs), &scoped_all(others));
     let units = Units {
         exprs,
         others,
@@ -1254,8 +1450,8 @@ fn agreed_in_turn(
         apart: exprs.iter().cloned().map(Code::new).collect(),
         other: Code::together(others.iter().cloned()),
     };
-    let mut reference = Frame::new(state, SLOTS);
-    let mut prepared = Frame::new(state, SLOTS);
+    let mut reference = Frame::new(state, SCOPED_SLOTS);
+    let mut prepared = Frame::new(state, SCOPED_SLOTS);
     for (slot, value) in locals.iter().enumerate() {
         reference.put(slot, value.clone());
         prepared.put(slot, value.clone());

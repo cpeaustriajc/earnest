@@ -5,6 +5,10 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## November 2026: records, maps, sets and sequences checked on packed rows
+
+A field that holds a record, an optional value, a map, a set or a sequence is now kept as bits of the packed row, and rules, ends and actions over it run as steps over registers. A set of more than 64 possible items is kept as the number of that set. Answers are the same: anything that could fault, leave 32 bits or leave its field's domain is evaluated as before. On everystate's benchmark, earnest is now faster than everystate on all 14 ported models, with 1 worker and with 4. MCLamportMutex with 4 workers went from 12.76 s to 1.60 s and MCNanoMedium from 23.67 s to 4.81 s. See [everystate on its own benchmark](/compare/tla/#everystate-on-its-own-benchmark).
+
 ## November 2026: a faster search of states that hold records and collections
 
 A record, set, sequence or map whose parts are all constants, such as the default of an `unwrap_or`, is built once, not each time it is evaluated. Each worker reuses the local slots of the state before, so a model with many bindings no longer allocates and clears them for every state. On everystate's benchmark models, Philosophers takes 12% fewer instructions and MCNanoMedium 12% fewer. See [everystate on its own benchmark](/compare/tla/#everystate-on-its-own-benchmark).

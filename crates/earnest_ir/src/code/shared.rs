@@ -1,6 +1,7 @@
 use crate::Expr;
 use crate::eval::NO_UNIT;
 use crate::parts::{Binder, Binders, Scope};
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_UNIT: AtomicU64 = AtomicU64::new(NO_UNIT + 1);
@@ -15,8 +16,8 @@ enum Kind {
 #[derive(Debug)]
 pub(super) struct Shared {
     unit: u64,
-    kinds: Vec<Kind>,
-    repeated: Vec<bool>,
+    kinds: FxHashMap<usize, Kind>,
+    repeated: FxHashMap<usize, bool>,
 }
 
 impl Shared {
@@ -24,8 +25,14 @@ impl Shared {
         let binders = Binders::of(exprs);
         let mut shared = Self {
             unit: NEXT_UNIT.fetch_add(1, Ordering::Relaxed),
-            kinds: binders.of_slot().iter().map(|all| kind(all)).collect(),
-            repeated: binders.of_slot().iter().map(|all| repeated(all)).collect(),
+            kinds: binders
+                .of_slot()
+                .map(|(slot, all)| (slot, kind(all)))
+                .collect(),
+            repeated: binders
+                .of_slot()
+                .map(|(slot, all)| (slot, repeated(all)))
+                .collect(),
         };
         let mut scope = Scope::default();
         while exprs.iter().any(|expr| shared.narrowed(expr, &mut scope)) {}
@@ -37,16 +44,16 @@ impl Shared {
     }
 
     pub(super) fn keeps(&self, slot: usize) -> bool {
-        self.steady(slot) && self.repeated.get(slot).copied().unwrap_or(false)
+        self.steady(slot) && self.repeated.get(&slot).copied().unwrap_or(false)
     }
 
     fn steady(&self, slot: usize) -> bool {
-        self.kinds.get(slot) == Some(&Kind::Steady)
+        self.kinds.get(&slot) == Some(&Kind::Steady)
     }
 
     fn bound(&self, slot: usize) -> bool {
         self.kinds
-            .get(slot)
+            .get(&slot)
             .is_some_and(|kind| *kind != Kind::Unbound)
     }
 
@@ -55,7 +62,7 @@ impl Shared {
             Expr::Bind { slot, value, body } => {
                 let mut changed = false;
                 if self.steady(*slot) && !self.settles(value, scope) {
-                    if let Some(kind) = self.kinds.get_mut(*slot) {
+                    if let Some(kind) = self.kinds.get_mut(slot) {
                         *kind = Kind::Varied;
                     }
                     changed = true;
