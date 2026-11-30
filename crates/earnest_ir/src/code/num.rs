@@ -1,7 +1,7 @@
 use super::chain::Chain;
 use super::shared::Shared;
 use super::val::Val;
-use crate::eval::{arithmetic, is_safe, wrong_or_null};
+use crate::eval::{OWN_SLOT, arithmetic, is_safe, wrong_or_null};
 use crate::{Expr, Fault, Frame, Math, Op};
 use earnest_value::{IntType, Value};
 
@@ -77,6 +77,7 @@ impl Operand {
         match expr {
             Expr::Const(Value::Int(number)) => Self::Int(*number),
             Expr::Field(index) => Self::Field(*index),
+            Expr::Local(slot) if slot & OWN_SLOT != 0 => Self::Num(Box::new(Num::of(expr, shared))),
             Expr::Local(slot) => Self::Local(*slot),
             _ => Self::Num(Box::new(Num::of(expr, shared))),
         }

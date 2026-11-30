@@ -7,17 +7,21 @@
 
 mod code;
 mod eval;
+mod flat;
+mod layout;
 mod parts;
 mod tlc_order;
 mod told;
 
 pub use code::{Code, Coding, PackedTest, PackedUpdate, Scalar, Slot};
 pub use eval::{Fault, Frame, MOST_RANGE_VALUES, Spare, eval, truth};
+pub use flat::{BagLayout, Bags, Flat, Machine, Placed, Wanted};
+pub use layout::Layout;
 
 use earnest_value::{Domain, IntType, Sym, Symbols, Value};
 
 /// A comparison of two numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Order {
     /// The first is below the second.
@@ -32,7 +36,7 @@ pub enum Order {
 
 /// Arithmetic on two numbers. A result that does not fit in 64 bits is [`Fault::Overflow`], and
 /// so is one past the safe integers when it is wrapped in [`Op::Safe`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Math {
     /// The sum.
@@ -65,7 +69,7 @@ pub enum Math {
 }
 
 /// A primitive on a set. The set is the first argument.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SetOp {
     /// Whether the second argument is an item.
@@ -87,7 +91,7 @@ pub enum SetOp {
 }
 
 /// A primitive on a map. The map is the first argument and the key the second.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MapOp {
     /// Whether the key has a value.
@@ -113,7 +117,7 @@ pub enum MapOp {
 }
 
 /// A primitive on a sequence or a queue. The sequence is the first argument.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SeqOp {
     /// How many items it holds.
@@ -152,7 +156,7 @@ pub enum SeqOp {
 }
 
 /// An operation on evaluated arguments, used in [`Expr::Apply`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Op {
     /// The opposite of a boolean.
@@ -211,7 +215,7 @@ pub enum Op {
 }
 
 /// What an [`Expr::Sweep`] does with the test's answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Sweep {
     /// True when every item passes. True for no items.
@@ -223,7 +227,7 @@ pub enum Sweep {
 }
 
 /// The kind of collection an [`Sweep::Filter`] gives back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Shelf {
     /// A set.

@@ -93,28 +93,22 @@ impl Binders<'_> {
         }
     }
 
-    fn copies(&self, input: usize) -> Vec<bool> {
-        let mut copy = vec![false; self.of_slot().len().max(input.saturating_add(1))];
-        if let Some(place) = copy.get_mut(input) {
-            *place = true;
-        }
+    fn copies(&self, input: usize) -> FxHashSet<usize> {
+        let mut copy = FxHashSet::default();
+        copy.insert(input);
         let mut grew = true;
         while grew {
             grew = false;
-            for (slot, all) in self.of_slot().iter().enumerate() {
+            for (slot, all) in self.of_slot() {
                 let from_copies = !all.is_empty()
                     && all.iter().all(|binder| match binder {
                         Binder::Bind { value, .. } => match value.plain() {
-                            Expr::Local(source) => copy.get(*source).copied().unwrap_or(false),
+                            Expr::Local(source) => copy.contains(source),
                             _ => false,
                         },
                         Binder::Sweep => false,
                     });
-                if let Some(place) = copy.get_mut(slot)
-                    && from_copies
-                    && !*place
-                {
-                    *place = true;
+                if from_copies && copy.insert(slot) {
                     grew = true;
                 }
             }
@@ -127,7 +121,7 @@ impl Binders<'_> {
             return None;
         }
         let copy = self.copies(input);
-        let holds_input = |slot: usize| copy.get(slot).copied().unwrap_or(false);
+        let holds_input = |slot: usize| copy.contains(&slot);
         let mut names = Vec::new();
         for expr in exprs {
             if !reads_fields_only(expr, &holds_input, &mut names) {

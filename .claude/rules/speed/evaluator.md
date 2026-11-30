@@ -4,9 +4,16 @@ paths:
   - "crates/earnest_check/src/expand.rs"
 ---
 
-- A fast path (the packed path in `code/packed.rs`, the chain in `code/chain.rs`) gives only
-  the answer the general path gives with no fault and no note of a number beyond 32 bits. It
-  hands everything else back whole, and the general path starts from scratch.
+- A fast path (the packed path in `code/packed.rs`, the chain in `code/chain.rs`, the flat
+  machine in `flat/`) gives only the answer the general path gives with no fault and no note of
+  a number beyond 32 bits. It hands everything else back whole, and the general path starts
+  from scratch.
+- A fast path evaluates every part the general path evaluates: it may skip one only when that
+  part cannot fault, as a constant cannot. It walks a set or a map's keys in the order of
+  `Value`, so that a test that stops early stops where the general path stops.
+- A row a fast path writes has the one pattern of bits of its values: absent values, missing
+  keys and the room past a sequence's end are zero. The random structured models in
+  `expand/tests/structured.rs` encode every offered row again and compare the bits.
 - A new shape on a fast path comes with a test against `earnest_ir::eval` on the plain
   expression, and with one deliberate break on a scratch copy that the test catches.
 - A new kind of expression or field starts on the general path. Give it a packed form only when
