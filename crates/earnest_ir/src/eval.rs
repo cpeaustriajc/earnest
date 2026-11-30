@@ -122,13 +122,23 @@ pub struct Frame<'a> {
     round: u64,
     writer: u64,
     kept_in: Vec<u64>,
+    own: Vec<Own>,
 }
+
+#[derive(Debug, Clone)]
+struct Own {
+    value: Value,
+    kept_in: u64,
+}
+
+pub(crate) const OWN_SLOT: usize = 1 << (usize::BITS - 1);
 
 /// The local slots a [`Frame`] leaves behind, kept for [`Frame::reusing`].
 #[derive(Debug, Default)]
 pub struct Spare {
     locals: Vec<Value>,
     kept_in: Vec<u64>,
+    own: Vec<Own>,
     round: u64,
 }
 
@@ -149,6 +159,7 @@ impl<'a> Frame<'a> {
             round: FIRST_ROUND,
             writer: NO_UNIT,
             kept_in: Vec::new(),
+            own: Vec::new(),
         }
     }
 
@@ -163,12 +174,14 @@ impl<'a> Frame<'a> {
         let Spare {
             mut locals,
             kept_in,
+            own,
             round,
         } = spare;
         locals.resize(slots, Value::Null);
         Self {
             locals,
             kept_in,
+            own,
             round: round.wrapping_add(1).max(FIRST_ROUND),
             ..Self::new(state, 0)
         }
@@ -180,6 +193,7 @@ impl<'a> Frame<'a> {
         Spare {
             locals: self.locals,
             kept_in: self.kept_in,
+            own: self.own,
             round: self.round,
         }
     }
@@ -270,15 +284,53 @@ impl<'a> Frame<'a> {
 
     pub(crate) fn write(&mut self, unit: u64, slot: usize, value: Value) {
         self.enter(unit);
-        self.fill(slot, value);
+        if slot & OWN_SLOT == 0 {
+            self.fill(slot, value);
+            return;
+        }
+        let at = slot ^ OWN_SLOT;
+        match self.own.get_mut(at) {
+            Some(place) => place.value = value,
+            None => self.grow(at, value),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, at: usize, value: Value) {
+        let empty = Own {
+            value: Value::Null,
+            kept_in: NO_ROUND,
+        };
+        self.own.resize(at, empty);
+        self.own.push(Own {
+            value,
+            kept_in: NO_ROUND,
+        });
+    }
+
+    #[inline]
+    pub(crate) fn own(&self, at: usize) -> Option<&Value> {
+        self.own.get(at).map(|place| &place.value)
     }
 
     pub(crate) fn kept(&mut self, unit: u64, slot: usize) -> bool {
         self.enter(unit);
-        self.kept_in.get(slot) == Some(&self.round)
+        let kept_in = if slot & OWN_SLOT == 0 {
+            self.kept_in.get(slot)
+        } else {
+            self.own.get(slot ^ OWN_SLOT).map(|place| &place.kept_in)
+        };
+        kept_in == Some(&self.round)
     }
 
     pub(crate) fn keep(&mut self, slot: usize) {
+        if slot & OWN_SLOT != 0 {
+            if let Some(place) = self.own.get_mut(slot ^ OWN_SLOT) {
+                place.kept_in = self.round;
+            }
+            return;
+        }
         if slot >= self.locals.len() {
             return;
         }
