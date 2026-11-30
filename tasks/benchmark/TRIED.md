@@ -1,7 +1,7 @@
 # Tried and not kept
 
-The speed work of pull request 15 (issue 14 holds the full account) tried each idea below in the
-search and took it back. Read this before you try one of them again.
+The speed work of pull request 15 (issue 14 holds the full account) and of issue 121 tried each
+idea below in the search and took it back. Read this before you try one of them again.
 
 How to judge a speed change here:
 
@@ -38,3 +38,6 @@ How to judge a speed change here:
 | `Code::scalar` forced inline in the walk over input combinations | Gave back a fifth of the 4.7% that `wide` with 4 workers lost, cost 1 worker 0.6% | The walk was made one function that is neither generic nor inlined in its place |
 | Round 9's direct path on values removed outright | `wide` +1.0% in instructions, by placement alone | `FieldOrder` is tested first in its place, which leaves +0.58% |
 | Slice 3's walk over inputs picked from a set in each state (`every_pick` in `expand.rs`), reached any way but its pointer, `Picking::walk`, from the last branch of `general` | Calling `try_input` or `known_or_scalar` from it: they stop being inlined into `every_input_told_apart`, `wide` +3.7% to +5.8%. A new `FromRow` variant, never built: `ledger` +0.6%. A direct call from `general` or from `every_input_told_apart`, or a test at the head of `every_input_told_apart`: `ledger` +1.3% in `Search::level`, `wide` +1.7% | No model of `tasks/benchmark/models` picks from such a set, so each cost came from how the compiler laid out the code around it; through the pointer every count stays within 0.3% |
+| The rare arms of `Val::eval` (records, collections, sweeps, folds) moved to a function that is not inlined, to shrink the frame of the hot one | MCNanoMedium +3.7% and Philosophers +3.4% in instructions with 1 worker | The calls through the new function cost more than the smaller frame saved |
+| A small listed domain (8 values or fewer) coded by a scan for the value in place of a look-up in its hash map, in `Ranks` and in a codec's dictionary | MCLamportMutex and MCNanoMedium +0.2% in instructions | The hashed look-up was not the cost the profile's inlined lines suggested |
+| A frame's local slots filled only up to the highest one written, with room for all of them taken once | MCNanoMedium -3.9% in instructions, but GameOfLife +12.8% and Philosophers +3.8% | Every read and write of a slot gains a branch; reusing the last frame's slots (`Frame::reusing`) was kept in its place |
