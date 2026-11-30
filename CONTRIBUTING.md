@@ -113,7 +113,9 @@ A rerun skips each crate and package that already has this version, so a release
 
 ### The Homebrew tap
 
-The `homebrew` job runs after the archives are on the release. It fills `packaging/homebrew/earnest.rb.in` with the version and the SHA-256 of each archive, and writes `Formula/earnest.rb` to the `cpeaustriajc/homebrew-tap` repository with `gh api`. It needs the repository secret `HOMEBREW_TAP_TOKEN`: a fine-grained token with read and write access to the contents of that one repository. Create the tap repository before the first release, with a `Formula` folder.
+The formula lives in the [`cpeaustriajc/homebrew-tap`](https://github.com/cpeaustriajc/homebrew-tap) repository, not here. A workflow in that repository runs each hour. It reads the newest release of earnest, checks each archive against its `.sha256` file, and commits `Formula/earnest.rb` when the version changes. It uses the tap's own `GITHUB_TOKEN`, so earnest holds no secret for it. To update the tap right after a release, run its `update earnest` workflow by hand.
+
+GitHub turns off a scheduled workflow after 60 days with no activity in its repository. If no release came in that time, open the tap's Actions tab and turn the workflow on again.
 
 ## Benchmarks and speed changes
 
