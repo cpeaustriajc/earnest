@@ -5,6 +5,10 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## November 2026: a faster search of states that hold records and collections
+
+A record, set, sequence or map whose parts are all constants, such as the default of an `unwrap_or`, is built once, not each time it is evaluated. Each worker reuses the local slots of the state before, so a model with many bindings no longer allocates and clears them for every state. On everystate's benchmark models, Philosophers takes 12% fewer instructions and MCNanoMedium 12% fewer. See [everystate on its own benchmark](/compare/tla/#everystate-on-its-own-benchmark).
+
 ## November 2026: more than one Quint check per module, Quint's run names, and confirm on models with no end
 
 A module's doc can now hold more than one check. A mark that chooses an `init` or a `step`, as `/// @check broken init = bugInit, overflows` under a plain `/// @check`, starts a check of its own, `Tank (init = bugInit)`, which judges the names of its marks from that start, where it used to set the start of the whole module, so rules that must hold were searched from the bug start. A name may be listed under each check. See [Another start or step](/reference/quint/#another-start-or-step).

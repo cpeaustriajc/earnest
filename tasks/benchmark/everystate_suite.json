@@ -1,0 +1,711 @@
+{
+  "machine": {
+    "processor": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "memory_gib": 15,
+    "system": "Linux",
+    "kernel": "6.18.44-fc-v880",
+    "architecture": "x86_64"
+  },
+  "earnest": "earnest 0.2.1 (commit 613a89ec7a3d, sources b54efa4c50379904)",
+  "everystate": "everystate 0.4.2",
+  "rounds": 3,
+  "cases": [
+    {
+      "model": "Commit",
+      "workers": 1,
+      "states": 282251,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          4.8163,
+          4.6303,
+          4.4424
+        ],
+        "median_seconds": 4.6303,
+        "peak_mib": 118.5
+      },
+      "earnest": {
+        "seconds": [
+          3.0216,
+          3.1076,
+          3.2789
+        ],
+        "median_seconds": 3.1076,
+        "peak_mib": 17.7
+      }
+    },
+    {
+      "model": "Commit",
+      "workers": 4,
+      "states": 282251,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          1.9739,
+          1.9182,
+          1.8648
+        ],
+        "median_seconds": 1.9182,
+        "peak_mib": 108.9
+      },
+      "earnest": {
+        "seconds": [
+          1.0356,
+          0.9409,
+          0.9229
+        ],
+        "median_seconds": 0.9409,
+        "peak_mib": 18.8
+      }
+    },
+    {
+      "model": "Philosophers",
+      "workers": 1,
+      "states": 128889,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.8876,
+          0.9487,
+          1.0127
+        ],
+        "median_seconds": 0.9487,
+        "peak_mib": 48.4
+      },
+      "earnest": {
+        "seconds": [
+          2.5132,
+          2.7147,
+          2.5562
+        ],
+        "median_seconds": 2.5562,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "Philosophers",
+      "workers": 4,
+      "states": 128889,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.4296,
+          0.4727,
+          0.4316
+        ],
+        "median_seconds": 0.4316,
+        "peak_mib": 63.1
+      },
+      "earnest": {
+        "seconds": [
+          0.7446,
+          0.7773,
+          0.7596
+        ],
+        "median_seconds": 0.7596,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "Queue",
+      "workers": 1,
+      "states": 44044,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.1352,
+          0.1318,
+          0.1152
+        ],
+        "median_seconds": 0.1318,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          0.0585,
+          0.0477,
+          0.0278
+        ],
+        "median_seconds": 0.0477,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "Queue",
+      "workers": 4,
+      "states": 44044,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.1058,
+          0.1125,
+          0.116
+        ],
+        "median_seconds": 0.1125,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          0.0246,
+          0.0229,
+          0.0234
+        ],
+        "median_seconds": 0.0234,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "TCommit",
+      "workers": 1,
+      "states": 34,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.0475,
+          0.043,
+          0.0475
+        ],
+        "median_seconds": 0.0475,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          0.0091,
+          0.01,
+          0.0096
+        ],
+        "median_seconds": 0.0096,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "TCommit",
+      "workers": 4,
+      "states": 34,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.0401,
+          0.051,
+          0.0456
+        ],
+        "median_seconds": 0.0456,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          0.0093,
+          0.009,
+          0.0098
+        ],
+        "median_seconds": 0.0093,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "ACP_SB_TLC",
+      "workers": 1,
+      "states": 54944,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.4622,
+          0.3908,
+          0.3662
+        ],
+        "median_seconds": 0.3908,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          0.1737,
+          0.1652,
+          0.1476
+        ],
+        "median_seconds": 0.1652,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "ACP_SB_TLC",
+      "workers": 4,
+      "states": 54944,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.2521,
+          0.2494,
+          0.2802
+        ],
+        "median_seconds": 0.2521,
+        "peak_mib": 57.2
+      },
+      "earnest": {
+        "seconds": [
+          0.0806,
+          0.0742,
+          0.0821
+        ],
+        "median_seconds": 0.0806,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "StaleShrinkV6Wait2x",
+      "workers": 1,
+      "states": 43348,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.3778,
+          0.3671,
+          0.3894
+        ],
+        "median_seconds": 0.3778,
+        "peak_mib": 39.9
+      },
+      "earnest": {
+        "seconds": [
+          0.5479,
+          0.5515,
+          0.5224
+        ],
+        "median_seconds": 0.5479,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "StaleShrinkV6Wait2x",
+      "workers": 4,
+      "states": 43348,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          0.2284,
+          0.2233,
+          0.2267
+        ],
+        "median_seconds": 0.2267,
+        "peak_mib": 55.8
+      },
+      "earnest": {
+        "seconds": [
+          0.2139,
+          0.2106,
+          0.1907
+        ],
+        "median_seconds": 0.2106,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "Barriers",
+      "workers": 1,
+      "states": 29279,
+      "dropped": [
+        "PROPERTY",
+        "PROPERTIES"
+      ],
+      "everystate": {
+        "seconds": [
+          0.9314,
+          0.999,
+          0.9927
+        ],
+        "median_seconds": 0.9927,
+        "peak_mib": 40.0
+      },
+      "earnest": {
+        "seconds": [
+          1.6378,
+          1.7507,
+          1.763
+        ],
+        "median_seconds": 1.7507,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "Barriers",
+      "workers": 4,
+      "states": 29279,
+      "dropped": [
+        "PROPERTY",
+        "PROPERTIES"
+      ],
+      "everystate": {
+        "seconds": [
+          0.6116,
+          0.6036,
+          0.7172
+        ],
+        "median_seconds": 0.6116,
+        "peak_mib": 46.9
+      },
+      "earnest": {
+        "seconds": [
+          0.534,
+          0.5543,
+          0.6064
+        ],
+        "median_seconds": 0.5543,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "SimpleRegular",
+      "workers": 1,
+      "states": 277726,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          4.2048,
+          3.9233,
+          4.1993
+        ],
+        "median_seconds": 4.1993,
+        "peak_mib": 159.4
+      },
+      "earnest": {
+        "seconds": [
+          7.3081,
+          7.16,
+          7.8143
+        ],
+        "median_seconds": 7.3081,
+        "peak_mib": 17.1
+      }
+    },
+    {
+      "model": "SimpleRegular",
+      "workers": 4,
+      "states": 277726,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          2.2305,
+          2.5734,
+          2.3794
+        ],
+        "median_seconds": 2.3794,
+        "peak_mib": 135.0
+      },
+      "earnest": {
+        "seconds": [
+          2.3972,
+          2.3585,
+          2.2909
+        ],
+        "median_seconds": 2.3585,
+        "peak_mib": 18.0
+      }
+    },
+    {
+      "model": "Paxos",
+      "workers": 1,
+      "states": 48514,
+      "dropped": [
+        "SYMMETRY",
+        "PROPERTY",
+        "PROPERTIES"
+      ],
+      "everystate": {
+        "seconds": [
+          6.0239,
+          6.1175,
+          5.7845
+        ],
+        "median_seconds": 6.0239,
+        "peak_mib": 42.3
+      },
+      "earnest": {
+        "seconds": [
+          3.7482,
+          3.6159,
+          4.0098
+        ],
+        "median_seconds": 3.7482,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "Paxos",
+      "workers": 4,
+      "states": 48514,
+      "dropped": [
+        "SYMMETRY",
+        "PROPERTY",
+        "PROPERTIES"
+      ],
+      "everystate": {
+        "seconds": [
+          1.9896,
+          1.9289,
+          1.9422
+        ],
+        "median_seconds": 1.9422,
+        "peak_mib": 58.6
+      },
+      "earnest": {
+        "seconds": [
+          1.2868,
+          1.2727,
+          1.2631
+        ],
+        "median_seconds": 1.2727,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "VoteProof",
+      "workers": 1,
+      "states": 6962,
+      "dropped": [
+        "PROPERTY",
+        "PROPERTIES"
+      ],
+      "everystate": {
+        "seconds": [
+          3.4873,
+          4.1399,
+          3.4016
+        ],
+        "median_seconds": 3.4873,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          1.9248,
+          1.8011,
+          1.8428
+        ],
+        "median_seconds": 1.8428,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "VoteProof",
+      "workers": 4,
+      "states": 6962,
+      "dropped": [
+        "PROPERTY",
+        "PROPERTIES"
+      ],
+      "everystate": {
+        "seconds": [
+          1.1879,
+          0.9818,
+          1.0696
+        ],
+        "median_seconds": 1.0696,
+        "peak_mib": 47.0
+      },
+      "earnest": {
+        "seconds": [
+          0.5489,
+          0.5087,
+          0.5356
+        ],
+        "median_seconds": 0.5356,
+        "peak_mib": 15.2
+      }
+    },
+    {
+      "model": "MCNanoMedium",
+      "workers": 1,
+      "states": 552991,
+      "dropped": [
+        "VIEW"
+      ],
+      "everystate": {
+        "seconds": [
+          25.7648,
+          25.7423,
+          26.5862
+        ],
+        "median_seconds": 25.7648,
+        "peak_mib": 632.1
+      },
+      "earnest": {
+        "seconds": [
+          82.3497,
+          82.8522,
+          81.4356
+        ],
+        "median_seconds": 82.3497,
+        "peak_mib": 149.3
+      }
+    },
+    {
+      "model": "MCNanoMedium",
+      "workers": 4,
+      "states": 552991,
+      "dropped": [
+        "VIEW"
+      ],
+      "everystate": {
+        "seconds": [
+          8.729,
+          8.1799,
+          8.307
+        ],
+        "median_seconds": 8.307,
+        "peak_mib": 436.4
+      },
+      "earnest": {
+        "seconds": [
+          23.671,
+          22.7683,
+          24.1617
+        ],
+        "median_seconds": 23.671,
+        "peak_mib": 175.0
+      }
+    },
+    {
+      "model": "MCLamportMutex",
+      "workers": 1,
+      "states": 724274,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          11.7512,
+          12.2271,
+          12.9824
+        ],
+        "median_seconds": 12.2271,
+        "peak_mib": 530.8
+      },
+      "earnest": {
+        "seconds": [
+          33.4984,
+          33.3988,
+          35.0773
+        ],
+        "median_seconds": 33.4984,
+        "peak_mib": 100.9
+      }
+    },
+    {
+      "model": "MCLamportMutex",
+      "workers": 4,
+      "states": 724274,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          3.9145,
+          4.3009,
+          3.8114
+        ],
+        "median_seconds": 3.9145,
+        "peak_mib": 222.2
+      },
+      "earnest": {
+        "seconds": [
+          12.7597,
+          13.2177,
+          12.1871
+        ],
+        "median_seconds": 12.7597,
+        "peak_mib": 124.3
+      }
+    },
+    {
+      "model": "MCbtree",
+      "workers": 1,
+      "states": 374727,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          14.2473,
+          13.7834,
+          14.4129
+        ],
+        "median_seconds": 14.2473,
+        "peak_mib": 191.2
+      },
+      "earnest": {
+        "seconds": [
+          22.9889,
+          21.5513,
+          22.3412
+        ],
+        "median_seconds": 22.3412,
+        "peak_mib": 40.6
+      }
+    },
+    {
+      "model": "MCbtree",
+      "workers": 4,
+      "states": 374727,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          5.5552,
+          5.5556,
+          5.7175
+        ],
+        "median_seconds": 5.5556,
+        "peak_mib": 378.7
+      },
+      "earnest": {
+        "seconds": [
+          7.6927,
+          7.7204,
+          7.8609
+        ],
+        "median_seconds": 7.7204,
+        "peak_mib": 46.7
+      }
+    },
+    {
+      "model": "GameOfLife",
+      "workers": 1,
+      "states": 65536,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          13.1309,
+          12.1348,
+          12.0681
+        ],
+        "median_seconds": 12.1348,
+        "peak_mib": 39.8
+      },
+      "earnest": {
+        "seconds": [
+          6.2762,
+          6.4015,
+          6.1919
+        ],
+        "median_seconds": 6.2762,
+        "peak_mib": 15.3
+      }
+    },
+    {
+      "model": "GameOfLife",
+      "workers": 4,
+      "states": 65536,
+      "dropped": [],
+      "everystate": {
+        "seconds": [
+          3.278,
+          3.3871,
+          3.3287
+        ],
+        "median_seconds": 3.3287,
+        "peak_mib": 64.6
+      },
+      "earnest": {
+        "seconds": [
+          1.7582,
+          1.7189,
+          1.8304
+        ],
+        "median_seconds": 1.7582,
+        "peak_mib": 15.3
+      }
+    }
+  ]
+}
