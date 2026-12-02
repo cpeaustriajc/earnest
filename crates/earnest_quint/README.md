@@ -8,8 +8,10 @@ construct it refuses. `is_compiled_quint` tells the CLI whether a `.json` file i
 
 ## What a model is made of
 
-- Each `int` variable is a field whose domain holds every value (`Domain::Any`), so it is never
-  out of range. Each `bool` variable is a field of `true` and `false`.
+- Each `bool` variable is a field of `true` and `false`. For every other variable, the reader
+  infers a finite domain from `q::init` and `q::step` when it can prove a sound bound (guarded
+  ranges, modular arithmetic, finite sets of constants, and bounded records, sets, maps and lists),
+  and otherwise leaves it as `Domain::Any` so it is never out of range.
 - `q::init` is worked out when the file is read. Each of its start states is listed in
   `Runs::starts`.
 - `q::step` is unfolded into actions: one for each path through `any`, `all`, `if`, `let`,
