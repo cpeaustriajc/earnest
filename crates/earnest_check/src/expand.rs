@@ -135,7 +135,8 @@ pub(crate) struct Scratch {
 #[derive(Debug, Default)]
 struct Buffers {
     values: Vec<Value>,
-    frame: Spare,
+    /// `None` while a frame is in use, so putting the buffers back drops no empty [`Spare`].
+    frame: Option<Spare>,
 }
 
 #[derive(Debug, Default)]
@@ -776,7 +777,20 @@ struct Values<'v> {
 }
 
 impl<'v> Values<'v> {
+    /// The build stays in [`Values::built`], never inlined: inlined into each caller, it cost
+    /// `quint/grid_1m` 244 more instructions a state.
+    #[inline]
     fn frame(&mut self) -> &mut Frame<'v> {
+        if self.frame.is_none() {
+            self.built();
+        }
+        self.frame
+            .as_mut()
+            .unwrap_or_else(|| unreachable!("built above"))
+    }
+
+    #[inline(never)]
+    fn built(&mut self) {
         let Self {
             row,
             given,
@@ -788,25 +802,23 @@ impl<'v> Values<'v> {
             state,
             frame,
         } = self;
-        frame.get_or_insert_with(|| {
-            let (buffer, left) = match spare.take() {
-                Some(Buffers { values, frame }) => (Some(values), std::mem::take(frame)),
-                None => (None, Spare::default()),
-            };
-            let values: &'v [Value] = match (*row, buffer) {
-                (Some(row), Some(buffer)) if given.len() != *fields => {
-                    match decoder {
-                        Some(decoder) => decoder.decode(row, buffer),
-                        None => buffer.clear(),
-                    }
-                    let decoded: &'v Vec<Value> = buffer;
-                    decoded.as_slice()
+        let (buffer, left) = match spare.take() {
+            Some(Buffers { values, frame }) => (Some(values), frame.take().unwrap_or_default()),
+            None => (None, Spare::default()),
+        };
+        let values: &'v [Value] = match (*row, buffer) {
+            (Some(row), Some(buffer)) if given.len() != *fields => {
+                match decoder {
+                    Some(decoder) => decoder.decode(row, buffer),
+                    None => buffer.clear(),
                 }
-                _ => given,
-            };
-            *state = values;
-            Frame::reusing(values, *slots, left).until(*deadline)
-        })
+                let decoded: &'v Vec<Value> = buffer;
+                decoded.as_slice()
+            }
+            _ => given,
+        };
+        *state = values;
+        *frame = Some(Frame::reusing(values, *slots, left).until(*deadline));
     }
 
     fn base(&self) -> Base<'v> {
@@ -828,12 +840,20 @@ impl<'v> Values<'v> {
         }
     }
 
+    /// The frame's branch stays in [`Values::truth`], never inlined, or `judge` stops being
+    /// inlined into the search loop (`narrow_levels` +1.75%).
+    #[inline]
     fn judge(&mut self, packed: Option<&PackedTest>, code: &Code) -> Result<bool, Fault> {
         if let (Some(test), Some(row)) = (packed, self.row)
             && let Some(answer) = test.holds(row)
         {
             return Ok(answer);
         }
+        self.truth(code)
+    }
+
+    #[inline(never)]
+    fn truth(&mut self, code: &Code) -> Result<bool, Fault> {
         code.truth(self.frame())
     }
 }
@@ -1503,7 +1523,7 @@ impl Expand<'_> {
             found.width = values.width();
         }
         if let Some(frame) = values.frame.take() {
-            scratch.buffers.frame = released(frame);
+            scratch.buffers.frame = Some(released(frame));
         }
         found
     }

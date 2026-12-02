@@ -127,17 +127,12 @@ impl Codec {
             .saturating_add(self.place.shift)
     }
 
+    /// Laid-out kinds stay in [`Codec::put_laid`], never inlined: inlined here, they cost
+    /// every model on the general path 81 instructions a state in v0.3.0.
+    #[inline]
     pub(super) fn put(&self, row: &mut [u64], value: &Value) -> bool {
-        match &self.kind {
-            Kind::Flat(flat) => return flat.encode(value, row, self.at()),
-            Kind::Bag { layout, bags } => {
-                let Some(id) = layout.encode(value, bags) else {
-                    return false;
-                };
-                self.write(row, u64::from(id));
-                return true;
-            }
-            _ => {}
+        if matches!(self.kind, Kind::Flat(_) | Kind::Bag { .. }) {
+            return self.put_laid(row, value);
         }
         let Some(code) = self.code(value) else {
             return false;
@@ -146,14 +141,39 @@ impl Codec {
         true
     }
 
+    #[inline(never)]
+    fn put_laid(&self, row: &mut [u64], value: &Value) -> bool {
+        match &self.kind {
+            Kind::Flat(flat) => flat.encode(value, row, self.at()),
+            Kind::Bag { layout, bags } => {
+                let Some(id) = layout.encode(value, bags) else {
+                    return false;
+                };
+                self.write(row, u64::from(id));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Laid-out kinds stay in [`Codec::get_laid`], never inlined, as in [`Codec::put`].
+    #[inline]
     pub(super) fn get(&self, row: &[u64]) -> Value {
+        if matches!(self.kind, Kind::Flat(_) | Kind::Bag { .. }) {
+            return self.get_laid(row);
+        }
+        self.value(self.read(row))
+    }
+
+    #[inline(never)]
+    fn get_laid(&self, row: &[u64]) -> Value {
         match &self.kind {
             Kind::Flat(flat) => flat.decode(row, self.at()),
             Kind::Bag { layout, bags } => u32::try_from(self.read(row))
                 .ok()
                 .and_then(|id| layout.decode(id, bags))
                 .unwrap_or(Value::Null),
-            _ => self.value(self.read(row)),
+            _ => Value::Null,
         }
     }
 

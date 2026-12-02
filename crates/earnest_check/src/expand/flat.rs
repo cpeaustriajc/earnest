@@ -438,7 +438,7 @@ impl Expand<'_> {
             found.width = values.width();
         }
         if let Some(frame) = values.frame.take() {
-            scratch.buffers.frame = released(frame);
+            scratch.buffers.frame = Some(released(frame));
         }
         found
     }
