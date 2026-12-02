@@ -32,10 +32,10 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "oxfmt": "^0.79.0",
-    "tsrs": "^7.1.0-beta.tsrs4",
-    "vitest": "^5.1.1"
+    "@types/node": "^26.6.11",
+    "oxfmt": "^0.80.0",
+    "tsrs": "^7.1.0-beta.tsrs5",
+    "vitest": "^5.1.2"
   },
   "optionalDependencies": {
     "@earnestjs/cli-darwin-arm64": "workspace:0.3.0",
