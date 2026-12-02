@@ -30,7 +30,14 @@ pub(crate) struct Case {
     pub(crate) most_above: u64,
 }
 
-pub(crate) const CASES: [Case; 7] = [
+/// Quint fields have no finite domain, so these cases run only the general path. No TypeScript
+/// case caught v0.3.0 making `quint/grid_1m` 4.2% dearer.
+const QUINT: &str = "quint/";
+
+/// The benchmark's Quint files name no check, so the gate writes this line above its copy.
+const QUINT_CHECK: &str = "/// @check init = init, step = step, inside\n";
+
+pub(crate) const CASES: [Case; 9] = [
     Case {
         model: "grid_1m",
         workers: 1,
@@ -66,6 +73,16 @@ pub(crate) const CASES: [Case; 7] = [
         workers: 4,
         most_above: 100,
     },
+    Case {
+        model: "quint/grid_1m",
+        workers: 1,
+        most_above: 100,
+    },
+    Case {
+        model: "quint/grid_1m",
+        workers: 4,
+        most_above: 100,
+    },
 ];
 
 impl Case {
@@ -73,9 +90,23 @@ impl Case {
         format!("{} {}", self.model, self.workers)
     }
 
+    fn is_quint(&self) -> bool {
+        self.model.starts_with(QUINT)
+    }
+
+    fn extension(&self) -> &'static str {
+        if self.is_quint() { "qnt" } else { "model.ts" }
+    }
+
     fn file_name(&self) -> String {
         let stem = self.model.rsplit('/').next().unwrap_or(self.model);
-        format!("{stem}.model.ts")
+        format!("{stem}.{}", self.extension())
+    }
+
+    fn source(&self, repository: &Path) -> PathBuf {
+        repository
+            .join(FOLDER)
+            .join(format!("{}.{}", self.model, self.extension()))
     }
 
     fn above_limit(&self, recorded: u64, counted: u64) -> bool {
@@ -211,11 +242,16 @@ fn remember(names: &mut Vec<(String, String)>, entry: &str) -> String {
 
 fn count_once(binary: &Path, repository: &Path, case: &Case) -> Result<u64, String> {
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let source = repository
-        .join(FOLDER)
-        .join(format!("{}.model.ts", case.model));
+    let source = case.source(repository);
     let file = case.file_name();
-    fs::copy(&source, scratch.path().join(&file))
+    let text = fs::read_to_string(&source)
+        .map_err(|error| format!("{} cannot be read: {error}", source.display()))?;
+    let text = if case.is_quint() {
+        format!("{QUINT_CHECK}{text}")
+    } else {
+        text
+    };
+    fs::write(scratch.path().join(&file), text)
         .map_err(|error| format!("{} cannot be copied: {error}", source.display()))?;
     let out = scratch.path().join(CALLGRIND_OUT);
     let output = Command::new("valgrind")
@@ -260,7 +296,7 @@ fn progress(case: &Case) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-const LONGEST_FIRST: [usize; CASES.len()] = [3, 6, 2, 1, 0, 5, 4];
+const LONGEST_FIRST: [usize; CASES.len()] = [7, 8, 3, 6, 2, 1, 0, 5, 4];
 
 fn run_all<T, F>(work: F) -> Result<Vec<T>, String>
 where
@@ -529,9 +565,7 @@ summary: 130
         let record = parse_record(&text).expect("the record reads");
         assert_eq!(record.len(), CASES.len(), "one line for each case");
         for case in CASES {
-            let file = repository
-                .join(FOLDER)
-                .join(format!("{}.model.ts", case.model));
+            let file = case.source(&repository);
             assert!(file.is_file(), "{} exists", file.display());
             assert!(
                 recorded_for(&record, &case).is_some(),

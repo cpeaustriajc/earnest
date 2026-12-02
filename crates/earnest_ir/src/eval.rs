@@ -178,12 +178,19 @@ impl<'a> Frame<'a> {
             round,
         } = spare;
         locals.resize(slots, Value::Null);
+        // Not `..Self::new(state, 0)`: that builds three vectors to drop them, in every state.
         Self {
+            state,
             locals,
+            deadline: None,
+            ticks: 0,
+            expired: false,
+            beyond_32_bits: false,
+            unbounded: false,
+            round: round.wrapping_add(1).max(FIRST_ROUND),
+            writer: NO_UNIT,
             kept_in,
             own,
-            round: round.wrapping_add(1).max(FIRST_ROUND),
-            ..Self::new(state, 0)
         }
     }
 
