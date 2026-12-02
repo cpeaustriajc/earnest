@@ -138,6 +138,16 @@ once more and judged by the smaller count. The `check` workflow runs it after `j
 | `mixed/shelf` | 1 | 2% | 126 instructions, 0.003% |
 | `wide` | 4 | 1% | 0.008% |
 | `grid_1m` | 4 | 1% | 0.12% |
+| `quint/grid_1m` | 1 | 1% | 299 instructions over two runs |
+| `quint/grid_1m` | 4 | 1% | 0.08% over two runs |
+
+The two `quint/grid_1m` cases are there because no TypeScript case sees a change that costs only
+the general path: every TypeScript case runs on the packed path, and a Quint model, whose fields
+have no finite domain, runs on neither it nor the flat machine. v0.3.0 put the flat machine's
+branches into code every state runs (the codec's `put` and `get`, the frame of each state) and made
+`quint/grid_1m` 4.2% dearer while every TypeScript case stayed within its limit. The benchmark's
+Quint files name no check, so `just counts` writes `/// @check init = init, step = step, inside`
+above its copy.
 
 `just counts` copies the model into an empty folder and names it by its file name, so that its path
 is the same on every machine; with the model's full path the cases with 1 worker moved by up to
