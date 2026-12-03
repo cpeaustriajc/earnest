@@ -1323,6 +1323,16 @@ fn any_expr() -> impl Strategy<Value = Expr> {
                     body,
                 },
             ),
+            1 => (any_sweep(), (0..SLOTS, 0..SLOTS), boxed(), boxed(), boxed()).prop_map(
+                |((_, shelf), (total, item), source, start, body)| Expr::Fold {
+                    shelf,
+                    source,
+                    start,
+                    total,
+                    item,
+                    body,
+                },
+            ),
             1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Expr::SeqOf),
             1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Expr::SetOf),
             1 => proptest::collection::vec((inner.clone(), inner.clone()), 0..3)

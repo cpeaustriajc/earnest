@@ -148,6 +148,7 @@ struct Work {
     digits: Vec<usize>,
     known: Known,
     seen: Seen,
+    picking: Option<Spare>,
 }
 
 #[derive(Debug, Default)]
@@ -1166,14 +1167,16 @@ fn every_pick(
     sink: &mut dyn Successors,
     tally: Tally,
 ) -> Tally {
+    let spare = work.picking.take().unwrap_or_default();
     let mut frame =
-        Frame::new(origin.base.values, planned.action.slots).until(tally.timer.deadline);
+        Frame::reusing(origin.base.values, planned.action.slots, spare).until(tally.timer.deadline);
     let mut trying = Trying::of(planned, origin, &mut frame, work, found, sink, tally);
     trying.every_pick(&picking.sets);
     let tally = trying.tally;
     if frame.computed_beyond_32_bits() {
         found.width = Width::Beyond32Bits;
     }
+    work.picking = Some(frame.into_spare());
     tally
 }
 
