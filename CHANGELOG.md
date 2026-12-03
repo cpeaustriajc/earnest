@@ -9,7 +9,7 @@ Changes to Earnest on `main`, newest first. Nightly builds update this file auto
 
 ### Changed
 - Build Quint test modules whose specs define types, and name the cause when a check is not built ([#113](https://github.com/cpeaustriajc/earnest/pull/113))
-- Merge pull request #112 (claude/relaxed-goldberg-a0vz56) ([#112](https://github.com/cpeaustriajc/earnest/pull/112))
+- Merge pull request #112 ([#112](https://github.com/cpeaustriajc/earnest/pull/112))
 - Build Quint test modules that hold two instances of one spec ([#107](https://github.com/cpeaustriajc/earnest/issues/107)) ([#109](https://github.com/cpeaustriajc/earnest/pull/109))
 - Publish each nightly under a dated tag that is never replaced ([#75](https://github.com/cpeaustriajc/earnest/issues/75)) ([#81](https://github.com/cpeaustriajc/earnest/pull/81))
 - Quint reader fixes ([#105](https://github.com/cpeaustriajc/earnest/pull/105))

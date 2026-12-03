@@ -123,7 +123,7 @@ jobs:
       - name: Validate changelog generation
         run: |
           python3 -I .github/scripts/changelog.py \
-            --from 08b6db3954b7b6ca33ca69029cc6525410e13175 \
+            --from bad30433916db364e11a9928962a932f3a8fa0eb \
             --to HEAD \
             --notes "$RUNNER_TEMP/changes.md"
           test -s "$RUNNER_TEMP/changes.md"
