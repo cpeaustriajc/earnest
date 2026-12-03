@@ -1,4 +1,3 @@
-// A value that faults and is read many times, each time only where Quint does not evaluate it.
 module held {
   var x: int
   pure val xs = [1, 2, 3]

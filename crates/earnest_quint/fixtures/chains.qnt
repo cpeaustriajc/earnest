@@ -1,4 +1,3 @@
-// Chains of values and of definitions that each read the one before three times.
 module chainVals {
   var total: int
   action init = total' = 0
