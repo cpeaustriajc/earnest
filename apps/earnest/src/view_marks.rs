@@ -1,5 +1,5 @@
 const VIEW: &str = "@view";
-const UNSPACED: &str = "view";
+pub(crate) const UNSPACED_VIEW: &str = "view";
 const STATE: &str = "state";
 const GROUP: &str = "group";
 const CHECK: &str = "@check";
@@ -67,7 +67,7 @@ pub(crate) fn read_views(doc: &str, name: &str) -> Vec<ViewMark> {
 pub(crate) fn unspaced_view(source_line: &str) -> Option<&str> {
     let written = source_line.trim().strip_prefix("///@")?;
     let word_ends = written
-        .strip_prefix(UNSPACED)
+        .strip_prefix(UNSPACED_VIEW)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
     word_ends.then_some(written)
 }
@@ -85,7 +85,7 @@ fn mark_in_any_case(text: &str) -> Option<(String, String)> {
         .find(|each: char| !each.is_ascii_alphabetic())
         .unwrap_or(after.len());
     let (word, rest) = after.split_at(end);
-    word.eq_ignore_ascii_case(UNSPACED).then(|| {
+    word.eq_ignore_ascii_case(UNSPACED_VIEW).then(|| {
         let rest = rest.trim().trim_end_matches("*/").trim_end();
         (
             format!("@{word}{}", if rest.is_empty() { "" } else { " " }),

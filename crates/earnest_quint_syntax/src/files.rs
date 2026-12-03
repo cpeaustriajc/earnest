@@ -63,6 +63,12 @@ impl Parsed {
         self.ids.compact()
     }
 
+    /// Each id of [`Parsed::source_map`] with its place, in the order the map lists them, without
+    /// building the map.
+    pub fn spots(&self) -> impl Iterator<Item = Spot<'_>> {
+        self.ids.spots()
+    }
+
     pub(crate) fn entries(&self) -> &BTreeMap<u64, Entry> {
         &self.table
     }
@@ -87,9 +93,41 @@ impl Parsed {
     }
 }
 
+/// Where the front end placed one id, as an entry of the source map gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot<'a> {
+    /// The id of the module, declaration, expression or name.
+    pub id: u64,
+    /// The file it is written in, named as the source map's `sourceIndex` names it.
+    pub source: &'a str,
+    /// The line it starts on, counted from 0.
+    pub line: usize,
+    /// The column it starts at, counted from 0.
+    pub column: isize,
+    /// The offset of its first character in the file.
+    pub start: isize,
+    /// The offset of its last character, which the map leaves out for a few rewritten ids.
+    pub end: Option<isize>,
+}
+
 struct Pending {
-    module: Json,
+    imports: Vec<Json>,
     trail: Vec<String>,
+}
+
+fn imports_of(module: &Json) -> Vec<Json> {
+    let Some(Json::List(declarations)) = module.get("declarations") else {
+        return Vec::new();
+    };
+    declarations
+        .iter()
+        .filter(|declaration| {
+            let kind = declaration.get("kind");
+            (kind == Some(&Json::text("import")) || kind == Some(&Json::text("instance")))
+                && matches!(declaration.get("fromSource"), Some(Json::Text(from)) if !from.is_empty())
+        })
+        .cloned()
+        .collect()
 }
 
 /// Reads the file at `path` and every file it imports, as `quint parse` reads them.
@@ -128,27 +166,17 @@ fn read_here(path: &str, load: &mut dyn FnMut(&str) -> Option<String>) -> Result
     let mut worklist: VecDeque<Pending> = main
         .iter()
         .map(|module| Pending {
-            module: module.clone(),
+            imports: imports_of(module),
             trail: vec![path.to_owned()],
         })
         .collect();
     let mut by_file: Vec<Vec<Json>> = vec![main];
     let mut visited: Vec<(String, String)> = vec![(path.to_lowercase(), path.to_owned())];
-    while let Some(Pending { module, trail }) = worklist.pop_front() {
-        let Some(Json::List(declarations)) = module.get("declarations") else {
-            continue;
-        };
-        for declaration in declarations {
-            let kind = declaration.get("kind");
-            if kind != Some(&Json::text("import")) && kind != Some(&Json::text("instance")) {
-                continue;
-            }
+    while let Some(Pending { imports, trail }) = worklist.pop_front() {
+        for declaration in &imports {
             let Some(Json::Text(from)) = declaration.get("fromSource") else {
                 continue;
             };
-            if from.is_empty() {
-                continue;
-            }
             let importing = trail.last().map_or("", String::as_str);
             let target = normalize(&format!("{}/{from}.qnt", parent(importing)));
             let lower = target.to_lowercase();
@@ -186,7 +214,7 @@ fn read_here(path: &str, load: &mut dyn FnMut(&str) -> Option<String>) -> Result
                 let mut longer = trail.clone();
                 longer.push(target.clone());
                 worklist.push_back(Pending {
-                    module: module.clone(),
+                    imports: imports_of(module),
                     trail: longer,
                 });
             }

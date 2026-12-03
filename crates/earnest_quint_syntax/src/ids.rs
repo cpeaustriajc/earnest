@@ -1,3 +1,4 @@
+use crate::files::Spot;
 use crate::json::Json;
 use crate::lexer::{Token, signed};
 
@@ -80,6 +81,17 @@ impl Ids {
 
     pub(crate) fn source_name(&self, source: usize) -> &str {
         &self.sources[source]
+    }
+
+    pub(crate) fn spots(&self) -> impl Iterator<Item = Spot<'_>> {
+        self.places.iter().map(|(id, place)| Spot {
+            id: *id,
+            source: &self.sources[place.source],
+            line: place.start.line,
+            column: place.start.column,
+            start: place.start.index,
+            end: place.end.map(|end| end.index),
+        })
     }
 
     pub(crate) fn compact(&self) -> Json {
