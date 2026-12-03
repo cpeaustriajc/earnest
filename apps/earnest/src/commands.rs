@@ -56,10 +56,23 @@ pub(crate) struct Gathered {
     pub(crate) no_model: Vec<String>,
 }
 
-pub(crate) fn gather(models: &Models, jobs: usize) -> Result<Gathered, String> {
+pub(crate) fn gather(
+    models: &Models,
+    rule: Option<&str>,
+    jobs: usize,
+    source_text: quint::SourceText,
+) -> Result<Gathered, String> {
     let discovered = discover(&models.paths)?;
     let mut files: Vec<ModelFile> = discovered.found.into_iter().map(load).collect();
-    files.extend(quint::checked(&discovered.listed, jobs));
+    files.extend(quint::checked_for(
+        &discovered.listed,
+        jobs,
+        quint::Selection {
+            model: models.model.as_deref(),
+            rule,
+        },
+        source_text,
+    ));
     files.sort_by(|first, second| Path::new(&first.path).cmp(Path::new(&second.path)));
     Ok(Gathered {
         files,
@@ -207,7 +220,9 @@ pub(crate) fn chart_command(arguments: &Chart) -> Result<Exit, String> {
         no_model,
     } = gather(
         &arguments.selection.models,
+        arguments.selection.rule.as_deref(),
         limits_of(&arguments.bounds).jobs,
+        quint::SourceText::Compact,
     )?;
     let rule = arguments.selection.rule.as_deref();
     let model = arguments.selection.models.model.as_deref();
@@ -316,21 +331,51 @@ fn with_marked_details(
     report_with_details(&detailed, unreadable, None)
 }
 
+fn unreadable_sections(files: &[ModelFile]) -> Vec<(&str, Vec<String>)> {
+    files
+        .iter()
+        .filter(|file| !file.problems().is_empty())
+        .map(|file| (file.path.as_str(), problem_lines(file)))
+        .collect()
+}
+
+fn report_sections<'a>(
+    targets: &'a [Target<'a>],
+    names: &'a [String],
+    ran: &'a [Ran],
+) -> Vec<Charted<'a>> {
+    targets
+        .iter()
+        .zip(names)
+        .zip(ran)
+        .map(|((target, name), ran)| Charted {
+            section: Section {
+                name,
+                file: &target.file.path,
+                outcome: &ran.outcome,
+            },
+            chart: ran.chart.as_deref(),
+        })
+        .collect()
+}
+
 pub(crate) fn report_command(arguments: &Report) -> Result<Exit, String> {
     let bounds = limits_of(&arguments.bounds);
     if let Some(base) = &arguments.base {
         check_base(base)?;
     }
+    let rule = arguments.selection.rule.as_deref();
+    let model = arguments.selection.models.model.as_deref();
     let Gathered {
         files,
         skipped,
         no_model,
     } = gather(
         &arguments.selection.models,
-        limits_of(&arguments.bounds).jobs,
+        rule,
+        bounds.jobs,
+        quint::SourceText::Compact,
     )?;
-    let rule = arguments.selection.rule.as_deref();
-    let model = arguments.selection.models.model.as_deref();
     let selected = select_with_removed(&files, model, rule, arguments.base.as_deref())
         .map_err(|error| refusing(&skipped, &no_model, model, rule, error))?;
     let targets = selected.targets;
@@ -346,25 +391,13 @@ pub(crate) fn report_command(arguments: &Report) -> Result<Exit, String> {
         .iter()
         .map(|target| target.readable.model.run_name())
         .collect();
-    let sections: Vec<Charted<'_>> = targets
-        .iter()
-        .zip(&names)
-        .zip(&ran)
-        .map(|((target, name), ran)| Charted {
-            section: Section {
-                name,
-                file: &target.file.path,
-                outcome: &ran.outcome,
-            },
-            chart: ran.chart.as_deref(),
-        })
-        .collect();
+    let sections = report_sections(&targets, &names, &ran);
     let compared = arguments.base.as_deref().map(|base| {
         let compare = Compare {
             base,
             roots: &arguments.selection.models.paths,
             files: &files,
-            model: arguments.selection.models.model.as_deref(),
+            model,
             rule,
             bounds,
         };
@@ -377,23 +410,19 @@ pub(crate) fn report_command(arguments: &Report) -> Result<Exit, String> {
     {
         return Err(error);
     }
-    let problems: Vec<(&str, Vec<String>)> = files
-        .iter()
-        .filter(|file| !file.problems().is_empty())
-        .map(|file| (file.path.as_str(), problem_lines(file)))
-        .collect();
-    let unreadable: Vec<Unreadable<'_>> = problems
+    let unreadable = unreadable_sections(&files);
+    let changes_section = compared
+        .as_ref()
+        .map(|(base, compared)| changes_section(base, compared));
+    let left_out = (!no_model.is_empty()).then(|| no_model_section(&no_model));
+    let unreadable_list: Vec<Unreadable<'_>> = unreadable
         .iter()
         .map(|(file, lines)| Unreadable {
             file,
             problems: lines,
         })
         .collect();
-    let changes_section = compared
-        .as_ref()
-        .map(|(base, compared)| changes_section(base, compared));
-    let left_out = (!no_model.is_empty()).then(|| no_model_section(&no_model));
-    let mut written = with_marked_details(&sections, &targets, &ran, &unreadable);
+    let mut written = with_marked_details(&sections, &targets, &ran, &unreadable_list);
     for section in changes_section
         .into_iter()
         .chain(skipped_section(&skipped))
@@ -453,7 +482,12 @@ pub(crate) fn tla_command(arguments: &Tla) -> Result<Exit, String> {
         files,
         skipped,
         no_model,
-    } = gather(&arguments.models, Bounds::new(0, None, None).jobs)?;
+    } = gather(
+        &arguments.models,
+        None,
+        Bounds::new(0, None, None).jobs,
+        quint::SourceText::Compact,
+    )?;
     let model = arguments.models.model.as_deref();
     let targets = select(&files, model, None)
         .map_err(|error| refusing(&skipped, &no_model, model, None, error))?;
@@ -501,9 +535,8 @@ fn program_path(path: &Path, what: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("{what} {} can't be read: {error}", path.to_string_lossy()))
 }
 
-pub(crate) fn confirm_command(arguments: &Confirm) -> Result<Exit, String> {
-    let bounds = limits_of(&arguments.bounds);
-    let tools: Vec<(Tool, PathBuf)> = [
+fn confirm_tools(arguments: &Confirm) -> Result<Vec<(Tool, PathBuf)>, String> {
+    [
         (Tool::Tlc, &arguments.tlc, "the TLC jar"),
         (Tool::TlaRs, &arguments.tla_rs, "the tla-rs program"),
     ]
@@ -512,12 +545,22 @@ pub(crate) fn confirm_command(arguments: &Confirm) -> Result<Exit, String> {
         path.as_deref()
             .map(|path| program_path(path, what).map(|found| (tool, found)))
     })
-    .collect::<Result<_, _>>()?;
+    .collect()
+}
+
+pub(crate) fn confirm_command(arguments: &Confirm) -> Result<Exit, String> {
+    let bounds = limits_of(&arguments.bounds);
+    let tools = confirm_tools(arguments)?;
+    let source_text = if arguments.quint {
+        quint::SourceText::Full
+    } else {
+        quint::SourceText::Compact
+    };
     let Gathered {
         files,
         skipped,
         no_model,
-    } = gather(&arguments.models, bounds.jobs)?;
+    } = gather(&arguments.models, None, bounds.jobs, source_text)?;
     let model = arguments.models.model.as_deref();
     let targets = select(&files, model, None)
         .map_err(|error| refusing(&skipped, &no_model, model, None, error))?;

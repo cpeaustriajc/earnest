@@ -14,6 +14,7 @@ mod helpers;
 mod limits;
 mod outcome;
 mod outline;
+mod packing;
 mod picks;
 mod premise;
 mod report;
@@ -29,4 +30,5 @@ pub use outcome::{
     Verdict,
 };
 pub use outline::Outline;
+pub use packing::{ActionPacking, FieldPacking, FieldStorage, Packing, packing};
 pub use premise::{Premise, PremiseKind};

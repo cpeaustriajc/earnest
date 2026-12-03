@@ -263,4 +263,17 @@ impl Codec {
     pub(super) fn write(&self, row: &mut [u64], code: u64) {
         self.place.write(row, code);
     }
+
+    pub(super) fn storage(&self) -> (crate::packing::FieldStorage, u32) {
+        use crate::packing::FieldStorage;
+        match &self.kind {
+            Kind::Int { .. } => (FieldStorage::PackedInt, self.place.mask.trailing_ones()),
+            Kind::Bool => (FieldStorage::PackedBool, 1),
+            Kind::Listed(_) => (FieldStorage::Listed, self.place.mask.trailing_ones()),
+            Kind::Ranked(_) => (FieldStorage::Ranked, self.place.mask.trailing_ones()),
+            Kind::Flat(flat) => (FieldStorage::Flat, flat.bits()),
+            Kind::Bag { .. } => (FieldStorage::Bag, BAG_BITS),
+            Kind::Grown { .. } => (FieldStorage::Grown, GROWN_BITS),
+        }
+    }
 }
