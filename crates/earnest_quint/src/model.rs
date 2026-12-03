@@ -613,7 +613,7 @@ pub(crate) fn model(
 ) -> Result<ReadInPart, Vec<Refusal>> {
     let mut left = Pieces::default();
     let mut refused: Vec<Refusal> = Vec::new();
-    let met = loop {
+    let symbols = loop {
         let mut unread = Pieces::default();
         let searched = if left.search { Wanted::Runs } else { wanted };
         let more = match built(
@@ -623,7 +623,7 @@ pub(crate) fn model(
             (runs, searched, views),
             (&left, &mut unread),
         ) {
-            Ok((met, _)) => break met,
+            Ok((met, _)) => break met.symbols,
             Err(more) => more,
         };
         refused.extend(more);
@@ -635,7 +635,7 @@ pub(crate) fn model(
     };
     let refused = once_each(refused);
     let wanted = if left.search { Wanted::Runs } else { wanted };
-    let symbols = met.symbols.alphabetical().written_in(notation(compiled));
+    let symbols = symbols.alphabetical().written_in(notation(compiled));
     let mut again = Pieces::default();
     let (mut read, not_judged) = match built(
         path,
