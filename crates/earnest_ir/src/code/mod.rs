@@ -114,12 +114,15 @@ impl Code {
     /// worked out once for each state and each set of values of the inputs it reads, by their
     /// position in their group: a second group that reads it with the same values in its
     /// inputs at the same positions reads that answer back, as long as both run in one frame,
-    /// one after the other, over one state. Only a part that more than one group reads, or that
-    /// reads fewer than all the inputs of its group, keeps its answers so; any other part is
-    /// worked out as [`Code::together`] works it out, since no other set of values reads it. An input whose slot an expression binds is read as
-    /// any other slot, and gets no shared answer. Answers from another call are never read
-    /// back. Each code gives what [`crate::eval`] gives for its expression under the conditions
-    /// [`Code::together`] names, in any order of groups, with or without [`Frame::put`] between.
+    /// one after the other, over one state. Such a part keeps its answers only when more than
+    /// one group reads it, or when it reads fewer than all the inputs of its group. A part that
+    /// one group reads with every one of its inputs is worked out as [`Code::together`] works
+    /// it out, once for each set of values of those inputs, since no other set reads it back.
+    ///
+    /// An input whose slot an expression binds is read as any other slot, and gets no shared
+    /// answer. Answers from another call are never read back. Each code gives what
+    /// [`crate::eval`] gives for its expression under the conditions [`Code::together`] names,
+    /// in any order of groups, with or without [`Frame::put`] between.
     #[must_use]
     pub fn across(groups: Vec<(Vec<Expr>, Vec<usize>)>) -> Vec<Vec<Self>> {
         let borrowed: Vec<(&[Expr], &[usize])> = groups
