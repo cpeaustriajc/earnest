@@ -165,6 +165,7 @@ fn found(listed: &[Listed]) -> (Vec<PathBuf>, Vec<Candidate>) {
     let mut old: Vec<PathBuf> = Vec::new();
     let mut seen_old: BTreeSet<PathBuf> = BTreeSet::new();
     let mut candidates: Vec<Candidate> = Vec::new();
+    let mut at: HashMap<PathBuf, usize> = HashMap::new();
     for each in listed {
         if (each.only.is_none() || each.checks.is_file()) && seen_old.insert(real(&each.checks)) {
             old.push(each.checks.clone());
@@ -173,10 +174,14 @@ fn found(listed: &[Listed]) -> (Vec<PathBuf>, Vec<Candidate>) {
             continue;
         };
         let real_file = real(qnt);
-        if let Some(kept) = candidates.iter_mut().find(|kept| kept.real == real_file) {
+        if let Some(kept) = at
+            .get(&real_file)
+            .and_then(|index| candidates.get_mut(*index))
+        {
             kept.named |= each.named;
             continue;
         }
+        at.insert(real_file.clone(), candidates.len());
         candidates.push(Candidate {
             shown: qnt.clone(),
             real: real_file,
@@ -950,9 +955,9 @@ fn parsed_all(
     jobs: usize,
     needed: &BTreeSet<PathBuf>,
 ) -> HashMap<PathBuf, Result<Read, Problem>> {
-    let mut to_parse: Vec<(PathBuf, String, Reading)> = Vec::new();
-    for each in candidates {
-        if !to_parse.iter().any(|(file, ..)| *file == each.real) {
+    let to_parse: Vec<(PathBuf, String, Reading)> = candidates
+        .iter()
+        .map(|each| {
             let reading = if needed.contains(&each.real) {
                 Reading::Kept
             } else if each.named {
@@ -960,9 +965,9 @@ fn parsed_all(
             } else {
                 Reading::WhenMarked
             };
-            to_parse.push((each.real.clone(), shown_string(&each.shown), reading));
-        }
-    }
+            (each.real.clone(), shown_string(&each.shown), reading)
+        })
+        .collect();
     let read = run_each(&to_parse, jobs, |(file, shown, reading), _| {
         read_to_plan(file, shown, *reading)
     });

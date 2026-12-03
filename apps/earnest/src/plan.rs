@@ -1,9 +1,9 @@
 use crate::marks::{
-    Doc, Kind, Mark, Role, chosen_empty, chosen_not_a_name, chosen_not_action, chosen_off_module,
-    chosen_twice, chosen_unseen, commented_mark, constant_unset, listed_twice, misplaced_mark,
-    module_mark_alone, named_twice, names_alone, names_off_module, names_unended, no_init_or_step,
-    not_judged, not_seen, not_seen_named, nothing_to_judge, read_doc, second_mark, starts_a_mark,
-    unknown_mark, unspaced_source,
+    DOC_SLASHES, Doc, Kind, Mark, Role, chosen_empty, chosen_not_a_name, chosen_not_action,
+    chosen_off_module, chosen_twice, chosen_unseen, commented_mark, constant_unset, listed_twice,
+    misplaced_mark, module_mark_alone, named_twice, names_alone, names_off_module, names_unended,
+    no_init_or_step, not_judged, not_seen, not_seen_named, nothing_to_judge, read_doc, second_mark,
+    starts_a_mark, unknown_mark, unspaced_source,
 };
 use crate::places::{Marked, Places};
 use crate::quint::{quint_text, shown_in_folder};
@@ -19,7 +19,6 @@ pub(crate) use views::{Labels, Viewing};
 
 const VALUES: [&str; 4] = ["val", "def", "pureval", "puredef"];
 const TEMPORAL: &str = "temporal";
-pub(crate) const DOC_SLASHES: &str = "///";
 const UNSPACED_MARK: &str = "check";
 const RUN: &str = "run";
 const INIT: &str = "init";

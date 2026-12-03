@@ -1,4 +1,3 @@
-use crate::plan::DOC_SLASHES;
 use crate::view_marks::{UNSPACED_VIEW, is_view_line};
 
 const MARK: &str = "@check";
@@ -6,6 +5,7 @@ const BROKEN: &str = "broken";
 const REACHABLE: &str = "reachable";
 const UNSPACED: &str = "check";
 const INIT: &str = "init";
+pub(crate) const DOC_SLASHES: &str = "///";
 const MARK_WORDS: [&str; 2] = [UNSPACED, UNSPACED_VIEW];
 const SKIPPED_AFTER_SLASHES: [char; 4] = [' ', '\t', '/', '@'];
 const STEP: &str = "step";
@@ -169,19 +169,30 @@ pub(crate) fn may_hold_a_mark(text: &str) -> bool {
     let after_at = text
         .match_indices('@')
         .any(|(at, _)| text.get(at.saturating_add(1)..).is_some_and(starts_a_word));
-    after_at
-        || text.match_indices(DOC_SLASHES).any(|(at, _)| {
-            let after = text
-                .get(at.saturating_add(DOC_SLASHES.len())..)
-                .unwrap_or_default();
-            let one_dropped = after
-                .char_indices()
-                .nth(1)
-                .and_then(|(next, _)| after.get(next..))
-                .unwrap_or_default();
-            starts_a_word(one_dropped.trim_start())
-                || starts_a_word(after.trim_start_matches(SKIPPED_AFTER_SLASHES))
-        })
+    if after_at {
+        return true;
+    }
+    let mut skipped_to = 0;
+    for (at, _) in text.match_indices(DOC_SLASHES) {
+        let from = at.saturating_add(DOC_SLASHES.len());
+        let after = text.get(from..).unwrap_or_default();
+        let one_dropped = after
+            .char_indices()
+            .nth(1)
+            .and_then(|(next, _)| after.get(next..))
+            .unwrap_or_default();
+        if starts_a_word(one_dropped.trim_start()) {
+            return true;
+        }
+        if from > skipped_to {
+            let rest = after.trim_start_matches(SKIPPED_AFTER_SLASHES);
+            skipped_to = text.len().saturating_sub(rest.len());
+            if starts_a_word(rest) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn read_doc(doc: &str) -> Doc {
@@ -564,6 +575,16 @@ mod tests {
         ] {
             assert!(may_hold_a_mark(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_long_run_of_slashes_and_spaces_is_read_once() {
+        let slashes = "/".repeat(400_000);
+        let docs = "/// ".repeat(100_000);
+        assert!(!may_hold_a_mark(&slashes));
+        assert!(!may_hold_a_mark(&docs));
+        assert!(may_hold_a_mark(&format!("{slashes}check")));
+        assert!(may_hold_a_mark(&format!("{docs}view")));
     }
 
     #[test]
