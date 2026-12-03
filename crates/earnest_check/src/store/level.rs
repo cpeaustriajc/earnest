@@ -424,6 +424,7 @@ mod tests {
                 sym: symbols.intern(name),
                 domain: Domain::Int { lo: 0, hi },
                 starts: vec![Value::Int(0)],
+                guess: None,
             })
             .collect()
     }

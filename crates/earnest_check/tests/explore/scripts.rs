@@ -479,6 +479,7 @@ fn with_own_field(mut model: Model, starts: &[i64]) -> Model {
             sym,
             domain: domain.clone(),
             starts: numbers(starts),
+            guess: None,
         }];
     }
     model

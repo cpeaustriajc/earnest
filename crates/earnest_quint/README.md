@@ -11,7 +11,9 @@ construct it refuses. `is_compiled_quint` tells the CLI whether a `.json` file i
 - Each `bool` variable is a field of `true` and `false`. For every other variable, the reader
   infers a finite domain from `q::init` and `q::step` when it can prove a sound bound (guarded
   ranges, modular arithmetic, finite sets of constants, and bounded records, sets, maps and lists),
-  and otherwise leaves it as `Domain::Any` so it is never out of range.
+  and otherwise leaves it as `Domain::Any` so it is never out of range. An integer with no
+  proven bound also gets a `Guess`: a range of 65,536 values to store it in. A value outside the
+  guess is legal, and the state that holds it is kept whole on the general path.
 - `q::init` is worked out when the file is read. Each of its start states is listed in
   `Runs::starts`.
 - `q::step` is unfolded into actions: one for each path through `any`, `all`, `if`, `let`,

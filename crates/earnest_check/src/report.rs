@@ -192,7 +192,8 @@ impl Search<'_> {
         (Some(self.graph()), None)
     }
 
-    pub(crate) fn outcome(&self) -> Outcome {
+    pub(crate) fn outcome(&mut self) -> Outcome {
+        let taken = (!self.gives_graph).then(|| std::mem::take(&mut self.arrows.list));
         let only_rule = self.limits.only_rule.as_deref();
         let judged_everywhere =
             |unjudged: bool| self.reason.is_none() && !self.cut_short && !unjudged;
@@ -216,7 +217,7 @@ impl Search<'_> {
                 repeats_from: None,
             })
             .collect();
-        let eventual = self.eventually();
+        let eventual = self.eventually(taken);
         rules.extend(eventual.rules);
         rules.extend(self.witnesses());
         let findings = self.findings(eventual.trouble.as_ref());

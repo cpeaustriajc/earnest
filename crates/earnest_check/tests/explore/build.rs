@@ -31,6 +31,7 @@ impl Sketch {
             sym: self.symbols.intern(name),
             domain,
             starts,
+            guess: None,
         });
         Expr::Field(self.fields.len() - 1)
     }

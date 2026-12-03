@@ -349,6 +349,7 @@ impl Lowerer<'_> {
             sym: self.symbols.intern(&draft.name),
             domain: shaped.domain,
             starts,
+            guess: None,
         };
         Ok((field, shaped.ty))
     }
