@@ -6,6 +6,7 @@ mod packed;
 mod shared;
 mod val;
 
+use crate::eval::as_bool;
 use crate::{Expr, Fault, Frame};
 use cond::Cond;
 use earnest_value::Value;
@@ -40,8 +41,23 @@ pub enum Scalar {
 #[derive(Clone)]
 pub struct Code {
     expr: Expr,
-    value: Val,
-    test: Cond,
+    form: Form,
+    any_size: bool,
+}
+
+#[derive(Clone)]
+enum Form {
+    Test(Cond),
+    Value(Val),
+}
+
+impl Form {
+    fn of(run: &Expr, shared: &Shared) -> Self {
+        match Val::of(run, shared) {
+            Val::Cond(test) => Self::Test(test),
+            value => Self::Value(value),
+        }
+    }
 }
 
 impl Code {
@@ -54,9 +70,12 @@ impl Code {
             .and_then(|all| all.first())
             .unwrap_or(&expr);
         let shared = Shared::of(std::slice::from_ref(run));
-        let value = Val::of(run, &shared);
-        let test = Cond::of(run, &shared);
-        Self { expr, value, test }
+        let form = Form::of(run, &shared);
+        Self {
+            expr,
+            form,
+            any_size: false,
+        }
     }
 
     /// Prepares expressions that are evaluated one after another in one frame, such as an
@@ -74,14 +93,54 @@ impl Code {
         let canonical = canon::prepared(&exprs);
         let runs = canonical.as_deref().unwrap_or(&exprs);
         let shared = Shared::of(runs);
-        let codes: Vec<(Val, Cond)> = runs
-            .iter()
-            .map(|run| (Val::of(run, &shared), Cond::of(run, &shared)))
-            .collect();
+        let forms: Vec<Form> = runs.iter().map(|run| Form::of(run, &shared)).collect();
         exprs
             .into_iter()
-            .zip(codes)
-            .map(|(expr, (value, test))| Self { expr, value, test })
+            .zip(forms)
+            .map(|(expr, form)| Self {
+                expr,
+                form,
+                any_size: false,
+            })
+            .collect()
+    }
+
+    /// Prepares the expressions of several groups at once, such as the guard and updates of
+    /// each action of one model, each group with the slots of its inputs in order, and gives
+    /// each group's codes in the order given.
+    ///
+    /// Within a group the codes share parts as [`Code::together`] makes them. Across groups, a
+    /// part that holds a loop and reads only the state, the inputs and other such parts is
+    /// worked out once for each state and each set of values of the inputs it reads, by their
+    /// position in their group: a second group that reads it with the same values in its
+    /// inputs at the same positions reads that answer back, as long as both run in one frame,
+    /// one after the other, over one state. An input whose slot an expression binds is read as
+    /// any other slot, and gets no shared answer. Answers from another call are never read
+    /// back. Each code gives what [`crate::eval`] gives for its expression under the conditions
+    /// [`Code::together`] names, in any order of groups, with or without [`Frame::put`] between.
+    #[must_use]
+    pub fn across(groups: Vec<(Vec<Expr>, Vec<usize>)>) -> Vec<Vec<Self>> {
+        let borrowed: Vec<(&[Expr], &[usize])> = groups
+            .iter()
+            .map(|(exprs, inputs)| (exprs.as_slice(), inputs.as_slice()))
+            .collect();
+        let runs = canon::across(&borrowed);
+        let shared = Shared::across(&runs);
+        groups
+            .into_iter()
+            .zip(runs)
+            .map(|((exprs, inputs), runs)| {
+                let shared = shared.for_inputs(&inputs);
+                exprs
+                    .into_iter()
+                    .zip(runs)
+                    .map(|(expr, run)| Self {
+                        form: Form::of(&with_inputs(run, &inputs), &shared),
+                        expr,
+                        any_size: false,
+                    })
+                    .collect()
+            })
             .collect()
     }
 
@@ -91,14 +150,9 @@ impl Code {
     /// again on the general path.
     #[must_use]
     pub fn of_any_size(self) -> Self {
-        if self.is_of_any_size() {
-            return self;
-        }
-        let Self { expr, value, test } = self;
         Self {
-            value: Val::AnySize(Box::new((value, expr.clone()))),
-            test: Cond::AnySize(Box::new((test, expr.clone()))),
-            expr,
+            any_size: true,
+            ..self
         }
     }
 
@@ -114,7 +168,7 @@ impl Code {
     }
 
     fn is_of_any_size(&self) -> bool {
-        matches!(self.test, Cond::AnySize(_))
+        self.any_size
     }
 
     /// The expression as it was given, for printing it or translating it.
@@ -145,9 +199,16 @@ impl Code {
     ///
     /// A [`Fault`] when the expression has no value in this state.
     pub fn eval(&self, frame: &mut Frame<'_>) -> Result<Value, Fault> {
-        match &self.value {
-            Val::Num(num) => num.eval(frame).map(Value::Int).map_err(Stop::fault),
-            other => other.eval(frame),
+        let found = match &self.form {
+            Form::Value(Val::Num(num)) => num.eval(frame).map(Value::Int).map_err(Stop::fault),
+            Form::Value(other) => other.eval(frame),
+            Form::Test(test) => test.eval(frame).map(Value::Bool),
+        };
+        match found {
+            Err(fault) if self.any_size => {
+                again(fault, frame, |frame| crate::eval(&self.expr, frame))
+            }
+            found => found,
         }
     }
 
@@ -160,21 +221,27 @@ impl Code {
     /// The [`Fault`] that [`Code::eval`] gives.
     #[inline]
     pub fn scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
-        match &self.value {
-            Val::Num(num) => num.rest(frame).map(Scalar::Int).map_err(Stop::fault),
-            other => Self::other_scalar(other, frame),
+        match &self.form {
+            Form::Value(Val::Num(num)) if !self.any_size => {
+                num.rest(frame).map(Scalar::Int).map_err(Stop::fault)
+            }
+            _ => self.other_scalar(frame),
         }
     }
 
     #[inline(never)]
-    fn other_scalar(value: &Val, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
-        match value {
-            Val::Cond(cond) => cond.eval(frame).map(Scalar::Bool),
-            other => Ok(match other.eval(frame)? {
-                Value::Int(number) => Scalar::Int(number),
-                Value::Bool(flag) => Scalar::Bool(flag),
-                _ => Scalar::Other,
-            }),
+    fn other_scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
+        let found = match &self.form {
+            Form::Value(Val::Num(num)) => num.rest(frame).map(Scalar::Int).map_err(Stop::fault),
+            Form::Test(cond) => cond.eval(frame).map(Scalar::Bool),
+            Form::Value(other) => other.eval(frame).map(|value| scalar_of(&value)),
+        };
+        match found {
+            Err(fault) if self.any_size => {
+                again(fault, frame, |frame| crate::eval(&self.expr, frame))
+                    .map(|value| scalar_of(&value))
+            }
+            found => found,
         }
     }
 
@@ -225,7 +292,45 @@ impl Code {
     /// [`Fault::WrongKind`] when its value is not a boolean.
     #[inline]
     pub fn truth(&self, frame: &mut Frame<'_>) -> Result<bool, Fault> {
-        self.test.eval(frame)
+        match &self.form {
+            Form::Test(test) if !self.any_size => test.eval(frame),
+            _ => self.other_truth(frame),
+        }
+    }
+
+    #[inline(never)]
+    fn other_truth(&self, frame: &mut Frame<'_>) -> Result<bool, Fault> {
+        let found = match &self.form {
+            Form::Test(test) => test.eval(frame),
+            Form::Value(value) => value.eval(frame).and_then(|value| as_bool(&value)),
+        };
+        match found {
+            Err(fault) if self.any_size => {
+                again(fault, frame, |frame| crate::truth(&self.expr, frame))
+            }
+            found => found,
+        }
+    }
+}
+
+fn with_inputs(mut expr: Expr, inputs: &[usize]) -> Expr {
+    expr.every_part_mut(&mut |part| {
+        if let Expr::Local(slot) = part
+            && let Some(input) = slot
+                .checked_sub(canon::INPUT_TOKEN)
+                .and_then(|token| inputs.get(token))
+        {
+            *slot = *input;
+        }
+    });
+    expr
+}
+
+fn scalar_of(value: &Value) -> Scalar {
+    match value {
+        Value::Int(number) => Scalar::Int(*number),
+        Value::Bool(flag) => Scalar::Bool(*flag),
+        _ => Scalar::Other,
     }
 }
 

@@ -109,7 +109,8 @@ impl Fault {
 ///
 /// Slots hold inputs, bindings and the current item of a test. Evaluation writes to them, so
 /// reuse a frame only for expressions that were lowered together, such as one action's guard
-/// and updates.
+/// and updates, or the actions of one [`crate::Code::across`] call, whose answers it keeps for
+/// its state.
 #[derive(Debug)]
 pub struct Frame<'a> {
     pub(crate) state: &'a [Value],
@@ -123,6 +124,8 @@ pub struct Frame<'a> {
     writer: u64,
     kept_in: Vec<u64>,
     own: Vec<Own>,
+    born: u64,
+    recalled: Vec<Recalled>,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +133,15 @@ struct Own {
     value: Value,
     kept_in: u64,
 }
+
+#[derive(Debug, Default)]
+struct Recalled {
+    born: u64,
+    set: u64,
+    answers: Vec<(Box<[Value]>, Value)>,
+}
+
+const MOST_ANSWERS_RECALLED: usize = 16;
 
 pub(crate) const OWN_SLOT: usize = 1 << (usize::BITS - 1);
 
@@ -140,6 +152,7 @@ pub struct Spare {
     kept_in: Vec<u64>,
     own: Vec<Own>,
     round: u64,
+    recalled: Vec<Recalled>,
 }
 
 impl<'a> Frame<'a> {
@@ -160,6 +173,8 @@ impl<'a> Frame<'a> {
             writer: NO_UNIT,
             kept_in: Vec::new(),
             own: Vec::new(),
+            born: FIRST_ROUND,
+            recalled: Vec::new(),
         }
     }
 
@@ -176,8 +191,10 @@ impl<'a> Frame<'a> {
             kept_in,
             own,
             round,
+            recalled,
         } = spare;
         locals.resize(slots, Value::Null);
+        let round = round.wrapping_add(1).max(FIRST_ROUND);
         // Not `..Self::new(state, 0)`: that builds three vectors to drop them, in every state.
         Self {
             state,
@@ -187,10 +204,12 @@ impl<'a> Frame<'a> {
             expired: false,
             beyond_32_bits: false,
             unbounded: false,
-            round: round.wrapping_add(1).max(FIRST_ROUND),
+            round,
             writer: NO_UNIT,
             kept_in,
             own,
+            born: round,
+            recalled,
         }
     }
 
@@ -202,6 +221,7 @@ impl<'a> Frame<'a> {
             kept_in: self.kept_in,
             own: self.own,
             round: self.round,
+            recalled: self.recalled,
         }
     }
 
@@ -319,6 +339,59 @@ impl<'a> Frame<'a> {
     #[inline]
     pub(crate) fn own(&self, at: usize) -> Option<&Value> {
         self.own.get(at).map(|place| &place.value)
+    }
+
+    pub(crate) fn recall(&mut self, slot: usize, set: u64, key: &[usize]) -> Option<Value> {
+        if slot & OWN_SLOT == 0 {
+            return None;
+        }
+        let born = self.born;
+        let recalled = self.recalled.get_mut(slot ^ OWN_SLOT)?;
+        if recalled.born != born || recalled.set != set {
+            recalled.born = born;
+            recalled.set = set;
+            recalled.answers.clear();
+            return None;
+        }
+        let locals = &self.locals;
+        recalled
+            .answers
+            .iter()
+            .find(|(read, _)| {
+                read.len() == key.len()
+                    && read
+                        .iter()
+                        .zip(key)
+                        .all(|(value, slot)| locals.get(*slot) == Some(value))
+            })
+            .map(|(_, answer)| answer.clone())
+    }
+
+    pub(crate) fn remember(&mut self, slot: usize, set: u64, key: &[usize], answer: &Value) {
+        if slot & OWN_SLOT == 0 {
+            return;
+        }
+        let at = slot ^ OWN_SLOT;
+        if self.recalled.len() <= at {
+            self.recalled
+                .resize_with(at.saturating_add(1), Recalled::default);
+        }
+        let born = self.born;
+        let read: Box<[Value]> = key
+            .iter()
+            .map(|slot| self.locals.get(*slot).cloned().unwrap_or(Value::Null))
+            .collect();
+        let Some(recalled) = self.recalled.get_mut(at) else {
+            return;
+        };
+        if recalled.born != born || recalled.set != set {
+            recalled.born = born;
+            recalled.set = set;
+            recalled.answers.clear();
+        }
+        if recalled.answers.len() < MOST_ANSWERS_RECALLED {
+            recalled.answers.push((read, answer.clone()));
+        }
     }
 
     pub(crate) fn kept(&mut self, unit: u64, slot: usize) -> bool {
