@@ -4,7 +4,7 @@ use crate::discovery::Listed;
 use crate::marks::{how_to_mark, may_hold_a_mark, plays_no_run};
 use crate::migrate::{files_named, migration};
 use crate::places::{Meanings, Places, place_all};
-use crate::plan::{Labels, Plan, Spot, Viewing, planned};
+use crate::plan::{Labels, Plan, Planned, Spot, Viewing, planned};
 use crate::reading::{Content, Declared, ModelFile, Readable};
 use crate::run::whole_of;
 use crate::typecheck::typechecked;
@@ -53,6 +53,7 @@ pub(crate) enum SourceText {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reading {
+    Kept,
     Always,
     WhenMarked,
 }
@@ -557,17 +558,27 @@ fn places_of(real_file: &Path, shown: &str, meanings: Meanings) -> Result<Places
     .unwrap_or_else(|problem| Err(parse_failed(shown, real_file, &problem)))
 }
 
-fn places_to_plan(
-    real_file: &Path,
-    shown: &str,
-    reading: Reading,
-) -> Option<Result<Places, Problem>> {
+struct Read {
+    planned: Planned,
+    places: Option<Places>,
+}
+
+fn read_to_plan(real_file: &Path, shown: &str, reading: Reading) -> Option<Result<Read, Problem>> {
     let unmarked =
         fs::read(real_file).is_ok_and(|bytes| !may_hold_a_mark(&String::from_utf8_lossy(&bytes)));
     if unmarked && reading == Reading::WhenMarked {
         return None;
     }
-    Some(places_of(real_file, shown, Meanings::Skipped))
+    Some(
+        places_of(real_file, shown, Meanings::Skipped).map(|places| {
+            let planned = planned(&places, real_file, shown);
+            let kept = !planned.plans.is_empty() || reading == Reading::Kept;
+            Read {
+                planned,
+                places: kept.then_some(places),
+            }
+        }),
+    )
 }
 
 pub(crate) fn segments_end_alike(first: &str, second: &str) -> bool {
@@ -674,7 +685,7 @@ fn unreadable_of(shown: &str, module: Option<String>, problems: Vec<Problem>) ->
 
 fn marked_checks(
     candidates: &[Candidate],
-    read: &HashMap<PathBuf, Result<Places, Problem>>,
+    mut read: HashMap<PathBuf, Result<Planned, Problem>>,
     files: &mut Vec<ModelFile>,
 ) -> Vec<Job> {
     let mut jobs = Vec::new();
@@ -683,15 +694,14 @@ fn marked_checks(
     let mut viewing = Viewing::default();
     for candidate in candidates {
         let shown = shown_string(&candidate.shown);
-        let places = match read.get(&candidate.real) {
-            Some(Ok(places)) => places,
+        let mut found = match read.remove(&candidate.real) {
+            Some(Ok(found)) => found,
             Some(Err(problem)) => {
-                files.push(unreadable(&shown, Vec::new(), vec![problem.clone()]));
+                files.push(unreadable(&shown, Vec::new(), vec![problem]));
                 continue;
             }
             None => continue,
         };
-        let mut found = planned(places, &candidate.real, &shown);
         viewing.add(&shown, std::mem::take(&mut found.viewing));
         seen.extend(found.seen);
         marked.extend(
@@ -939,11 +949,13 @@ fn parsed_all(
     candidates: &[Candidate],
     jobs: usize,
     needed: &BTreeSet<PathBuf>,
-) -> HashMap<PathBuf, Result<Places, Problem>> {
+) -> HashMap<PathBuf, Result<Read, Problem>> {
     let mut to_parse: Vec<(PathBuf, String, Reading)> = Vec::new();
     for each in candidates {
         if !to_parse.iter().any(|(file, ..)| *file == each.real) {
-            let reading = if each.named || needed.contains(&each.real) {
+            let reading = if needed.contains(&each.real) {
+                Reading::Kept
+            } else if each.named {
                 Reading::Always
             } else {
                 Reading::WhenMarked
@@ -951,13 +963,13 @@ fn parsed_all(
             to_parse.push((each.real.clone(), shown_string(&each.shown), reading));
         }
     }
-    let maps = run_each(&to_parse, jobs, |(file, shown, reading), _| {
-        places_to_plan(file, shown, *reading)
+    let read = run_each(&to_parse, jobs, |(file, shown, reading), _| {
+        read_to_plan(file, shown, *reading)
     });
     to_parse
         .into_iter()
-        .zip(maps)
-        .filter_map(|((file, ..), places)| Some((file, places?)))
+        .zip(read)
+        .filter_map(|((file, ..), read)| Some((file, read?)))
         .collect()
 }
 
@@ -967,14 +979,18 @@ fn found_checks(
     needed: &BTreeSet<PathBuf>,
     files: &mut Vec<ModelFile>,
 ) -> (Vec<Job>, HashMap<PathBuf, Places>) {
-    let mut checks: Vec<Job> = Vec::new();
-    let read = parsed_all(candidates, jobs, needed);
-    checks.extend(marked_checks(candidates, &read, files));
-    let places = read
-        .into_iter()
-        .filter_map(|(file, places)| Some((file, places.ok()?)))
-        .collect();
-    (checks, places)
+    let mut places: HashMap<PathBuf, Places> = HashMap::new();
+    let mut planned: HashMap<PathBuf, Result<Planned, Problem>> = HashMap::new();
+    for (file, read) in parsed_all(candidates, jobs, needed) {
+        let found = read.map(|read| {
+            if let Some(kept) = read.places {
+                places.insert(file.clone(), kept);
+            }
+            read.planned
+        });
+        planned.insert(file, found);
+    }
+    (marked_checks(candidates, planned, files), places)
 }
 
 fn assign_positions(checks: &mut [Job]) {
