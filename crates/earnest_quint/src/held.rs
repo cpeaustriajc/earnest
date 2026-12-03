@@ -103,7 +103,7 @@ fn holds_at_entry(condition: &Expr, expr: &Expr) -> bool {
 
 fn bound_within(expr: &Expr, bound: &mut Vec<usize>) {
     bound.extend(binders(expr));
-    each_part(expr, &mut |part| bound_within(part, bound));
+    expr.each_part(&mut |part| bound_within(part, bound));
 }
 
 fn binders(expr: &Expr) -> Vec<usize> {
@@ -280,9 +280,7 @@ fn reads(expr: &Expr, slot: usize) -> usize {
         Expr::Local(read) => usize::from(*read == slot),
         _ => {
             let mut count = 0_usize;
-            each_part(expr, &mut |part| {
-                count = count.saturating_add(reads(part, slot))
-            });
+            expr.each_part(&mut |part| count = count.saturating_add(reads(part, slot)));
             count
         }
     }
@@ -290,7 +288,7 @@ fn reads(expr: &Expr, slot: usize) -> usize {
 
 fn nodes(expr: &Expr, most: usize) -> usize {
     let mut count = 1_usize;
-    each_part(expr, &mut |part| {
+    expr.each_part(&mut |part| {
         if count <= most {
             count = count.saturating_add(nodes(part, most.saturating_sub(count)));
         }
@@ -342,53 +340,7 @@ fn free_slots(expr: &Expr, open: &mut Vec<usize>, free: &mut Vec<usize>) {
             open.pop();
             open.pop();
         }
-        _ => each_part(expr, &mut |part| free_slots(part, open, free)),
-    }
-}
-
-fn each_part<'e>(expr: &'e Expr, visit: &mut impl FnMut(&'e Expr)) {
-    match expr {
-        Expr::Apply(_, items) | Expr::SetOf(items) | Expr::SeqOf(items) => {
-            items.iter().for_each(visit);
-        }
-        Expr::And(first, second) | Expr::Or(first, second) => {
-            visit(first);
-            visit(second);
-        }
-        Expr::Choose(test, then, otherwise) => {
-            visit(test);
-            visit(then);
-            visit(otherwise);
-        }
-        Expr::Bind { value, body, .. } => {
-            visit(value);
-            visit(body);
-        }
-        Expr::Record(fields) => fields.iter().for_each(|(_, each)| visit(each)),
-        Expr::Get(inner, _) => visit(inner),
-        Expr::With(base, changes) => {
-            visit(base);
-            changes.iter().for_each(|(_, each)| visit(each));
-        }
-        Expr::MapOf(entries) => entries.iter().for_each(|(key, each)| {
-            visit(key);
-            visit(each);
-        }),
-        Expr::Sweep { source, body, .. } => {
-            visit(source);
-            visit(body);
-        }
-        Expr::Fold {
-            source,
-            start,
-            body,
-            ..
-        } => {
-            visit(source);
-            visit(start);
-            visit(body);
-        }
-        _ => {}
+        _ => expr.each_part(&mut |part| free_slots(part, open, free)),
     }
 }
 
