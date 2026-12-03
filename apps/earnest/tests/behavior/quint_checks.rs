@@ -1380,3 +1380,34 @@ fn a_million_state_record_with_one_unbounded_count_runs_on_packed_rows() {
         assert_eq!(evening["domains"]["actions"]["general"], 0, "{evening}");
     }
 }
+
+const BOUNDED_BEFORE_UNBOUNDED_QUINT: &str = "/// @check InTime\n\
+module Order {\n\
+  type R = { n: int, k: int }\n\
+  var r: R\n\
+  action init = r' = { n: 0, k: 0 }\n\
+  action small = all { r.n < 10, r.k < 6, r' = { n: r.n + 1, k: r.k + 1 } }\n\
+  action wild = all { r.k < 6, r' = { n: r.n * 3, k: r.k + 1 } }\n\
+  action step = any { small, wild }\n\
+  val InTime = r.k >= 0 and r.k <= 6\n\
+}\n";
+
+#[test]
+fn the_report_names_the_unbounded_update_and_not_a_bounded_one_before_it() {
+    let sandbox = Sandbox::empty();
+    for source in [
+        BOUNDED_BEFORE_UNBOUNDED_QUINT.to_owned(),
+        BOUNDED_BEFORE_UNBOUNDED_QUINT.replace("any { small, wild }", "any { wild, small }"),
+    ] {
+        sandbox.write("specs/Order.qnt", &source);
+        let run = domains_run(&sandbox, "1");
+        run.exits(0);
+        let report = run.json();
+        let order = model(&report, "Order");
+        let reason = order["domains"]["fields"][0]["reason"].as_str();
+        assert!(
+            reason.is_some_and(|reason| reason.contains("`wild`") && !reason.contains("`small`")),
+            "{order}"
+        );
+    }
+}

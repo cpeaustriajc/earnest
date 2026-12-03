@@ -12,6 +12,7 @@ const FOLD_STEPS: usize = 6;
 const MAX_FOLD_UNROLL: usize = 128;
 const MAX_FIELD_THRESHOLDS: usize = 32;
 const GUESSED_VALUES: i64 = 1 << 16;
+const NAMING_HEADROOM: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bounds {
@@ -379,18 +380,18 @@ impl Abs {
                 hi: None,
             } => Self::Int {
                 lo: Some(*lo),
-                hi: Some(*lo),
+                hi: Some(lo.saturating_add(NAMING_HEADROOM)),
             },
             Self::Int {
                 lo: None,
                 hi: Some(hi),
             } => Self::Int {
-                lo: Some(*hi),
+                lo: Some(hi.saturating_sub(NAMING_HEADROOM)),
                 hi: Some(*hi),
             },
             Self::Int { lo: None, hi: None } => Self::Int {
-                lo: Some(0),
-                hi: Some(0),
+                lo: Some(-NAMING_HEADROOM),
+                hi: Some(NAMING_HEADROOM),
             },
             Self::Record(fields) => Self::Record(
                 fields
