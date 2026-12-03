@@ -411,6 +411,8 @@ mod reads_tests;
 #[cfg(test)]
 mod run_tests;
 #[cfg(test)]
+mod shelf_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod view_tests;

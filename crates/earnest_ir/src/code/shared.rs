@@ -61,7 +61,7 @@ impl Shared {
         match expr {
             Expr::Bind { slot, value, body } => {
                 let mut changed = false;
-                if self.steady(*slot) && !self.settles(value, scope) {
+                if self.steady(*slot) && !self.settles(value, scope, &mut Scope::default()) {
                     if let Some(kind) = self.kinds.get_mut(slot) {
                         *kind = Kind::Varied;
                     }
@@ -107,22 +107,54 @@ impl Shared {
         }
     }
 
-    fn settles(&self, expr: &Expr, scope: &mut Scope) -> bool {
+    fn settles(&self, expr: &Expr, scope: &mut Scope, looping: &mut Scope) -> bool {
         match expr {
-            Expr::Local(slot) => !self.bound(*slot) || (self.steady(*slot) && scope.holds(*slot)),
+            Expr::Local(slot) => {
+                looping.holds(*slot)
+                    || !self.bound(*slot)
+                    || (self.steady(*slot) && scope.holds(*slot))
+            }
             Expr::Bind { slot, value, body } => {
-                if !self.steady(*slot) || !self.settles(value, scope) {
+                if !self.steady(*slot) || !self.settles(value, scope, looping) {
                     return false;
                 }
                 scope.open(*slot);
-                let settles = self.settles(body, scope);
+                let settles = self.settles(body, scope, looping);
                 scope.close();
                 settles
             }
-            Expr::Sweep { .. } | Expr::Fold { .. } => false,
+            Expr::Sweep {
+                slot, source, body, ..
+            } => {
+                if !self.settles(source, scope, looping) {
+                    return false;
+                }
+                looping.open(*slot);
+                let settles = self.settles(body, scope, looping);
+                looping.close();
+                settles
+            }
+            Expr::Fold {
+                source,
+                start,
+                total,
+                item,
+                body,
+                ..
+            } => {
+                if !self.settles(source, scope, looping) || !self.settles(start, scope, looping) {
+                    return false;
+                }
+                looping.open(*total);
+                looping.open(*item);
+                let settles = self.settles(body, scope, looping);
+                looping.close();
+                looping.close();
+                settles
+            }
             _ => {
                 let mut settles = true;
-                expr.each_part(&mut |part| settles &= self.settles(part, scope));
+                expr.each_part(&mut |part| settles &= self.settles(part, scope, looping));
                 settles
             }
         }
@@ -133,10 +165,9 @@ fn kind(all: &[Binder<'_>]) -> Kind {
     match all {
         [] => Kind::Unbound,
         [Binder::Bind { value: first, .. }, ..]
-            if !holds_a_sweep(first)
-                && all.iter().all(
-                    |binder| matches!(binder, Binder::Bind { value, .. } if value == first),
-                ) =>
+            if all
+                .iter()
+                .all(|binder| matches!(binder, Binder::Bind { value, .. } if value == first)) =>
         {
             Kind::Steady
         }
@@ -150,13 +181,4 @@ fn repeated(all: &[Binder<'_>]) -> bool {
         [Binder::Bind { in_a_sweep, .. }] => *in_a_sweep,
         _ => true,
     }
-}
-
-fn holds_a_sweep(expr: &Expr) -> bool {
-    if matches!(expr, Expr::Sweep { .. } | Expr::Fold { .. }) {
-        return true;
-    }
-    let mut found = false;
-    expr.each_part(&mut |part| found |= holds_a_sweep(part));
-    found
 }
