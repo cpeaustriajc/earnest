@@ -225,6 +225,24 @@ fn a_start_that_another_part_still_holds_is_left_as_it_was() {
     );
 }
 
+#[test]
+fn a_start_that_faults_comes_before_a_source_of_the_wrong_kind() {
+    let answer = alone(&fold(
+        Shelf::Set,
+        int(4),
+        apply(Op::Math(Math::Divide), &[int(1), int(0)]),
+        apply(
+            Op::Set(SetOp::Add),
+            &[Expr::Local(TOTAL), Expr::Local(ITEM)],
+        ),
+    ));
+    assert_eq!(
+        answer,
+        Err(Fault::Division),
+        "the kind of the source is read after the start"
+    );
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Growth {
     Add,
@@ -285,7 +303,11 @@ proptest! {
         outer in any_small(),
         inside_a_sweep in any::<bool>(),
     ) {
-        let start = if matches!(start, Value::Int(0)) { Expr::Local(INPUT) } else { Expr::Const(start) };
+        let start = match start {
+            Value::Int(0) => Expr::Local(INPUT),
+            Value::Int(-2) => apply(Op::Math(Math::Divide), &[int(1), int(0)]),
+            other => Expr::Const(other),
+        };
         let folded = grown(growth, shelf, Expr::Const(source), start, image);
         let expr = if inside_a_sweep {
             Expr::Sweep {
