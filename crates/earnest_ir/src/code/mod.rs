@@ -114,7 +114,9 @@ impl Code {
     /// worked out once for each state and each set of values of the inputs it reads, by their
     /// position in their group: a second group that reads it with the same values in its
     /// inputs at the same positions reads that answer back, as long as both run in one frame,
-    /// one after the other, over one state. An input whose slot an expression binds is read as
+    /// one after the other, over one state. Only a part that more than one group reads, or that
+    /// reads fewer than all the inputs of its group, keeps its answers so; any other part is
+    /// worked out as [`Code::together`] works it out, since no other set of values reads it. An input whose slot an expression binds is read as
     /// any other slot, and gets no shared answer. Answers from another call are never read
     /// back. Each code gives what [`crate::eval`] gives for its expression under the conditions
     /// [`Code::together`] names, in any order of groups, with or without [`Frame::put`] between.

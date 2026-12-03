@@ -19,9 +19,15 @@ pub(super) struct Shared {
     unit: u64,
     kinds: FxHashMap<usize, Kind>,
     repeated: FxHashMap<usize, bool>,
-    inputs_read: FxHashMap<usize, u64>,
+    inputs_read: FxHashMap<usize, InputsRead>,
     recalled: FxHashMap<usize, Box<[usize]>>,
     set: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct InputsRead {
+    tokens: u64,
+    by_several: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -73,11 +79,22 @@ impl Shared {
             values: &values,
             binders: &binders,
         };
+        let mut readers: FxHashMap<usize, usize> = FxHashMap::default();
+        for group in groups {
+            for (slot, _) in Binders::of(group).of_slot() {
+                let count = readers.entry(slot).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
         let mut read = FxHashMap::default();
         shared.inputs_read = values
             .iter()
             .filter(|(slot, value)| shared.keeps(**slot) && holds_a_loop(value))
-            .filter_map(|(slot, _)| Some((*slot, walk.inputs_of(*slot, &mut read)?)))
+            .filter_map(|(slot, _)| {
+                let tokens = walk.inputs_of(*slot, &mut read)?;
+                let by_several = readers.get(slot).is_some_and(|count| *count > 1);
+                Some((*slot, InputsRead { tokens, by_several }))
+            })
             .collect();
         shared
     }
@@ -85,12 +102,15 @@ impl Shared {
     pub(super) fn for_inputs(&self, inputs: &[usize]) -> Self {
         let mut shared = self.clone();
         shared.unit = NEXT_UNIT.fetch_add(1, Ordering::Relaxed);
+        let every_input =
+            (0..inputs.len().min(INPUT_TOKENS)).fold(0_u64, |all, token| all | (1_u64 << token));
         shared.recalled = self
             .inputs_read
             .iter()
+            .filter(|(_, read)| read.by_several || read.tokens != every_input)
             .filter_map(|(slot, read)| {
                 let slots: Option<Box<[usize]>> = (0..INPUT_TOKENS)
-                    .filter(|token| read & (1_u64 << token) != 0)
+                    .filter(|token| read.tokens & (1_u64 << token) != 0)
                     .map(|token| inputs.get(token).copied())
                     .collect();
                 Some((*slot, slots?))

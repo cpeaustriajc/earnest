@@ -76,6 +76,7 @@ the model and the contract in the root `README.md`, never from the checker.
 | `Ledger` | `ledger` | 36,400 | A queue of capacity 5 over 3 letters and a record `{a, b}` of two numbers 0 to 9. A queue holds 0 to 5 letters, 3^k contents of k letters: 1 + 3 + 9 + 27 + 81 + 243 = 364. The record takes 10 × 10 = 100 values. Deliveries and reads change only the queue and the two bumps only the record, so every pair is reachable: 364 × 100 = 36,400. An empty queue can take a letter and any other can be read, so nothing is stuck |
 | `Wide` | `wide` | 10,000 | `x` and `y` each 0 to 99. One action takes three inputs `a`, `b`, `c` of 0 to 9, 1,000 combinations in every state, and moves `x` to `(x + a) mod 100` and `y` to `(y + b + c) mod 100`. Choosing `a = 1` and `b = 1, c = 0` steps each by one, so each reaches every value, and `a` and `b + c` are chosen independently: 100 × 100 = 10,000. The action is always allowed, so nothing is stuck. The checker evaluates it 10,000 × 1,000 = 10^7 times |
 | `NarrowLevels` | `narrow_levels` | 1,020,300 | Time `t` 0 to 1,999 and a walker `y` 0 to 599. Each step raises `t` by one and may also raise `y` by one, so after `t` steps `y` is any of 0 to the smaller of `t` and 599: the first 600 levels hold 1 + 2 + ... + 600 = 180,300 states and the other 1,400 hold 600 each, 840,000. 180,300 + 840,000 = 1,020,300, in 2,000 levels of at most 600 states. A state with `t` at 1,999 has no step and is a marked end |
+| `Dials` | `quint/dials` | 100,000 | Quint only, a case of `just counts`. A list of five dials, each 0 to 9, starting at all 0. One action takes an input `i` of 0 to 4 and turns dial `i` up by one, from 9 back to 0, through a `val` that folds the list and is read by the guard and by the update. Each dial turns on its own and comes back round, so every combination is reachable: 10^5 = 100,000. Every state has five steps, so nothing is stuck |
 
 The 12 mixed models that stand in for the app's 12 are the next ten (in `models/mixed/`) and
 `Ledger` and `Wide` above. All are TypeScript.
@@ -140,8 +141,13 @@ once more and judged by the smaller count. The `check` workflow runs it after `j
 | `grid_1m` | 4 | 1% | 0.12% |
 | `quint/grid_1m` | 1 | 1% | 299 instructions over two runs |
 | `quint/grid_1m` | 4 | 1% | 0.08% over two runs |
+| `quint/dials` | 1 | 1% | 9,452 instructions over two runs |
 
-The two `quint/grid_1m` cases are there because no TypeScript case sees a change that costs only
+`quint/dials` is there because 1b408d9 made a model slower that no other case saw: it remembered,
+for each value of its input, a fold that only one action reads and no answer of which is read
+back. `Dials` folds its list in that way, once in each state for each input, and counted 3.8%
+more instructions under 1b408d9 than under a2fba24e (all of the process, on aarch64). The two
+`quint/grid_1m` cases are there because no TypeScript case sees a change that costs only
 the general path: every TypeScript case runs on the packed path, and a Quint model, whose fields
 have no finite domain, runs on neither it nor the flat machine. v0.3.0 put the flat machine's
 branches into code every state runs (the codec's `put` and `get`, the frame of each state) and made
