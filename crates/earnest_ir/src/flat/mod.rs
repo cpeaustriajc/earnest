@@ -186,7 +186,7 @@ impl Flat {
             known: Vec::new(),
         };
         for field in &model.fields {
-            if let Some(ty) = ty_of(&field.domain, &mut regs.atoms) {
+            if let Some(ty) = ty_of(field.stored(), &mut regs.atoms) {
                 regs.know(&ty);
             }
         }
@@ -392,7 +392,7 @@ fn place_fields(model: &Model, placed: &[Option<Placed<'_>>], regs: &mut Registe
     {
         let laid = place.and_then(|place| {
             if let Placed::Bag { at, bags: held } = place {
-                let space = bags::bag_space(&field.domain, &mut regs.atoms)?;
+                let space = bags::bag_space(field.stored(), &mut regs.atoms)?;
                 let reg = regs.alloc(1)?;
                 bags = Some(Arc::clone(held));
                 let field = Field {
@@ -402,7 +402,7 @@ fn place_fields(model: &Model, placed: &[Option<Placed<'_>>], regs: &mut Registe
                 };
                 return Some((field, Span::fixed(reg, ty::Ty::Bag(space))));
             }
-            let ty = ty_of(&field.domain, &mut regs.atoms)?;
+            let ty = ty_of(field.stored(), &mut regs.atoms)?;
             let (at, lane) = place_of(place, &ty, &mut regs.atoms)?;
             let reg = regs.alloc(ty.width())?;
             let field = Field {

@@ -33,6 +33,7 @@ pub(crate) struct Store {
     count: usize,
     index: Index,
     grown: Vec<usize>,
+    guessed: Vec<Option<Domain>>,
     wide: FxHashMap<usize, Box<[Value]>>,
     wide_ids: FxHashMap<Box<[Value]>, usize>,
 }
@@ -61,7 +62,7 @@ fn decode(codecs: &[Codec], row: &[u64], values: &mut Vec<Value>) {
 
 impl Store {
     pub(crate) fn new(fields: &[Field], most: usize, lookup: Lookup) -> Self {
-        let domains: Vec<&Domain> = fields.iter().map(|field| &field.domain).collect();
+        let domains: Vec<&Domain> = fields.iter().map(Field::stored).collect();
         let bags = Arc::new(Bags::default());
         let kinds: Vec<(Kind, u32)> = domains
             .iter()
@@ -97,8 +98,13 @@ impl Store {
             .filter(|(_, codec)| matches!(codec.kind, Kind::Grown { .. }))
             .map(|(position, _)| position)
             .collect();
+        let guessed = fields
+            .iter()
+            .map(|field| field.guess.is_some().then(|| field.domain.clone()))
+            .collect();
         Self {
             grown,
+            guessed,
             codecs,
             rows: Rows::new(layout.stride()),
             index: Index::new(layout.stride(), most, lookup),
@@ -218,6 +224,21 @@ impl Store {
             self.codecs
                 .get(*position)
                 .is_some_and(|codec| !codec.inside(codec.read(row)))
+        })?;
+        self.outside_guessed(row)
+    }
+
+    #[inline(never)]
+    fn outside_guessed(&self, row: &[u64]) -> Option<usize> {
+        self.grown.iter().copied().find(|position| {
+            self.codecs.get(*position).is_some_and(|codec| {
+                !codec.inside(codec.read(row))
+                    && !self
+                        .guessed
+                        .get(*position)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|domain| domain.contains(&codec.get(row)))
+            })
         })
     }
 
@@ -362,6 +383,7 @@ mod tests {
                 sym: symbols.intern(name),
                 domain: Domain::Int { lo: 0, hi: highest },
                 starts: vec![Value::Int(0)],
+                guess: None,
             })
             .collect()
     }

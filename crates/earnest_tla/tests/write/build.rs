@@ -56,6 +56,7 @@ impl Sketch {
             sym,
             domain,
             starts,
+            guess: None,
         });
         Expr::Field(self.fields.len() - 1)
     }

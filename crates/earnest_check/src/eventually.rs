@@ -1,4 +1,4 @@
-use crate::explore::Search;
+use crate::explore::{Arrow as Edge, Search};
 use crate::limits::asked;
 use crate::outcome::{Path, RuleKind, RuleOutcome, Step, Verdict};
 use earnest_ir::{Action, Alone, Eventually, FairStep, Fairness, Fault, Frame};
@@ -11,30 +11,14 @@ const STAYS: &str = "nothing changes the state from here, so the run can stay in
 const STOPS: &str =
     "the run may stop here, because no step it must take can change the state from here";
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Edge {
-    from: u32,
-    to: u32,
-    action: u32,
-}
-
 struct Edges {
     first: Vec<usize>,
     all: Vec<Edge>,
 }
 
 impl Edges {
-    fn of(search: &Search<'_>, states: usize) -> Option<Self> {
-        let mut all = Vec::with_capacity(search.arrows.len());
-        for arrow in &search.arrows {
-            if arrow.from != arrow.to {
-                all.push(Edge {
-                    from: u32::try_from(arrow.from).ok()?,
-                    to: u32::try_from(arrow.to).ok()?,
-                    action: u32::try_from(arrow.action).ok()?,
-                });
-            }
-        }
+    fn of(mut all: Vec<Edge>, states: usize) -> Option<Self> {
+        all.retain(|edge| edge.from != edge.to);
         all.sort_unstable();
         all.dedup();
         let mut first = vec![0_usize; states.saturating_add(1)];
@@ -523,6 +507,18 @@ impl Kept {
     }
 }
 
+struct Walked<'w> {
+    number: usize,
+    part: &'w [usize],
+    steps: Vec<&'w FairStep>,
+    narrowed: bool,
+}
+
+struct Fair {
+    parts: Vec<Part>,
+    possible: Vec<Vec<bool>>,
+}
+
 pub(crate) struct Eventual {
     pub(crate) rules: Vec<RuleOutcome>,
     pub(crate) trouble: Option<(usize, String)>,
@@ -613,9 +609,12 @@ impl Search<'_> {
         }
     }
 
-    fn kept(&self) -> Option<Kept> {
+    fn kept(&self, taken: Option<Vec<Edge>>) -> Option<Kept> {
+        if self.arrows.lost {
+            return None;
+        }
         let states = self.store.len();
-        let edges = Edges::of(self, states)?;
+        let edges = Edges::of(taken.unwrap_or_else(|| self.arrows.list.clone()), states)?;
         let parents: Vec<u32> = (0..states)
             .map(|id| {
                 self.store
@@ -659,36 +658,38 @@ impl Search<'_> {
 
     fn parts(&self, fairness: &Fairness, edges: &Edges) -> Option<Vec<Part>> {
         let actions = self.model.actions.len();
-        fairness
-            .actions
-            .iter()
-            .map(|part| {
-                let narrowed = part.iter().any(|position| *position >= actions);
-                let alone: Vec<&FairStep> = self
-                    .steps_of(part)
-                    .into_iter()
-                    .filter(|step| step.alone.is_some())
-                    .collect();
-                let possible = if alone.is_empty() {
-                    None
-                } else {
-                    Some(self.possible_alone(&alone)?)
-                };
-                Some(Part {
-                    actions: part
-                        .iter()
-                        .filter(|position| **position < actions)
-                        .filter_map(|position| u32::try_from(*position).ok())
-                        .collect(),
-                    arrows: if narrowed {
-                        Some(self.counted(part, edges)?)
-                    } else {
-                        None
-                    },
-                    possible,
-                })
-            })
-            .collect()
+        let mut parts: Vec<Part> = Vec::with_capacity(fairness.actions.len());
+        let mut walked: Vec<Walked<'_>> = Vec::new();
+        for (number, part) in fairness.actions.iter().enumerate() {
+            let narrowed = part.iter().any(|position| *position >= actions);
+            let steps = self.steps_of(part);
+            let arrows = if steps.iter().any(|step| step.alone.is_some()) {
+                walked.push(Walked {
+                    number,
+                    part,
+                    steps,
+                    narrowed,
+                });
+                None
+            } else if narrowed {
+                Some(self.counted(part, &steps, edges)?)
+            } else {
+                None
+            };
+            parts.push(Part {
+                actions: part
+                    .iter()
+                    .filter(|position| **position < actions)
+                    .filter_map(|position| u32::try_from(*position).ok())
+                    .collect(),
+                arrows,
+                possible: None,
+            });
+        }
+        if !walked.is_empty() {
+            self.walk(&walked, edges, &mut parts)?;
+        }
+        Some(parts)
     }
 
     fn steps_of(&self, part: &[usize]) -> Vec<&FairStep> {
@@ -699,73 +700,97 @@ impl Search<'_> {
             .collect()
     }
 
-    fn counted(&self, part: &[usize], edges: &Edges) -> Option<Vec<bool>> {
-        let steps = self.steps_of(part);
+    fn counted(&self, part: &[usize], steps: &[&FairStep], edges: &Edges) -> Option<Vec<bool>> {
         edges
             .all
             .iter()
             .map(|edge| {
                 let action = usize::try_from(edge.action).unwrap_or(usize::MAX);
-                if part.contains(&action) {
-                    return Some(true);
-                }
-                for step in &steps {
-                    let counts = match &step.alone {
-                        Some(alone) => self.taken_alone(alone, &step.over, edge)?,
-                        None => step.action == action && self.takes(step, edge),
-                    };
-                    if counts {
-                        return Some(true);
-                    }
-                }
-                Some(false)
+                Some(
+                    part.contains(&action)
+                        || steps
+                            .iter()
+                            .any(|step| step.action == action && self.takes(step, edge)),
+                )
             })
             .collect()
     }
 
-    fn possible_alone(&self, steps: &[&FairStep]) -> Option<Vec<bool>> {
-        (0..self.store.len())
-            .map(|id| {
-                let before = self.store.state(id);
-                for step in steps {
-                    let Some(alone) = &step.alone else { continue };
-                    let changes = |next: &[Option<Value>]| {
-                        next.iter().enumerate().any(|(field, value)| {
-                            (step.over.is_empty() || step.over.contains(&field))
-                                && value
-                                    .as_ref()
-                                    .is_some_and(|value| before.get(field) != Some(value))
-                        })
-                    };
-                    if moves(alone, &before, &changes)? {
-                        return Some(true);
+    fn walk(&self, walked: &[Walked<'_>], edges: &Edges, parts: &mut [Part]) -> Option<()> {
+        let states = self.store.len();
+        let mut possible = vec![Vec::with_capacity(states); walked.len()];
+        let mut arrows: Vec<Vec<bool>> = walked
+            .iter()
+            .map(|each| vec![false; if each.narrowed { edges.all.len() } else { 0 }])
+            .collect();
+        let mut ways: Vec<Vec<Option<Vec<Way>>>> = Vec::with_capacity(walked.len());
+        for from in 0..states {
+            let before = self.store.state(from);
+            ways.clear();
+            for (each, flags) in walked.iter().zip(&mut possible) {
+                let listed: Vec<Option<Vec<Way>>> = each
+                    .steps
+                    .iter()
+                    .map(|step| {
+                        step.alone
+                            .as_ref()
+                            .map(|alone| ways_through(alone, &before))
+                    })
+                    .collect();
+                flags.push(changes_somehow(&each.steps, &listed, &before)?);
+                ways.push(listed);
+            }
+            for (at, edge) in edges.indexed(u32::try_from(from).ok()?) {
+                let action = usize::try_from(edge.action).unwrap_or(usize::MAX);
+                let mut after: Option<Vec<Value>> = None;
+                for ((each, listed), flags) in walked.iter().zip(&ways).zip(&mut arrows) {
+                    if !each.narrowed {
+                        continue;
+                    }
+                    let counts = each.part.contains(&action)
+                        || self.taken_by_some(
+                            &each.steps,
+                            listed,
+                            (&before, &mut after, edge),
+                            action,
+                        )?;
+                    if let Some(flag) = flags.get_mut(at) {
+                        *flag = counts;
                     }
                 }
-                Some(false)
-            })
-            .collect()
-    }
-
-    fn taken_alone(&self, alone: &Alone, over: &[usize], edge: &Edge) -> Option<bool> {
-        let (Ok(from), Ok(to)) = (usize::try_from(edge.from), usize::try_from(edge.to)) else {
-            return Some(false);
-        };
-        let (before, after) = (self.store.state(from), self.store.state(to));
-        if !over.is_empty()
-            && over
-                .iter()
-                .all(|field| before.get(*field) == after.get(*field))
-        {
-            return Some(false);
+            }
         }
-        let gives = |next: &[Option<Value>]| {
-            next.iter().enumerate().all(|(field, value)| {
-                value
-                    .as_ref()
-                    .is_none_or(|value| after.get(field) == Some(value))
-            })
-        };
-        moves(alone, &before, &gives)
+        for ((each, possible), arrows) in walked.iter().zip(possible).zip(arrows) {
+            if let Some(part) = parts.get_mut(each.number) {
+                part.possible = Some(possible);
+                part.arrows = each.narrowed.then_some(arrows);
+            }
+        }
+        Some(())
+    }
+
+    fn taken_by_some(
+        &self,
+        steps: &[&FairStep],
+        ways: &[Option<Vec<Way>>],
+        (before, after, edge): (&[Value], &mut Option<Vec<Value>>, &Edge),
+        action: usize,
+    ) -> Option<bool> {
+        for (step, listed) in steps.iter().zip(ways) {
+            let counts = match listed {
+                Some(listed) if listed.is_empty() => false,
+                Some(listed) => {
+                    let to = usize::try_from(edge.to).ok()?;
+                    let after = after.get_or_insert_with(|| self.store.state(to));
+                    taken_alone(listed, &step.over, before, after)?
+                }
+                None => step.action == action && self.takes(step, edge),
+            };
+            if counts {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     fn takes(&self, step: &FairStep, edge: &Edge) -> bool {
@@ -815,10 +840,10 @@ impl Search<'_> {
         }
     }
 
-    pub(crate) fn eventually(&self) -> Eventual {
+    pub(crate) fn eventually(&self, taken: Option<Vec<Edge>>) -> Eventual {
         let rules = self.asked();
         let whole = self.reason.is_none() && !self.cut_short && !rules.is_empty();
-        let Some(kept) = whole.then(|| self.kept()).flatten() else {
+        let Some(kept) = whole.then(|| self.kept(taken)).flatten() else {
             return Eventual {
                 rules: rules.iter().map(|rule| Self::unknown(rule)).collect(),
                 trouble: None,
@@ -830,6 +855,7 @@ impl Search<'_> {
             Stops::WhereNothingChangesTheState,
         );
         let mut trouble = None;
+        let mut worked_out: Vec<(&Fairness, Option<Fair>)> = Vec::new();
         let outcomes = rules
             .iter()
             .zip(self.judge_runs(&rules))
@@ -844,7 +870,23 @@ impl Search<'_> {
                 let hunted = match &rule.fair {
                     None => hunt.lasso(&judged),
                     Some(fairness) => {
-                        let Some(fair) = self.parts(fairness, &kept.edges) else {
+                        let known = worked_out.iter().position(|(seen, _)| *seen == fairness);
+                        let at = known.unwrap_or_else(|| {
+                            let fair = self.parts(fairness, &kept.edges).map(|parts| Fair {
+                                possible: kept.possible(&parts),
+                                parts,
+                            });
+                            worked_out.push((fairness, fair));
+                            worked_out.len().saturating_sub(1)
+                        });
+                        let Some((
+                            _,
+                            Some(Fair {
+                                parts: fair,
+                                possible,
+                            }),
+                        )) = worked_out.get(at)
+                        else {
                             trouble.get_or_insert_with(|| {
                                 (
                                     0,
@@ -857,13 +899,12 @@ impl Search<'_> {
                             });
                             return Self::unknown(rule);
                         };
-                        let possible = kept.possible(&fair);
                         let stops = if fairness.step {
                             Stops::WhereNothingChangesTheState
                         } else {
                             Stops::WhereNothingFairChangesTheState
                         };
-                        kept.hunt(&fair, &possible, stops).lasso(&judged)
+                        kept.hunt(fair, possible, stops).lasso(&judged)
                     }
                 };
                 match hunted {
@@ -883,30 +924,87 @@ impl Search<'_> {
     }
 }
 
-fn moves(
-    alone: &Alone,
+enum Way {
+    Gives(Vec<Option<Value>>),
+    Faults,
+}
+
+fn changes_somehow(
+    steps: &[&FairStep],
+    ways: &[Option<Vec<Way>>],
     before: &[Value],
-    wanted: &dyn Fn(&[Option<Value>]) -> bool,
 ) -> Option<bool> {
-    for (position, action) in alone.actions.iter().enumerate() {
-        let mut frame = Frame::new(before, action.slots);
-        if chosen(alone, (position, action), 0, &mut frame, wanted)? {
+    for (step, listed) in steps.iter().zip(ways) {
+        let Some(listed) = listed else { continue };
+        let changes = |next: &[Option<Value>]| {
+            next.iter().enumerate().any(|(field, value)| {
+                (step.over.is_empty() || step.over.contains(&field))
+                    && value
+                        .as_ref()
+                        .is_some_and(|value| before.get(field) != Some(value))
+            })
+        };
+        if moves(listed, &changes)? {
             return Some(true);
         }
     }
     Some(false)
 }
 
-fn chosen(
+fn taken_alone(ways: &[Way], over: &[usize], before: &[Value], after: &[Value]) -> Option<bool> {
+    if !over.is_empty()
+        && over
+            .iter()
+            .all(|field| before.get(*field) == after.get(*field))
+    {
+        return Some(false);
+    }
+    let gives = |next: &[Option<Value>]| {
+        next.iter().enumerate().all(|(field, value)| {
+            value
+                .as_ref()
+                .is_none_or(|value| after.get(field) == Some(value))
+        })
+    };
+    moves(ways, &gives)
+}
+
+fn moves(ways: &[Way], wanted: &dyn Fn(&[Option<Value>]) -> bool) -> Option<bool> {
+    for way in ways {
+        match way {
+            Way::Gives(next) => {
+                if wanted(next) {
+                    return Some(true);
+                }
+            }
+            Way::Faults => return None,
+        }
+    }
+    Some(false)
+}
+
+fn ways_through(alone: &Alone, before: &[Value]) -> Vec<Way> {
+    let mut found = Vec::new();
+    for (position, action) in alone.actions.iter().enumerate() {
+        let mut frame = Frame::new(before, action.slots);
+        if listed(alone, (position, action), 0, &mut frame, &mut found).is_none() {
+            found.push(Way::Faults);
+            break;
+        }
+    }
+    found
+}
+
+fn listed(
     alone: &Alone,
     (position, action): (usize, &Action),
     input: usize,
     frame: &mut Frame<'_>,
-    wanted: &dyn Fn(&[Option<Value>]) -> bool,
-) -> Option<bool> {
+    found: &mut Vec<Way>,
+) -> Option<()> {
     let Some(each) = action.inputs.get(input) else {
         if !action.guard.truth(frame).ok()? {
-            return Some(false);
+            return Some(());
         }
         let mut next = Vec::with_capacity(action.updates.len());
         for update in &action.updates {
@@ -915,7 +1013,8 @@ fn chosen(
                 None => None,
             });
         }
-        return Some(wanted(&next));
+        found.push(Way::Gives(next));
+        return Some(());
     };
     let picked = alone
         .picks
@@ -930,15 +1029,13 @@ fn chosen(
     };
     for value in values {
         frame.put(each.slot, value);
-        if chosen(
+        listed(
             alone,
             (position, action),
             input.saturating_add(1),
             frame,
-            wanted,
-        )? {
-            return Some(true);
-        }
+            found,
+        )?;
     }
-    Some(false)
+    Some(())
 }

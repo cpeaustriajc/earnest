@@ -28,11 +28,48 @@ pub(crate) struct Note {
     pub(crate) broken: Vec<usize>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Arrow {
-    pub(crate) from: usize,
-    pub(crate) to: usize,
-    pub(crate) action: usize,
+    pub(crate) from: u32,
+    pub(crate) to: u32,
+    pub(crate) action: u32,
+}
+
+impl Arrow {
+    pub(crate) fn from(&self) -> usize {
+        usize::try_from(self.from).unwrap_or(usize::MAX)
+    }
+
+    pub(crate) fn to(&self) -> usize {
+        usize::try_from(self.to).unwrap_or(usize::MAX)
+    }
+
+    pub(crate) fn action(&self) -> usize {
+        usize::try_from(self.action).unwrap_or(usize::MAX)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Arrows {
+    pub(crate) list: Vec<Arrow>,
+    pub(crate) lost: bool,
+}
+
+impl Arrows {
+    pub(crate) fn push(&mut self, from: usize, to: usize, action: usize) {
+        match (
+            u32::try_from(from),
+            u32::try_from(to),
+            u32::try_from(action),
+        ) {
+            (Ok(from), Ok(to), Ok(action)) => self.list.push(Arrow { from, to, action }),
+            _ => self.lost = true,
+        }
+    }
+
+    fn keep_only(&mut self, kept: impl Fn(&Arrow) -> bool) {
+        self.list.retain(kept);
+    }
 }
 
 pub(crate) struct Search<'a> {
@@ -41,7 +78,7 @@ pub(crate) struct Search<'a> {
     expander: Expander<'a>,
     pub(crate) store: Store,
     pub(crate) notes: Vec<Note>,
-    pub(crate) arrows: Vec<Arrow>,
+    pub(crate) arrows: Arrows,
     pub(crate) first_broken: Vec<Option<usize>>,
     pub(crate) unjudged: Vec<bool>,
     pub(crate) stuck: Option<usize>,
@@ -154,7 +191,7 @@ fn searched(model: &Model, limits: &Limits, asked: &Limits) -> Outcome {
         },
         store,
         notes: Vec::new(),
-        arrows: Vec::new(),
+        arrows: Arrows::default(),
         first_broken: vec![None; model.rules.len()],
         unjudged: vec![false; model.rules.len()],
         stuck: None,
@@ -243,7 +280,7 @@ impl Search<'_> {
             let kept = self.judged;
             self.store.truncate(kept);
             self.arrows
-                .retain(|arrow| arrow.from < kept && arrow.to < kept);
+                .keep_only(|arrow| arrow.from() < kept && arrow.to() < kept);
         }
     }
 
@@ -366,7 +403,7 @@ impl Search<'_> {
 
     fn undo_level(&mut self, frontier: &Range<usize>) {
         self.store.truncate(frontier.end);
-        self.arrows.retain(|arrow| arrow.from < frontier.start);
+        self.arrows.keep_only(|arrow| arrow.from() < frontier.start);
     }
 
     fn record_all(&mut self, marks: &[(usize, Mark)], through: usize) {
@@ -398,7 +435,7 @@ impl Search<'_> {
         if expanded.stuck {
             self.stuck.get_or_insert(id);
         }
-        if !self.limits.keep_graph {
+        if !self.gives_graph {
             return;
         }
         if self.notes.len() <= id {

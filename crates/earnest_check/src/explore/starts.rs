@@ -73,6 +73,7 @@ mod tests {
             sym: symbols.intern(name),
             domain: Domain::Int { lo: 0, hi: 9 },
             starts: starts.iter().copied().map(Value::Int).collect(),
+            guess: None,
         }
     }
 

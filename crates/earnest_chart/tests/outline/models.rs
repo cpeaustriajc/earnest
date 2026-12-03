@@ -136,6 +136,7 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
                     hi: number(*top),
                 },
                 starts,
+                guess: None,
             }
         })
         .collect();
