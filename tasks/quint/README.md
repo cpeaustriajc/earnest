@@ -6131,7 +6131,10 @@ imports. Preparing it took 7.8 to 9.3 GB in a real project, while each setup che
 `--model` took 2.8 GB with its search.
 
 `instances/generate.py` writes the shape: `--instances N` from 1 to 5, `--size S` for the variants
-of the spec's sum type and its chain of definitions. The files measured here are `--size 200`.
+of the spec's sum type and its chain of definitions. `Check` imports up to three setups with `.*`,
+and `Spec` directly past three instances. `wrongTest`, marked `/// @check broken`, is the one run
+that fails: it is in `Check` from four instances, and in the last setup below that. The files
+measured here are `--size 200`.
 Every command is `earnest verify nN.qnt --no-cache --jobs 1`, release build, pinned to 2 CPUs,
 median of 3, peak resident memory from `wait4`.
 

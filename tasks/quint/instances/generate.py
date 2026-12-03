@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
 """Writes a check of runs only that reaches several instances of one large spec.
 
-Run from anywhere:
-
-    python3 tasks/quint/instances/generate.py --instances N --size S [--variants V] [--chain C]
-        [--run-mult M] --out FILE.qnt
-
-`Spec` has the constants `Limit` and `Bias`, a sum type of V variants (S by default) with two
-`match`es over all of them, and a chain of C pure definitions (S by default). Up to three setups,
-`SetupA` to `SetupC`, each import `Spec` with their own constants and hold runs. The one module
-marked `/// @check`, `Check`, imports the setups with `.*`, imports `Spec` directly as `D1` and
-`D2` past three instances, holds the runs of those, and has no rule. `wrongTest`, marked
-`/// @check broken`, is the one run that fails: it is in `Check` from four instances, and in the
-last setup below that. N is the number of instances of `Spec` that `Check` reaches, from 1 to 5.
-`tasks/quint/README.md` gives the memory measured on these files.
+Flags are in `--help`.
 """
 
 import argparse

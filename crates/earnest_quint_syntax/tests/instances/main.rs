@@ -1,6 +1,6 @@
 //! A check of runs only that reaches five instances of one spec with a large sum type, prepared
-//! from the typecheck of its file in about the memory of one instance. Each peak is read in a
-//! process of its own, the test binary run again for one file and one check.
+//! from the typecheck of its file in about the memory of one instance. Each peak is measured in a
+//! child process that runs this test again, since `VmHWM` is per process.
 
 use earnest_quint::{Runs, Setup, Typechecked};
 use std::env;
