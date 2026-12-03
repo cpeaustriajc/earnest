@@ -1,5 +1,6 @@
 use crate::builtins::{Builtin, builtin, not_read};
 use crate::data::{ANY_OTHER_TAG, TAG, VALUE, data_builtin};
+use crate::held::{Holds, copied_while_read, placed};
 use crate::json::{Compiled, Declaration, Def, Entry, Expr as Quint, Param, Scheme};
 use crate::names::shortest;
 use crate::reach::variables_reached;
@@ -110,6 +111,27 @@ pub(crate) struct Path {
     named_branches: usize,
 }
 
+impl Holds for Vec<Path> {
+    fn place(&mut self, slot: usize, value: &Expr) {
+        for path in self {
+            for choice in &mut path.choices {
+                if let Some(set) = &mut choice.from {
+                    set.place(slot, value);
+                }
+            }
+            for guard in &mut path.guards {
+                guard.place(slot, value);
+            }
+            for (_, assigned) in &mut path.assigns {
+                assigned.place(slot, value);
+            }
+            for given in path.given.iter_mut().flatten() {
+                given.place(slot, value);
+            }
+        }
+    }
+}
+
 impl Path {
     fn guarded(guard: Expr) -> Self {
         Self {
@@ -203,8 +225,16 @@ pub(crate) fn endless(name: &str) -> Option<&'static str> {
         .map(|(_, what)| *what)
 }
 
+struct Held {
+    slot: usize,
+    value: Expr,
+    call: Option<(u64, Vec<Expr>)>,
+}
+
 pub(crate) struct Reader<'a> {
     table: &'a HashMap<String, Entry>,
+    held: Vec<Held>,
+    scopes: usize,
     defs: HashMap<u64, &'a Def>,
     fields: HashMap<u64, usize>,
     bound: HashMap<u64, Bound<'a>>,
@@ -353,6 +383,8 @@ impl<'a> Reader<'a> {
     ) -> Self {
         Self {
             table: &compiled.table,
+            held: Vec::new(),
+            scopes: 0,
             defs,
             fields,
             bound: HashMap::new(),
@@ -505,6 +537,85 @@ impl<'a> Reader<'a> {
         };
     }
 
+    fn scoped<T: Holds>(&mut self, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
+        let mark = self.held.len();
+        self.scopes = self.scopes.saturating_add(1);
+        let result = read(self);
+        self.scopes = self.scopes.saturating_sub(1);
+        let opened = self.held.split_off(mark);
+        let mut result = result?;
+        for held in opened.iter().rev() {
+            result.place(held.slot, &held.value);
+        }
+        Ok(result)
+    }
+
+    fn kept(&mut self, value: Expr, call: Option<(u64, Vec<Expr>)>) -> Expr {
+        if self.scopes == 0 || copied_while_read(&value) {
+            return value;
+        }
+        let slot = self.slots;
+        self.slots = self.slots.saturating_add(1);
+        self.held.push(Held { slot, value, call });
+        Expr::Local(slot)
+    }
+
+    fn kept_arguments(&mut self, arguments: Vec<Bound<'a>>) -> Vec<Bound<'a>> {
+        arguments
+            .into_iter()
+            .map(|argument| match argument {
+                Bound::Value(value) => Bound::Value(self.kept(value, None)),
+                other => other,
+            })
+            .collect()
+    }
+
+    fn called(&self, id: u64, given: &[Expr]) -> Option<Expr> {
+        self.held
+            .iter()
+            .rev()
+            .find(|held| {
+                held.call
+                    .as_ref()
+                    .is_some_and(|(def, arguments)| *def == id && arguments == given)
+            })
+            .map(|held| Expr::Local(held.slot))
+    }
+
+    pub(crate) fn settled(&self, expr: &Expr) -> Expr {
+        self.held.iter().rev().fold(expr.clone(), |settled, held| {
+            placed(settled, held.slot, &held.value)
+        })
+    }
+
+    pub(crate) fn constant(&self, expr: &Expr) -> Read<Option<Value>> {
+        constant(&self.settled(expr), self.slots)
+    }
+
+    fn call(&mut self, def: &'a Def, arguments: Vec<Bound<'a>>) -> Read<Expr> {
+        let given: Option<Vec<Expr>> = if self.defs.contains_key(&def.id) {
+            arguments
+                .iter()
+                .map(|argument| match argument {
+                    Bound::Value(value) => Some(value.clone()),
+                    Bound::Operator(_) | Bound::Lambda(..) | Bound::Action(_) => None,
+                })
+                .collect()
+        } else {
+            None
+        };
+        if let Some(given) = &given
+            && let Some(found) = self.called(def.id, given)
+        {
+            return Ok(found);
+        }
+        let read = self.with_arguments(def, arguments, Self::pure)?;
+        Ok(match given {
+            Some(given) => self.kept(read, Some((def.id, given))),
+            None => read,
+        })
+    }
+
     fn enter<T>(&mut self, def: &Def, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
         let top = self.defs.contains_key(&def.id);
         let outer = if top {
@@ -597,7 +708,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn with_arguments<T>(
+    fn with_arguments<T: Holds>(
         &mut self,
         def: &'a Def,
         arguments: Vec<Bound<'a>>,
@@ -607,10 +718,14 @@ impl<'a> Reader<'a> {
             Quint::Lambda { params, expr } => (params, expr),
             body => (&[], body),
         };
-        let outer = self.bind_parameters((&def.name, &def.qualifier), parameters, arguments)?;
-        let result = self.enter(def, |reader| read(reader, body));
-        self.unbind(outer);
-        result
+        self.scoped(|reader| {
+            let arguments = reader.kept_arguments(arguments);
+            let outer =
+                reader.bind_parameters((&def.name, &def.qualifier), parameters, arguments)?;
+            let result = reader.enter(def, |inner| read(inner, body));
+            reader.unbind(outer);
+            result
+        })
     }
 
     fn called_lambda(
@@ -619,10 +734,13 @@ impl<'a> Reader<'a> {
         (parameters, body): (&'a [Param], &'a Quint),
         arguments: Vec<Bound<'a>>,
     ) -> Read<Expr> {
-        let outer = self.bind_parameters((name, LAMBDA), parameters, arguments)?;
-        let result = self.pure(body);
-        self.unbind(outer);
-        result
+        self.scoped(|reader| {
+            let arguments = reader.kept_arguments(arguments);
+            let outer = reader.bind_parameters((name, LAMBDA), parameters, arguments)?;
+            let result = reader.pure(body);
+            reader.unbind(outer);
+            result
+        })
     }
 
     fn called_action(
@@ -631,10 +749,13 @@ impl<'a> Reader<'a> {
         (parameters, body): (&'a [Param], &'a Quint),
         arguments: Vec<Bound<'a>>,
     ) -> Read<Vec<Path>> {
-        let outer = self.bind_parameters((name, LAMBDA), parameters, arguments)?;
-        let result = self.paths(body);
-        self.unbind(outer);
-        result
+        self.scoped(|reader| {
+            let arguments = reader.kept_arguments(arguments);
+            let outer = reader.bind_parameters((name, LAMBDA), parameters, arguments)?;
+            let result = reader.paths(body);
+            reader.unbind(outer);
+            result
+        })
     }
 
     fn passed(&mut self, args: &'a [Quint]) -> Read<Vec<Bound<'a>>> {
@@ -688,7 +809,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn local<T>(&mut self, opdef: &'a Def, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
+    fn local<T: Holds>(
+        &mut self,
+        opdef: &'a Def,
+        read: impl FnOnce(&mut Self) -> Read<T>,
+    ) -> Read<T> {
         match (opdef.qualifier.as_str(), &opdef.expr) {
             ("nondet", _) => self.refuse(
                 &format!("`nondet {}`", opdef.name),
@@ -697,7 +822,13 @@ impl<'a> Reader<'a> {
             (_, Quint::Lambda { .. }) => self.with_bound(opdef.id, Bound::Operator(opdef), read),
             (_, body) => {
                 let value = self.pure(body)?;
-                self.with_bound(opdef.id, Bound::Value(value), read)
+                if copied_while_read(&value) {
+                    return self.with_bound(opdef.id, Bound::Value(value), read);
+                }
+                self.scoped(|reader| {
+                    let held = reader.kept(value, None);
+                    reader.with_bound(opdef.id, Bound::Value(held), read)
+                })
             }
         }
     }
@@ -755,7 +886,7 @@ impl<'a> Reader<'a> {
                 if matches!(def.expr, Quint::Lambda { .. }) {
                     return self.refuse(&format!("`{name}`"), OPERATOR_AS_VALUE);
                 }
-                self.with_arguments(def, Vec::new(), Self::pure)
+                self.call(def, Vec::new())
             }
         }
     }
@@ -786,7 +917,7 @@ impl<'a> Reader<'a> {
                 return self.refuse(&format!("`{opcode}`"), NAMED_ACTION);
             }
             let arguments = self.passed(args)?;
-            return self.with_arguments(def, arguments, Self::pure);
+            return self.call(def, arguments);
         };
         if let Some(refused) = self.action_as_a_value(found, args) {
             return Err(refused);
@@ -1027,11 +1158,11 @@ impl<'a> Reader<'a> {
             .iter()
             .zip(given)
             .filter_map(|(param, passed)| {
-                let passed = passed.as_ref()?;
+                let passed = self.settled(passed.as_ref()?);
                 if matches!(passed, Expr::Local(_)) {
                     return None;
                 }
-                let value = constant(passed, self.slots).ok().flatten()?;
+                let value = constant(&passed, self.slots).ok().flatten()?;
                 let name = base_name(&param.name);
                 let name = name.rsplit_once("::").map_or(name, |(_, last)| last);
                 Some(format!("{name} = {}", self.symbols.show(&value)))
@@ -1123,7 +1254,7 @@ impl<'a> Reader<'a> {
                 earlier.push(this.clone());
                 Expr::Apply(Op::Equal, vec![tag.clone(), this])
             };
-            let never = constant(&holds, self.slots)? == Some(Value::Bool(false));
+            let never = self.constant(&holds)? == Some(Value::Bool(false));
             let paths = if never {
                 Vec::new()
             } else {
@@ -1206,7 +1337,7 @@ impl<'a> Reader<'a> {
             let mut numbers = Vec::with_capacity(2);
             let mut past_64_bits = false;
             for each in &ends {
-                match constant(each, self.slots)? {
+                match self.constant(each)? {
                     Some(Value::Int(number)) => numbers.push(number),
                     Some(Value::Big(_)) => past_64_bits = true,
                     None => {
@@ -1236,7 +1367,7 @@ impl<'a> Reader<'a> {
             }
         }
         let set = self.pure(source)?;
-        match constant(&set, self.slots)? {
+        match self.constant(&set)? {
             Some(Value::Set(items)) => {
                 if u128::try_from(items.len()).unwrap_or(u128::MAX) > MOST_VALUES_LISTED {
                     return self.refuse(
@@ -1249,7 +1380,7 @@ impl<'a> Reader<'a> {
                 }
                 let listed =
                     self.in_tlc_order(Expr::Const(Value::Set(std::sync::Arc::clone(&items))));
-                let values = match constant(&listed, self.slots)? {
+                let values = match self.constant(&listed)? {
                     Some(Value::Seq(values)) => values.to_vec(),
                     _ => items.iter().cloned().collect(),
                 };
