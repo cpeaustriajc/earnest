@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1ff587eb5dbe7583955f0e9e347f9060866b7abbae0ef9a4c4d79fed75aa6432 # shrinks to growth = Add, shelf = Set, source = Set({Int(0)}), start = Int(1), image = Apply(Math(Add), [Local(1), Local(2)]), field = Int(0), input = Int(0), outer = Int(0), inside_a_sweep = false
