@@ -1,6 +1,6 @@
 use super::encode::{encode_next, with_updates};
 use super::merge::Judged;
-use super::{Arrow, Ran, Round, STATES_BETWEEN_CLOCK_READS, Search, Work};
+use super::{Arrows, Ran, Round, STATES_BETWEEN_CLOCK_READS, Search, Work};
 use crate::expand::{Asked, Base, Clock, Mark, Scratch, Successors};
 use crate::helpers::Helpers;
 use crate::store::{Placed, Store, hash_words};
@@ -11,7 +11,7 @@ use std::time::Instant;
 
 struct HereSink<'a> {
     store: &'a mut Store,
-    arrows: &'a mut Vec<Arrow>,
+    arrows: &'a mut Arrows,
     graph: bool,
     from: usize,
     most: usize,
@@ -40,11 +40,7 @@ impl HereSink<'_> {
         if self.graph
             && let Some(to) = to
         {
-            self.arrows.push(Arrow {
-                from: self.from,
-                to,
-                action,
-            });
+            self.arrows.push(self.from, to, action);
         }
         counted
     }

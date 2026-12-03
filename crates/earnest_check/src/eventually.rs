@@ -1,4 +1,4 @@
-use crate::explore::Search;
+use crate::explore::{Arrow as Edge, Search};
 use crate::limits::asked;
 use crate::outcome::{Path, RuleKind, RuleOutcome, Step, Verdict};
 use earnest_ir::{Action, Alone, Eventually, FairStep, Fairness, Fault, Frame};
@@ -11,30 +11,14 @@ const STAYS: &str = "nothing changes the state from here, so the run can stay in
 const STOPS: &str =
     "the run may stop here, because no step it must take can change the state from here";
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Edge {
-    from: u32,
-    to: u32,
-    action: u32,
-}
-
 struct Edges {
     first: Vec<usize>,
     all: Vec<Edge>,
 }
 
 impl Edges {
-    fn of(search: &Search<'_>, states: usize) -> Option<Self> {
-        let mut all = Vec::with_capacity(search.arrows.len());
-        for arrow in &search.arrows {
-            if arrow.from != arrow.to {
-                all.push(Edge {
-                    from: u32::try_from(arrow.from).ok()?,
-                    to: u32::try_from(arrow.to).ok()?,
-                    action: u32::try_from(arrow.action).ok()?,
-                });
-            }
-        }
+    fn of(mut all: Vec<Edge>, states: usize) -> Option<Self> {
+        all.retain(|edge| edge.from != edge.to);
         all.sort_unstable();
         all.dedup();
         let mut first = vec![0_usize; states.saturating_add(1)];
@@ -625,9 +609,12 @@ impl Search<'_> {
         }
     }
 
-    fn kept(&self) -> Option<Kept> {
+    fn kept(&self, taken: Option<Vec<Edge>>) -> Option<Kept> {
+        if self.arrows.lost {
+            return None;
+        }
         let states = self.store.len();
-        let edges = Edges::of(self, states)?;
+        let edges = Edges::of(taken.unwrap_or_else(|| self.arrows.list.clone()), states)?;
         let parents: Vec<u32> = (0..states)
             .map(|id| {
                 self.store
@@ -847,10 +834,10 @@ impl Search<'_> {
         }
     }
 
-    pub(crate) fn eventually(&self) -> Eventual {
+    pub(crate) fn eventually(&self, taken: Option<Vec<Edge>>) -> Eventual {
         let rules = self.asked();
         let whole = self.reason.is_none() && !self.cut_short && !rules.is_empty();
-        let Some(kept) = whole.then(|| self.kept()).flatten() else {
+        let Some(kept) = whole.then(|| self.kept(taken)).flatten() else {
             return Eventual {
                 rules: rules.iter().map(|rule| Self::unknown(rule)).collect(),
                 trouble: None,

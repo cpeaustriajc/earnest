@@ -293,11 +293,12 @@ impl Search<'_> {
         let no_step = steps.id("")?;
         let mut more: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
         let mut links_at: HashTable<u32> = HashTable::new();
-        for arrow in &self.arrows {
-            let (Some(&from), Some(&to)) = (box_of.get(arrow.from), box_of.get(arrow.to)) else {
+        for arrow in &self.arrows.list {
+            let (Some(&from), Some(&to)) = (box_of.get(arrow.from()), box_of.get(arrow.to()))
+            else {
                 continue;
             };
-            let step = step_ids.get(arrow.action).copied().unwrap_or(no_step);
+            let step = step_ids.get(arrow.action()).copied().unwrap_or(no_step);
             let links = &mut outline.links;
             let ends_at = |at: u32| {
                 let link = links.get(usize::try_from(at).ok()?)?;
