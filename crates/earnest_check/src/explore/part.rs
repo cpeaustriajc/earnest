@@ -655,6 +655,7 @@ mod tests {
                 sym: symbols.intern(name),
                 domain: Domain::Int { lo: 0, hi },
                 starts: vec![Value::Int(0)],
+                guess: None,
             })
             .collect()
     }
@@ -986,6 +987,7 @@ mod tests {
             sym: symbols.intern("a"),
             domain: Domain::Int { lo: 0, hi: 9 },
             starts: vec![Value::Int(0)],
+            guess: None,
         }];
         let store = Store::new(&fields, 100, Lookup::Presence);
         let mut kit = RowKit::default();

@@ -1745,6 +1745,7 @@ mod tests {
                 sym: symbols.intern(name),
                 domain: Domain::Int { lo: 0, hi: 99 },
                 starts: vec![Value::Int(0)],
+                guess: None,
             })
             .collect()
     }
@@ -2707,6 +2708,7 @@ mod tests {
                     name,
                     starts: vec![samples(&domain)[0].clone()],
                     domain,
+                    guess: None,
                 }
             })
             .collect();

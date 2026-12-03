@@ -1,6 +1,6 @@
+use super::Search;
 use super::part::{Entry, Part, Target, row_at};
 use super::workers::Crew;
-use super::{Arrow, Search};
 use crate::expand::Mark;
 use crate::store::{Found, Fresh, Placed};
 
@@ -136,11 +136,7 @@ impl Search<'_> {
                     Placed::Full => return Err(Full),
                 };
                 if graph && let Some(to) = to {
-                    self.arrows.push(Arrow {
-                        from: entry.from,
-                        to,
-                        action: entry.action,
-                    });
+                    self.arrows.push(entry.from, to, entry.action);
                 }
             }
             judged.add(marks, part.first.saturating_add(part.expanded));

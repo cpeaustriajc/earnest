@@ -848,12 +848,12 @@ fn build_fields(
         .map(|(variable, _)| variable.domain.clone())
         .collect();
     let inferred = crate::domains::infer(&initial_domains, starts, actions, picks);
-    let tightened = inferred != initial_domains;
+    let tightened = inferred.domains != initial_domains;
     let fields: Vec<Field> = variables
         .into_iter()
-        .zip(inferred)
+        .zip(inferred.domains.into_iter().zip(inferred.guesses))
         .enumerate()
-        .map(|(position, ((_, name), domain))| {
+        .map(|(position, ((_, name), (domain, guess)))| {
             let mut values: Vec<Value> = starts
                 .iter()
                 .filter_map(|state| state.get(position).cloned())
@@ -865,6 +865,7 @@ fn build_fields(
                 name,
                 domain,
                 starts: values,
+                guess,
             }
         })
         .collect();
@@ -876,6 +877,7 @@ fn build_fields(
                     .zip(&initial_domains)
                     .map(|(field, domain)| Field {
                         domain: domain.clone(),
+                        guess: None,
                         ..field.clone()
                     })
                     .collect();

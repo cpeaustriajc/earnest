@@ -971,20 +971,16 @@ fn differ_guard_and_foldl_infer_packed_domains_and_report_with_domains_flag() {
 
     let unbounded = model(&report, "UnboundedStepTwo");
     assert_eq!(unbounded["status"], "unfinished", "{with_domains}");
-    assert_eq!(unbounded["domains"]["packedStorage"], false, "{unbounded}");
-    assert_eq!(unbounded["domains"]["packedActions"], false, "{unbounded}");
+    assert_eq!(unbounded["domains"]["packedStorage"], true, "{unbounded}");
+    assert_eq!(unbounded["domains"]["packedActions"], true, "{unbounded}");
     assert_eq!(
-        unbounded["domains"]["fields"][0]["domain"], "any",
-        "{unbounded}"
-    );
-    assert_eq!(
-        unbounded["domains"]["fields"][0]["storage"], "grown",
+        unbounded["domains"]["fields"][0]["domain"], "guessed int(0..=65535)",
         "{unbounded}"
     );
     assert!(
         unbounded["domains"]["fields"][0]["reason"]
             .as_str()
-            .is_some_and(|reason| !reason.is_empty()),
+            .is_some_and(|reason| reason.contains("`step`")),
         "{unbounded}"
     );
 
@@ -994,7 +990,424 @@ fn differ_guard_and_foldl_infer_packed_domains_and_report_with_domains_flag() {
         text.stdout.contains("storage: packed")
             && text.stdout.contains("int(0..=100)")
             && text.stdout.contains("list(int(0..=3), len <= 4)")
-            && text.stdout.contains("storage: general"),
+            && text.stdout.contains("guessed int(0..=65535)"),
         "text output prints domain and packing details\n{text}"
     );
+}
+
+const UNBOUNDED_RECORD_QUINT: &str = "/// @check InTime\n\
+module Lamps {\n\
+  type Lamp = { lit: bool, since: int }\n\
+  type Room = { now: int, door: bool, a: Lamp, b: Lamp, visits: int, mood: str }\n\
+  var room: Room\n\
+  pure val dark: Lamp = { lit: false, since: 0 }\n\
+  def mayTick: bool = room.now < 6\n\
+  def flipped(lamp: Lamp): Lamp = { lit: not(lamp.lit), since: room.now + 1 }\n\
+  action init = room' = { now: 0, door: false, a: dark, b: dark, visits: 0, mood: \"calm\" }\n\
+  action tick = all { mayTick, room' = { ...room, now: room.now + 1, door: not(room.door) } }\n\
+  action switchA = all { mayTick, room' = { ...room, now: room.now + 1, a: flipped(room.a) } }\n\
+  action switchB = all { mayTick, room' = { ...room, now: room.now + 1, b: flipped(room.b) } }\n\
+  action visit = all {\n\
+    mayTick,\n\
+    room' = { ...room, now: room.now + 1, visits: room.visits + 1, mood: if (room.a.lit) \"glad\" else \"calm\" },\n\
+  }\n\
+  action step = any { tick, switchA, switchB, visit }\n\
+  val InTime = room.now >= 0 and room.now <= 6\n\
+}\n\n\
+/// @check Fine\n\
+module Kettle {\n\
+  type Pot = { warm: int, on: bool }\n\
+  var pot: Pot\n\
+  action init = pot' = { warm: 2, on: false }\n\
+  action heat = all {\n\
+    not(pot.on) or 3 * pot.warm < 40,\n\
+    pot' = { warm: if (pot.on) 3 * pot.warm else 2, on: true },\n\
+  }\n\
+  action cool = all { pot.on, pot' = { warm: 2, on: false } }\n\
+  action step = any { heat, cool }\n\
+  val Fine = pot.warm < 60\n\
+}\n\n\
+/// @check NeverBelowZero\n\
+module Doubling {\n\
+  type Pair = { n: int, x: int }\n\
+  var pair: Pair\n\
+  action init = pair' = { n: 0, x: 1 }\n\
+  action double = all { pair.n < 24, pair' = { n: pair.n + 1, x: pair.x * 2 + 1 } }\n\
+  action halve = all { pair.n < 24, pair' = { n: pair.n + 1, x: pair.x / 2 } }\n\
+  action step = any { double, halve }\n\
+  val NeverBelowZero = pair.x >= 0\n\
+}\n";
+
+#[test]
+fn a_record_with_one_unbounded_count_stays_packed_and_names_the_update() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/Unbounded.qnt", UNBOUNDED_RECORD_QUINT);
+    let run = sandbox.earnest(&["verify", "specs", "--domains", "--json"]);
+    run.exits(0);
+    let report = run.json();
+
+    let lamps = model(&report, "Lamps");
+    assert_eq!(lamps["status"], "pass", "{run}");
+    assert_eq!(lamps["domains"]["packedStorage"], true, "{lamps}");
+    assert_eq!(lamps["domains"]["packedActions"], true, "{lamps}");
+    let room = &lamps["domains"]["fields"][0];
+    assert!(
+        room["domain"]
+            .as_str()
+            .is_some_and(|domain| domain.starts_with("guessed record")
+                && domain.contains("visits: int(0..=65535)")
+                && domain.contains("now: int(0..=6)")),
+        "{room}"
+    );
+    assert!(
+        room["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("`visit`")),
+        "{room}"
+    );
+
+    let kettle = model(&report, "Kettle");
+    assert_eq!(kettle["status"], "pass", "{run}");
+    assert_eq!(kettle["domains"]["packedStorage"], true, "{kettle}");
+    assert_eq!(kettle["domains"]["packedActions"], true, "{kettle}");
+}
+
+#[test]
+fn values_past_a_guessed_range_give_the_same_states_and_verdicts() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/Unbounded.qnt", UNBOUNDED_RECORD_QUINT);
+    for jobs in ["1", "3"] {
+        let run = sandbox.earnest(&[
+            "verify",
+            "specs",
+            "--model",
+            "Doubling",
+            "--domains",
+            "--json",
+            "--jobs",
+            jobs,
+        ]);
+        run.exits(0);
+        let report = run.json();
+        let doubling = model(&report, "Doubling");
+        assert_eq!(doubling["status"], "pass", "{run}");
+        assert_eq!(doubling["states"], 325, "{run}");
+        assert_eq!(doubling["domains"]["packedStorage"], true, "{doubling}");
+    }
+    sandbox.write(
+        "specs/Unbounded.qnt",
+        &UNBOUNDED_RECORD_QUINT.replace("pair.x >= 0", "pair.x < 100000"),
+    );
+    let broken = sandbox.earnest(&["verify", "specs", "--model", "Doubling", "--json"]);
+    broken.exits(1);
+    let report = broken.json();
+    let doubling = model(&report, "Doubling");
+    assert_eq!(doubling["status"], "fail", "{broken}");
+    assert_eq!(doubling["rules"][0]["verdict"], "broken", "{doubling}");
+}
+
+const GUESSED_FAIRNESS_QUINT: &str = "module Porch {\n\
+  const Last: int\n\
+  type Lamp = { lit: bool, since: int }\n\
+  type Door = { now: int, bell: bool, waiting: bool, lamp: Lamp, hall: Lamp, rings: int, answered: int, note: str }\n\
+  var door: Door\n\
+  def mayTick: bool = door.now < Last\n\
+  def toggled(lamp: Lamp): Lamp = { lit: not(lamp.lit), since: door.now + 1 }\n\
+  action init = door' = {\n\
+    now: 0, bell: false, waiting: false,\n\
+    lamp: { lit: false, since: 0 }, hall: { lit: false, since: 0 },\n\
+    rings: 0, answered: 0, note: \"quiet\",\n\
+  }\n\
+  action ring = all {\n\
+    mayTick,\n\
+    not(door.waiting),\n\
+    door' = { ...door, now: door.now + 1, bell: true, waiting: true, rings: door.rings + 9000, note: \"rung\" },\n\
+  }\n\
+  action answer = all {\n\
+    door.waiting,\n\
+    door' = { ...door, waiting: false, bell: false, answered: door.answered + 1, note: if (door.lamp.lit) \"seen\" else \"heard\" },\n\
+  }\n\
+  action switchLamp = all { mayTick, door' = { ...door, now: door.now + 1, lamp: toggled(door.lamp) } }\n\
+  action switchHall = all { mayTick, door' = { ...door, now: door.now + 1, hall: toggled(door.hall) } }\n\
+  action tick = all { mayTick, door' = { ...door, now: door.now + 1, bell: false } }\n\
+  action step = any { ring, answer, switchLamp, switchHall, tick }\n\
+  temporal fair = and {\n\
+    answer.weakFair(Set(door)),\n\
+    tick.weakFair(Set(door)),\n\
+  }\n\
+  val InTime = door.now >= 0 and door.now <= Last\n\
+  val NoMoreAnswersThanRings = door.answered <= door.rings\n\
+  temporal EveryRingIsAnswered = fair.implies(leadsTo(door.waiting, not(door.waiting)))\n\
+  temporal TheBellStops = fair.implies(leadsTo(door.bell, not(door.bell)))\n\
+}\n\n\
+/// @check InTime, NoMoreAnswersThanRings, EveryRingIsAnswered, TheBellStops\n\
+module Evening {\n\
+  import Porch(Last = 13).*\n\
+}\n";
+
+fn domains_run(sandbox: &Sandbox, jobs: &str) -> Run {
+    sandbox.earnest(&[
+        "verify",
+        "specs",
+        "--no-cache",
+        "--domains",
+        "--json",
+        "--jobs",
+        jobs,
+    ])
+}
+
+fn rule_verdicts(model: &Value) -> Vec<(String, String)> {
+    model["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|rule| {
+            (
+                rule["id"].as_str().unwrap_or_default().to_owned(),
+                rule["verdict"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn last_state(model: &Value, rule: usize) -> &Value {
+    let steps = &model["rules"][rule]["path"]["steps"];
+    &steps[steps.as_array().map_or(0, Vec::len).saturating_sub(1)]["state"][0]["value"]
+}
+
+#[test]
+fn a_fairness_check_over_values_past_a_guessed_range_gives_the_same_states_and_verdicts() {
+    let sandbox = Sandbox::empty();
+    let broken_bell = GUESSED_FAIRNESS_QUINT.replace(
+        "leadsTo(door.bell, not(door.bell))",
+        "leadsTo(door.rings > 70000, door.answered > 99)",
+    );
+    for (source, status, expected) in [
+        (GUESSED_FAIRNESS_QUINT, "pass", "holds"),
+        (broken_bell.as_str(), "fail", "broken"),
+    ] {
+        sandbox.write("specs/Porch.qnt", source);
+        for jobs in ["1", "3"] {
+            let run = domains_run(&sandbox, jobs);
+            run.exits(i32::from(status == "fail"));
+            let report = run.json();
+            let evening = model(&report, "Evening");
+            assert_eq!(evening["status"], status, "{run}");
+            assert_eq!(evening["states"], 75_576, "{run}");
+            assert!(
+                evening["domains"]["fields"][0]["domain"]
+                    .as_str()
+                    .is_some_and(|domain| domain.starts_with("guessed record")),
+                "{evening}"
+            );
+            assert_eq!(
+                rule_verdicts(evening),
+                pairs(&[
+                    ("InTime", "holds"),
+                    ("NoMoreAnswersThanRings", "holds"),
+                    ("EveryRingIsAnswered", "holds"),
+                    ("TheBellStops", expected),
+                ]),
+                "{run}"
+            );
+        }
+    }
+    let run = sandbox.earnest(&["verify", "specs", "--json"]);
+    run.exits(1);
+    let report = run.json();
+    let end = last_state(model(&report, "Evening"), 3);
+    assert_eq!(end["rings"], 72_000, "{end}");
+    assert_eq!(end["lamp"]["since"], 13, "{end}");
+}
+
+fn gauge_quint(module: &str, anchor: i64, checks: &str) -> String {
+    format!(
+        "/// @check {checks}\n\
+module {module} {{\n\
+  type Gauge = {{ n: int, up: int, down: int }}\n\
+  var g: Gauge\n\
+  action init = g' = {{ n: 0, up: {anchor}, down: {anchor} }}\n\
+  action inc = all {{ g.n < 4, g' = {{ ...g, n: g.n + 1, up: g.up + 1 }} }}\n\
+  action dec = all {{ g.n < 4, g' = {{ ...g, n: g.n + 1, down: g.down - 1 }} }}\n\
+  action toTop = all {{ g.n < 4, g' = {{ ...g, n: g.n + 1, up: {anchor} + 65535 }} }}\n\
+  action pastTop = all {{ g.n < 4, g' = {{ ...g, n: g.n + 1, up: {anchor} + 65536 }} }}\n\
+  action toBottom = all {{ g.n < 4, g' = {{ ...g, n: g.n + 1, down: {anchor} - 65535 }} }}\n\
+  action pastBottom = all {{ g.n < 4, g' = {{ ...g, n: g.n + 1, down: {anchor} - 65536 }} }}\n\
+  action step = any {{ inc, dec, toTop, pastTop, toBottom, pastBottom }}\n\
+  val Ordered = g.down <= g.up\n\
+  val NeverPastTop = g.up != {top}\n\
+  val NeverPastBottom = g.down != {bottom}\n\
+}}\n",
+        top = anchor + 65537,
+        bottom = anchor - 65537,
+    )
+}
+
+#[test]
+fn values_at_and_one_past_both_ends_of_a_guessed_range_keep_states_and_verdicts() {
+    let sandbox = Sandbox::empty();
+    let all = "Ordered, NeverPastTop, NeverPastBottom";
+    let source = [
+        gauge_quint("EdgesPos", 11, "Ordered"),
+        gauge_quint("EdgesNeg", -7, "Ordered"),
+        gauge_quint("BrokenPos", 11, all),
+        gauge_quint("BrokenNeg", -7, all),
+    ]
+    .join("\n");
+    sandbox.write("specs/Gauges.qnt", &source);
+    for jobs in ["1", "3"] {
+        let run = domains_run(&sandbox, jobs);
+        run.exits(1);
+        let report = run.json();
+        for name in ["EdgesPos", "EdgesNeg", "BrokenPos", "BrokenNeg"] {
+            let gauge = model(&report, name);
+            assert_eq!(gauge["states"], 100, "{name}: {run}");
+            assert_eq!(gauge["domains"]["packedStorage"], true, "{name}: {gauge}");
+            assert!(
+                gauge["domains"]["fields"][0]["domain"]
+                    .as_str()
+                    .is_some_and(|domain| domain.starts_with("guessed record")),
+                "{name}: {gauge}"
+            );
+        }
+        for name in ["EdgesPos", "EdgesNeg"] {
+            let gauge = model(&report, name);
+            assert_eq!(gauge["status"], "pass", "{name}: {run}");
+            assert_eq!(
+                rule_verdicts(gauge),
+                pairs(&[("Ordered", "holds")]),
+                "{name}: {run}"
+            );
+        }
+        for (name, anchor) in [("BrokenPos", 11), ("BrokenNeg", -7)] {
+            let gauge = model(&report, name);
+            assert_eq!(gauge["status"], "fail", "{name}: {run}");
+            assert_eq!(
+                rule_verdicts(gauge),
+                pairs(&[
+                    ("Ordered", "holds"),
+                    ("NeverPastTop", "broken"),
+                    ("NeverPastBottom", "broken"),
+                ]),
+                "{name}: {run}"
+            );
+            assert_eq!(last_state(gauge, 1)["up"], anchor + 65_537, "{name}");
+            assert_eq!(last_state(gauge, 2)["down"], anchor - 65_537, "{name}");
+        }
+    }
+}
+
+const GUESSED_GROWN_QUINT: &str = "/// @check InTime, Small\n\
+module Tally {\n\
+  type Shop = { now: int, sales: int, shelf: int -> int }\n\
+  var shop: Shop\n\
+  action init = shop' = { now: 0, sales: 0, shelf: 0.to(299).mapBy(i => 0) }\n\
+  action stock = all { shop.now < 6, shop' = { ...shop, now: shop.now + 1, shelf: shop.shelf.set(shop.now, 1) } }\n\
+  action sell = all { shop.now < 6, shop' = { ...shop, now: shop.now + 1, sales: shop.sales * 2 + 40000 } }\n\
+  action step = any { stock, sell }\n\
+  val InTime = shop.now >= 0 and shop.now <= 6\n\
+  val Small = shop.sales < 1000000\n\
+}\n";
+
+#[test]
+fn a_guessed_field_in_grown_storage_is_not_outside_where_a_count_passes_the_guess() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/Tally.qnt", GUESSED_GROWN_QUINT);
+    for jobs in ["1", "3"] {
+        let run = domains_run(&sandbox, jobs);
+        run.exits(1);
+        let report = run.json();
+        let tally = model(&report, "Tally");
+        assert_eq!(tally["states"], 127, "{run}");
+        assert!(
+            tally["domains"]["fields"][0]["domain"]
+                .as_str()
+                .is_some_and(|domain| domain.starts_with("guessed record")),
+            "{tally}"
+        );
+        assert_eq!(tally["domains"]["fields"][0]["storage"], "grown", "{tally}");
+        assert_eq!(
+            rule_verdicts(tally),
+            pairs(&[("InTime", "holds"), ("Small", "broken")]),
+            "{run}"
+        );
+        assert_eq!(last_state(tally, 1)["sales"], 1_240_000, "{run}");
+    }
+}
+
+const LAMPS_QUINT: &str = "module Lamps {\n\
+  const Last: int\n\
+  type Lamp = { lit: bool, since: int, flips: int }\n\
+  type Room = { now: int, door: bool, a: Lamp, b: Lamp, c: Lamp, visits: int, mood: str }\n\
+  var room: Room\n\
+  pure val dark: Lamp = { lit: false, since: 0, flips: 0 }\n\
+  def mayTick: bool = room.now < Last\n\
+  def flipped(lamp: Lamp): Lamp = { lit: not(lamp.lit), since: room.now + 1, flips: if (lamp.flips < 3) lamp.flips + 1 else lamp.flips }\n\
+  action init = room' = { now: 0, door: false, a: dark, b: dark, c: dark, visits: 0, mood: \"calm\" }\n\
+  action tick = all { mayTick, room' = { ...room, now: room.now + 1, door: not(room.door) } }\n\
+  action switchA = all { mayTick, room' = { ...room, now: room.now + 1, a: flipped(room.a) } }\n\
+  action switchB = all { mayTick, room' = { ...room, now: room.now + 1, b: flipped(room.b) } }\n\
+  action switchC = all { mayTick, room' = { ...room, now: room.now + 1, c: flipped(room.c) } }\n\
+  action visit = all {\n\
+    mayTick,\n\
+    room' = { ...room, now: room.now + 1, visits: room.visits + 1, mood: if (room.a.lit) \"glad\" else \"calm\" },\n\
+  }\n\
+  action step = any { tick, switchA, switchB, switchC, visit }\n\
+  val InTime = room.now >= 0 and room.now <= Last\n\
+}\n\n\
+/// @check InTime\n\
+module Evening {\n\
+  import Lamps(Last = 12).*\n\
+}\n";
+
+#[test]
+fn a_million_state_record_with_one_unbounded_count_runs_on_packed_rows() {
+    let sandbox = Sandbox::empty();
+    let guarded = LAMPS_QUINT.replace(
+        "mayTick,\nroom' = { ...room, now: room.now + 1, visits",
+        "mayTick,\nroom.visits < 9,\nroom' = { ...room, now: room.now + 1, visits",
+    );
+    for (source, states) in [(LAMPS_QUINT, 994_978), (guarded.as_str(), 994_436)] {
+        sandbox.write("specs/Lamps.qnt", source);
+        let run = domains_run(&sandbox, "2");
+        run.exits(0);
+        let report = run.json();
+        let evening = model(&report, "Evening");
+        assert_eq!(evening["states"], states, "{run}");
+        assert_eq!(evening["domains"]["packedStorage"], true, "{evening}");
+        assert_eq!(evening["domains"]["actions"]["flat"], 5, "{evening}");
+        assert_eq!(evening["domains"]["actions"]["general"], 0, "{evening}");
+    }
+}
+
+const BOUNDED_BEFORE_UNBOUNDED_QUINT: &str = "/// @check InTime\n\
+module Order {\n\
+  type R = { n: int, k: int }\n\
+  var r: R\n\
+  action init = r' = { n: 0, k: 0 }\n\
+  action small = all { r.n < 10, r.k < 6, r' = { n: r.n + 1, k: r.k + 1 } }\n\
+  action wild = all { r.k < 6, r' = { n: r.n * 3, k: r.k + 1 } }\n\
+  action step = any { small, wild }\n\
+  val InTime = r.k >= 0 and r.k <= 6\n\
+}\n";
+
+#[test]
+fn the_report_names_the_unbounded_update_and_not_a_bounded_one_before_it() {
+    let sandbox = Sandbox::empty();
+    for source in [
+        BOUNDED_BEFORE_UNBOUNDED_QUINT.to_owned(),
+        BOUNDED_BEFORE_UNBOUNDED_QUINT.replace("any { small, wild }", "any { wild, small }"),
+    ] {
+        sandbox.write("specs/Order.qnt", &source);
+        let run = domains_run(&sandbox, "1");
+        run.exits(0);
+        let report = run.json();
+        let order = model(&report, "Order");
+        let reason = order["domains"]["fields"][0]["reason"].as_str();
+        assert!(
+            reason.is_some_and(|reason| reason.contains("`wild`") && !reason.contains("`small`")),
+            "{order}"
+        );
+    }
 }

@@ -474,6 +474,7 @@ fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
                 name,
                 starts: Vec::new(),
                 domain,
+                guess: None,
             }
         })
         .collect()
