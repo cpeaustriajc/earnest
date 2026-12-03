@@ -168,12 +168,11 @@ impl Parsed {
     }
 
     fn compile_here(&self, target: &Target) -> Result<Compiled, Problem> {
-        let mut checked = self.typecheck()?;
-        let typed = match field_mut(&mut checked, "modules") {
+        let (mut checked, schemes) = self.typecheck_with_schemes()?;
+        let mut modules = match field_mut(&mut checked, "modules") {
             Some(Json::List(modules)) => std::mem::take(modules),
             _ => Vec::new(),
         };
-        let mut modules = typed.clone();
         let mut ids = self.ids.clone();
         let Some(main_at) = modules
             .iter()
@@ -240,8 +239,8 @@ impl Parsed {
         let effects = checked.get("effects").cloned().unwrap_or(none);
         drop(checked);
         let types = analyzed.table;
-        self.analyzed_with_added(&typed, &table.to_json(), &added)?;
-        drop(typed);
+        self.added_analyzed(&schemes, &table.to_json(), &added)?;
+        drop(schemes);
         let flat = flatten_modules(&modules, &table, types, &mut ids)
             .map_err(|message| argument_error("QNT000", message))?;
         drop(modules);

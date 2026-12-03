@@ -12,6 +12,8 @@ use std::rc::Rc;
 
 pub(crate) use inference::{analyze, analyze_added};
 
+pub(crate) type Schemes = inference::Ordered<Scheme>;
+
 #[derive(Clone, Debug)]
 pub(crate) struct StateVariable {
     name: Rc<str>,
@@ -993,7 +995,10 @@ impl crate::files::Parsed {
         Ok(output.get("effects").cloned().unwrap_or(Json::Null))
     }
 
-    pub(crate) fn analyzed(&self, types: &TypePass) -> Result<Json, crate::Problem> {
+    pub(crate) fn analyzed_with_schemes(
+        &self,
+        types: &TypePass,
+    ) -> Result<(Json, Schemes), crate::Problem> {
         let type_of = |id: u64| {
             types.types.get(&id).map(|found| TypeOf {
                 boolean: found.boolean,
@@ -1025,7 +1030,7 @@ impl crate::files::Parsed {
                 return Err(self.problem(&errors, first));
             }
         }
-        Ok(analysis.effects)
+        Ok((analysis.effects, analysis.schemes))
     }
 
     /// Runs Quint's effect passes on definitions `quint compile` adds to the main module, such as
@@ -1042,17 +1047,13 @@ impl crate::files::Parsed {
     }
 
     fn analyze_added_here(&self, table: &Json, definitions: &[Json]) -> Result<(), crate::Problem> {
-        let output = self.typecheck()?;
-        let modules = match output.get("modules") {
-            Some(Json::List(modules)) => modules.as_slice(),
-            _ => &[],
-        };
-        self.analyzed_with_added(modules, table, definitions)
+        let (_, schemes) = self.typecheck_with_schemes()?;
+        self.added_analyzed(&schemes, table, definitions)
     }
 
-    pub(crate) fn analyzed_with_added(
+    pub(crate) fn added_analyzed(
         &self,
-        typed: &[Json],
+        schemes: &Schemes,
         table: &Json,
         definitions: &[Json],
     ) -> Result<(), crate::Problem> {
@@ -1072,8 +1073,7 @@ impl crate::files::Parsed {
                 .collect(),
             _ => BTreeMap::new(),
         };
-        let analysis = analyze(typed, self.entries(), &|_| None).map_err(crashed)?;
-        analyze_added(&analysis.schemes, &entries, definitions, &|_| None).map_err(crashed)
+        analyze_added(schemes, &entries, definitions, &|_| None).map_err(crashed)
     }
 }
 

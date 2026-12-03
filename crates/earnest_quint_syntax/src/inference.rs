@@ -10,7 +10,7 @@ mod substitution;
 mod tests;
 mod value;
 
-use crate::effects::{TypeOf, TypePass};
+use crate::effects::{Schemes, TypeOf, TypePass};
 use crate::files::Parsed;
 use crate::ids::Ids;
 use crate::inference::application::Resolver;
@@ -358,6 +358,10 @@ impl Parsed {
     }
 
     pub(crate) fn typecheck_here(&self) -> Result<Json, Problem> {
+        self.typecheck_with_schemes().map(|(output, _)| output)
+    }
+
+    pub(crate) fn typecheck_with_schemes(&self) -> Result<(Json, Schemes), Problem> {
         let results = types_of(self);
         if let Some(problem) = results
             .crash
@@ -411,8 +415,8 @@ impl Parsed {
                     .collect(),
             ),
         };
-        let effects = self.analyzed(&pass)?;
-        Ok(Json::object(vec![
+        let (effects, schemes) = self.analyzed_with_schemes(&pass)?;
+        let output = Json::object(vec![
             ("stage", Json::text("typechecking")),
             ("warnings", Json::List(Vec::new())),
             ("modules", Json::List(modules)),
@@ -429,7 +433,8 @@ impl Parsed {
             ("types", results.table),
             ("effects", effects),
             ("errors", Json::List(Vec::new())),
-        ]))
+        ]);
+        Ok((output, schemes))
     }
 }
 
