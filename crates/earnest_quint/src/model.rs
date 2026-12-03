@@ -835,6 +835,56 @@ fn main_module(compiled: &Compiled) -> Result<&Module, Vec<Refusal>> {
     }
 }
 
+fn build_fields(
+    variables: Vec<(Variable<'_>, String)>,
+    starts: &[Vec<Value>],
+    actions: &[Action],
+    picks: &[Pick],
+    scripts: &mut [Script],
+    symbols: &mut Symbols,
+) -> Vec<Field> {
+    let initial_domains: Vec<Domain> = variables
+        .iter()
+        .map(|(variable, _)| variable.domain.clone())
+        .collect();
+    let inferred = crate::domains::infer(&initial_domains, starts, actions, picks);
+    let tightened = inferred != initial_domains;
+    let fields: Vec<Field> = variables
+        .into_iter()
+        .zip(inferred)
+        .enumerate()
+        .map(|(position, ((_, name), domain))| {
+            let mut values: Vec<Value> = starts
+                .iter()
+                .filter_map(|state| state.get(position).cloned())
+                .collect();
+            values.sort();
+            values.dedup();
+            Field {
+                sym: symbols.intern(&name),
+                name,
+                domain,
+                starts: values,
+            }
+        })
+        .collect();
+    if tightened {
+        for script in scripts {
+            if script.fields.is_empty() {
+                script.fields = fields
+                    .iter()
+                    .zip(&initial_domains)
+                    .map(|(field, domain)| Field {
+                        domain: domain.clone(),
+                        ..field.clone()
+                    })
+                    .collect();
+            }
+        }
+    }
+    fields
+}
+
 fn built(
     path: &str,
     compiled: &Compiled,
@@ -883,7 +933,7 @@ fn built(
         (starts, mut actions, mut rules, (mut eventually, fair_steps), picks),
         (mut scripts, script_picks),
     ) = found?;
-    let picks = picks.into_iter().chain(script_picks).collect();
+    let picks: Vec<Pick> = picks.into_iter().chain(script_picks).collect();
     let not_judged = shorten(
         &mut actions,
         &mut rules,
@@ -896,24 +946,14 @@ fn built(
     );
     let view = labels(&mut reader, labelled)?;
     let mut symbols = std::mem::take(&mut reader.symbols);
-    let fields = variables
-        .into_iter()
-        .enumerate()
-        .map(|(position, (variable, name))| {
-            let mut values: Vec<Value> = starts
-                .iter()
-                .filter_map(|state| state.get(position).cloned())
-                .collect();
-            values.sort();
-            values.dedup();
-            Field {
-                sym: symbols.intern(&name),
-                name,
-                domain: variable.domain,
-                starts: values,
-            }
-        })
-        .collect();
+    let fields = build_fields(
+        variables,
+        &starts,
+        &actions,
+        &picks,
+        &mut scripts,
+        &mut symbols,
+    );
     Ok((
         Model {
             name: compiled.main.clone(),
