@@ -5,6 +5,10 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: Quint models run on packed rows
+
+The Quint reader now infers finite domains for variables whose bounds it can prove from `init` and `step` (guarded integer ranges, modular arithmetic, finite sets of constants, and bounded records, sets, maps and lists), so bounded Quint models run on packed rows and the flat machine. Variables without a proven bound stay on the general evaluator, whose branches for laid-out fields were also moved out of line so general-path states no longer pay for them. On `quint/grid_1m`, the checker executes 75% fewer instructions (from 8.37 billion to 2.12 billion with 1 worker). See [everystate on its own benchmark](/compare/tla/#everystate-on-its-own-benchmark).
+
 ## November 2026: records, maps, sets and sequences checked on packed rows
 
 A field that holds a record, an optional value, a map, a set or a sequence is now kept as bits of the packed row, and rules, ends and actions over it run as steps over registers. A set of more than 64 possible items is kept as the number of that set. Answers are the same: anything that could fault, leave 32 bits or leave its field's domain is evaluated as before. On everystate's benchmark, earnest is now faster than everystate on all 14 ported models, with 1 worker and with 4. MCLamportMutex with 4 workers went from 12.76 s to 1.60 s and MCNanoMedium from 23.67 s to 4.81 s. See [everystate on its own benchmark](/compare/tla/#everystate-on-its-own-benchmark).
