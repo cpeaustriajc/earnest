@@ -84,7 +84,7 @@ fn only_json_that_quint_compile_wrote_is_taken_as_compiled_quint() {
 }
 
 #[test]
-fn an_int_variable_holds_every_value_and_a_bool_variable_true_and_false() {
+fn an_int_variable_infers_its_bounded_range_and_a_bool_variable_holds_true_and_false() {
     let counter = model(COUNTER);
     let domains: Vec<(&str, &Domain)> = counter
         .fields
@@ -93,7 +93,10 @@ fn an_int_variable_holds_every_value_and_a_bool_variable_true_and_false() {
         .collect();
     assert_eq!(
         domains,
-        [("count", &Domain::Any), ("on", &Domain::Bool)],
+        [
+            ("count", &Domain::Int { lo: 0, hi: 5 }),
+            ("on", &Domain::Bool)
+        ],
         "the variables are fields in the order the module declares them"
     );
 }
@@ -264,12 +267,12 @@ fn text_is_read_as_a_value() {
 }
 
 #[test]
-fn a_set_variable_holds_every_value_and_its_step_is_read() {
+fn a_set_variable_infers_its_element_domain_and_its_step_is_read() {
     let sets = model(SET_VARIABLE);
     assert_eq!(
         sets.fields[0].domain,
-        Domain::Any,
-        "a set variable, like an int, holds any value"
+        Domain::Set(Box::new(Domain::Int { lo: 1, hi: 1 })),
+        "s only ever holds 1"
     );
     assert_eq!(
         sets.fields[0].starts,
@@ -292,7 +295,7 @@ fn a_set_variable_holds_every_value_and_its_step_is_read() {
 }
 
 #[test]
-fn every_variable_of_the_bank_holds_any_value_and_starts_empty() {
+fn bounded_variables_of_the_bank_infer_their_domain_and_unbounded_ones_stay_any() {
     let bank = model(BANK);
     let fields: Vec<(&str, &Domain)> = bank
         .fields
@@ -303,7 +306,7 @@ fn every_variable_of_the_bank_holds_any_value_and_starts_empty() {
         fields,
         [
             ("log", &Domain::Any),
-            ("total", &Domain::Any),
+            ("total", &Domain::Int { lo: 0, hi: 59 }),
             ("byName", &Domain::Any)
         ],
         "a list, an int and a map, in the order of the compiled file"

@@ -15,6 +15,7 @@
 
 mod builtins;
 mod data;
+mod domains;
 mod json;
 mod model;
 mod names;
