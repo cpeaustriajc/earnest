@@ -63,6 +63,12 @@ impl Parsed {
         self.ids.compact()
     }
 
+    /// Each id of [`Parsed::source_map`] with its place, in the order the map lists them, without
+    /// building the map.
+    pub fn spots(&self) -> impl Iterator<Item = Spot<'_>> {
+        self.ids.spots()
+    }
+
     pub(crate) fn entries(&self) -> &BTreeMap<u64, Entry> {
         &self.table
     }
@@ -85,6 +91,23 @@ impl Parsed {
     pub(crate) fn ids(&self) -> &Ids {
         &self.ids
     }
+}
+
+/// Where the front end placed one id, as an entry of the source map gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot<'a> {
+    /// The id of the module, declaration, expression or name.
+    pub id: u64,
+    /// The file it is written in, named as the source map's `sourceIndex` names it.
+    pub source: &'a str,
+    /// The line it starts on, counted from 0.
+    pub line: usize,
+    /// The column it starts at, counted from 0.
+    pub column: isize,
+    /// The offset of its first character in the file.
+    pub start: isize,
+    /// The offset of its last character, which the map leaves out for a few rewritten ids.
+    pub end: Option<isize>,
 }
 
 struct Pending {

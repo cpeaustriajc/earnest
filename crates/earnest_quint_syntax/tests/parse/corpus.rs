@@ -1,5 +1,5 @@
 use crate::compare::{Renaming, difference, source_maps};
-use earnest_quint_syntax::{Json, Problem, read};
+use earnest_quint_syntax::{Json, Parsed, Problem, read};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -298,11 +298,13 @@ pub(crate) fn compared(sample: &str, recorded: &Path, base: &Path) -> Result<Equ
     let ours = parsed.output();
     let mut renaming = Renaming::default();
     difference(&ours, &theirs, &mut renaming, "parse")?;
+    let map = parsed.source_map();
     source_maps(
-        &parsed.source_map(),
+        &map,
         phases.get("sourceMap").unwrap_or(&Json::Null),
         &mut renaming,
     )?;
+    spots_agree(&parsed, &map)?;
     if !renaming.is_identity() {
         return Err("equal once ids are renamed, but the ids are not Quint's own".to_owned());
     }
@@ -326,6 +328,63 @@ pub(crate) fn compared(sample: &str, recorded: &Path, base: &Path) -> Result<Equ
         ));
     }
     Ok(Equal::Fully)
+}
+
+fn spots_agree(parsed: &Parsed, map: &Json) -> Result<(), String> {
+    let number = |value: Option<&Json>| match value.map(Json::unshared) {
+        Some(Json::Number(digits)) => digits.clone(),
+        _ => String::new(),
+    };
+    let mut listed = 0usize;
+    for spot in parsed.spots() {
+        listed += 1;
+        let entry = map
+            .get("map")
+            .and_then(|entries| entries.get(&spot.id.to_string()));
+        let Some(Json::List(parts)) = entry.map(Json::unshared) else {
+            return Err(format!(
+                "the spot of id {} is not in the source map",
+                spot.id
+            ));
+        };
+        let file = number(parts.first());
+        let named = map
+            .get("sourceIndex")
+            .and_then(|sources| sources.get(&file));
+        let start = parts.get(1);
+        let end = parts.get(2).and_then(|end| end.get("index"));
+        let as_mapped = (
+            named.cloned(),
+            number(start.and_then(|start| start.get("line"))),
+            number(start.and_then(|start| start.get("col"))),
+            number(start.and_then(|start| start.get("index"))),
+            end.map(|index| number(Some(index))),
+        );
+        let as_spotted = (
+            Some(Json::Text(spot.source.to_owned())),
+            spot.line.to_string(),
+            spot.column.to_string(),
+            spot.start.to_string(),
+            spot.end.map(|end| end.to_string()),
+        );
+        if as_mapped != as_spotted {
+            return Err(format!(
+                "the spot of id {} is {as_spotted:?}, and the source map gives {as_mapped:?}",
+                spot.id
+            ));
+        }
+    }
+    let mapped = match map.get("map").map(Json::unshared) {
+        Some(Json::Object(entries)) => entries.len(),
+        _ => 0,
+    };
+    if listed == mapped {
+        Ok(())
+    } else {
+        Err(format!(
+            "{listed} spots, and the source map has {mapped} ids"
+        ))
+    }
 }
 
 struct Tally {

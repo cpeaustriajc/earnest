@@ -40,7 +40,7 @@ mod types;
 
 pub use compile::{Compiled, Target};
 pub use effects::effects_with_copies;
-pub use files::{Parsed, read};
+pub use files::{Parsed, Spot, read};
 pub use inference::types_with_copies;
 pub use json::Json;
 pub use problem::Problem;
