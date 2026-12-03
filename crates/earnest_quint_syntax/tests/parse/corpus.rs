@@ -1,5 +1,5 @@
 use crate::compare::{Renaming, difference, source_maps};
-use earnest_quint_syntax::{Json, Parsed, Problem, read};
+use earnest_quint_syntax::{Json, Problem, read};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -298,13 +298,12 @@ pub(crate) fn compared(sample: &str, recorded: &Path, base: &Path) -> Result<Equ
     let ours = parsed.output();
     let mut renaming = Renaming::default();
     difference(&ours, &theirs, &mut renaming, "parse")?;
-    let map = parsed.source_map();
     source_maps(
-        &map,
+        &parsed.source_map(),
         phases.get("sourceMap").unwrap_or(&Json::Null),
         &mut renaming,
     )?;
-    spots_agree(&parsed, &map)?;
+    spots_agree(&parsed, &parsed.source_map())?;
     if !renaming.is_identity() {
         return Err("equal once ids are renamed, but the ids are not Quint's own".to_owned());
     }
@@ -330,7 +329,7 @@ pub(crate) fn compared(sample: &str, recorded: &Path, base: &Path) -> Result<Equ
     Ok(Equal::Fully)
 }
 
-fn spots_agree(parsed: &Parsed, map: &Json) -> Result<(), String> {
+fn spots_agree(parsed: &earnest_quint_syntax::Parsed, map: &Json) -> Result<(), String> {
     let number = |value: Option<&Json>| match value.map(Json::unshared) {
         Some(Json::Number(digits)) => digits.clone(),
         _ => String::new(),
