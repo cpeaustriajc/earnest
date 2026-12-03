@@ -193,3 +193,16 @@ fn an_old_checks_file_is_written_from_the_files_it_names_as_they_are_now() {
         "the named file moved its module a line down\n{after}"
     );
 }
+
+#[test]
+fn a_change_to_a_file_that_is_not_quint_leaves_every_check_cached() {
+    let sandbox = specs();
+    sandbox.earnest(&["verify", "specs"]).exits(0);
+    sandbox.write("README.md", "# Specs\n\nChanged in this pull request.\n");
+    sandbox.write("specs/notes.txt", "a note beside the checks\n");
+    let again = sandbox.earnest(&["verify", "specs"]);
+    again.exits(0);
+    for name in ["Check", "Judge"] {
+        assert!(is_cached(&again, name), "{name}\n{again}");
+    }
+}
