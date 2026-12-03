@@ -415,11 +415,23 @@ enum Second {
     Continued,
 }
 
+#[derive(Clone, Copy)]
 struct Doubt {
     at: usize,
     value: Option<Span>,
     declaration: Option<Span>,
     second: Second,
+}
+
+struct Reading {
+    at: usize,
+    ids: (u64, Vec<(u64, Place)>),
+    reported: Option<Reported>,
+    listened: Option<Problem>,
+    candidates: Vec<usize>,
+    stops: Vec<usize>,
+    declarations: Vec<Json>,
+    doubts: Vec<Doubt>,
 }
 
 struct Mark {
@@ -680,6 +692,31 @@ impl Parser<'_> {
         self.candidates.truncate(mark.candidates);
         self.stops.truncate(mark.stops);
         self.declarations.truncate(mark.declarations);
+    }
+
+    fn reading_since(&self, mark: &Mark, doubts: usize) -> Reading {
+        Reading {
+            at: self.at,
+            ids: self.ids.since(mark.ids),
+            reported: self.reported.clone(),
+            listened: self.listened.clone(),
+            candidates: self.candidates[mark.candidates..].to_vec(),
+            stops: self.stops[mark.stops..].to_vec(),
+            declarations: self.declarations[mark.declarations..].to_vec(),
+            doubts: self.doubtful[doubts..].to_vec(),
+        }
+    }
+
+    fn restore(&mut self, mark: &Mark, reading: Reading) {
+        self.rewind(mark);
+        self.at = reading.at;
+        self.ids.restore(reading.ids);
+        self.reported = reading.reported;
+        self.listened = reading.listened;
+        self.candidates.extend(reading.candidates);
+        self.stops.extend(reading.stops);
+        self.declarations.extend(reading.declarations);
+        self.doubtful.extend(reading.doubts);
     }
 
     fn goes_on(&mut self, at: usize) -> bool {
@@ -2454,6 +2491,8 @@ impl Parser<'_> {
         &mut self,
         since: usize,
     ) -> Result<(Definition, Json), (Box<Reported>, Vec<usize>)> {
+        #[cfg(test)]
+        tests::count_reading();
         let outer_edge = std::mem::replace(&mut self.edge, true);
         let outer = std::mem::take(&mut self.candidates);
         let definition = self.operator_definition(Within::Let);
@@ -2546,20 +2585,25 @@ impl Parser<'_> {
 
     fn let_expression(&mut self, start: usize) -> Result<Json, Reported> {
         let mark = self.mark();
+        let doubts_before = self.doubtful.len();
         let (definition, body) = match self.let_parts(mark.candidates) {
             Ok(parts) if self.can_follow() => parts,
-            Ok(_) => {
+            Ok(parts) => {
                 let candidates = self
                     .candidates
                     .get(mark.candidates..)
                     .unwrap_or_default()
                     .to_vec();
-                if let Some(parts) = self.choose(&mark, candidates, Unfollowed::Refused) {
+                if candidates.is_empty() {
                     parts
                 } else {
-                    self.rewind(&mark);
-                    self.let_parts(mark.candidates)
-                        .map_err(|(failure, _)| *failure)?
+                    let first = self.reading_since(&mark, doubts_before);
+                    if let Some(chosen) = self.choose(&mark, candidates, Unfollowed::Refused) {
+                        chosen
+                    } else {
+                        self.restore(&mark, first);
+                        parts
+                    }
                 }
             }
             Err((failure, candidates)) => {
@@ -2880,3 +2924,6 @@ impl Parser<'_> {
         Ok(row(fields, other))
     }
 }
+
+#[cfg(test)]
+mod tests;
