@@ -5,6 +5,9 @@ const BROKEN: &str = "broken";
 const REACHABLE: &str = "reachable";
 const UNSPACED: &str = "check";
 const INIT: &str = "init";
+const MARK_WORDS: [&str; 2] = ["check", "view"];
+const DOC_SLASHES: &str = "///";
+const SKIPPED_AFTER_SLASHES: [char; 4] = [' ', '\t', '/', '@'];
 const STEP: &str = "step";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +157,31 @@ pub(crate) fn commented_mark(written: &str, below: &str) -> String {
          comment above {below} is not read: nothing is checked. A mark is removed by deleting it, \
          not by commenting it out"
     )
+}
+
+/// Whether the text of a `.qnt` file may hold a mark, or a line that earnest reports as a mark
+/// written wrong: `@check` or `@view` in any case and anywhere, or a doc comment whose text
+/// starts with `check` or `view`, as Quint hands over `///@check`. When it is false, the file
+/// holds no check and nothing about marks to report, so planning need not read it as Quint.
+pub(crate) fn may_hold_a_mark(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let starts_a_word = |rest: &str| MARK_WORDS.iter().any(|word| rest.starts_with(word));
+    let after_at = lower
+        .match_indices('@')
+        .any(|(at, _)| lower.get(at.saturating_add(1)..).is_some_and(starts_a_word));
+    after_at
+        || lower.match_indices(DOC_SLASHES).any(|(at, _)| {
+            let after = lower
+                .get(at.saturating_add(DOC_SLASHES.len())..)
+                .unwrap_or_default();
+            let one_dropped = after
+                .char_indices()
+                .nth(1)
+                .and_then(|(next, _)| after.get(next..))
+                .unwrap_or_default();
+            starts_a_word(one_dropped.trim_start())
+                || starts_a_word(after.trim_start_matches(SKIPPED_AFTER_SLASHES))
+        })
 }
 
 pub(crate) fn read_doc(doc: &str) -> Doc {
@@ -471,7 +499,42 @@ pub(crate) fn how_to_mark() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chosen, Kind, Mark, Role, read_doc};
+    use super::{Chosen, Kind, Mark, Role, may_hold_a_mark, read_doc};
+
+    #[test]
+    fn a_file_may_hold_a_mark_when_any_line_earnest_reads_as_one_is_there() {
+        for text in [
+            "/// @check\nmodule A {}",
+            "module A {\n  /// @check broken\n  val x = true\n}",
+            "// @check\nmodule A {}",
+            "/* @Check */\nmodule A {}",
+            "///@check\nmodule A {}",
+            "/// check\nmodule A {}",
+            "///  check broken\nmodule A {}",
+            "//// check\nmodule A {}",
+            "///xcheck\nmodule A {}",
+            "/// @CHECK\nmodule A {}",
+            "  /// @view state\n  val v = 1",
+            "///@view\nval v = 1",
+            "// @View group\nval v = 1",
+            "val x = 1 /// check a, b",
+        ] {
+            assert!(may_hold_a_mark(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_file_with_no_mark_and_no_line_like_one_holds_none() {
+        for text in [
+            "module A {\n  val checkout = 1\n  /// The view of the cart.\n  val view = 2\n}",
+            "// a helper, checked by B\nmodule A {}",
+            "/// Reads the list. Then check it.\nmodule A {}",
+            "module A { val mail = \"a@b.c\" }",
+            "",
+        ] {
+            assert!(!may_hold_a_mark(text), "{text}");
+        }
+    }
 
     fn marks(doc: &str) -> (Vec<Mark>, Option<String>, Vec<usize>) {
         let read = read_doc(doc);

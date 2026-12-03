@@ -651,6 +651,23 @@ fn entry_text(
     text
 }
 
+/// The `.qnt` files the entries of an old `earnest.quint.json` name, as [`migration`] looks up
+/// their places: none when the file can't be read as a list of checks.
+pub(crate) fn files_named(checks: &Path) -> Vec<PathBuf> {
+    let folder = checks.parent().unwrap_or_else(|| Path::new(""));
+    let read = fs::read_to_string(checks)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    read.as_ref()
+        .and_then(|value| value.get("checks"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(entry_of)
+        .map(|entry| real(&folder.join(&entry.file)))
+        .collect()
+}
+
 pub(crate) fn migration(checks: &Path, places: &HashMap<PathBuf, Places>) -> String {
     let head = format!(
         "earnest no longer reads `{CHECKS_FILE}`: it reads the checks from the `.qnt` files, \

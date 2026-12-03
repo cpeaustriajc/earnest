@@ -1,9 +1,9 @@
 use crate::cache::{fingerprint_of, folder_in};
 use crate::checks::{CHECKS_FILE, Check};
 use crate::discovery::Listed;
-use crate::marks::{how_to_mark, plays_no_run};
-use crate::migrate::migration;
-use crate::places::{Places, place_all};
+use crate::marks::{how_to_mark, may_hold_a_mark, plays_no_run};
+use crate::migrate::{files_named, migration};
+use crate::places::{Meanings, Places, place_all};
 use crate::plan::{Labels, Plan, Spot, Viewing, planned};
 use crate::reading::{Content, Declared, ModelFile, Readable};
 use crate::run::whole_of;
@@ -49,6 +49,12 @@ pub(crate) struct Selection<'a> {
 pub(crate) enum SourceText {
     Compact,
     Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    Always,
+    WhenMarked,
 }
 
 #[derive(Debug)]
@@ -525,6 +531,10 @@ fn filled(
 }
 
 pub(crate) fn parsed(real_file: &Path, shown: &str) -> Result<Places, Problem> {
+    places_of(real_file, shown, Meanings::Kept)
+}
+
+fn places_of(real_file: &Path, shown: &str, meanings: Meanings) -> Result<Places, Problem> {
     if let Err(error) = fs::read(real_file) {
         return Err(Problem::new(
             shown,
@@ -537,16 +547,27 @@ pub(crate) fn parsed(real_file: &Path, shown: &str) -> Result<Places, Problem> {
     if !Path::new(shown).is_file() {
         return Err(not_parsed());
     }
+    #[cfg(test)]
+    tests::record_parse(shown);
     on_large_stack(stack_of_this_worker().unwrap_or(0), || {
         let parsed =
             front_end(shown).map_err(|problem| parse_failed(shown, real_file, &problem))?;
-        Places::from_quint(
-            &parsed.output().to_string(),
-            &parsed.source_map().to_string(),
-        )
-        .ok_or_else(not_parsed)
+        Ok(Places::from_parsed(&parsed, meanings))
     })
     .unwrap_or_else(|problem| Err(parse_failed(shown, real_file, &problem)))
+}
+
+fn places_to_plan(
+    real_file: &Path,
+    shown: &str,
+    reading: Reading,
+) -> Option<Result<Places, Problem>> {
+    let unmarked =
+        fs::read(real_file).is_ok_and(|bytes| !may_hold_a_mark(&String::from_utf8_lossy(&bytes)));
+    if unmarked && reading == Reading::WhenMarked {
+        return None;
+    }
+    Some(places_of(real_file, shown, Meanings::Skipped))
 }
 
 pub(crate) fn segments_end_alike(first: &str, second: &str) -> bool {
@@ -914,28 +935,40 @@ fn compiled_all(
         .collect()
 }
 
-fn parsed_all(candidates: &[Candidate], jobs: usize) -> HashMap<PathBuf, Result<Places, Problem>> {
-    let mut to_parse: Vec<(PathBuf, String)> = Vec::new();
+fn parsed_all(
+    candidates: &[Candidate],
+    jobs: usize,
+    needed: &BTreeSet<PathBuf>,
+) -> HashMap<PathBuf, Result<Places, Problem>> {
+    let mut to_parse: Vec<(PathBuf, String, Reading)> = Vec::new();
     for each in candidates {
-        if !to_parse.iter().any(|(file, _)| *file == each.real) {
-            to_parse.push((each.real.clone(), shown_string(&each.shown)));
+        if !to_parse.iter().any(|(file, ..)| *file == each.real) {
+            let reading = if each.named || needed.contains(&each.real) {
+                Reading::Always
+            } else {
+                Reading::WhenMarked
+            };
+            to_parse.push((each.real.clone(), shown_string(&each.shown), reading));
         }
     }
-    let maps = run_each(&to_parse, jobs, |(file, shown), _| parsed(file, shown));
+    let maps = run_each(&to_parse, jobs, |(file, shown, reading), _| {
+        places_to_plan(file, shown, *reading)
+    });
     to_parse
         .into_iter()
         .zip(maps)
-        .map(|((file, ..), places)| (file, places))
+        .filter_map(|((file, ..), places)| Some((file, places?)))
         .collect()
 }
 
 fn found_checks(
     candidates: &[Candidate],
     jobs: usize,
+    needed: &BTreeSet<PathBuf>,
     files: &mut Vec<ModelFile>,
 ) -> (Vec<Job>, HashMap<PathBuf, Places>) {
     let mut checks: Vec<Job> = Vec::new();
-    let read = parsed_all(candidates, jobs);
+    let read = parsed_all(candidates, jobs, needed);
     checks.extend(marked_checks(candidates, &read, files));
     let places = read
         .into_iter()
@@ -1182,7 +1215,8 @@ impl QuintPlan {
     pub(crate) fn plan(listed: &[Listed], jobs: usize, selection: Selection<'_>) -> Self {
         let mut problems = Vec::new();
         let (old, candidates) = found(listed);
-        let (mut checks, places) = found_checks(&candidates, jobs, &mut problems);
+        let needed: BTreeSet<PathBuf> = old.iter().flat_map(|each| files_named(each)).collect();
+        let (mut checks, places) = found_checks(&candidates, jobs, &needed, &mut problems);
         problems.extend(old.iter().map(|checks_file| {
             problem_file(
                 &shown_string(checks_file),
@@ -1385,6 +1419,13 @@ mod tests {
     const LIST_VARIABLE: &str = "EARNEST_LISTED_CHECKS";
 
     static RECORDED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static PARSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub(super) fn record_parse(shown: &str) {
+        if let Ok(mut parsed) = PARSED.lock() {
+            parsed.push(shown.to_owned());
+        }
+    }
 
     pub(super) fn record(target: &Target, file: &str) {
         let mut words: Vec<&str> = vec![
@@ -1426,7 +1467,7 @@ mod tests {
             .listed;
         let (_, candidates) = found(&listed);
         let mut files = Vec::new();
-        let (checks, places) = found_checks(&candidates, 1, &mut files);
+        let (checks, places) = found_checks(&candidates, 1, &BTreeSet::new(), &mut files);
         compiled_all(
             &checks,
             &vec![None; checks.len()],
@@ -1546,6 +1587,91 @@ mod tests {
             );
         }
         text
+    }
+
+    const SPECS: usize = 8;
+
+    fn parses_in(folder: &Path) -> Vec<String> {
+        let prefix = folder.to_string_lossy().into_owned();
+        let mut found: Vec<String> = PARSED
+            .lock()
+            .expect("the parses can be read")
+            .iter()
+            .filter(|shown| shown.starts_with(&prefix))
+            .filter_map(|shown| Path::new(shown).file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn specs_and_an_unmarked_file_importing_them() -> tempfile::TempDir {
+        use std::fmt::Write;
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let mut all = String::from("module All {\n");
+        for index in 1..=SPECS {
+            let spec = format!(
+                "module Spec{index} {{\n\
+                 \tvar x: int\n\
+                 \taction init = x' = 0\n\
+                 \taction step = x' = if (x < {index}) x + 1 else 0\n\
+                 \tval inRange = x <= {index}\n\
+                 }}\n\n\
+                 /// @check inRange\n\
+                 module Check{index} {{\n\
+                 \timport Spec{index}.*\n\
+                 }}\n"
+            );
+            fs::write(folder.path().join(format!("spec{index}.qnt")), spec)
+                .expect("the spec can be written");
+            let _ = writeln!(
+                all,
+                "\timport Spec{index} as S{index} from \"./spec{index}\""
+            );
+        }
+        all.push_str("\tval everyRange = S1::inRange and S2::inRange\n}\n");
+        fs::write(folder.path().join("all.qnt"), all).expect("the importer can be written");
+        folder
+    }
+
+    #[test]
+    fn planning_a_folder_parses_each_marked_file_once_and_never_an_unmarked_file_that_imports_them()
+    {
+        use super::{QuintPlan, Selection};
+
+        let folder = specs_and_an_unmarked_file_importing_them();
+        let listed = discover(&[folder.path().to_path_buf()])
+            .expect("the folder is discovered")
+            .listed;
+        let plan = QuintPlan::plan(&listed, 1, Selection::default());
+        assert!(plan.problems.is_empty(), "no problems: {:?}", plan.problems);
+        let mut names: Vec<&str> = plan.checks.iter().map(super::Job::model_name).collect();
+        names.sort_unstable();
+        let expected: Vec<String> = (1..=SPECS).map(|index| format!("Check{index}")).collect();
+        assert_eq!(names, expected, "every marked module is a check");
+        let mut specs: Vec<String> = (1..=SPECS)
+            .map(|index| format!("spec{index}.qnt"))
+            .collect();
+        specs.sort();
+        assert_eq!(
+            parses_in(folder.path()),
+            specs,
+            "each marked file is parsed once, and the unmarked file that imports all of them not \
+             at all"
+        );
+
+        let importer = folder.path().join("all.qnt");
+        let listed = discover(&[importer])
+            .expect("the file is discovered")
+            .listed;
+        let plan = QuintPlan::plan(&listed, 1, Selection::default());
+        assert!(plan.checks.is_empty(), "the unmarked file holds no check");
+        assert_eq!(
+            plan.problems.len(),
+            1,
+            "named on the command line, the unmarked file is read and said to be no model"
+        );
+        assert!(parses_in(folder.path()).contains(&"all.qnt".to_owned()));
     }
 
     #[test]
