@@ -141,7 +141,7 @@ once more and judged by the smaller count. The `check` workflow runs it after `j
 | `grid_1m` | 4 | 1% | 0.12% |
 | `quint/grid_1m` | 1 | 1% | 299 instructions over two runs |
 | `quint/grid_1m` | 4 | 1% | 0.08% over two runs |
-| `quint/dials` | 1 | 1% | 9,452 instructions over two runs |
+| `quint/dials` | 1 | 1% | 1,060 instructions over two runs |
 
 `quint/dials` is there because 1b408d9 made a model slower that no other case saw: it remembered,
 for each value of its input, a fold that only one action reads and no answer of which is read
