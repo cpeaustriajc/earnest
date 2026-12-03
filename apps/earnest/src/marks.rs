@@ -1,10 +1,13 @@
-use crate::view_marks::is_view_line;
+use crate::view_marks::{UNSPACED_VIEW, is_view_line};
 
 const MARK: &str = "@check";
 const BROKEN: &str = "broken";
 const REACHABLE: &str = "reachable";
 const UNSPACED: &str = "check";
 const INIT: &str = "init";
+pub(crate) const DOC_SLASHES: &str = "///";
+const MARK_WORDS: [&str; 2] = [UNSPACED, UNSPACED_VIEW];
+const SKIPPED_AFTER_SLASHES: [char; 4] = [' ', '\t', '/', '@'];
 const STEP: &str = "step";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +157,42 @@ pub(crate) fn commented_mark(written: &str, below: &str) -> String {
          comment above {below} is not read: nothing is checked. A mark is removed by deleting it, \
          not by commenting it out"
     )
+}
+
+pub(crate) fn may_hold_a_mark(text: &str) -> bool {
+    let starts_a_word = |rest: &str| {
+        MARK_WORDS.iter().any(|word| {
+            rest.get(..word.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(word))
+        })
+    };
+    let after_at = text
+        .match_indices('@')
+        .any(|(at, _)| text.get(at.saturating_add(1)..).is_some_and(starts_a_word));
+    if after_at {
+        return true;
+    }
+    let mut skipped_to = 0;
+    for (at, _) in text.match_indices(DOC_SLASHES) {
+        let from = at.saturating_add(DOC_SLASHES.len());
+        let after = text.get(from..).unwrap_or_default();
+        let one_dropped = after
+            .char_indices()
+            .nth(1)
+            .and_then(|(next, _)| after.get(next..))
+            .unwrap_or_default();
+        if starts_a_word(one_dropped.trim_start()) {
+            return true;
+        }
+        if from > skipped_to {
+            let rest = after.trim_start_matches(SKIPPED_AFTER_SLASHES);
+            skipped_to = text.len().saturating_sub(rest.len());
+            if starts_a_word(rest) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn read_doc(doc: &str) -> Doc {
@@ -471,7 +510,95 @@ pub(crate) fn how_to_mark() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chosen, Kind, Mark, Role, read_doc};
+    use super::{Chosen, Kind, Mark, Role, may_hold_a_mark, read_doc};
+    use crate::view_marks::is_view_line;
+
+    #[test]
+    fn every_doc_line_earnest_reads_as_a_mark_or_a_mark_written_wrong_passes_the_text_filter() {
+        for line in [
+            "@check",
+            "@check inv",
+            "@check broken inv",
+            "@CHECK inv",
+            "@Check, inv",
+            "@checkinv",
+            "@ check inv",
+            "check inv",
+            "Check inv",
+            "check: inv",
+            "checks inv",
+            "@chek inv",
+            "@view state",
+            "@view group",
+            "@VIEW state",
+            "view state",
+            "@viewstate",
+            "@ view",
+            "@check(inv)",
+            "  @check   inv",
+            "@check\tinv",
+            "@check broken",
+            "chekc inv",
+        ] {
+            let doc = read_doc(line);
+            let read_as_a_mark = doc.is_marked() || is_view_line(line.trim());
+            for written in [
+                format!("///{line}"),
+                format!("/// {line}"),
+                format!("///\t{line}"),
+            ] {
+                assert!(
+                    !read_as_a_mark || may_hold_a_mark(&written),
+                    "`{written}` is read as a mark, and the text filter skips it"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_may_hold_a_mark_when_any_line_earnest_reads_as_one_is_there() {
+        for text in [
+            "/// @check\nmodule A {}",
+            "module A {\n  /// @check broken\n  val x = true\n}",
+            "// @check\nmodule A {}",
+            "/* @Check */\nmodule A {}",
+            "///@check\nmodule A {}",
+            "/// check\nmodule A {}",
+            "///  check broken\nmodule A {}",
+            "//// check\nmodule A {}",
+            "///xcheck\nmodule A {}",
+            "/// @CHECK\nmodule A {}",
+            "  /// @view state\n  val v = 1",
+            "///@view\nval v = 1",
+            "// @View group\nval v = 1",
+            "val x = 1 /// check a, b",
+        ] {
+            assert!(may_hold_a_mark(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_run_of_slashes_and_spaces_is_read_once() {
+        let slashes = "/".repeat(400_000);
+        let docs = "/// ".repeat(100_000);
+        assert!(!may_hold_a_mark(&slashes));
+        assert!(!may_hold_a_mark(&docs));
+        assert!(may_hold_a_mark(&format!("{slashes}check")));
+        assert!(may_hold_a_mark(&format!("{docs}view")));
+    }
+
+    #[test]
+    fn a_file_with_no_mark_and_no_line_like_one_holds_none() {
+        for text in [
+            "module A {\n  val checkout = 1\n  /// The view of the cart.\n  val view = 2\n}",
+            "// a helper, checked by B\nmodule A {}",
+            "/// Reads the list. Then check it.\nmodule A {}",
+            "module A { val mail = \"a@b.c\" }",
+            "",
+        ] {
+            assert!(!may_hold_a_mark(text), "{text}");
+        }
+    }
 
     fn marks(doc: &str) -> (Vec<Mark>, Option<String>, Vec<usize>) {
         let read = read_doc(doc);
