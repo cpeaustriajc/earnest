@@ -988,11 +988,15 @@ impl<'e> Env<'e> {
                 extract_facts(test, Polarity::Positive, &mut self.binds, &mut self.facts);
                 let first = self.eval(yes);
                 self.facts.rewind(mark);
-                let mark = self.facts.mark();
-                extract_facts(test, Polarity::Negative, &mut self.binds, &mut self.facts);
-                let second = self.eval(no);
-                self.facts.rewind(mark);
-                first.join(&second)
+                if **no == Expr::SetOf(Vec::new()) && !matches!(first, Abs::Set(_) | Abs::Bottom) {
+                    first
+                } else {
+                    let mark = self.facts.mark();
+                    extract_facts(test, Polarity::Negative, &mut self.binds, &mut self.facts);
+                    let second = self.eval(no);
+                    self.facts.rewind(mark);
+                    first.join(&second)
+                }
             }
             Expr::Bind { slot, value, body } => {
                 let bound = self.eval(value);
@@ -2152,6 +2156,37 @@ mod tests {
             [Domain::Int { lo: 0, hi: 100 }],
             "narrowing recovers 0..=100 after widening"
         );
+    }
+
+    #[test]
+    fn a_value_bound_only_when_a_test_holds_keeps_the_range_of_the_value() {
+        let below_five = Expr::Apply(
+            Op::Order(Order::Less),
+            vec![Expr::Field(0), Expr::Const(Value::Int(5))],
+        );
+        let one_more = Expr::Apply(
+            Op::Math(Math::Add),
+            vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+        );
+        let step = action(
+            Vec::new(),
+            Expr::Const(Value::Bool(true)),
+            vec![Some(Expr::Bind {
+                slot: 0,
+                value: Box::new(Expr::Choose(
+                    Box::new(below_five.clone()),
+                    Box::new(one_more),
+                    Box::new(Expr::SetOf(Vec::new())),
+                )),
+                body: Box::new(Expr::Choose(
+                    Box::new(below_five),
+                    Box::new(Expr::Local(0)),
+                    Box::new(Expr::Const(Value::Int(0))),
+                )),
+            })],
+        );
+        let domains = infer(&[Domain::Any], &[vec![Value::Int(0)]], &[step], &[]);
+        assert_eq!(domains, [Domain::Int { lo: 0, hi: 5 }]);
     }
 
     #[test]

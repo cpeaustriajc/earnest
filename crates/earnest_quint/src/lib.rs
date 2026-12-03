@@ -16,6 +16,7 @@
 mod builtins;
 mod data;
 mod domains;
+mod held;
 mod json;
 mod model;
 mod names;
@@ -401,6 +402,8 @@ mod called_tests;
 mod first_tests;
 #[cfg(test)]
 mod fixes_tests;
+#[cfg(test)]
+mod held_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
