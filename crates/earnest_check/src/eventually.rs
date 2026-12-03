@@ -523,6 +523,13 @@ impl Kept {
     }
 }
 
+struct Walked<'w> {
+    number: usize,
+    part: &'w [usize],
+    steps: Vec<&'w FairStep>,
+    narrowed: bool,
+}
+
 struct Fair {
     parts: Vec<Part>,
     possible: Vec<Vec<bool>>,
@@ -664,31 +671,38 @@ impl Search<'_> {
 
     fn parts(&self, fairness: &Fairness, edges: &Edges) -> Option<Vec<Part>> {
         let actions = self.model.actions.len();
-        fairness
-            .actions
-            .iter()
-            .map(|part| {
-                let narrowed = part.iter().any(|position| *position >= actions);
-                let steps = self.steps_of(part);
-                let (possible, arrows) = if steps.iter().any(|step| step.alone.is_some()) {
-                    let (possible, arrows) = self.walked(part, &steps, edges)?;
-                    (Some(possible), narrowed.then_some(arrows))
-                } else if narrowed {
-                    (None, Some(self.counted(part, &steps, edges)?))
-                } else {
-                    (None, None)
-                };
-                Some(Part {
-                    actions: part
-                        .iter()
-                        .filter(|position| **position < actions)
-                        .filter_map(|position| u32::try_from(*position).ok())
-                        .collect(),
-                    arrows,
-                    possible,
-                })
-            })
-            .collect()
+        let mut parts: Vec<Part> = Vec::with_capacity(fairness.actions.len());
+        let mut walked: Vec<Walked<'_>> = Vec::new();
+        for (number, part) in fairness.actions.iter().enumerate() {
+            let narrowed = part.iter().any(|position| *position >= actions);
+            let steps = self.steps_of(part);
+            let arrows = if steps.iter().any(|step| step.alone.is_some()) {
+                walked.push(Walked {
+                    number,
+                    part,
+                    steps,
+                    narrowed,
+                });
+                None
+            } else if narrowed {
+                Some(self.counted(part, &steps, edges)?)
+            } else {
+                None
+            };
+            parts.push(Part {
+                actions: part
+                    .iter()
+                    .filter(|position| **position < actions)
+                    .filter_map(|position| u32::try_from(*position).ok())
+                    .collect(),
+                arrows,
+                possible: None,
+            });
+        }
+        if !walked.is_empty() {
+            self.walk(&walked, edges, &mut parts)?;
+        }
+        Some(parts)
     }
 
     fn steps_of(&self, part: &[usize]) -> Vec<&FairStep> {
@@ -715,42 +729,60 @@ impl Search<'_> {
             .collect()
     }
 
-    fn walked(
-        &self,
-        part: &[usize],
-        steps: &[&FairStep],
-        edges: &Edges,
-    ) -> Option<(Vec<bool>, Vec<bool>)> {
+    fn walk(&self, walked: &[Walked<'_>], edges: &Edges, parts: &mut [Part]) -> Option<()> {
         let states = self.store.len();
-        let mut possible = Vec::with_capacity(states);
-        let mut arrows = vec![false; edges.all.len()];
+        let mut possible = vec![Vec::with_capacity(states); walked.len()];
+        let mut arrows = vec![vec![false; edges.all.len()]; walked.len()];
+        let mut ways: Vec<Vec<Option<Vec<Way>>>> = Vec::with_capacity(walked.len());
         for from in 0..states {
             let before = self.store.state(from);
-            let ways: Vec<Option<Vec<Way>>> = steps
-                .iter()
-                .map(|step| step.alone.as_ref().map(|alone| ways(alone, &before)))
-                .collect();
-            possible.push(changes_somehow(steps, &ways, &before)?);
+            ways.clear();
+            for (each, flags) in walked.iter().zip(&mut possible) {
+                let listed: Vec<Option<Vec<Way>>> = each
+                    .steps
+                    .iter()
+                    .map(|step| {
+                        step.alone
+                            .as_ref()
+                            .map(|alone| ways_through(alone, &before))
+                    })
+                    .collect();
+                flags.push(changes_somehow(&each.steps, &listed, &before)?);
+                ways.push(listed);
+            }
             for (at, edge) in edges.indexed(u32::try_from(from).ok()?) {
                 let action = usize::try_from(edge.action).unwrap_or(usize::MAX);
-                let counts = part.contains(&action)
-                    || self.taken_by_some(steps, &ways, (&before, edge), action)?;
-                if let Some(flag) = arrows.get_mut(at) {
-                    *flag = counts;
+                let mut after: Option<Vec<Value>> = None;
+                for ((each, listed), flags) in walked.iter().zip(&ways).zip(&mut arrows) {
+                    let counts = each.part.contains(&action)
+                        || self.taken_by_some(
+                            &each.steps,
+                            listed,
+                            (&before, &mut after, edge),
+                            action,
+                        )?;
+                    if let Some(flag) = flags.get_mut(at) {
+                        *flag = counts;
+                    }
                 }
             }
         }
-        Some((possible, arrows))
+        for ((each, possible), arrows) in walked.iter().zip(possible).zip(arrows) {
+            if let Some(part) = parts.get_mut(each.number) {
+                part.possible = Some(possible);
+                part.arrows = each.narrowed.then_some(arrows);
+            }
+        }
+        Some(())
     }
 
     fn taken_by_some(
         &self,
         steps: &[&FairStep],
         ways: &[Option<Vec<Way>>],
-        (before, edge): (&[Value], &Edge),
+        (before, after, edge): (&[Value], &mut Option<Vec<Value>>, &Edge),
         action: usize,
     ) -> Option<bool> {
-        let mut after: Option<Vec<Value>> = None;
         for (step, listed) in steps.iter().zip(ways) {
             let counts = match listed {
                 Some(listed) if listed.is_empty() => false,
@@ -958,7 +990,7 @@ fn moves(ways: &[Way], wanted: &dyn Fn(&[Option<Value>]) -> bool) -> Option<bool
     Some(false)
 }
 
-fn ways(alone: &Alone, before: &[Value]) -> Vec<Way> {
+fn ways_through(alone: &Alone, before: &[Value]) -> Vec<Way> {
     let mut found = Vec::new();
     for (position, action) in alone.actions.iter().enumerate() {
         let mut frame = Frame::new(before, action.slots);
