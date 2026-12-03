@@ -651,16 +651,22 @@ fn entry_text(
     text
 }
 
+fn checks_listed(checks: &Path) -> Result<Vec<Value>, String> {
+    let value = fs::read_to_string(checks)
+        .map_err(|error| error.to_string())
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()))?;
+    value
+        .get("checks")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| "it has no list `checks`".to_owned())
+}
+
 pub(crate) fn files_named(checks: &Path) -> Vec<PathBuf> {
     let folder = checks.parent().unwrap_or_else(|| Path::new(""));
-    let read = fs::read_to_string(checks)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    read.as_ref()
-        .and_then(|value| value.get("checks"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    checks_listed(checks)
+        .unwrap_or_default()
+        .iter()
         .filter_map(entry_of)
         .map(|entry| real(&folder.join(&entry.file)))
         .collect()
@@ -673,21 +679,14 @@ pub(crate) fn migration(checks: &Path, places: &HashMap<PathBuf, Places>) -> Str
          comment holds `/// @check`, and the names after a mark there are judged in that check \
          only"
     );
-    let read = fs::read_to_string(checks)
-        .map_err(|error| error.to_string())
-        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
-    let listed = match &read {
-        Ok(value) => value.get("checks").and_then(Value::as_array),
-        Err(_) => None,
-    };
-    let Some(listed) = listed else {
-        let why = read
-            .err()
-            .unwrap_or_else(|| "it has no list `checks`".to_owned());
-        return format!(
-            "{head}. The file can't be read as a list of checks ({why}): delete it, and write \
+    let listed = match checks_listed(checks) {
+        Ok(listed) => listed,
+        Err(why) => {
+            return format!(
+                "{head}. The file can't be read as a list of checks ({why}): delete it, and write \
              `/// @check` above each module to check"
-        );
+            );
+        }
     };
     let folder = checks.parent().unwrap_or_else(|| Path::new(""));
     let mut text = format!("{head}. Write this for each entry, then delete the file:");

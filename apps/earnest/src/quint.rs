@@ -1232,7 +1232,7 @@ impl QuintPlan {
         let mut problems = Vec::new();
         let (old, candidates) = found(listed);
         let needed: BTreeSet<PathBuf> = old.iter().flat_map(|each| files_named(each)).collect();
-        let (mut checks, places) = found_checks(&candidates, jobs, &needed, &mut problems);
+        let (mut checks, mut places) = found_checks(&candidates, jobs, &needed, &mut problems);
         problems.extend(old.iter().map(|checks_file| {
             problem_file(
                 &shown_string(checks_file),
@@ -1242,7 +1242,6 @@ impl QuintPlan {
         }));
         assign_positions(&mut checks);
         let checks = filter_checks(checks, &places, selection);
-        let mut places = places;
         let checked: HashSet<&PathBuf> = checks.iter().map(|job| &job.real).collect();
         places.retain(|file, _| checked.contains(file));
         Self {
