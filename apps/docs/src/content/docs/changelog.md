@@ -5,6 +5,14 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.2 hotfix
+
+- **Plain imported Quint test modules:** a check module that only imports plain test modules (which import a spec with variables and no constants) now builds and plays every `run` with `quintName`, matching `quint test`.
+- **Empty runs fail by default:** `earnest verify` now exits `1` when zero models are checked, unless `--allow-empty` is passed.
+- **Multiple alternate-start `broken` marks in JSON:** each Quint check in a file now tracks its own position, so two alternate-start `@check broken` marks both keep `"expected": "broken"` in `--json`.
+- **Lazy Quint setup selection and bounded verify memory:** `--model` and `--rule` select Quint setups before typechecking, compiling, or reading any of them, and `earnest verify` streams Quint setups with compact cache fingerprints so compiled JSON and IR models are freed as each search finishes.
+- **Quint domain inference and `--domains` report:** domain inference now reads `!=` guards with threshold widening and unrolls `foldl`/`fold` over finite lists and sets to preserve length bounds. `earnest verify --domains` reports each field's domain, why a bound is missing, and whether storage and actions use packed rows (in both text and `--json`).
+
 ## December 2026: Quint models run on packed rows
 
 The Quint reader now infers finite domains for variables whose bounds it can prove from `init` and `step` (guarded integer ranges, modular arithmetic, finite sets of constants, and bounded records, sets, maps and lists), so bounded Quint models run on packed rows and the flat machine. Variables without a proven bound stay on the general evaluator, whose branches for laid-out fields were also moved out of line so general-path states no longer pay for them. On `quint/grid_1m`, the checker executes 75% fewer instructions (from 8.37 billion to 2.12 billion with 1 worker). See [everystate on its own benchmark](/compare/tla/#everystate-on-its-own-benchmark).
