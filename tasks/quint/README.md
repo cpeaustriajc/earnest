@@ -6122,3 +6122,94 @@ Judged by hand, not held by a test: the 21 files `generate.py --slow` adds, on t
   (`cargo test --release -p earnest_quint_syntax --test parse deep:: -- --ignored`).
 - The unit tests of `src/inference/tests.rs`: the bounds on unification and on type nodes, just
   under and just over, and the largest table of the samples ten times under the bound.
+
+## Preparing a check of many instances: memory (beside #96): report
+
+A module marked `/// @check` with no rules, which only plays runs, reached five instances of one
+large spec: three setups that each import the spec with their own constants, and two direct
+imports. Preparing it took 7.8 to 9.3 GB in a real project, while each setup checked alone with
+`--model` took 2.8 GB with its search.
+
+`instances/generate.py` writes the shape: `--instances N` from 1 to 5, `--size S` for the variants
+of the spec's sum type and its chain of definitions. `Check` imports up to three setups with `.*`,
+and `Spec` directly past three instances. `wrongTest`, marked `/// @check broken`, is the one run
+that fails: it is in `Check` from four instances, and in the last setup below that. The files
+measured here are `--size 200`.
+Every command is `earnest verify nN.qnt --no-cache --jobs 1`, release build, pinned to 2 CPUs,
+median of 3, peak resident memory from `wait4`.
+
+### Where the memory went [ran]
+
+Measured with a scratch build that printed `VmHWM`, `VmRSS` and glibc's `mallinfo2` (bytes in
+use) at each step, on the unfixed code (`6f02e8c8`), `--size 200`:
+
+| Step | N = 1 | N = 5 |
+| --- | --- | --- |
+| Front end, parse and typecheck (its `Json` tree) | 42 MiB in use | 42 MiB |
+| Typecheck written as text | 14 MiB | 14 MiB |
+| `Typechecked::read`: serde_json tree | 330 MiB (types 303, table 18, modules 6) | 331 MiB |
+| `with_repeats_copied`: clone of the whole `Typechecked` | none | 327 MiB |
+| `with_repeats_copied`: each copy of `Spec` | none | 3 × 326 MiB (types 303, table 17, module 6) |
+| `Filler` and the built JSON (under 1 MiB of text) | 0 to 25 MiB | 25 MiB |
+| Reading the JSON into the model, playing the runs | about 0 | about 0 |
+| Peak of the process | 414 MiB | 1,671 MiB |
+
+Massif at `--size 100`, N = 5, agrees: of 434 MB of heap at the peak, 208 MB are the types copied
+for each instance and 88 MB the clone in `built`. The types of `Spec` are 13.4 of the 14.8 MB of
+typecheck text: each id of a `match` over 200 variants holds the whole sum type, as #96 says.
+Only `keep_type` reads `types`, for the variables and the arguments of `fieldNames`: 2 ids of
+`Spec`'s 6,273. With the copies left out (a scratch build that skipped `with_repeats_copied`, so
+that its instances shared one copy of `Spec`), N = 5 peaked at 386 MiB, against 1,671: the copies
+were 1,285 MiB of it.
+
+So the cause was the setup builder copying every id's type: the whole clone, then one copy of all
+of `Spec`'s types for each further instance, and for instances the check never reaches (checking
+`SetupA` alone in a file of three setups took 1,334 MiB against 414). #96's "a type stored once per
+id" is what made each copy 300 MiB; the copying is what multiplied it.
+
+### The change
+
+- `Typechecked::read` keeps, of `table`, the fields the builder reads (`kind`, `id`, `depth`,
+  `name`, `shadowing`, and `kind` and `id` of `importedFrom`), and of `types` the schemes of
+  variables and of the arguments of `fieldNames`. It parses the text field by field, and finds the
+  largest id while it reads, so the whole tree is never built.
+- `with_repeats_copied` copies whole only the modules the check reaches from `main`. A module it
+  does not reach keeps only its instances, so the walk makes the same copies, in the same order,
+  with the same ids and names, and the built JSON is the same byte for byte.
+- The typecheck's `Json` tree is dropped before its text is read.
+
+### Results [ran]
+
+| N | Wall, before | Peak, before | Wall, after | Peak, after |
+| --- | --- | --- | --- | --- |
+| 1 | 1.91 s | 413 MiB | 1.41 s | 90 MiB |
+| 2 | 2.81 s | 1,004 MiB | 1.41 s | 91 MiB |
+| 3 | 3.03 s | 1,336 MiB | 1.46 s | 91 MiB |
+| 4 | 3.88 s | 1,669 MiB | 1.42 s | 91 MiB |
+| 5 | 3.43 s | 1,671 MiB | 1.43 s | 92 MiB |
+| `SetupA` marked, in a file with `SetupB` and `SetupC` | 3.09 s | 1,333 MiB | 1.47 s | 91 MiB |
+| `SetupA` marked, alone with `Spec` | 1.73 s | 413 MiB | 1.37 s | 90 MiB |
+| `SetupA` with an invariant, `--model SetupA`, N = 1 file | 1.84 s | 414 MiB | 1.33 s | 91 MiB |
+| `SetupA` with an invariant, `--model SetupA`, N = 5 file | 3.92 s | 1,996 MiB | 1.41 s | 92 MiB |
+
+After the change, the bytes in use at N = 5 are 26 MiB after `read` and 45 MiB with the copies
+for `Check`: about 9 MiB for each further instance, under the front end's own peak. The peak is
+now the front end's typecheck.
+
+- A setup with an invariant is built from the typecheck as well (`builds()` holds for a module
+  that may be a setup). Forced through `Parsed::compile` in a scratch build, before the change, it
+  peaked at 555 MiB in the N = 1 file and 946 MiB in the N = 5 file, 5.3 and 7.4 s: that way
+  grows with the instances of the file too, and is not changed here.
+- Every run plays with Quint's names and verdicts: `quint test --backend typescript` (Quint
+  0.33.1) and `earnest verify --json` agree, in order, for N = 1 to 5.
+- The JSON built for every check of `cargo test` (311) and of `tasks/quint/*/` and these files
+  (165) is the same byte for byte before and after.
+- `tests/instances/` in `earnest_quint_syntax` holds it, at 100 variants (1.9 s in a debug
+  build): what `read` keeps of the typecheck of 5 instances is at most its text (0.3 of 3.9 MB;
+  6.2 MB before), and, on Linux, each peak read in a process of its own, preparing `Check` of 5
+  instances or `SetupA` among them peaks at most 3 times `Check` of 1 instance. After the change:
+  34, 67 and 50 MiB. On `6f02e8c8`: 126, 485 and 557 MiB, and the test fails.
+- What is left grows with N in the built module itself: at 100 variants in a debug build,
+  `setup` for `Check` adds about 8 MiB for each further instance [ran]; that it is the copied
+  `Spec` module and its `table` entries, held in the copy, in `Filler`'s output and in its text,
+  is [inferred]. In the release CLI at 200 variants it stays under the front end's own peak.
