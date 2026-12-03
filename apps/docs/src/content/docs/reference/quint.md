@@ -377,7 +377,7 @@ val seen =
 | `earnest verify specs/clock.qnt` | The marked modules of `clock.qnt` |
 | `earnest verify compiled/small.json` | The JSON `quint compile --target json` wrote, read with no Node |
 
-A `.qnt` file named on the command line with no marked module is `unreadable`, and the problem says how to mark one. Every `.qnt` file is parsed once, for its marks; a file with no marked module costs one parse.
+A `.qnt` file named on the command line with no marked module is `unreadable`, and the problem says how to mark one. In a folder, earnest parses a `.qnt` file once, for its marks, when its text holds `@check` or `@view` anywhere and in any case, or `///` followed by `check` or `view`. Such text in a plain word, as in `@checkout`, also gets the file parsed. Any other file is not parsed: it costs the reading of its text, and a mistake in it shows only in a check that imports it.
 
 Folders named `node_modules`, `target`, `dist`, `build`, and any folder starting with `.` are skipped, as for other model files.
 
@@ -387,7 +387,7 @@ Earnest reads a `.qnt` file with a Quint front end of its own, which writes in m
 
 Below, each step is named by the `quint` command whose output earnest makes.
 
-First, earnest reads each listed `.qnt` file once, as `quint parse specs/clock.qnt --out ... --source-map ...` would, to learn which files the module reads and where each definition is.
+First, earnest reads each listed `.qnt` file that may hold a mark once, as `quint parse specs/clock.qnt --out ... --source-map ...` would, to learn which files the module reads and where each definition is.
 
 Then, for each file with a check of a setup module, or a check of runs only whose module declares no `init` or no `step` of its own, it typechecks the file once, as `quint typecheck specs/clock.qnt --out ...` would, whatever the number of checks in the file. A setup module instantiates a spec, with `.*` or under a name (`as C`):
 

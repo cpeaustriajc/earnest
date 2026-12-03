@@ -2,6 +2,7 @@ use crate::changes_quint::meaning_of;
 use crate::quint::shown_in_folder;
 use earnest_diagnostics::Problem;
 use earnest_quint::{Located, Runs};
+use earnest_quint_syntax::{Json, Parsed, Spot};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -24,7 +25,7 @@ struct Names {
     seen: Vec<Seen>,
     links: Vec<Link>,
     constants: bool,
-    file: Option<String>,
+    file: Option<usize>,
     id: Option<u64>,
     doc: Option<String>,
 }
@@ -81,8 +82,8 @@ pub(crate) type Written<'a> = (&'a str, usize, usize);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Places {
-    files: HashMap<String, String>,
-    at: HashMap<u64, (String, u32, u32)>,
+    files: Vec<String>,
+    at: Spotted,
     modules: Vec<Names>,
     qualifiers: HashMap<u64, String>,
     docs: HashMap<u64, String>,
@@ -92,11 +93,71 @@ pub(crate) struct Places {
     meanings: HashMap<u64, (u64, u64)>,
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Meanings {
+    Kept,
+    Skipped,
 }
 
-fn seen_of(kind: &str, declaration: &Value, proto: &str) -> Seen {
+fn text<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
+    text_of(value.get(key)?)
+}
+
+fn text_of(value: &Json) -> Option<&str> {
+    match value.unshared() {
+        Json::Text(found) => Some(found),
+        _ => None,
+    }
+}
+
+fn whole_number(value: &Json) -> Option<u64> {
+    match value.unshared() {
+        Json::Number(digits) => digits.parse().ok(),
+        _ => None,
+    }
+}
+
+fn id_of(value: &Json) -> Option<u64> {
+    value.get("id").and_then(whole_number)
+}
+
+fn list(value: &Json) -> Option<&[Json]> {
+    match value.unshared() {
+        Json::List(items) => Some(items),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn fields(value: &Json) -> Option<&[(String, Json)]> {
+    match value.unshared() {
+        Json::Object(fields) => Some(fields),
+        _ => None,
+    }
+}
+
+fn as_value(value: &Json) -> Value {
+    match value.unshared() {
+        Json::Bool(truth) => Value::Bool(*truth),
+        Json::Number(digits) => digits
+            .parse::<u64>()
+            .map(Value::from)
+            .or_else(|_| digits.parse::<i64>().map(Value::from))
+            .or_else(|_| digits.parse::<f64>().map(Value::from))
+            .unwrap_or(Value::Null),
+        Json::Text(found) => Value::String(found.clone()),
+        Json::List(items) => Value::Array(items.iter().map(as_value).collect()),
+        Json::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, inner)| (key.clone(), as_value(inner)))
+                .collect(),
+        ),
+        _ => Value::Null,
+    }
+}
+
+fn seen_of(kind: &str, declaration: &Json, proto: &str) -> Seen {
     let alias = text(declaration, "qualifiedName");
     let all = text(declaration, "defName");
     let prefix = match (kind, alias, all) {
@@ -108,24 +169,20 @@ fn seen_of(kind: &str, declaration: &Value, proto: &str) -> Seen {
         proto: proto.to_owned(),
         prefix,
         only: all.filter(|name| *name != EVERY_NAME).map(str::to_owned),
-        id: declaration.get("id").and_then(Value::as_u64),
+        id: id_of(declaration),
     }
 }
 
-fn names_of(module: &Value, at: &HashMap<u64, (String, u32, u32)>) -> Option<Names> {
+fn names_of(module: &Json, at: &Spotted) -> Option<Names> {
     let mut names = Names {
         name: text(module, "name")?.to_owned(),
-        id: module.get("id").and_then(Value::as_u64),
+        id: id_of(module),
         doc: text(module, "doc").map(str::to_owned),
-        file: module
-            .get("id")
-            .and_then(Value::as_u64)
-            .and_then(|id| at.get(&id))
-            .map(|spot| spot.0.clone()),
+        file: id_of(module).and_then(|id| at.get(&id)).map(|spot| spot.0),
         ..Names::default()
     };
-    for declaration in module.get("declarations")?.as_array()? {
-        let id = declaration.get("id").and_then(Value::as_u64);
+    for declaration in list(module.get("declarations")?)? {
+        let id = id_of(declaration);
         if let (Some(kind @ ("instance" | "import" | "export")), Some(proto)) =
             (text(declaration, "kind"), text(declaration, "protoName"))
         {
@@ -161,70 +218,114 @@ fn names_of(module: &Value, at: &HashMap<u64, (String, u32, u32)>) -> Option<Nam
     Some(names)
 }
 
-fn span(entry: &Value) -> Option<(usize, usize)> {
-    let start = usize::try_from(entry.get(1)?.get("index")?.as_u64()?).ok()?;
-    let end = usize::try_from(entry.get(2)?.get("index")?.as_u64()?).ok()?;
-    Some((start, end))
+type Spotted = HashMap<u64, (usize, u32, u32)>;
+
+#[derive(Default)]
+struct Mapped {
+    files: Vec<String>,
+    at: Spotted,
+    spans: HashMap<u64, (usize, usize)>,
 }
 
-fn spot(entry: &Value) -> Option<(String, u32, u32)> {
-    let file = match entry.get(0)? {
-        Value::Number(number) => number.to_string(),
-        Value::String(index) => index.clone(),
-        _ => return None,
-    };
-    let start = entry.get(1)?;
-    let line = u32::try_from(start.get("line")?.as_u64()?).ok()?;
-    let column = u32::try_from(start.get("col")?.as_u64()?).ok()?;
-    Some((file, line, column))
-}
+impl Mapped {
+    fn of_spots<'a>(spots: impl Iterator<Item = Spot<'a>>) -> Self {
+        let mut mapped = Self::default();
+        let mut indexes: HashMap<&str, usize> = HashMap::new();
+        for spot in spots {
+            let file = *indexes.entry(spot.source).or_insert_with(|| {
+                mapped.files.push(spot.source.to_owned());
+                mapped.files.len().saturating_sub(1)
+            });
+            if let (Ok(line), Ok(column)) = (u32::try_from(spot.line), u32::try_from(spot.column)) {
+                mapped.at.insert(spot.id, (file, line, column));
+            }
+            let start = usize::try_from(spot.start).ok();
+            let end = spot.end.and_then(|end| usize::try_from(end).ok());
+            if let (Some(start), Some(end)) = (start, end) {
+                mapped.spans.insert(spot.id, (start, end));
+            }
+        }
+        mapped
+    }
 
-fn from_front_end(text: &str) -> Option<Value> {
-    let mut reader = serde_json::Deserializer::from_str(text);
-    reader.disable_recursion_limit();
-    let value = Value::deserialize(&mut reader).ok()?;
-    reader.end().ok()?;
-    Some(value)
+    #[cfg(test)]
+    fn of_map(map: &Json) -> Option<Self> {
+        let named = fields(map.get("sourceIndex")?)?;
+        let files: Vec<String> = named
+            .iter()
+            .filter_map(|(_, path)| text_of(path).map(str::to_owned))
+            .collect();
+        let index_of = |key: &str| {
+            named
+                .iter()
+                .filter(|(_, path)| text_of(path).is_some())
+                .position(|(each, _)| each == key)
+                .unwrap_or(usize::MAX)
+        };
+        let number = |value: Option<&Json>| value.and_then(whole_number);
+        let mut mapped = Self {
+            files,
+            ..Self::default()
+        };
+        for (id, entry) in fields(map.get("map")?)? {
+            let (Ok(id), Some(entry)) = (id.parse::<u64>(), list(entry)) else {
+                continue;
+            };
+            let start = entry.get(1);
+            let file = entry.first().map(Json::unshared).and_then(|key| match key {
+                Json::Number(digits) | Json::Text(digits) => Some(index_of(digits)),
+                _ => None,
+            });
+            let line = number(start.and_then(|start| start.get("line")));
+            let column = number(start.and_then(|start| start.get("col")));
+            if let (Some(file), Some(Ok(line)), Some(Ok(column))) =
+                (file, line.map(u32::try_from), column.map(u32::try_from))
+            {
+                mapped.at.insert(id, (file, line, column));
+            }
+            let index = |point: Option<&Json>| {
+                usize::try_from(number(point.and_then(|point| point.get("index")))?).ok()
+            };
+            if let (Some(first), Some(last)) = (index(start), index(entry.get(2))) {
+                mapped.spans.insert(id, (first, last));
+            }
+        }
+        Some(mapped)
+    }
 }
 
 impl Places {
+    pub(crate) fn from_parsed(parsed: &Parsed, meanings: Meanings) -> Self {
+        Self::read(parsed.modules(), Mapped::of_spots(parsed.spots()), meanings)
+    }
+
+    #[cfg(test)]
     pub(crate) fn from_quint(parsed: &str, map: &str) -> Option<Self> {
-        let parsed = from_front_end(parsed)?;
-        let map = from_front_end(map)?;
-        let files = map
-            .get("sourceIndex")?
-            .as_object()?
-            .iter()
-            .filter_map(|(index, path)| Some((index.clone(), path.as_str()?.to_owned())))
-            .collect();
-        let at = map
-            .get("map")?
-            .as_object()?
-            .iter()
-            .filter_map(|(id, entry)| Some((id.parse().ok()?, spot(entry)?)))
-            .collect();
-        let spans = map
-            .get("map")?
-            .as_object()?
-            .iter()
-            .filter_map(|(id, entry)| Some((id.parse().ok()?, span(entry)?)))
-            .collect();
-        let listed = parsed.get("modules")?.as_array()?;
+        let parsed = Json::parse(parsed).ok()?;
+        let map = Json::parse(map).ok()?;
+        Some(Self::read(
+            list(parsed.get("modules")?)?,
+            Mapped::of_map(&map)?,
+            Meanings::Kept,
+        ))
+    }
+
+    fn read(listed: &[Json], mapped: Mapped, meanings: Meanings) -> Self {
+        let Mapped { files, at, spans } = mapped;
         let modules = listed
             .iter()
             .filter_map(|module| names_of(module, &at))
             .collect();
-        let declarations: Vec<&Value> = listed
+        let declarations: Vec<&Json> = listed
             .iter()
-            .filter_map(|module| module.get("declarations")?.as_array())
+            .filter_map(|module| list(module.get("declarations")?))
             .flatten()
             .collect();
         let kept = |key: &str| -> HashMap<u64, String> {
             declarations
                 .iter()
                 .filter_map(|declaration| {
-                    let id = declaration.get("id").and_then(Value::as_u64)?;
-                    Some((id, text(declaration, key)?.to_owned()))
+                    Some((id_of(declaration)?, text(declaration, key)?.to_owned()))
                 })
                 .collect()
         };
@@ -233,18 +334,21 @@ impl Places {
             .filter(|declaration| {
                 declaration.get("expr").and_then(|expr| text(expr, "kind")) == Some(PARAMETERS)
             })
-            .filter_map(|declaration| declaration.get("id").and_then(Value::as_u64))
+            .filter_map(|declaration| id_of(declaration))
             .collect();
-        let meanings = declarations
-            .iter()
-            .filter_map(|declaration| {
-                let id = declaration.get("id").and_then(Value::as_u64)?;
-                let expr = declaration.get("expr")?;
-                let written = expr.get("id").and_then(Value::as_u64)?;
-                Some((id, (written, meaning_of(expr))))
-            })
-            .collect();
-        Some(Self {
+        let meanings = match meanings {
+            Meanings::Skipped => HashMap::new(),
+            Meanings::Kept => declarations
+                .iter()
+                .filter_map(|declaration| {
+                    let id = id_of(declaration)?;
+                    let expr = declaration.get("expr")?;
+                    let written = id_of(expr)?;
+                    Some((id, (written, meaning_of(&as_value(expr)))))
+                })
+                .collect(),
+        };
+        Self {
             files,
             at,
             modules,
@@ -254,20 +358,20 @@ impl Places {
             kinds: kept("kind"),
             parameters,
             meanings,
-        })
+        }
     }
 
     pub(crate) fn definition_of(&self, id: u64) -> Option<(u64, Option<Written<'_>>)> {
         let (written, meaning) = self.meanings.get(&id)?;
         let span = self.spans.get(written).and_then(|(start, end)| {
-            let file = self.files.get(&self.at.get(written)?.0)?;
+            let file = self.files.get(self.at.get(written)?.0)?;
             Some((file.as_str(), *start, *end))
         });
         Some((*meaning, span))
     }
 
     pub(crate) fn files_read(&self) -> Vec<&str> {
-        self.files.values().map(String::as_str).collect()
+        self.files.iter().map(String::as_str).collect()
     }
 
     pub(crate) fn runs_not_played(&self, main: &str, compiled: &str) -> Vec<String> {
@@ -591,7 +695,6 @@ impl Places {
         self.modules.iter().filter(move |module| {
             module
                 .file
-                .as_ref()
                 .and_then(|index| self.files.get(index))
                 .is_some_and(|path| std::fs::canonicalize(path).ok() == wanted)
         })
@@ -635,7 +738,7 @@ impl Places {
 
     pub(crate) fn spot_of(&self, id: u64) -> Option<(&str, u32, u32)> {
         let (file, line, column) = self.at.get(&id)?;
-        Some((self.files.get(file)?.as_str(), *line, *column))
+        Some((self.files.get(*file)?.as_str(), *line, *column))
     }
 
     pub(crate) fn test_runs(&self, main: &str) -> Vec<String> {
@@ -677,7 +780,7 @@ impl Places {
                     prefix: &seen.prefix,
                     written: seen.id.and_then(|id| {
                         let (start, end) = self.spans.get(&id)?;
-                        let file = self.files.get(&self.at.get(&id)?.0)?;
+                        let file = self.files.get(self.at.get(&id)?.0)?;
                         Some((file.as_str(), *start, *end))
                     }),
                 })
@@ -784,7 +887,7 @@ impl Places {
             let id = self.definition(located.definition.as_deref()?, main)?;
             self.at.get(&id)
         })?;
-        let file = self.files.get(&spot.0)?;
+        let file = self.files.get(spot.0)?;
         Some((file, spot.1.saturating_add(1), spot.2.saturating_add(1)))
     }
 }
