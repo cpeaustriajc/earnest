@@ -27,7 +27,9 @@ impl Expr {
         }
     }
 
-    pub(crate) fn each_part<'e>(&'e self, visit: &mut impl FnMut(&'e Self)) {
+    /// Calls `visit` on each expression directly inside this one, in the order evaluation meets
+    /// them. It does not go deeper: a caller that wants the whole tree calls it again on each part.
+    pub fn each_part<'e>(&'e self, visit: &mut impl FnMut(&'e Self)) {
         match self {
             Self::Const(_) | Self::Field(_) | Self::Local(_) => {}
             Self::Apply(_, items) | Self::SetOf(items) | Self::SeqOf(items) => {
