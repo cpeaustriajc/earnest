@@ -73,7 +73,7 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: 
     if !bound.iter().any(|slot| free.contains(slot)) {
         let held = match reached(&expr, slot, faulting) {
             Reached::First => Some(value.clone()),
-            Reached::When(condition) if holds_at_entry(&condition, &expr) => Some(Expr::Choose(
+            Reached::When(condition) if holds_at_entry(&condition, &bound) => Some(Expr::Choose(
                 Box::new(condition),
                 Box::new(value.clone()),
                 Box::new(Expr::SetOf(Vec::new())),
@@ -95,14 +95,12 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: 
     expr
 }
 
-fn holds_at_entry(condition: &Expr, expr: &Expr) -> bool {
+fn holds_at_entry(condition: &Expr, bound: &[usize]) -> bool {
     if nodes(condition, MOST_NODES_IN_A_CONDITION) > MOST_NODES_IN_A_CONDITION {
         return false;
     }
     let mut read = Vec::new();
     free_slots(condition, &mut Vec::new(), &mut read);
-    let mut bound = Vec::new();
-    bound_within(expr, &mut bound);
     !read.iter().any(|slot| bound.contains(slot))
 }
 
