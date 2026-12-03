@@ -70,15 +70,28 @@ pub(crate) struct Bounds {
 }
 
 #[derive(Debug, Args)]
+pub(crate) struct VerifyOutput {
+    #[arg(long, help = "Print the results as JSON instead of text")]
+    pub(crate) json: bool,
+    #[arg(
+        long,
+        help = "Report inferred field domains, missing-bound reasons, and packed-row usage"
+    )]
+    pub(crate) domains: bool,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct Verify {
     #[command(flatten)]
     pub(crate) selection: Selection,
     #[command(flatten)]
     pub(crate) bounds: Bounds,
-    #[arg(long, help = "Print the results as JSON instead of text")]
-    pub(crate) json: bool,
+    #[command(flatten)]
+    pub(crate) output: VerifyOutput,
     #[arg(long, help = "Check every model again, even when unchanged")]
     pub(crate) no_cache: bool,
+    #[arg(long, help = "Exit 0 when no model is checked")]
+    pub(crate) allow_empty: bool,
     #[arg(
         long,
         value_name = "GIT REF",

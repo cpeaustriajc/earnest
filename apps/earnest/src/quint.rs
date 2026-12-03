@@ -1,4 +1,4 @@
-use crate::cache::folder_in;
+use crate::cache::{fingerprint_of, folder_in};
 use crate::checks::{CHECKS_FILE, Check};
 use crate::discovery::Listed;
 use crate::marks::{how_to_mark, plays_no_run};
@@ -9,6 +9,7 @@ use crate::reading::{Content, Declared, ModelFile, Readable};
 use crate::run::whole_of;
 use crate::typecheck::typechecked;
 use crate::workers::{run_each, stack_of_this_worker};
+use earnest_check::Helpers;
 use earnest_diagnostics::{Place, Problem};
 use earnest_ir::{Code, Expr, Op};
 use earnest_quint::{Located, Runs, Setup, Typechecked};
@@ -18,10 +19,12 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 mod labels;
 
-use labels::{at_marks, blamed, label_names, label_unbuilt, labelled, without_labels};
+use labels::{at_marks, blamed, blamed_one, label_names, label_unbuilt, labelled, without_labels};
 
 const CACHE: &str = "quint";
 const HERE: &str = ".";
@@ -36,6 +39,18 @@ pub(crate) const READER: &str = "the reader";
 const MISSING_MODULE: &str = "QNT405";
 const FLATTENER_STOPPED: &str = "Internal error while flattening";
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Selection<'a> {
+    pub(crate) model: Option<&'a str>,
+    pub(crate) rule: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceText {
+    Compact,
+    Full,
+}
+
 #[derive(Debug)]
 struct Candidate {
     shown: PathBuf,
@@ -44,10 +59,11 @@ struct Candidate {
 }
 
 #[derive(Debug)]
-struct Job {
+pub(crate) struct Job {
     name: Option<String>,
     shown: String,
     real: PathBuf,
+    position: usize,
     check: Check,
     expected: Vec<String>,
     reachable: Vec<String>,
@@ -392,6 +408,7 @@ fn compiled_for_runs(job: &Job, seen: &Seen<'_>) -> Result<String, Problem> {
             name: job.name.clone(),
             shown: job.shown.clone(),
             real: job.real.clone(),
+            position: job.position,
             check: Check {
                 init,
                 step,
@@ -604,6 +621,7 @@ fn job_of(candidate: &Candidate, plan: Plan) -> Job {
         name: plan.name,
         shown: shown_string(&candidate.shown),
         real: candidate.real.clone(),
+        position: 0,
         check: Check {
             file: candidate
                 .shown
@@ -926,98 +944,362 @@ fn found_checks(
     (checks, places)
 }
 
-pub(crate) fn checked(listed: &[Listed], jobs: usize) -> Vec<ModelFile> {
-    let mut files = Vec::new();
-    let (old, candidates) = found(listed);
-    let (checks, places) = found_checks(&candidates, jobs, &mut files);
-    files.extend(old.iter().map(|checks_file| {
-        problem_file(
-            &shown_string(checks_file),
-            &format!("`{CHECKS_FILE}`"),
-            &migration(checks_file, &places),
-        )
-    }));
-    let refusals: Vec<Option<Problem>> = vec![None; checks.len()];
-    let mut to_typecheck: Vec<(PathBuf, String)> = Vec::new();
-    for job in &checks {
-        if places
-            .get(&job.real)
-            .is_some_and(|found| builds(found, job))
-            && !to_typecheck.iter().any(|(file, _)| *file == job.real)
-        {
-            to_typecheck.push((job.real.clone(), job.shown.clone()));
+fn assign_positions(checks: &mut [Job]) {
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    for job in checks {
+        let next = positions.entry(job.shown.clone()).or_insert(0);
+        job.position = *next;
+        *next = next.saturating_add(1);
+    }
+}
+
+fn job_may_have_rule(job: &Job, places: Option<&Places>, id: &str) -> bool {
+    let base = whole_of(id);
+    let matches_name = |name: &str| segments_end_alike(name, base);
+    if job.check.invariants.iter().any(|name| matches_name(name))
+        || job.check.temporal.iter().any(|name| matches_name(name))
+        || job
+            .check
+            .runs
+            .listed()
+            .iter()
+            .any(|name| matches_name(name))
+    {
+        return true;
+    }
+    if matches!(job.check.runs, Runs::Tests | Runs::TestsAnd(_)) {
+        return match places {
+            Some(found) => {
+                found
+                    .test_runs(&job.check.main)
+                    .iter()
+                    .any(|name| matches_name(name))
+                    || found
+                        .runs_quint_tests(&job.check.main)
+                        .iter()
+                        .any(|name| matches_name(name))
+            }
+            None => true,
+        };
+    }
+    false
+}
+
+fn filter_checks(
+    checks: Vec<Job>,
+    places: &HashMap<PathBuf, Places>,
+    selection: Selection<'_>,
+) -> Vec<Job> {
+    if let Some(name) = selection.model {
+        return checks
+            .into_iter()
+            .filter(|job| job.model_name() == name)
+            .collect();
+    }
+    if let Some(id) = selection.rule {
+        return checks
+            .into_iter()
+            .filter(|job| job_may_have_rule(job, places.get(&job.real), id))
+            .collect();
+    }
+    checks
+}
+
+fn source_text_of(
+    job: &Job,
+    json: &str,
+    not_judged: &[String],
+    unread: &[Problem],
+    mode: SourceText,
+) -> String {
+    let meta = format!(
+        "{:?}\n{:?}\n{:?}\n{:?}\n{not_judged:?}\n{unread:?}",
+        job.check,
+        job.reachable,
+        job.said,
+        job.labels.names().collect::<Vec<_>>()
+    );
+    match mode {
+        SourceText::Full => format!("{json}\n{meta}"),
+        SourceText::Compact => {
+            let first = fingerprint_of(&[b"v1", json.as_bytes(), meta.as_bytes()]);
+            let second = fingerprint_of(&[b"v2", meta.as_bytes(), json.as_bytes()]);
+            format!("quint:{}:{first:016x}{second:016x}", json.len())
         }
     }
-    let typechecks = run_each(&to_typecheck, jobs, |(_, shown), _| typechecked(shown));
-    let typechecked: HashMap<PathBuf, Typechecked> = to_typecheck
-        .into_iter()
-        .zip(typechecks)
-        .filter_map(|((file, ..), read)| Some((file, read?)))
-        .collect();
-    let compiled = compiled_all(&checks, &refusals, (&typechecked, &places), jobs);
-    let (read, not_played): (Vec<_>, Vec<_>) = read_compiled(&checks, compiled, &places)
-        .into_iter()
-        .unzip();
-    for ((job, read), runs_not_played) in checks.iter().zip(read).zip(not_played) {
-        files.push(match read {
-            Ok(Compiled {
-                json,
-                model,
-                expected,
-                reachable,
-                not_judged,
-                unread,
-            }) => {
-                let unread = placed_all(unread, places.get(&job.real), job);
-                let quint_names = places.get(&job.real).map_or_else(Vec::new, |found| {
-                    quint_names(&model, &found.runs_quint_tests(&job.check.main))
-                });
-                ModelFile {
-                    path: job.shown.clone(),
-                    source: format!(
-                        "{json}\n{:?}\n{:?}\n{:?}\n{:?}\n{not_judged:?}\n{unread:?}",
-                        job.check,
-                        job.reachable,
-                        job.said,
-                        job.labels.names().collect::<Vec<_>>()
-                    ),
-                    declared: vec![Declared {
-                        name: model.name.clone(),
-                        rules: model
-                            .rule_ids()
-                            .map(str::to_owned)
-                            .chain(not_judged.iter().cloned())
-                            .collect(),
-                    }],
-                    content: Content::Models(vec![Readable {
-                        draft: None,
-                        model,
-                        position: 0,
-                        expected,
-                        reachable,
-                        counted: true,
-                        not_built: (!runs_not_played.is_empty())
-                            .then(|| {
-                                not_built(job, typechecked.get(&job.real), places.get(&job.real))
-                            })
-                            .flatten(),
-                        runs_not_played,
-                        quint_names,
-                        plays_none: plays_none(job, places.get(&job.real)),
-                        not_judged,
-                        unread,
-                        quint: Some(as_asked(job)),
-                    }]),
-                }
+}
+
+fn build_model_file(
+    job: &Job,
+    read: Result<Compiled, Vec<Located>>,
+    runs_not_played: Vec<String>,
+    typechecked: Option<&Typechecked>,
+    places: Option<&Places>,
+    source_text: SourceText,
+) -> ModelFile {
+    match read {
+        Ok(Compiled {
+            json,
+            model,
+            expected,
+            reachable,
+            not_judged,
+            unread,
+        }) => {
+            let unread = placed_all(unread, places, job);
+            let quint_names = places.map_or_else(Vec::new, |found| {
+                quint_names(&model, &found.runs_quint_tests(&job.check.main))
+            });
+            let source = source_text_of(job, &json, &not_judged, &unread, source_text);
+            drop(json);
+            ModelFile {
+                path: job.shown.clone(),
+                source,
+                declared: vec![Declared {
+                    name: model.name.clone(),
+                    rules: model
+                        .rule_ids()
+                        .map(str::to_owned)
+                        .chain(not_judged.iter().cloned())
+                        .collect(),
+                }],
+                content: Content::Models(vec![Readable {
+                    draft: None,
+                    model,
+                    position: job.position,
+                    expected,
+                    reachable,
+                    counted: true,
+                    not_built: (!runs_not_played.is_empty())
+                        .then(|| not_built(job, typechecked, places))
+                        .flatten(),
+                    runs_not_played,
+                    quint_names,
+                    plays_none: plays_none(job, places),
+                    not_judged,
+                    unread,
+                    quint: Some(as_asked(job)),
+                }]),
             }
-            Err(located) => unreadable(
-                &job.shown,
-                vec![declared(job)],
-                placed_all(located, places.get(&job.real), job),
-            ),
-        });
+        }
+        Err(located) => unreadable(
+            &job.shown,
+            vec![declared(job)],
+            placed_all(located, places, job),
+        ),
     }
-    one_per_file(files)
+}
+
+fn compile_single(
+    job: &Job,
+    typechecked: Option<&Typechecked>,
+    places: Option<&Places>,
+) -> Result<(String, Built), Problem> {
+    let from_typecheck = filled(
+        job,
+        typechecked.filter(|_| places.is_some_and(|found| builds(found, job))),
+    );
+    match from_typecheck {
+        Some(Ok((json, runs))) => Ok((json, Built::FromTypecheck(runs))),
+        Some(Err(problem)) => Err(problem),
+        None => {
+            let compiled = if lacks_a_search(&job.check, places) {
+                let seen = Seen {
+                    places,
+                    blocking: typechecked.and_then(|found| found.blocking_import(&job.check.main)),
+                    cause: not_built(job, typechecked, places),
+                };
+                compiled_for_runs(job, &seen)
+            } else {
+                compile(job)
+            };
+            blamed_one(job, compiled).map(|json| (json, Built::ByQuint))
+        }
+    }
+}
+
+fn prepare_single(
+    job: &Job,
+    typechecked: Option<&Typechecked>,
+    places: Option<&Places>,
+    source_text: SourceText,
+) -> ModelFile {
+    let compiled = compile_single(job, typechecked, places);
+    let (read, runs_not_played) = on_large_stack(stack_of_this_worker().unwrap_or(0), || {
+        read_one(job, compiled, places)
+    })
+    .unwrap_or_else(|problem| {
+        let refused = Problem::new(&job.shown, TOP_OF_FILE, READER, &problem.message);
+        (Err(vec![Located::new(refused, None, None)]), Vec::new())
+    });
+    build_model_file(job, read, runs_not_played, typechecked, places, source_text)
+}
+
+enum TypecheckState {
+    Pending,
+    Ready(Arc<Option<Typechecked>>),
+    Dropped,
+}
+
+struct FileTypecheck {
+    shown: String,
+    remaining: AtomicUsize,
+    slot: Mutex<TypecheckState>,
+}
+
+impl FileTypecheck {
+    fn acquire(&self) -> Arc<Option<Typechecked>> {
+        let Ok(mut guard) = self.slot.lock() else {
+            return Arc::new(None);
+        };
+        match &*guard {
+            TypecheckState::Ready(found) => Arc::clone(found),
+            TypecheckState::Dropped => Arc::new(None),
+            TypecheckState::Pending => {
+                let loaded = Arc::new(typechecked(&self.shown));
+                *guard = TypecheckState::Ready(Arc::clone(&loaded));
+                loaded
+            }
+        }
+    }
+
+    fn release(&self) {
+        if self.remaining.fetch_sub(1, Ordering::AcqRel) == 1
+            && let Ok(mut guard) = self.slot.lock()
+        {
+            *guard = TypecheckState::Dropped;
+        }
+    }
+}
+
+pub(crate) struct QuintPlan {
+    checks: Vec<Job>,
+    places: HashMap<PathBuf, Places>,
+    problems: Vec<ModelFile>,
+}
+
+impl QuintPlan {
+    pub(crate) fn plan(listed: &[Listed], jobs: usize, selection: Selection<'_>) -> Self {
+        let mut problems = Vec::new();
+        let (old, candidates) = found(listed);
+        let (mut checks, places) = found_checks(&candidates, jobs, &mut problems);
+        problems.extend(old.iter().map(|checks_file| {
+            problem_file(
+                &shown_string(checks_file),
+                &format!("`{CHECKS_FILE}`"),
+                &migration(checks_file, &places),
+            )
+        }));
+        assign_positions(&mut checks);
+        let checks = filter_checks(checks, &places, selection);
+        Self {
+            checks,
+            places,
+            problems: one_per_file(problems),
+        }
+    }
+
+    pub(crate) fn finish_all(self, jobs: usize, source_text: SourceText) -> Vec<ModelFile> {
+        let mut files = self.problems;
+        if self.checks.is_empty() {
+            return files;
+        }
+        let refusals: Vec<Option<Problem>> = vec![None; self.checks.len()];
+        let mut to_typecheck: Vec<(PathBuf, String)> = Vec::new();
+        for job in &self.checks {
+            if self
+                .places
+                .get(&job.real)
+                .is_some_and(|found| builds(found, job))
+                && !to_typecheck.iter().any(|(file, _)| *file == job.real)
+            {
+                to_typecheck.push((job.real.clone(), job.shown.clone()));
+            }
+        }
+        let typechecks = run_each(&to_typecheck, jobs, |(_, shown), _| typechecked(shown));
+        let typechecked: HashMap<PathBuf, Typechecked> = to_typecheck
+            .into_iter()
+            .zip(typechecks)
+            .filter_map(|((file, ..), read)| Some((file, read?)))
+            .collect();
+        let compiled = compiled_all(&self.checks, &refusals, (&typechecked, &self.places), jobs);
+        let (read, not_played): (Vec<_>, Vec<_>) =
+            read_compiled(&self.checks, compiled, &self.places)
+                .into_iter()
+                .unzip();
+        for ((job, read), runs_not_played) in self.checks.iter().zip(read).zip(not_played) {
+            files.push(build_model_file(
+                job,
+                read,
+                runs_not_played,
+                typechecked.get(&job.real),
+                self.places.get(&job.real),
+                source_text,
+            ));
+        }
+        one_per_file(files)
+    }
+
+    pub(crate) fn run_streaming<R, F>(self, jobs: usize, work: F) -> (Vec<ModelFile>, Vec<R>)
+    where
+        R: Send,
+        F: Fn(ModelFile, &Helpers) -> R + Sync,
+    {
+        if self.checks.is_empty() {
+            return (self.problems, Vec::new());
+        }
+        let mut counts: HashMap<PathBuf, (String, usize)> = HashMap::new();
+        for job in &self.checks {
+            if self
+                .places
+                .get(&job.real)
+                .is_some_and(|found| builds(found, job))
+            {
+                let entry = counts
+                    .entry(job.real.clone())
+                    .or_insert_with(|| (job.shown.clone(), 0));
+                entry.1 = entry.1.saturating_add(1);
+            }
+        }
+        let typechecks: HashMap<PathBuf, FileTypecheck> = counts
+            .into_iter()
+            .map(|(file, (shown, count))| {
+                (
+                    file,
+                    FileTypecheck {
+                        shown,
+                        remaining: AtomicUsize::new(count),
+                        slot: Mutex::new(TypecheckState::Pending),
+                    },
+                )
+            })
+            .collect();
+        let results = run_each(&self.checks, jobs, |job, helpers| {
+            let places = self.places.get(&job.real);
+            let needs_typecheck = places.is_some_and(|found| builds(found, job));
+            let file = if needs_typecheck && let Some(cache) = typechecks.get(&job.real) {
+                let loaded = cache.acquire();
+                let built =
+                    prepare_single(job, loaded.as_ref().as_ref(), places, SourceText::Compact);
+                drop(loaded);
+                cache.release();
+                built
+            } else {
+                prepare_single(job, None, places, SourceText::Compact)
+            };
+            work(file, helpers)
+        });
+        (self.problems, results)
+    }
+}
+
+pub(crate) fn checked_for(
+    listed: &[Listed],
+    jobs: usize,
+    selection: Selection<'_>,
+    source_text: SourceText,
+) -> Vec<ModelFile> {
+    QuintPlan::plan(listed, jobs, selection).finish_all(jobs, source_text)
 }
 
 fn plays_none(job: &Job, places: Option<&Places>) -> Option<String> {
@@ -1227,5 +1509,136 @@ mod tests {
             ("earnest could not start the thread".to_owned(), false),
             "a refusal of earnest's own with no place, in its own words and with no code"
         );
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Siblings {
+        Unmarked,
+        Marked,
+    }
+
+    fn counters_source(siblings: Siblings) -> String {
+        use std::fmt::Write;
+        let mut text = String::from(
+            "module Counter {\n\
+             \tconst LIMIT: int\n\
+             \tvar x: int\n\
+             \taction init = x' = 0\n\
+             \taction step = all { x < LIMIT, x' = x + 1 }\n\
+             \tval inRange = x >= 0 and x <= LIMIT\n\
+             }\n\n\
+             /// @check selectedInv\n\
+             module Selected {\n\
+             \timport Counter(LIMIT = 2).* from \"./Counters\"\n\
+             \tval selectedInv = inRange\n\
+             }\n",
+        );
+        for index in 1..=12 {
+            text.push('\n');
+            if siblings == Siblings::Marked {
+                text.push_str("/// @check inRange\n");
+            }
+            let _ = write!(
+                text,
+                "module Extra{index} {{\n\
+                 \timport Counter(LIMIT = {index}).* from \"./Counters\"\n\
+                 }}\n"
+            );
+        }
+        text
+    }
+
+    #[test]
+    fn selecting_by_model_or_rule_prepares_only_matching_setups_regardless_of_sibling_marks() {
+        use super::{QuintPlan, Selection};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let prepare_count =
+            |siblings: Siblings, selection: Selection<'_>| -> (usize, Vec<String>) {
+                let folder = tempfile::tempdir().expect("a temporary folder");
+                let path = folder.path().join("Counters.qnt");
+                fs::write(&path, counters_source(siblings)).expect("the file can be written");
+                let listed = discover(&[path]).expect("the file is discovered").listed;
+                let plan = QuintPlan::plan(&listed, 1, selection);
+                let planned = plan.checks.len();
+                let prepared = AtomicUsize::new(0);
+                let (problems, built) = plan.run_streaming(1, |file, _| {
+                    prepared.fetch_add(1, Ordering::Relaxed);
+                    file.models()
+                        .iter()
+                        .map(|readable| readable.model.name.clone())
+                        .collect::<Vec<_>>()
+                });
+                assert!(
+                    problems.is_empty(),
+                    "no parse or mark problems: {problems:?}"
+                );
+                assert_eq!(
+                    prepared.load(Ordering::Relaxed),
+                    planned,
+                    "only planned checks are prepared"
+                );
+                (
+                    prepared.load(Ordering::Relaxed),
+                    built.into_iter().flatten().collect(),
+                )
+            };
+
+        let (plain_model_unmarked, names_a) = prepare_count(
+            Siblings::Unmarked,
+            Selection {
+                model: Some("Selected"),
+                rule: None,
+            },
+        );
+        let (plain_model_marked, names_b) = prepare_count(
+            Siblings::Marked,
+            Selection {
+                model: Some("Selected"),
+                rule: None,
+            },
+        );
+        assert_eq!(
+            plain_model_unmarked, 1,
+            "one setup prepared without sibling marks"
+        );
+        assert_eq!(
+            plain_model_marked, plain_model_unmarked,
+            "--model prepares the same count even when 12 sibling setups are marked"
+        );
+        assert_eq!(names_a, ["Selected"]);
+        assert_eq!(names_b, ["Selected"]);
+
+        let (rule_unmarked, rule_names_a) = prepare_count(
+            Siblings::Unmarked,
+            Selection {
+                model: None,
+                rule: Some("selectedInv"),
+            },
+        );
+        let (rule_marked, rule_names_b) = prepare_count(
+            Siblings::Marked,
+            Selection {
+                model: None,
+                rule: Some("selectedInv"),
+            },
+        );
+        assert_eq!(
+            rule_unmarked, 1,
+            "one setup prepared for --rule without sibling marks"
+        );
+        assert_eq!(
+            rule_marked, rule_unmarked,
+            "--rule prepares the same count even when 12 sibling setups are marked"
+        );
+        assert_eq!(rule_names_a, ["Selected"]);
+        assert_eq!(rule_names_b, ["Selected"]);
+
+        let (all_marked, all_names) = prepare_count(Siblings::Marked, Selection::default());
+        assert_eq!(
+            all_marked, 13,
+            "without a filter every marked setup is prepared"
+        );
+        assert_eq!(all_names.len(), 13);
     }
 }

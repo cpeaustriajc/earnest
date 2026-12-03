@@ -333,3 +333,65 @@ fn a_mark_that_chooses_its_own_start_on_a_module_with_marks_is_a_check_of_its_ow
         ])
         .exits(0);
 }
+
+const BOTH_BROKEN: &str = "/// @check first
+/// @check broken init = alternate, first
+/// @check broken init = alternate, second
+module BothBroken {
+  var x: int
+  action init = x' = 0
+  action alternate = x' = 1
+  action step = x' = x
+  val first = x < 1
+  val second = x == 0
+}
+";
+
+#[test]
+fn two_alternate_start_broken_marks_both_keep_expected_broken_in_json() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/BothBroken.qnt", BOTH_BROKEN);
+    for flags in [
+        &["verify", "specs/BothBroken.qnt", "--no-cache", "--json"][..],
+        &["verify", "specs/BothBroken.qnt", "--json"][..],
+        &["verify", "specs/BothBroken.qnt", "--json"][..],
+    ] {
+        let run = sandbox.earnest(flags);
+        run.exits(0);
+        let report = run.json();
+        let listed = report["models"]
+            .as_array()
+            .unwrap_or_else(|| panic!("models array: {report}"));
+        assert_eq!(listed.len(), 3, "{report}");
+        assert_eq!(listed[0]["name"], "BothBroken", "{report}");
+        assert_eq!(rule(&listed[0], "first")["verdict"], "holds", "{report}");
+        assert!(
+            rule(&listed[0], "first").get("expected").is_none(),
+            "{report}"
+        );
+        assert_eq!(
+            listed[1]["name"], "BothBroken (init = alternate)",
+            "{report}"
+        );
+        assert_eq!(rule(&listed[1], "first")["verdict"], "broken", "{report}");
+        assert_eq!(rule(&listed[1], "first")["expected"], "broken", "{report}");
+        assert_eq!(
+            listed[2]["name"], "BothBroken (init = alternate)",
+            "{report}"
+        );
+        assert_eq!(rule(&listed[2], "second")["verdict"], "broken", "{report}");
+        assert_eq!(rule(&listed[2], "second")["expected"], "broken", "{report}");
+    }
+    sandbox.write(
+        "specs/BothBroken.qnt",
+        &BOTH_BROKEN.replace("val second = x == 0", "val second = x <= 1"),
+    );
+    let unmet = sandbox.earnest(&["verify", "specs/BothBroken.qnt", "--no-cache", "--json"]);
+    unmet.exits(1);
+    let report = unmet.json();
+    let listed = report["models"]
+        .as_array()
+        .unwrap_or_else(|| panic!("models array: {report}"));
+    assert_eq!(rule(&listed[2], "second")["verdict"], "holds", "{report}");
+    assert_eq!(rule(&listed[2], "second")["expected"], "broken", "{report}");
+}

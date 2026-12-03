@@ -9,6 +9,65 @@ const DIRECT_STEPS: usize = 16;
 const WIDEN_STEPS: usize = 16;
 const NARROW_STEPS: usize = 8;
 const FOLD_STEPS: usize = 6;
+const MAX_FOLD_UNROLL: usize = 128;
+const MAX_FIELD_THRESHOLDS: usize = 32;
+
+#[derive(Clone, Debug, Default)]
+struct Thresholds {
+    int: Vec<i64>,
+    seq: Vec<usize>,
+}
+
+impl Thresholds {
+    fn add_int(&mut self, value: i64) {
+        for candidate in [value.checked_sub(1), Some(value), value.checked_add(1)]
+            .into_iter()
+            .flatten()
+        {
+            if !self.int.contains(&candidate) && self.int.len() < MAX_FIELD_THRESHOLDS {
+                self.int.push(candidate);
+            }
+        }
+    }
+
+    fn add_seq(&mut self, value: i64) {
+        for candidate in [value.checked_sub(1), Some(value), value.checked_add(1)]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(len) = usize::try_from(candidate)
+                && len <= MAX_SEQ_LEN
+                && !self.seq.contains(&len)
+                && self.seq.len() < MAX_FIELD_THRESHOLDS
+            {
+                self.seq.push(len);
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        self.int.sort_unstable();
+        self.int.dedup();
+        self.seq.sort_unstable();
+        self.seq.dedup();
+    }
+
+    fn len(&self) -> usize {
+        self.int.len().max(self.seq.len())
+    }
+
+    fn next_int_hi(&self, value: i64) -> Option<i64> {
+        self.int.iter().copied().find(|bound| *bound >= value)
+    }
+
+    fn next_int_lo(&self, value: i64) -> Option<i64> {
+        self.int.iter().rev().copied().find(|bound| *bound <= value)
+    }
+
+    fn next_seq_max(&self, value: usize) -> Option<usize> {
+        self.seq.iter().copied().find(|bound| *bound >= value)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Abs {
@@ -24,6 +83,29 @@ enum Abs {
 }
 
 impl Abs {
+    fn cardinality(&self) -> Option<usize> {
+        match self {
+            Self::Bottom => Some(0),
+            Self::Bool => Some(2),
+            Self::Int {
+                lo: Some(lo),
+                hi: Some(hi),
+            } if lo <= hi => {
+                let count = hi.abs_diff(*lo).checked_add(1)?;
+                usize::try_from(count).ok()
+            }
+            Self::OneOf(values) => Some(values.len()),
+            Self::Record(fields) => {
+                let mut total: usize = 1;
+                for (_, inner) in fields {
+                    total = total.checked_mul(inner.cardinality()?)?;
+                }
+                Some(total)
+            }
+            _ => None,
+        }
+    }
+
     fn of_value(value: &Value) -> Self {
         match value {
             Value::Bool(_) => Self::Bool,
@@ -150,19 +232,19 @@ impl Abs {
         }
     }
 
-    fn widen(&self, other: &Self) -> Self {
+    fn widen(&self, other: &Self, thresholds: &Thresholds) -> Self {
         match (self, other) {
             (Self::Bottom, right) => right.clone(),
             (left, Self::Bottom) => left.clone(),
             (Self::Bool, Self::Bool) => Self::Bool,
             (Self::Int { lo: l1, hi: h1 }, Self::Int { lo: l2, hi: h2 }) => {
                 let lo = match (*l1, *l2) {
-                    (Some(old), Some(new)) if new < old => None,
+                    (Some(old), Some(new)) if new < old => thresholds.next_int_lo(new),
                     (None, _) | (_, None) => None,
                     (Some(old), Some(_)) => Some(old),
                 };
                 let hi = match (*h1, *h2) {
-                    (Some(old), Some(new)) if new > old => None,
+                    (Some(old), Some(new)) if new > old => thresholds.next_int_hi(new),
                     (None, _) | (_, None) => None,
                     (Some(old), Some(_)) => Some(old),
                 };
@@ -176,23 +258,25 @@ impl Abs {
                 Self::Record(
                     left.iter()
                         .zip(right)
-                        .map(|((name, v1), (_, v2))| (*name, v1.widen(v2)))
+                        .map(|((name, v1), (_, v2))| (*name, v1.widen(v2, thresholds)))
                         .collect(),
                 )
             }
-            (Self::Set(left), Self::Set(right)) => Self::Set(Box::new(left.widen(right))),
+            (Self::Set(left), Self::Set(right)) => {
+                Self::Set(Box::new(left.widen(right, thresholds)))
+            }
             (Self::Map { key: k1, value: v1 }, Self::Map { key: k2, value: v2 }) => Self::Map {
-                key: Box::new(k1.widen(k2)),
-                value: Box::new(v1.widen(v2)),
+                key: Box::new(k1.widen(k2, thresholds)),
+                value: Box::new(v1.widen(v2, thresholds)),
             },
             (Self::Seq { item: i1, max: m1 }, Self::Seq { item: i2, max: m2 }) => {
                 let max = match (*m1, *m2) {
-                    (Some(old), Some(new)) if new > old => None,
+                    (Some(old), Some(new)) if new > old => thresholds.next_seq_max(new),
                     (None, _) | (_, None) => None,
                     (Some(old), Some(_)) => Some(old),
                 };
                 Self::Seq {
-                    item: Box::new(i1.widen(i2)),
+                    item: Box::new(i1.widen(i2, thresholds)),
                     max,
                 }
             }
@@ -320,7 +404,9 @@ fn clamp_int(
 #[derive(Default)]
 struct Facts {
     int_bounds: Vec<(Expr, Option<i64>, Option<i64>)>,
+    int_ne: Vec<(Expr, i64)>,
     seq_max: Vec<(Expr, usize)>,
+    seq_ne: Vec<(Expr, usize)>,
     diff_ge: Vec<(Expr, Expr, i64)>,
     in_set: Vec<(Expr, Vec<Value>)>,
 }
@@ -328,7 +414,9 @@ struct Facts {
 #[derive(Clone, Copy)]
 struct Mark {
     int_bounds: usize,
+    int_ne: usize,
     seq_max: usize,
+    seq_ne: usize,
     diff_ge: usize,
     in_set: usize,
 }
@@ -337,7 +425,9 @@ impl Facts {
     fn mark(&self) -> Mark {
         Mark {
             int_bounds: self.int_bounds.len(),
+            int_ne: self.int_ne.len(),
             seq_max: self.seq_max.len(),
+            seq_ne: self.seq_ne.len(),
             diff_ge: self.diff_ge.len(),
             in_set: self.in_set.len(),
         }
@@ -345,14 +435,18 @@ impl Facts {
 
     fn rewind(&mut self, mark: Mark) {
         self.int_bounds.truncate(mark.int_bounds);
+        self.int_ne.truncate(mark.int_ne);
         self.seq_max.truncate(mark.seq_max);
+        self.seq_ne.truncate(mark.seq_ne);
         self.diff_ge.truncate(mark.diff_ge);
         self.in_set.truncate(mark.in_set);
     }
 
     fn is_empty(&self) -> bool {
         self.int_bounds.is_empty()
+            && self.int_ne.is_empty()
             && self.seq_max.is_empty()
+            && self.seq_ne.is_empty()
             && self.diff_ge.is_empty()
             && self.in_set.is_empty()
     }
@@ -365,6 +459,16 @@ impl Facts {
             self.seq_max.push((seq_expr.clone(), max));
         }
         self.int_bounds.push((expr, lo, hi));
+    }
+
+    fn add_int_ne(&mut self, expr: Expr, value: i64) {
+        if let Expr::Apply(Op::Seq(SeqOp::Size), args) = &expr
+            && let [seq_expr] = args.as_slice()
+            && let Ok(len) = usize::try_from(value)
+        {
+            self.seq_ne.push((seq_expr.clone(), len));
+        }
+        self.int_ne.push((expr, value));
     }
 
     fn int_bound(&self, target: &Expr) -> (Option<i64>, Option<i64>) {
@@ -381,6 +485,52 @@ impl Facts {
             }
         }
         (lo, hi)
+    }
+
+    fn tighten_int(&self, target: &Expr, mut lo: Option<i64>, mut hi: Option<i64>) -> Abs {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (expr, excluded) in &self.int_ne {
+                if expr != target {
+                    continue;
+                }
+                if lo == Some(*excluded) {
+                    lo = excluded.checked_add(1);
+                    changed = true;
+                }
+                if hi == Some(*excluded) {
+                    hi = excluded.checked_sub(1);
+                    changed = true;
+                }
+            }
+            if let (Some(a), Some(b)) = (lo, hi)
+                && a > b
+            {
+                return Abs::Bottom;
+            }
+        }
+        Abs::Int { lo, hi }
+    }
+
+    fn tighten_seq(&self, target: &Expr, item: Box<Abs>, mut max: Option<usize>) -> Abs {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (expr, excluded) in &self.seq_ne {
+                if expr != target {
+                    continue;
+                }
+                if max == Some(*excluded) {
+                    if *excluded == 0 {
+                        return Abs::Bottom;
+                    }
+                    max = Some(excluded - 1);
+                    changed = true;
+                }
+            }
+        }
+        Abs::Seq { item, max }
     }
 
     fn seq_limit(&self, target: &Expr) -> Option<usize> {
@@ -469,6 +619,19 @@ fn const_int(expr: &Expr, binds: &[(usize, Option<&Expr>)]) -> Option<i64> {
                 return None;
             };
             const_int(inner, binds)?.checked_neg()
+        }
+        Expr::Apply(Op::Math(math), args) => {
+            let [left, right] = args.as_slice() else {
+                return None;
+            };
+            let a = const_int(left, binds)?;
+            let b = const_int(right, binds)?;
+            match math {
+                Math::Add => a.checked_add(b),
+                Math::Subtract => a.checked_sub(b),
+                Math::Multiply => a.checked_mul(b),
+                _ => None,
+            }
         }
         Expr::Local(slot) => {
             let (_, Some(value)) = binds.iter().rev().find(|(bound, _)| bound == slot)? else {
@@ -600,10 +763,31 @@ fn extract_facts<'e>(
         Expr::Apply(Op::Differ, args) if polarity == Polarity::Negative => {
             record_equal(args, binds, facts);
         }
+        Expr::Apply(Op::Differ, args) if polarity == Polarity::Positive => {
+            record_differ(args, binds, facts);
+        }
+        Expr::Apply(Op::Equal, args) if polarity == Polarity::Negative => {
+            record_differ(args, binds, facts);
+        }
         Expr::Apply(Op::Set(SetOp::Has), args) if polarity == Polarity::Positive => {
             record_set_has(args, binds, facts);
         }
         _ => {}
+    }
+}
+
+fn record_differ(args: &[Expr], binds: &[(usize, Option<&Expr>)], facts: &mut Facts) {
+    let [left, right] = args else {
+        return;
+    };
+    if let Some(constant) = const_int(right, binds)
+        && let Some(lhs) = norm(left, binds)
+    {
+        facts.add_int_ne(lhs, constant);
+    } else if let Some(constant) = const_int(left, binds)
+        && let Some(rhs) = norm(right, binds)
+    {
+        facts.add_int_ne(rhs, constant);
     }
 }
 
@@ -689,10 +873,14 @@ impl<'e> Env<'e> {
         match value {
             Abs::Int { lo, hi } => {
                 let (bound_lo, bound_hi) = self.facts.int_bound(&key);
-                if bound_lo.is_some() || bound_hi.is_some() {
+                let clamped = if bound_lo.is_some() || bound_hi.is_some() {
                     clamp_int(lo, hi, bound_lo, bound_hi)
                 } else {
                     Abs::Int { lo, hi }
+                };
+                match clamped {
+                    Abs::Int { lo, hi } => self.facts.tighten_int(&key, lo, hi),
+                    other => other,
                 }
             }
             Abs::Seq { item, max } => {
@@ -701,12 +889,15 @@ impl<'e> Env<'e> {
                     (None, Some(limit)) => Some(limit),
                     (have, None) => have,
                 };
-                Abs::Seq { item, max }
+                self.facts.tighten_seq(&key, item, max)
             }
             Abs::Top => {
                 let (bound_lo, bound_hi) = self.facts.int_bound(&key);
                 if bound_lo.is_some() || bound_hi.is_some() {
-                    return clamp_int(None, None, bound_lo, bound_hi);
+                    return match clamp_int(None, None, bound_lo, bound_hi) {
+                        Abs::Int { lo, hi } => self.facts.tighten_int(&key, lo, hi),
+                        other => other,
+                    };
                 }
                 if let Some(values) = self.facts.set_values(&key) {
                     return values
@@ -881,12 +1072,31 @@ impl<'e> Env<'e> {
         }
     }
 
+    fn eval_fold_step(
+        &mut self,
+        (total_slot, item_slot): (usize, usize),
+        acc: &Abs,
+        elem: &Abs,
+        body: &'e Expr,
+    ) -> Abs {
+        self.locals.push((total_slot, acc.clone()));
+        self.locals.push((item_slot, elem.clone()));
+        self.binds.push((total_slot, None));
+        self.binds.push((item_slot, None));
+        let next = self.eval(body);
+        self.binds.pop();
+        self.binds.pop();
+        self.locals.pop();
+        self.locals.pop();
+        next
+    }
+
     fn eval_fold(
         &mut self,
         kind: Shelf,
         source: &'e Expr,
         start: &'e Expr,
-        (total_slot, item_slot): (usize, usize),
+        slots: (usize, usize),
         body: &'e Expr,
     ) -> Abs {
         let src = self.eval(source);
@@ -894,24 +1104,35 @@ impl<'e> Env<'e> {
         if matches!(src, Abs::Bottom) || matches!(init, Abs::Bottom) {
             return Abs::Bottom;
         }
-        let elem = match (kind, src) {
-            (Shelf::Set, Abs::Set(elem)) | (Shelf::Seq, Abs::Seq { item: elem, .. }) => *elem,
+        let (elem, max_steps) = match (kind, src) {
+            (Shelf::Set, Abs::Set(elem)) => {
+                let bound = elem.cardinality();
+                (*elem, bound)
+            }
+            (Shelf::Seq, Abs::Seq { item, max }) => (*item, max),
             _ => return Abs::Top,
         };
-        if matches!(elem, Abs::Bottom) {
+        if matches!(elem, Abs::Bottom) || max_steps == Some(0) {
             return init;
         }
+        if let Some(limit) = max_steps
+            && limit <= MAX_FOLD_UNROLL
+        {
+            let mut acc = init;
+            for _ in 0..limit {
+                let next = self.eval_fold_step(slots, &acc, &elem, body);
+                let joined = acc.join(&next);
+                if joined == acc {
+                    break;
+                }
+                acc = joined;
+            }
+            return acc;
+        }
+        let empty = Thresholds::default();
         let mut acc = init;
         for step in 0..FOLD_STEPS {
-            self.locals.push((total_slot, acc.clone()));
-            self.locals.push((item_slot, elem.clone()));
-            self.binds.push((total_slot, None));
-            self.binds.push((item_slot, None));
-            let next = self.eval(body);
-            self.binds.pop();
-            self.binds.pop();
-            self.locals.pop();
-            self.locals.pop();
+            let next = self.eval_fold_step(slots, &acc, &elem, body);
             let joined = acc.join(&next);
             if joined == acc {
                 return acc;
@@ -919,18 +1140,10 @@ impl<'e> Env<'e> {
             acc = if step + 2 < FOLD_STEPS {
                 joined
             } else {
-                acc.widen(&joined)
+                acc.widen(&joined, &empty)
             };
         }
-        self.locals.push((total_slot, acc.clone()));
-        self.locals.push((item_slot, elem));
-        self.binds.push((total_slot, None));
-        self.binds.push((item_slot, None));
-        let check = self.eval(body);
-        self.binds.pop();
-        self.binds.pop();
-        self.locals.pop();
-        self.locals.pop();
+        let check = self.eval_fold_step(slots, &acc, &elem, body);
         if check.subset_of(&acc) { acc } else { Abs::Top }
     }
 
@@ -986,10 +1199,10 @@ impl<'e> Env<'e> {
             }
             Op::InTlcOrder => match args.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
-                Some(Abs::Set(elem)) => Abs::Seq {
-                    item: elem,
-                    max: None,
-                },
+                Some(Abs::Set(elem)) => {
+                    let max = elem.cardinality();
+                    Abs::Seq { item: elem, max }
+                }
                 _ => Abs::Top,
             },
             Op::Set(set_op) => self.eval_set(set_op, args),
@@ -1075,6 +1288,19 @@ impl<'e> Env<'e> {
     fn eval_set(&mut self, op: SetOp, args: &'e [Expr]) -> Abs {
         match (op, args) {
             (SetOp::Has | SetOp::IsSubset, _) => Abs::Bool,
+            (SetOp::Size, [set_expr]) => match self.eval(set_expr) {
+                Abs::Bottom => Abs::Bottom,
+                Abs::Set(elem) => Abs::Int {
+                    lo: Some(0),
+                    hi: elem
+                        .cardinality()
+                        .and_then(|limit| i64::try_from(limit).ok()),
+                },
+                _ => Abs::Int {
+                    lo: Some(0),
+                    hi: None,
+                },
+            },
             (SetOp::Size, _) => Abs::Int {
                 lo: Some(0),
                 hi: None,
@@ -1120,6 +1346,19 @@ impl<'e> Env<'e> {
     fn eval_map(&mut self, op: MapOp, args: &'e [Expr]) -> Abs {
         match (op, args) {
             (MapOp::Has, _) => Abs::Bool,
+            (MapOp::Size, [map_expr]) => match self.eval(map_expr) {
+                Abs::Bottom => Abs::Bottom,
+                Abs::Map { key, .. } => Abs::Int {
+                    lo: Some(0),
+                    hi: key
+                        .cardinality()
+                        .and_then(|limit| i64::try_from(limit).ok()),
+                },
+                _ => Abs::Int {
+                    lo: Some(0),
+                    hi: None,
+                },
+            },
             (MapOp::Size, _) => Abs::Int {
                 lo: Some(0),
                 hi: None,
@@ -1313,6 +1552,135 @@ fn step_all(
     produced
 }
 
+fn field_root(expr: &Expr) -> Option<usize> {
+    match expr {
+        Expr::Field(position) => Some(*position),
+        Expr::Get(inner, _) => field_root(inner),
+        Expr::Apply(Op::Seq(SeqOp::Size) | Op::Map(MapOp::MustGet), args) => {
+            args.first().and_then(field_root)
+        }
+        _ => None,
+    }
+}
+
+fn record_threshold(
+    target: &Expr,
+    constant: i64,
+    binds: &[(usize, Option<&Expr>)],
+    out: &mut [Thresholds],
+) {
+    let Some(normed) = norm(target, binds) else {
+        return;
+    };
+    let Some(pos) = field_root(&normed) else {
+        return;
+    };
+    let Some(bucket) = out.get_mut(pos) else {
+        return;
+    };
+    if matches!(normed, Expr::Apply(Op::Seq(SeqOp::Size), _)) {
+        bucket.add_seq(constant);
+    } else {
+        bucket.add_int(constant);
+    }
+}
+
+fn collect_thresholds_expr<'e>(
+    expr: &'e Expr,
+    binds: &mut Vec<(usize, Option<&'e Expr>)>,
+    out: &mut [Thresholds],
+) {
+    match expr {
+        Expr::And(left, right) | Expr::Or(left, right) => {
+            collect_thresholds_expr(left, binds, out);
+            collect_thresholds_expr(right, binds, out);
+        }
+        Expr::Bind { slot, value, body } => {
+            collect_thresholds_expr(value, binds, out);
+            binds.push((*slot, Some(value)));
+            collect_thresholds_expr(body, binds, out);
+            binds.pop();
+        }
+        Expr::Choose(test, yes, no) => {
+            collect_thresholds_expr(test, binds, out);
+            collect_thresholds_expr(yes, binds, out);
+            collect_thresholds_expr(no, binds, out);
+        }
+        Expr::Apply(Op::Differ | Op::Equal | Op::Order(_), args) => {
+            if let [left, right] = args.as_slice() {
+                if let Some(constant) = const_int(right, binds) {
+                    record_threshold(left, constant, binds, out);
+                } else if let Some(constant) = const_int(left, binds) {
+                    record_threshold(right, constant, binds, out);
+                }
+            }
+            for arg in args {
+                collect_thresholds_expr(arg, binds, out);
+            }
+        }
+        Expr::Apply(_, args) => {
+            for arg in args {
+                collect_thresholds_expr(arg, binds, out);
+            }
+        }
+        Expr::Record(fields) => {
+            for (_, inner) in fields {
+                collect_thresholds_expr(inner, binds, out);
+            }
+        }
+        Expr::With(base, changes) => {
+            collect_thresholds_expr(base, binds, out);
+            for (_, inner) in changes {
+                collect_thresholds_expr(inner, binds, out);
+            }
+        }
+        Expr::Get(inner, _) => collect_thresholds_expr(inner, binds, out),
+        Expr::SetOf(items) | Expr::SeqOf(items) => {
+            for item in items {
+                collect_thresholds_expr(item, binds, out);
+            }
+        }
+        Expr::MapOf(entries) => {
+            for (k, v) in entries {
+                collect_thresholds_expr(k, binds, out);
+                collect_thresholds_expr(v, binds, out);
+            }
+        }
+        Expr::Fold {
+            source,
+            start,
+            body,
+            ..
+        } => {
+            collect_thresholds_expr(source, binds, out);
+            collect_thresholds_expr(start, binds, out);
+            collect_thresholds_expr(body, binds, out);
+        }
+        Expr::Sweep { source, body, .. } => {
+            collect_thresholds_expr(source, binds, out);
+            collect_thresholds_expr(body, binds, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_thresholds(field_count: usize, actions: &[Action]) -> Vec<Thresholds> {
+    let mut out = vec![Thresholds::default(); field_count];
+    let mut binds = Vec::new();
+    for action in actions {
+        binds.clear();
+        collect_thresholds_expr(action.guard.expr(), &mut binds, &mut out);
+        for update in action.updates.iter().flatten() {
+            binds.clear();
+            collect_thresholds_expr(update.expr(), &mut binds, &mut out);
+        }
+    }
+    for bucket in &mut out {
+        bucket.finish();
+    }
+    out
+}
+
 fn is_post_fixpoint(produced: &[Abs], candidate: &[Abs]) -> bool {
     produced
         .iter()
@@ -1334,6 +1702,9 @@ pub(crate) fn infer(
         .filter(|pick| pick.script.is_none())
         .map(|pick| ((pick.action, pick.input), pick.from.expr()))
         .collect();
+    let thresholds = collect_thresholds(initial.len(), actions);
+    let max_thresholds = thresholds.iter().map(Thresholds::len).max().unwrap_or(0);
+    let widen_steps = WIDEN_STEPS.saturating_add(max_thresholds.saturating_mul(2));
     let mut seed = vec![Abs::Bottom; initial.len()];
     for state in starts {
         for (slot, value) in seed.iter_mut().zip(state) {
@@ -1342,7 +1713,7 @@ pub(crate) fn infer(
     }
     let mut current = seed.clone();
     let mut converged = false;
-    for step in 0..(DIRECT_STEPS + WIDEN_STEPS) {
+    for step in 0..DIRECT_STEPS.saturating_add(widen_steps) {
         let produced = step_all(&current, &seed, actions, &pick_map);
         let joined: Vec<Abs> = current
             .iter()
@@ -1359,7 +1730,8 @@ pub(crate) fn infer(
             current
                 .iter()
                 .zip(&joined)
-                .map(|(old, new)| old.widen(new))
+                .zip(&thresholds)
+                .map(|((old, new), field_thresholds)| old.widen(new, field_thresholds))
                 .collect()
         };
     }
@@ -1706,6 +2078,200 @@ mod tests {
             domains[1],
             Domain::Int { lo: 0, hi: 3 },
             "picking from a set of 1..=3 bounds the written field to 0..=3"
+        );
+    }
+
+    #[test]
+    fn a_differ_guard_with_unit_step_infers_a_finite_int_domain() {
+        let up = action(
+            Vec::new(),
+            Expr::Apply(
+                Op::Differ,
+                vec![Expr::Field(0), Expr::Const(Value::Int(999_999))],
+            ),
+            vec![Some(Expr::Apply(
+                Op::Math(Math::Add),
+                vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+            ))],
+        );
+        assert_eq!(
+            infer(&[Domain::Any], &[vec![Value::Int(0)]], &[up], &[]),
+            [Domain::Int { lo: 0, hi: 999_999 }],
+            "x != 999999 with x' = x + 1 from 0 closes at 0..=999999"
+        );
+
+        let down = action(
+            Vec::new(),
+            Expr::Apply(Op::Differ, vec![Expr::Field(0), Expr::Const(Value::Int(0))]),
+            vec![Some(Expr::Apply(
+                Op::Math(Math::Subtract),
+                vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+            ))],
+        );
+        assert_eq!(
+            infer(&[Domain::Any], &[vec![Value::Int(999_999)]], &[down], &[]),
+            [Domain::Int { lo: 0, hi: 999_999 }],
+            "x != 0 with x' = x - 1 from 999999 closes at 0..=999999"
+        );
+    }
+
+    #[test]
+    fn a_differ_guard_that_steps_over_the_excluded_value_stays_any() {
+        let skip = action(
+            Vec::new(),
+            Expr::Apply(
+                Op::Differ,
+                vec![Expr::Field(0), Expr::Const(Value::Int(999_999))],
+            ),
+            vec![Some(Expr::Apply(
+                Op::Math(Math::Add),
+                vec![Expr::Field(0), Expr::Const(Value::Int(2))],
+            ))],
+        );
+        assert_eq!(
+            infer(&[Domain::Any], &[vec![Value::Int(0)]], &[skip], &[]),
+            [Domain::Any],
+            "x != 999999 with x' = x + 2 from 0 skips 999999 and must stay Any"
+        );
+    }
+
+    #[test]
+    fn a_differ_guard_on_sequence_length_bounds_the_sequence() {
+        let grow = action(
+            Vec::new(),
+            Expr::Apply(
+                Op::Differ,
+                vec![
+                    Expr::Apply(Op::Seq(SeqOp::Size), vec![Expr::Field(0)]),
+                    Expr::Const(Value::Int(20)),
+                ],
+            ),
+            vec![Some(Expr::Apply(
+                Op::Seq(SeqOp::Push),
+                vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+            ))],
+        );
+        assert_eq!(
+            infer(
+                &[Domain::Any],
+                &[vec![Value::seq(Vec::new())]],
+                &[grow],
+                &[]
+            ),
+            [Domain::Seq {
+                item: Box::new(Domain::Int { lo: 1, hi: 1 }),
+                max: 20,
+            }],
+            "xs.length() != 20 with append closes at max length 20"
+        );
+    }
+
+    #[test]
+    fn foldl_over_a_bounded_list_preserves_length_and_bounds_accumulators() {
+        let starts = vec![vec![
+            Value::seq(vec![
+                Value::Int(0),
+                Value::Int(1),
+                Value::Int(2),
+                Value::Int(3),
+            ]),
+            Value::Int(0),
+        ]];
+        let rebuild = action(
+            Vec::new(),
+            Expr::Const(Value::Bool(true)),
+            vec![
+                Some(Expr::Fold {
+                    shelf: earnest_ir::Shelf::Seq,
+                    source: Box::new(Expr::Field(0)),
+                    start: Box::new(Expr::SeqOf(Vec::new())),
+                    total: 0,
+                    item: 1,
+                    body: Box::new(Expr::Apply(
+                        Op::Seq(SeqOp::Push),
+                        vec![Expr::Local(0), Expr::Local(1)],
+                    )),
+                }),
+                Some(Expr::Fold {
+                    shelf: earnest_ir::Shelf::Seq,
+                    source: Box::new(Expr::Field(0)),
+                    start: Box::new(Expr::Const(Value::Int(0))),
+                    total: 2,
+                    item: 3,
+                    body: Box::new(Expr::Apply(
+                        Op::Math(Math::Add),
+                        vec![Expr::Local(2), Expr::Const(Value::Int(1))],
+                    )),
+                }),
+            ],
+        );
+        let domains = infer(&[Domain::Any, Domain::Any], &starts, &[rebuild], &[]);
+        assert_eq!(
+            domains[0],
+            Domain::Seq {
+                item: Box::new(Domain::Int { lo: 0, hi: 3 }),
+                max: 4,
+            },
+            "foldl rebuilding a 4-element list keeps max length 4"
+        );
+        assert_eq!(
+            domains[1],
+            Domain::Int { lo: 0, hi: 4 },
+            "foldl counting a 4-element list closes at 0..=4"
+        );
+    }
+
+    #[test]
+    fn fold_over_a_finite_set_and_in_tlc_order_preserve_length() {
+        let starts = vec![vec![
+            Value::set(BTreeSet::from([
+                Value::Int(1),
+                Value::Int(2),
+                Value::Int(3),
+            ])),
+            Value::seq(Vec::new()),
+            Value::seq(Vec::new()),
+        ]];
+        let step = action(
+            Vec::new(),
+            Expr::Const(Value::Bool(true)),
+            vec![
+                None,
+                Some(Expr::Fold {
+                    shelf: earnest_ir::Shelf::Set,
+                    source: Box::new(Expr::Field(0)),
+                    start: Box::new(Expr::SeqOf(Vec::new())),
+                    total: 0,
+                    item: 1,
+                    body: Box::new(Expr::Apply(
+                        Op::Seq(SeqOp::Push),
+                        vec![Expr::Local(0), Expr::Local(1)],
+                    )),
+                }),
+                Some(Expr::Apply(Op::InTlcOrder, vec![Expr::Field(0)])),
+            ],
+        );
+        let domains = infer(
+            &[Domain::Any, Domain::Any, Domain::Any],
+            &starts,
+            &[step],
+            &[],
+        );
+        assert_eq!(
+            domains[1],
+            Domain::Seq {
+                item: Box::new(Domain::Int { lo: 1, hi: 3 }),
+                max: 3,
+            },
+            "folding a set of 1..=3 into a list keeps max length 3"
+        );
+        assert_eq!(
+            domains[2],
+            Domain::Seq {
+                item: Box::new(Domain::Int { lo: 1, hi: 3 }),
+                max: 3,
+            },
+            "inTlcOrder on a set of 1..=3 keeps max length 3"
         );
     }
 }
