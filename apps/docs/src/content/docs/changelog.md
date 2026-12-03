@@ -5,6 +5,16 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.4
+
+- **Unmarked Quint files are not parsed:** a `.qnt` file in a searched folder that holds no mark, and that no marked file imports, is no longer parsed. A mistake in such a file is no longer reported as `unreadable`, so a folder whose only problem was that file exits 0 where it exited 1. The file is still read when it is named on the command line, imported by a marked file, or named by an old `earnest.quint.json`.
+- **Unbounded integers in `--domains`:** `--domains` reports an integer with no proven bound as `guessed`, and names the action whose update has no bound. Such an integer is stored in a guessed range of 65,536 values, so its record keeps packed rows. A value outside the range is still checked, with the same states and verdicts. A made-up model of 994,978 states with one unbounded count in a record takes 0.9 s and 153 MiB, where it took 5.4 s and 693 MiB.
+- **A value read many times is held once:** a `val` or an argument that is read many times is held in one slot. A made-up chain of 14 values takes 11 MiB and 0.02 s, where it took 6,260 MiB and 84 s.
+- **One model out of a folder:** selecting one model out of a folder of 43 files takes 0.3 s and 45 MiB, where it took 2 to 3 s and 480 MiB.
+- **A fold is worked out once:** a folded list held in a `val` is folded once for each combination of inputs. A made-up model of 262,982 states takes 3.0 s of CPU, where it took 9.8 s.
+
+Together, a project folder of 53 Quint checks finishes in 35 to 52 s at a peak of 253 MiB, where 0.3.3 took 705 s and 3,681 MiB, with the same verdict and state count for every check. The owner measured this in a Linux container with 2 CPUs and 7 GiB.
+
 ## December 2026: 0.3.3
 
 A Quint check built from the typecheck no longer copies every id's type for each instance it reaches. It copies no module of a setup it does not reach. A check of runs only that reaches five instances of a spec with a 200-variant `match` now peaks at 92 MiB, where it took 1,671 MiB. A setup checked beside its sibling setups takes what it takes alone: 91 MiB, where it took 1,333 MiB. The checks built are the same.

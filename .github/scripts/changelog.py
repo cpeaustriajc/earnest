@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-EARNEST_EPOCH_PARENT = "08b6db3954b7b6ca33ca69029cc6525410e13175"
+EARNEST_EPOCH_PARENT = "bad30433916db364e11a9928962a932f3a8fa0eb"
 DEFAULT_CONFIG = "cliff.toml"
 DEFAULT_OUTPUT = "CHANGELOG.md"
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
