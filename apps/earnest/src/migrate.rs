@@ -651,8 +651,6 @@ fn entry_text(
     text
 }
 
-/// The `.qnt` files the entries of an old `earnest.quint.json` name, as [`migration`] looks up
-/// their places: none when the file can't be read as a list of checks.
 pub(crate) fn files_named(checks: &Path) -> Vec<PathBuf> {
     let folder = checks.parent().unwrap_or_else(|| Path::new(""));
     let read = fs::read_to_string(checks)

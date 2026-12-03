@@ -14,7 +14,7 @@ use earnest_diagnostics::{Place, Problem};
 use earnest_ir::{Code, Expr, Op};
 use earnest_quint::{Located, Runs, Setup, Typechecked};
 use earnest_quint_syntax::{Parsed, Target, on_a_stack_of, on_large_stack, read};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io;
@@ -564,9 +564,9 @@ struct Read {
 }
 
 fn read_to_plan(real_file: &Path, shown: &str, reading: Reading) -> Option<Result<Read, Problem>> {
-    let unmarked =
-        fs::read(real_file).is_ok_and(|bytes| !may_hold_a_mark(&String::from_utf8_lossy(&bytes)));
-    if unmarked && reading == Reading::WhenMarked {
+    if reading == Reading::WhenMarked
+        && fs::read(real_file).is_ok_and(|bytes| !may_hold_a_mark(&String::from_utf8_lossy(&bytes)))
+    {
         return None;
     }
     Some(
@@ -1243,7 +1243,8 @@ impl QuintPlan {
         assign_positions(&mut checks);
         let checks = filter_checks(checks, &places, selection);
         let mut places = places;
-        places.retain(|file, _| checks.iter().any(|job| job.real == *file));
+        let checked: HashSet<&PathBuf> = checks.iter().map(|job| &job.real).collect();
+        places.retain(|file, _| checked.contains(file));
         Self {
             checks,
             places,
@@ -1667,6 +1668,11 @@ mod tests {
         names.sort_unstable();
         let expected: Vec<String> = (1..=SPECS).map(|index| format!("Check{index}")).collect();
         assert_eq!(names, expected, "every marked module is a check");
+        assert_eq!(
+            plan.places.len(),
+            SPECS,
+            "the plan keeps the places of the files that hold its checks, and no other"
+        );
         let mut specs: Vec<String> = (1..=SPECS)
             .map(|index| format!("spec{index}.qnt"))
             .collect();
@@ -1690,6 +1696,38 @@ mod tests {
             "named on the command line, the unmarked file is read and said to be no model"
         );
         assert!(parses_in(folder.path()).contains(&"all.qnt".to_owned()));
+    }
+
+    #[test]
+    fn an_unmarked_file_an_old_checks_file_names_is_read_so_its_marks_can_be_written() {
+        use super::{QuintPlan, Selection};
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        fs::write(
+            folder.path().join("named.qnt"),
+            "module Named {\n\tvar x: int\n\taction init = x' = 0\n\taction step = x' = x\n\tval inv = x == 0\n}\n",
+        )
+        .expect("the spec can be written");
+        fs::write(
+            folder.path().join("earnest.quint.json"),
+            r#"{"checks": [{"file": "named.qnt", "main": "Named", "invariants": ["inv"]}]}"#,
+        )
+        .expect("the old checks file can be written");
+        let listed = discover(&[folder.path().to_path_buf()])
+            .expect("the folder is discovered")
+            .listed;
+        let plan = QuintPlan::plan(&listed, 1, Selection::default());
+        assert_eq!(parses_in(folder.path()), vec!["named.qnt".to_owned()]);
+        assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+        let said: String = plan.problems[0]
+            .problems()
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        assert!(
+            said.contains("above `module Named` (`named.qnt:1`)"),
+            "the old checks file is answered with where each mark goes: {said}"
+        );
     }
 
     #[test]

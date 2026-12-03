@@ -19,7 +19,7 @@ pub(crate) use views::{Labels, Viewing};
 
 const VALUES: [&str; 4] = ["val", "def", "pureval", "puredef"];
 const TEMPORAL: &str = "temporal";
-const DOC_SLASHES: &str = "///";
+pub(crate) const DOC_SLASHES: &str = "///";
 const UNSPACED_MARK: &str = "check";
 const RUN: &str = "run";
 const INIT: &str = "init";

@@ -93,8 +93,6 @@ pub(crate) struct Places {
     meanings: HashMap<u64, (u64, u64)>,
 }
 
-/// Whether reading a file's places also keeps what each definition means, which only a
-/// comparison with an earlier commit needs, and which costs a pass over every expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Meanings {
     Kept,
@@ -297,8 +295,6 @@ impl Mapped {
 }
 
 impl Places {
-    /// The places of a file the front end read: its modules, where each name is written, and
-    /// what the marks and the checks of the file need to know of each definition.
     pub(crate) fn from_parsed(parsed: &Parsed, meanings: Meanings) -> Self {
         Self::read(parsed.modules(), Mapped::of_spots(parsed.spots()), meanings)
     }

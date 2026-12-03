@@ -1,12 +1,12 @@
-use crate::view_marks::is_view_line;
+use crate::plan::DOC_SLASHES;
+use crate::view_marks::{UNSPACED_VIEW, is_view_line};
 
 const MARK: &str = "@check";
 const BROKEN: &str = "broken";
 const REACHABLE: &str = "reachable";
 const UNSPACED: &str = "check";
 const INIT: &str = "init";
-const MARK_WORDS: [&str; 2] = ["check", "view"];
-const DOC_SLASHES: &str = "///";
+const MARK_WORDS: [&str; 2] = [UNSPACED, UNSPACED_VIEW];
 const SKIPPED_AFTER_SLASHES: [char; 4] = [' ', '\t', '/', '@'];
 const STEP: &str = "step";
 
@@ -159,19 +159,19 @@ pub(crate) fn commented_mark(written: &str, below: &str) -> String {
     )
 }
 
-/// Whether the text of a `.qnt` file may hold a mark, or a line that earnest reports as a mark
-/// written wrong: `@check` or `@view` in any case and anywhere, or a doc comment whose text
-/// starts with `check` or `view`, as Quint hands over `///@check`. When it is false, the file
-/// holds no check and nothing about marks to report, so planning need not read it as Quint.
 pub(crate) fn may_hold_a_mark(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let starts_a_word = |rest: &str| MARK_WORDS.iter().any(|word| rest.starts_with(word));
-    let after_at = lower
+    let starts_a_word = |rest: &str| {
+        MARK_WORDS.iter().any(|word| {
+            rest.get(..word.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(word))
+        })
+    };
+    let after_at = text
         .match_indices('@')
-        .any(|(at, _)| lower.get(at.saturating_add(1)..).is_some_and(starts_a_word));
+        .any(|(at, _)| text.get(at.saturating_add(1)..).is_some_and(starts_a_word));
     after_at
-        || lower.match_indices(DOC_SLASHES).any(|(at, _)| {
-            let after = lower
+        || text.match_indices(DOC_SLASHES).any(|(at, _)| {
+            let after = text
                 .get(at.saturating_add(DOC_SLASHES.len())..)
                 .unwrap_or_default();
             let one_dropped = after
@@ -500,6 +500,49 @@ pub(crate) fn how_to_mark() -> String {
 #[cfg(test)]
 mod tests {
     use super::{Chosen, Kind, Mark, Role, may_hold_a_mark, read_doc};
+    use crate::view_marks::is_view_line;
+
+    #[test]
+    fn every_doc_line_earnest_reads_as_a_mark_or_a_mark_written_wrong_passes_the_text_filter() {
+        for line in [
+            "@check",
+            "@check inv",
+            "@check broken inv",
+            "@CHECK inv",
+            "@Check, inv",
+            "@checkinv",
+            "@ check inv",
+            "check inv",
+            "Check inv",
+            "check: inv",
+            "checks inv",
+            "@chek inv",
+            "@view state",
+            "@view group",
+            "@VIEW state",
+            "view state",
+            "@viewstate",
+            "@ view",
+            "@check(inv)",
+            "  @check   inv",
+            "@check\tinv",
+            "@check broken",
+            "chekc inv",
+        ] {
+            let doc = read_doc(line);
+            let read_as_a_mark = doc.is_marked() || is_view_line(line.trim());
+            for written in [
+                format!("///{line}"),
+                format!("/// {line}"),
+                format!("///\t{line}"),
+            ] {
+                assert!(
+                    !read_as_a_mark || may_hold_a_mark(&written),
+                    "`{written}` is read as a mark, and the text filter skips it"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_file_may_hold_a_mark_when_any_line_earnest_reads_as_one_is_there() {
