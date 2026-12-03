@@ -10,6 +10,7 @@ use crate::view_marks::{
     unspaced_view_mark, view_on_module, view_unseen,
 };
 use earnest_diagnostics::{Place, Problem};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -37,7 +38,7 @@ impl Labels {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Viewing {
     seen: BTreeSet<Spot>,
     marked: Vec<(String, Spot, Problem)>,

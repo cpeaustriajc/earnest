@@ -2,7 +2,7 @@ use crate::arguments::Verify;
 use crate::cache::{Cache, Key};
 use crate::changes::{Compare, check_base, rule_changes};
 use crate::commands::{Exit, Gathered, gather, limits_of, refusing, say_what_is_unread};
-use crate::discovery::discover;
+use crate::discovery::{Listed, discover};
 use crate::print::{
     CheckedMeta, DomainReport, Empty, Since, Verified, meta_of, to_stderr, to_stdout,
 };
@@ -12,7 +12,7 @@ use crate::run::{
     Bounds, Checked, Expecting, Graphs, Search, Stops, checked, explore_expecting, explore_one,
 };
 use crate::select::{Target, select_with_removed};
-use earnest_check::stopped_by_time_limit;
+use crate::unchanged::{Fresh, Outcome, Serving, Unchanged};
 use std::path::Path;
 use std::ptr;
 use std::sync::Mutex;
@@ -86,15 +86,6 @@ fn cached_as(file: &ModelFile) -> String {
     }
 }
 
-fn is_lasting(key: &Key, checked: &Checked) -> bool {
-    !(key.has_time_limit()
-        && checked
-            .result
-            .reason
-            .as_deref()
-            .is_some_and(stopped_by_time_limit))
-}
-
 fn keep(entry: &Entry<'_>, cache: &Cache) {
     if entry.fresh.is_empty() {
         return;
@@ -104,12 +95,7 @@ fn keep(entry: &Entry<'_>, cache: &Cache) {
         .stored
         .iter()
         .filter(still_current)
-        .chain(
-            entry
-                .fresh
-                .iter()
-                .filter(|fresh| is_lasting(&entry.key, fresh)),
-        )
+        .chain(entry.fresh.iter().filter(|fresh| entry.key.lasts(fresh)))
         .cloned()
         .collect();
     if let Err(error) = cache.store(&entry.key, &models) {
@@ -121,7 +107,7 @@ fn keep(entry: &Entry<'_>, cache: &Cache) {
 }
 
 fn keep_one(cache: &Cache, lock: &Mutex<()>, key: &Key, path: &str, fresh: &Checked) {
-    if !is_lasting(key, fresh) {
+    if !key.lasts(fresh) {
         return;
     }
     let Ok(_guard) = lock.lock() else {
@@ -216,6 +202,62 @@ enum Streamed {
     Checked(Box<StreamedChecked>),
     Unreadable(ModelFile),
     Error(String),
+}
+
+fn outcome_of(streamed: &Streamed, name: &str, fresh: &Fresh) -> Option<Outcome> {
+    match streamed {
+        Streamed::Checked(done) if fresh.lasts(&done.checked) => Some(Outcome::Checked {
+            name: name.to_owned(),
+            declared: done.declared.clone(),
+            checked: Box::new(done.checked.clone()),
+            meta: Box::new(done.meta.clone()),
+        }),
+        Streamed::Unreadable(ModelFile {
+            declared,
+            content: Content::Unreadable(problems),
+            ..
+        }) => Some(Outcome::Unreadable {
+            name: name.to_owned(),
+            declared: declared.clone(),
+            problems: problems.clone(),
+        }),
+        Streamed::Checked(_) | Streamed::Unreadable(_) | Streamed::Error(_) => None,
+    }
+}
+
+fn keep_fresh(unchanged: &Unchanged, fresh: Fresh, streamed: &[Streamed]) {
+    let outcomes: Option<Vec<Outcome>> = fresh
+        .checks()
+        .iter()
+        .map(|(at, name)| outcome_of(streamed.get(*at)?, name, &fresh))
+        .collect();
+    if let Some(outcomes) = outcomes {
+        unchanged.keep(fresh, outcomes);
+    }
+}
+
+fn streamed_of(path: String, outcome: Outcome) -> Streamed {
+    match outcome {
+        Outcome::Checked {
+            declared,
+            checked,
+            meta,
+            ..
+        } => Streamed::Checked(Box::new(StreamedChecked {
+            path,
+            declared,
+            checked: served(&checked),
+            meta: *meta,
+        })),
+        Outcome::Unreadable {
+            declared, problems, ..
+        } => Streamed::Unreadable(ModelFile {
+            path,
+            source: String::new(),
+            declared,
+            content: Content::Unreadable(problems),
+        }),
+    }
 }
 
 fn check_streamed_one(
@@ -317,22 +359,27 @@ fn verify_with_rule(
     )
 }
 
-fn verify_streamed(
+fn streamed_quint(
+    listed: &[Listed],
     arguments: &Verify,
     bounds: Bounds,
-    domains: DomainReport,
-    empty: Empty,
-) -> Result<Exit, String> {
-    let model = arguments.selection.models.model.as_deref();
-    let discovered = discover(&arguments.selection.models.paths)?;
-    let quint_plan = QuintPlan::plan(
-        &discovered.listed,
-        bounds.jobs,
-        Selection { model, rule: None },
+    (domains, selection): (DomainReport, Selection<'_>),
+) -> (Vec<ModelFile>, Vec<Streamed>) {
+    let unchanged = Unchanged::under(
+        Path::new(HERE),
+        bounds,
+        domains,
+        if arguments.no_cache {
+            Serving::Withheld
+        } else {
+            Serving::Given
+        },
     );
+    let mut quint_plan = QuintPlan::plan_keeping(listed, bounds.jobs, selection, Some(&unchanged));
+    let (kept, fresh) = quint_plan.take_kept();
     let cache = Cache::under(Path::new(HERE));
     let cache_lock = Mutex::new(());
-    let (quint_problems, streamed) = quint_plan.run_streaming(bounds.jobs, |file, helpers| {
+    let (quint_problems, mut streamed) = quint_plan.run_streaming(bounds.jobs, |file, helpers| {
         check_streamed_one(
             file,
             arguments,
@@ -342,6 +389,30 @@ fn verify_streamed(
             helpers,
         )
     });
+    for each in fresh {
+        keep_fresh(&unchanged, each, &streamed);
+    }
+    streamed.extend(
+        kept.into_iter()
+            .map(|(path, outcome)| streamed_of(path, outcome)),
+    );
+    (quint_problems, streamed)
+}
+
+fn verify_streamed(
+    arguments: &Verify,
+    bounds: Bounds,
+    domains: DomainReport,
+    empty: Empty,
+) -> Result<Exit, String> {
+    let model = arguments.selection.models.model.as_deref();
+    let discovered = discover(&arguments.selection.models.paths)?;
+    let (quint_problems, streamed) = streamed_quint(
+        &discovered.listed,
+        arguments,
+        bounds,
+        (domains, Selection { model, rule: None }),
+    );
     let mut files: Vec<ModelFile> = discovered.found.into_iter().map(load).collect();
     files.extend(quint_problems);
     let mut paired: Vec<(Checked, CheckedMeta)> = Vec::new();

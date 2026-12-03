@@ -9,7 +9,7 @@ use earnest_chart::{RuleChange, RuleChanges, one_line, rule_change_lines_noting}
 use earnest_check::{EVERY_EXPECTED_FOUND, Packing, packing};
 use earnest_diagnostics::Problem;
 use earnest_ir::Model;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
 const INDENT: &str = "  ";
@@ -27,7 +27,7 @@ pub(crate) enum DomainReport {
     On,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct CheckedMeta {
     pub(crate) expected: Vec<String>,
     pub(crate) reachable: Vec<String>,
