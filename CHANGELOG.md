@@ -13,7 +13,7 @@ Changes to Earnest on `main`, newest first. Nightly builds update this file auto
 - Build Quint test modules that hold two instances of one spec ([#107](https://github.com/cpeaustriajc/earnest/issues/107)) ([#109](https://github.com/cpeaustriajc/earnest/pull/109))
 - Publish each nightly under a dated tag that is never replaced ([#75](https://github.com/cpeaustriajc/earnest/issues/75)) ([#81](https://github.com/cpeaustriajc/earnest/pull/81))
 - Quint reader fixes ([#105](https://github.com/cpeaustriajc/earnest/pull/105))
-- Stop claude from attributing itself on commits, PRs, and adding the session url ([d4caec5](https://github.com/cpeaustriajc/earnest/commit/d4caec52165dc7fc205173f68642b4f6851c629d))
+- Stop claude from attributing itself on commits, PRs, and adding the session url ([a2c5c98](https://github.com/cpeaustriajc/earnest/commit/a2c5c982dd1ec8f81ba90bd44f8e5262c0f57293))
 - Write an XState machine out as a model file with modelFileOf ([#41](https://github.com/cpeaustriajc/earnest/issues/41)) ([#55](https://github.com/cpeaustriajc/earnest/pull/55))
 
 ### Fixed
@@ -55,7 +55,7 @@ Changes to Earnest on `main`, newest first. Nightly builds update this file auto
 - Run every tool and dependency on its newest release ([#27](https://github.com/cpeaustriajc/earnest/pull/27))
 - Name the nightly release after the workspace version: v0.1.0-nightly ([#20](https://github.com/cpeaustriajc/earnest/pull/20))
 - Build the check job with Rust 1.100.0 ([#16](https://github.com/cpeaustriajc/earnest/pull/16))
-- Update permissions in settings.json ([63ea078](https://github.com/cpeaustriajc/earnest/commit/63ea0783d2638fd9271c69847d54933917f3cff5))
+- Update permissions in settings.json ([9f5210d](https://github.com/cpeaustriajc/earnest/commit/9f5210de050271f8dbffa101a4e04cebe9083d3e))
 - Lock the behavior tests and add the check recipes and hooks ([#9](https://github.com/cpeaustriajc/earnest/pull/9))
 - Run just check in CI on every pull request ([#8](https://github.com/cpeaustriajc/earnest/pull/8))
 - Prove the cron weekday index with Verus ([#7](https://github.com/cpeaustriajc/earnest/pull/7))
