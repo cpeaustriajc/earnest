@@ -5,8 +5,9 @@ use crate::eval::{
     Folding, OWN_SLOT, Test, applied, changed, each, field_of, fields_of, mapped, named,
     wrong_or_null,
 };
-use crate::{Expr, Fault, Frame, Op, Shelf, Sweep};
+use crate::{Expr, Fault, Frame, MapOp, Op, SeqOp, SetOp, Shelf, Sweep};
 use earnest_value::{Sym, Value};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(super) enum Place {
@@ -122,6 +123,23 @@ pub(super) struct Carrying {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct Growing {
+    shelf: Shelf,
+    item: usize,
+    unit: u64,
+    source: Val,
+    start: Val,
+    step: Step,
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Add(Val),
+    Push(Val),
+    Put(Val, Val),
+}
+
+#[derive(Clone, Debug)]
 pub(super) enum Val {
     Const(Value),
     Read(Place),
@@ -138,6 +156,7 @@ pub(super) enum Val {
     MapOf(Box<[(Self, Self)]>),
     Sweep(Box<Sweeping>),
     Fold(Box<Carrying>),
+    Grow(Box<Growing>),
 }
 
 fn all_of(items: &[Expr], shared: &Shared) -> Box<[Val]> {
@@ -231,15 +250,7 @@ impl Val {
                 total,
                 item,
                 body,
-            } => Self::Fold(Box::new(Carrying {
-                shelf: *shelf,
-                total: *total,
-                item: *item,
-                unit: shared.unit(),
-                source: Self::of(source, shared),
-                start: Self::of(start, shared),
-                body: Self::of(body, shared),
-            })),
+            } => Self::folded(*shelf, [source, start, body], [*total, *item], shared),
             Expr::And(..) | Expr::Or(..) => Self::Cond(Cond::of(expr, shared)),
             Expr::Apply(op, arguments) => {
                 if let Some(num) = Num::shaped(expr, shared) {
@@ -250,6 +261,31 @@ impl Val {
                     Self::Apply(*op, all_of(arguments, shared))
                 }
             }
+        }
+    }
+
+    fn folded(shelf: Shelf, parts: [&Expr; 3], [total, item]: [usize; 2], shared: &Shared) -> Self {
+        let [source, start, body] = parts;
+        let source = Self::of(source, shared);
+        let start = Self::of(start, shared);
+        match Step::of(body, total, shared) {
+            Some(step) => Self::Grow(Box::new(Growing {
+                shelf,
+                item,
+                unit: shared.unit(),
+                source,
+                start,
+                step,
+            })),
+            None => Self::Fold(Box::new(Carrying {
+                shelf,
+                total,
+                item,
+                unit: shared.unit(),
+                source,
+                start,
+                body: Self::of(body, shared),
+            })),
         }
     }
 
@@ -312,6 +348,96 @@ impl Val {
                 };
                 folding.over(&collection, first, frame, Self::eval)
             }
+            Self::Grow(growing) => growing.eval(frame),
         }
     }
+}
+
+impl Step {
+    fn of(body: &Expr, total: usize, shared: &Shared) -> Option<Self> {
+        let Expr::Apply(op, arguments) = body else {
+            return None;
+        };
+        let (Some(Expr::Local(read)), rest) = (arguments.first(), arguments.get(1..)?) else {
+            return None;
+        };
+        if *read != total || rest.iter().any(|part| reads(part, total)) {
+            return None;
+        }
+        match (op, rest) {
+            (Op::Set(SetOp::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
+            (Op::Seq(SeqOp::Push), [pushed]) => Some(Self::Push(Val::of(pushed, shared))),
+            (Op::Map(MapOp::Set), [key, value]) => {
+                Some(Self::Put(Val::of(key, shared), Val::of(value, shared)))
+            }
+            _ => None,
+        }
+    }
+
+    fn apply(&self, so_far: &mut Value, frame: &mut Frame<'_>) -> Result<(), Fault> {
+        match self {
+            Self::Add(added) => {
+                let added = added.eval(frame)?;
+                match so_far {
+                    Value::Set(items) => Arc::make_mut(items).insert(added),
+                    other => return Err(wrong_or_null(other)),
+                };
+            }
+            Self::Push(pushed) => {
+                let pushed = pushed.eval(frame)?;
+                match so_far {
+                    Value::Seq(items) => Arc::make_mut(items).push(pushed),
+                    other => return Err(wrong_or_null(other)),
+                }
+            }
+            Self::Put(key, value) => {
+                let key = key.eval(frame)?;
+                let value = value.eval(frame)?;
+                match so_far {
+                    Value::Map(entries) => Arc::make_mut(entries).insert(key, value),
+                    other => return Err(wrong_or_null(other)),
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Growing {
+    #[inline(never)]
+    fn eval(&self, frame: &mut Frame<'_>) -> Result<Value, Fault> {
+        let collection = self.source.eval(frame)?;
+        let mut so_far = self.start.eval(frame)?;
+        match (self.shelf, &collection) {
+            (Shelf::Set, Value::Set(items)) => self.through(items.iter(), &mut so_far, frame)?,
+            (Shelf::Seq, Value::Seq(items)) => self.through(items.iter(), &mut so_far, frame)?,
+            (_, other) => return Err(wrong_or_null(other)),
+        }
+        Ok(so_far)
+    }
+
+    fn through<'v>(
+        &self,
+        items: impl Iterator<Item = &'v Value>,
+        so_far: &mut Value,
+        frame: &mut Frame<'_>,
+    ) -> Result<(), Fault> {
+        for item in items {
+            if frame.out_of_time() {
+                return Err(Fault::Stopped);
+            }
+            frame.write(self.unit, self.item, item.clone());
+            self.step.apply(so_far, frame)?;
+        }
+        Ok(())
+    }
+}
+
+fn reads(expr: &Expr, slot: usize) -> bool {
+    if let Expr::Local(read) = expr {
+        return *read == slot;
+    }
+    let mut found = false;
+    expr.each_part(&mut |part| found |= reads(part, slot));
+    found
 }
