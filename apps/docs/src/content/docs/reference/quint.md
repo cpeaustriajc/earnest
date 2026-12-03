@@ -377,7 +377,7 @@ val seen =
 | `earnest verify specs/clock.qnt` | The marked modules of `clock.qnt` |
 | `earnest verify compiled/small.json` | The JSON `quint compile --target json` wrote, read with no Node |
 
-A `.qnt` file named on the command line with no marked module is `unreadable`, and the problem says how to mark one. In a folder, earnest parses a `.qnt` file once, for its marks, when its text holds `@check` or `@view` in any case, or a doc comment that starts with `check` or `view`. Any other file is not parsed: it costs the reading of its text, and a mistake in it shows only in a check that imports it.
+A `.qnt` file named on the command line with no marked module is `unreadable`, and the problem says how to mark one. In a folder, earnest parses a `.qnt` file once, for its marks, when its text holds `@check` or `@view` anywhere and in any case, or `///` followed by `check` or `view`. Such text in a plain word, as in `@checkout`, also gets the file parsed. Any other file is not parsed: it costs the reading of its text, and a mistake in it shows only in a check that imports it.
 
 Folders named `node_modules`, `target`, `dist`, `build`, and any folder starting with `.` are skipped, as for other model files.
 
