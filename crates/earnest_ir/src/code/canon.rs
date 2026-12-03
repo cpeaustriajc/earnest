@@ -76,9 +76,26 @@ impl Shape {
     }
 }
 
+type Reach = usize;
+
+const READS_NO_LOOP: Reach = usize::MAX;
+const READS_A_SLOT_KEPT_APART: Reach = 0;
+
+fn loop_reach(depth: usize) -> Reach {
+    depth.saturating_add(1)
+}
+
+fn closed_by(reach: Reach, own: Reach) -> Reach {
+    if own != READS_A_SLOT_KEPT_APART && reach >= own {
+        READS_NO_LOOP
+    } else {
+        reach
+    }
+}
+
 struct Node {
     shape: Shape,
-    varies: bool,
+    reach: Reach,
     cheap: bool,
     weight: u32,
 }
@@ -96,13 +113,6 @@ fn step_of(op: Op) -> u32 {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Slot {
-    Input,
-    Held,
-    Loop,
-}
-
 struct Canon {
     nodes: Vec<Node>,
     ids: FxHashMap<Shape, Id>,
@@ -112,7 +122,7 @@ struct Canon {
     next: usize,
     scope: Vec<(usize, usize)>,
     kept_apart: FxHashSet<usize>,
-    kinds: FxHashMap<usize, (Slot, bool)>,
+    reaches: FxHashMap<usize, Reach>,
 }
 
 pub(super) fn prepared(exprs: &[Expr]) -> Option<Vec<Expr>> {
@@ -138,7 +148,7 @@ pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
         next: OWN_SLOT,
         scope: Vec::new(),
         kept_apart: free,
-        kinds: FxHashMap::default(),
+        reaches: FxHashMap::default(),
     };
     let roots: Vec<Id> = exprs.iter().map(|expr| canon.visit(expr)).collect();
     let mut counts = vec![0_u32; canon.nodes.len()];
@@ -158,7 +168,7 @@ pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
 
 #[derive(Default)]
 struct Sketch {
-    scope: Vec<(usize, u64, bool)>,
+    scope: Vec<(usize, u64, Reach)>,
     depth: usize,
     seen: FxHashSet<u64>,
     repeated: bool,
@@ -168,7 +178,7 @@ struct Sketch {
 struct Sketched {
     hash: u64,
     weight: u32,
-    varies: bool,
+    reach: Reach,
 }
 
 fn hash_of(parts: impl Hash) -> u64 {
@@ -187,16 +197,16 @@ impl Sketch {
         let mut hasher = FxHasher::default();
         tag.hash(&mut hasher);
         let mut weight = step;
-        let mut varies = false;
+        let mut reach = READS_NO_LOOP;
         for part in parts {
             part.hash.hash(&mut hasher);
             weight = weight.saturating_add(part.weight);
-            varies |= part.varies;
+            reach = reach.min(part.reach);
         }
         Sketched {
             hash: hasher.finish(),
             weight,
-            varies,
+            reach,
         }
     }
 
@@ -204,17 +214,17 @@ impl Sketch {
         let mut hasher = FxHasher::default();
         tag.hash(&mut hasher);
         let mut weight = step;
-        let mut varies = false;
+        let mut reach = READS_NO_LOOP;
         for part in parts {
             let part = self.of(part);
             part.hash.hash(&mut hasher);
             weight = weight.saturating_add(part.weight);
-            varies |= part.varies;
+            reach = reach.min(part.reach);
         }
         Sketched {
             hash: hasher.finish(),
             weight,
-            varies,
+            reach,
         }
     }
 
@@ -230,19 +240,19 @@ impl Sketch {
             return Sketched {
                 hash: 0,
                 weight: 0,
-                varies: true,
+                reach: READS_A_SLOT_KEPT_APART,
             };
         }
         let sketched = match expr {
             Expr::Const(value) => Sketched {
                 hash: hash_of((0_u8, value)),
                 weight: 0,
-                varies: false,
+                reach: READS_NO_LOOP,
             },
             Expr::Field(index) => Sketched {
                 hash: hash_of((1_u8, index)),
                 weight: 0,
-                varies: false,
+                reach: READS_NO_LOOP,
             },
             Expr::Local(slot) => self.local(*slot),
             Expr::Apply(op, items) => {
@@ -265,7 +275,7 @@ impl Sketch {
             Expr::Bind { slot, value, body } => {
                 let value = self.of(value);
                 self.scope
-                    .push((*slot, hash_of((7_u8, value.hash)), value.varies));
+                    .push((*slot, hash_of((7_u8, value.hash)), value.reach));
                 let body = self.of(body);
                 self.scope.pop();
                 Self::combined(8, &[value, body], PLAIN_STEP)
@@ -292,7 +302,9 @@ impl Sketch {
             ),
             Expr::Sweep { .. } | Expr::Fold { .. } => self.looping(expr),
         };
-        if !sketched.varies && sketched.weight >= WORTH_KEEPING && !self.seen.insert(sketched.hash)
+        if sketched.reach == READS_NO_LOOP
+            && sketched.weight >= WORTH_KEEPING
+            && !self.seen.insert(sketched.hash)
         {
             self.repeated = true;
         }
@@ -301,14 +313,14 @@ impl Sketch {
 
     fn local(&self, slot: usize) -> Sketched {
         let bound = self.scope.iter().rev().find(|(bound, _, _)| *bound == slot);
-        let (hash, varies) = match bound {
-            Some((_, hash, varies)) => (*hash, *varies),
-            None => (hash_of((2_u8, slot)), false),
+        let (hash, reach) = match bound {
+            Some((_, hash, reach)) => (*hash, *reach),
+            None => (hash_of((2_u8, slot)), READS_NO_LOOP),
         };
         Sketched {
             hash,
             weight: 0,
-            varies,
+            reach,
         }
     }
 
@@ -322,7 +334,8 @@ impl Sketch {
                 body,
             } => {
                 let source = self.of(source);
-                self.scope.push((*slot, hash_of((15_u8, self.depth)), true));
+                self.scope
+                    .push((*slot, hash_of((15_u8, self.depth)), loop_reach(self.depth)));
                 let body = self.deeper(body);
                 self.scope.pop();
                 let mut sketched = Self::combined(16, &[source, body], LOOKUP_STEP);
@@ -339,9 +352,9 @@ impl Sketch {
             } => {
                 let source = self.of(source);
                 let start = self.of(start);
-                self.scope
-                    .push((*total, hash_of((17_u8, self.depth)), true));
-                self.scope.push((*item, hash_of((18_u8, self.depth)), true));
+                let own = loop_reach(self.depth);
+                self.scope.push((*total, hash_of((17_u8, self.depth)), own));
+                self.scope.push((*item, hash_of((18_u8, self.depth)), own));
                 let body = self.deeper(body);
                 self.scope.pop();
                 self.scope.pop();
@@ -353,7 +366,7 @@ impl Sketch {
             _ => return self.of(expr),
         };
         sketched.hash = hash_of((sketched.hash, kind));
-        sketched.varies = true;
+        sketched.reach = closed_by(sketched.reach, loop_reach(self.depth));
         sketched
     }
 
@@ -421,7 +434,7 @@ impl Canon {
             Expr::Bind { slot, value, body } => {
                 let value = self.visit(value);
                 let held = if self.kept_apart.contains(slot) {
-                    self.kinds.insert(*slot, (Slot::Held, true));
+                    self.reaches.insert(*slot, READS_A_SLOT_KEPT_APART);
                     *slot
                 } else {
                     self.held_slot(value)
@@ -506,7 +519,7 @@ impl Canon {
 
     fn apart_or(&mut self, original: usize, renamed: usize) -> usize {
         if self.kept_apart.contains(&original) {
-            self.kinds.insert(original, (Slot::Loop, true));
+            self.reaches.insert(original, READS_A_SLOT_KEPT_APART);
             original
         } else {
             renamed
@@ -524,42 +537,46 @@ impl Canon {
             return *slot;
         }
         let slot = self.fresh();
-        let varies = self.nodes.get(value).is_none_or(|node| node.varies);
+        let reach = self.reach(value);
         self.held.insert(value, slot);
-        self.kinds.insert(slot, (Slot::Held, varies));
+        self.reaches.insert(slot, reach);
         slot
     }
 
     fn loop_slots(&mut self) -> [usize; 2] {
         while self.loops.len() <= self.depth {
             let pair = [self.fresh(), self.fresh()];
+            let reach = loop_reach(self.loops.len());
             for slot in pair {
-                self.kinds.insert(slot, (Slot::Loop, true));
+                self.reaches.insert(slot, reach);
             }
             self.loops.push(pair);
         }
         self.loops.get(self.depth).copied().unwrap_or_default()
     }
 
-    fn varies(&self, id: Id) -> bool {
-        self.nodes.get(id).is_none_or(|node| node.varies)
+    fn reach(&self, id: Id) -> Reach {
+        self.nodes
+            .get(id)
+            .map_or(READS_A_SLOT_KEPT_APART, |node| node.reach)
+    }
+
+    fn slot_reach(&self, slot: usize) -> Reach {
+        self.reaches.get(&slot).copied().unwrap_or(READS_NO_LOOP)
     }
 
     fn intern(&mut self, shape: Shape) -> Id {
         if let Some(id) = self.ids.get(&shape) {
             return *id;
         }
-        let varies = match &shape {
-            Shape::Local(slot) => self
-                .kinds
-                .get(slot)
-                .is_some_and(|(kind, varies)| *kind != Slot::Input && *varies),
-            Shape::Sweep(..) | Shape::Fold(..) => true,
-            _ => {
-                let mut varies = false;
-                shape.each_child(&mut |child| varies |= self.varies(child));
-                varies
+        let mut reach = READS_NO_LOOP;
+        shape.each_child(&mut |child| reach = reach.min(self.reach(child)));
+        let reach = match &shape {
+            Shape::Local(slot) => self.slot_reach(*slot),
+            Shape::Sweep(_, _, item, ..) | Shape::Fold(_, _, _, _, item, _) => {
+                closed_by(reach, self.slot_reach(*item))
             }
+            _ => reach,
         };
         let cheap = match &shape {
             Shape::Const(_) | Shape::Field(_) | Shape::Local(_) => true,
@@ -574,7 +591,7 @@ impl Canon {
         let id = self.nodes.len();
         self.nodes.push(Node {
             shape: shape.clone(),
-            varies,
+            reach,
             cheap,
             weight,
         });
@@ -606,9 +623,9 @@ impl Canon {
     }
 
     fn memoable(&self, id: Id) -> bool {
-        self.nodes
-            .get(id)
-            .is_some_and(|node| !node.varies && !node.cheap && node.weight >= WORTH_KEEPING)
+        self.nodes.get(id).is_some_and(|node| {
+            node.reach == READS_NO_LOOP && !node.cheap && node.weight >= WORTH_KEEPING
+        })
     }
 
     fn count(&self, id: Id, counts: &mut [u32]) {
