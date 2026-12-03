@@ -3,10 +3,10 @@ use crate::store::{Lookup, Store};
 use earnest_ir::{Expr, MapOp, Math, Model, Op, SeqOp, SetOp};
 use earnest_value::{Domain, Symbols, Value};
 use rustc_hash::FxHashMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How one field of a state is stored inside a packed state row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum FieldStorage {
@@ -43,7 +43,7 @@ impl FieldStorage {
 }
 
 /// How many actions of a model run directly on packed rows, on the flat machine, or on decoded values.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionPacking {
     /// Total actions compiled for the model.
     pub total: usize,
@@ -56,7 +56,7 @@ pub struct ActionPacking {
 }
 
 /// The inferred or declared domain and row storage of a single state field.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldPacking {
     /// Field name as written in the model.
     pub name: String,
@@ -74,7 +74,7 @@ pub struct FieldPacking {
 }
 
 /// Summary of every field's domain, storage encoding, and whether actions run on packed rows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Packing {
     /// Whether every state field uses fixed packed storage without a growing dictionary.
     #[serde(rename = "packedStorage")]

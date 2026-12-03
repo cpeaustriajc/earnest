@@ -1,6 +1,6 @@
 //! A place in a model file and a problem at that place.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Where something sits in a model file, as an editor shows it.
 ///
@@ -16,7 +16,7 @@ pub struct Place {
 /// One reason a model file can't be checked.
 ///
 /// The fields serialize under these names into the `unreadable` list of the JSON output.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     /// The path of the model file, as the user gave it.
     pub file: String,

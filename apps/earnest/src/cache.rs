@@ -1,4 +1,5 @@
 use crate::run::{Bounds, Checked};
+use earnest_check::stopped_by_time_limit;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -38,9 +39,18 @@ impl Key {
         }
     }
 
-    pub(crate) fn has_time_limit(&self) -> bool {
-        self.time_limit_seconds.is_some()
+    pub(crate) fn lasts(&self, checked: &Checked) -> bool {
+        lasts(self.time_limit_seconds, checked)
     }
+}
+
+pub(crate) fn lasts(time_limit_seconds: Option<u64>, checked: &Checked) -> bool {
+    time_limit_seconds.is_none()
+        || !checked
+            .result
+            .reason
+            .as_deref()
+            .is_some_and(stopped_by_time_limit)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
