@@ -68,8 +68,9 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: 
         }
         _ => {}
     }
-    let binds_free = binders(&expr).iter().any(|bound| free.contains(bound));
-    if !binds_free {
+    let mut bound = Vec::new();
+    bound_within(&expr, &mut bound);
+    if !bound.iter().any(|slot| free.contains(slot)) {
         let held = match reached(&expr, slot, faulting) {
             Reached::First => Some(value.clone()),
             Reached::When(condition) if holds_at_entry(&condition, &expr) => Some(Expr::Choose(
