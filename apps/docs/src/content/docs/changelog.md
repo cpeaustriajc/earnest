@@ -5,6 +5,13 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.5
+
+- **A cached Quint file is not parsed:** a Quint file whose own text, and the text of every file it imports directly or through another file, is unchanged is reported `(cached)` with no parse of it. Before, earnest parsed, typechecked and read every model before it looked in the cache. A project folder of 53 Quint checks with every result cached takes under 10 ms and 5 MiB, where it took 2.5 s and 274 MiB (macOS, 2 workers). After an edit to its most imported file, 46 of the 53 checks stay cached and 7 are checked again. A made-up module of 121 actions and 20 runs is reported from the cache in 5 ms and 3 MiB, where it took 0.79 s and 229 MiB.
+- **Cache entries in CI:** the entries are in `.earnest/files`. They are tied to the full path of the working folder, the build, `--max-states`, `--time-limit` and `--domains`. In CI, restore `.earnest/` at the same path between runs. A pull request that changes no model then costs a few milliseconds, and one that changes a model checks again only the checks that can read the changed file. `--rule` and a folder with an old `earnest.quint.json` still read every file.
+- **A fold shared by several actions is worked out once:** a fold that several actions of a model read with the same input values is worked out once for each state and read back by the others. The same project folder takes 28 s and 179 MiB for a first run in a Linux container with 2 CPUs, where 0.3.4 took 35 s and 253 MiB, with the same verdict and state count for every check.
+- **Almost no cost where no fold is shared:** a model in which no two actions share a fold is kept as before. A made-up model of 100,000 states counts 0.5% more instructions than under 0.3.4, and a made-up model of 262,982 states runs 3 to 4% longer by the clock.
+
 ## December 2026: 0.3.4
 
 - **Unmarked Quint files are not parsed:** a `.qnt` file in a searched folder that holds no mark, and that no marked file imports, is no longer parsed. A mistake in such a file is no longer reported as `unreadable`, so a folder whose only problem was that file exits 0 where it exited 1. The file is still read when it is named on the command line, imported by a marked file, or named by an old `earnest.quint.json`.
