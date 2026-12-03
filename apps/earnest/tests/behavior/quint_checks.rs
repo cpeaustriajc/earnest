@@ -1145,6 +1145,18 @@ module Evening {\n\
   import Porch(Last = 13).*\n\
 }\n";
 
+fn domains_run(sandbox: &Sandbox, jobs: &str) -> Run {
+    sandbox.earnest(&[
+        "verify",
+        "specs",
+        "--no-cache",
+        "--domains",
+        "--json",
+        "--jobs",
+        jobs,
+    ])
+}
+
 fn rule_verdicts(model: &Value) -> Vec<(String, String)> {
     model["rules"]
         .as_array()
@@ -1177,15 +1189,7 @@ fn a_fairness_check_over_values_past_a_guessed_range_gives_the_same_states_and_v
     ] {
         sandbox.write("specs/Porch.qnt", source);
         for jobs in ["1", "3"] {
-            let run = sandbox.earnest(&[
-                "verify",
-                "specs",
-                "--no-cache",
-                "--domains",
-                "--json",
-                "--jobs",
-                jobs,
-            ]);
+            let run = domains_run(&sandbox, jobs);
             run.exits(i32::from(status == "fail"));
             let report = run.json();
             let evening = model(&report, "Evening");
@@ -1253,15 +1257,7 @@ fn values_at_and_one_past_both_ends_of_a_guessed_range_keep_states_and_verdicts(
     .join("\n");
     sandbox.write("specs/Gauges.qnt", &source);
     for jobs in ["1", "3"] {
-        let run = sandbox.earnest(&[
-            "verify",
-            "specs",
-            "--no-cache",
-            "--domains",
-            "--json",
-            "--jobs",
-            jobs,
-        ]);
+        let run = domains_run(&sandbox, jobs);
         run.exits(1);
         let report = run.json();
         for name in ["EdgesPos", "EdgesNeg", "BrokenPos", "BrokenNeg"] {
@@ -1319,15 +1315,7 @@ fn a_guessed_field_in_grown_storage_is_not_outside_where_a_count_passes_the_gues
     let sandbox = Sandbox::empty();
     sandbox.write("specs/Tally.qnt", GUESSED_GROWN_QUINT);
     for jobs in ["1", "3"] {
-        let run = sandbox.earnest(&[
-            "verify",
-            "specs",
-            "--no-cache",
-            "--domains",
-            "--json",
-            "--jobs",
-            jobs,
-        ]);
+        let run = domains_run(&sandbox, jobs);
         run.exits(1);
         let report = run.json();
         let tally = model(&report, "Tally");
@@ -1382,15 +1370,7 @@ fn a_million_state_record_with_one_unbounded_count_runs_on_packed_rows() {
     );
     for (source, states) in [(LAMPS_QUINT, 994_978), (guarded.as_str(), 994_436)] {
         sandbox.write("specs/Lamps.qnt", source);
-        let run = sandbox.earnest(&[
-            "verify",
-            "specs",
-            "--no-cache",
-            "--domains",
-            "--json",
-            "--jobs",
-            "2",
-        ]);
+        let run = domains_run(&sandbox, "2");
         run.exits(0);
         let report = run.json();
         let evening = model(&report, "Evening");
