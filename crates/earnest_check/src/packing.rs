@@ -2,6 +2,7 @@ use crate::expand::{FromRows, Move};
 use crate::store::{Lookup, Store};
 use earnest_ir::{Expr, MapOp, Math, Model, Op, SeqOp, SetOp};
 use earnest_value::{Domain, Symbols, Value};
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 /// How one field of a state is stored inside a packed state row.
@@ -199,62 +200,66 @@ enum UpdateCause {
 }
 
 fn update_cause(expr: &Expr) -> Option<UpdateCause> {
-    cause_with(expr, &mut Vec::new())
+    Causes::default().of(expr)
 }
 
-fn cause_with<'e>(expr: &'e Expr, bound: &mut Vec<(usize, &'e Expr)>) -> Option<UpdateCause> {
-    match expr {
-        Expr::Fold { .. } => Some(UpdateCause::Fold),
-        Expr::Apply(Op::Seq(SeqOp::Push | SeqOp::Concat), _) => Some(UpdateCause::SeqGrowth),
-        Expr::Apply(Op::Math(Math::Add | Math::Subtract | Math::Multiply) | Op::Power, _) => {
-            Some(UpdateCause::IntGrowth)
-        }
-        Expr::Apply(Op::Set(SetOp::Add | SetOp::Union), _) | Expr::SetOf(_) => {
-            Some(UpdateCause::SetGrowth)
-        }
-        Expr::Apply(Op::Map(MapOp::Set | MapOp::Replace | MapOp::Once), _) | Expr::MapOf(_) => {
-            Some(UpdateCause::MapGrowth)
-        }
-        Expr::And(a, b) | Expr::Or(a, b) => cause_with(a, bound).or_else(|| cause_with(b, bound)),
-        Expr::Choose(c, a, b) => cause_with(c, bound)
-            .or_else(|| cause_with(a, bound))
-            .or_else(|| cause_with(b, bound)),
-        Expr::Bind { slot, value, body } if reads_slot(body, *slot) => {
-            bound.push((*slot, value));
-            let found = cause_with(body, bound);
-            bound.pop();
-            found
-        }
-        Expr::Bind { value, body, .. } => {
-            cause_with(value, bound).or_else(|| cause_with(body, bound))
-        }
-        Expr::Local(read) => {
-            let at = bound.iter().rposition(|(slot, _)| slot == read)?;
-            let (_, value) = bound[at];
-            let mut outer = bound[..at].to_vec();
-            match value {
-                Expr::Choose(test, held, otherwise) if **otherwise == Expr::SetOf(Vec::new()) => {
-                    cause_with(test, &mut outer).or_else(|| cause_with(held, &mut outer))
-                }
-                _ => cause_with(value, &mut outer),
+#[derive(Default)]
+struct Causes<'e> {
+    bound: Vec<(usize, &'e Expr)>,
+    found: FxHashMap<*const Expr, Option<UpdateCause>>,
+}
+
+impl<'e> Causes<'e> {
+    fn of(&mut self, expr: &'e Expr) -> Option<UpdateCause> {
+        match expr {
+            Expr::Fold { .. } => Some(UpdateCause::Fold),
+            Expr::Apply(Op::Seq(SeqOp::Push | SeqOp::Concat), _) => Some(UpdateCause::SeqGrowth),
+            Expr::Apply(Op::Math(Math::Add | Math::Subtract | Math::Multiply) | Op::Power, _) => {
+                Some(UpdateCause::IntGrowth)
             }
+            Expr::Apply(Op::Set(SetOp::Add | SetOp::Union), _) | Expr::SetOf(_) => {
+                Some(UpdateCause::SetGrowth)
+            }
+            Expr::Apply(Op::Map(MapOp::Set | MapOp::Replace | MapOp::Once), _) | Expr::MapOf(_) => {
+                Some(UpdateCause::MapGrowth)
+            }
+            Expr::And(a, b) | Expr::Or(a, b) => self.of(a).or_else(|| self.of(b)),
+            Expr::Choose(c, a, b) => self.of(c).or_else(|| self.of(a)).or_else(|| self.of(b)),
+            Expr::Bind { slot, value, body } if reads_slot(body, *slot) => {
+                self.bound.push((*slot, value));
+                let found = self.of(body);
+                self.bound.pop();
+                found
+            }
+            Expr::Bind { value, body, .. } => self.of(value).or_else(|| self.of(body)),
+            Expr::Local(read) => {
+                let at = self.bound.iter().rposition(|(slot, _)| slot == read)?;
+                let (_, value) = self.bound[at];
+                if let Some(found) = self.found.get(&std::ptr::from_ref(value)) {
+                    return *found;
+                }
+                let inner = self.bound.split_off(at);
+                let found = match value {
+                    Expr::Choose(test, held, otherwise)
+                        if **otherwise == Expr::SetOf(Vec::new()) =>
+                    {
+                        self.of(test).or_else(|| self.of(held))
+                    }
+                    _ => self.of(value),
+                };
+                self.bound.extend(inner);
+                self.found.insert(std::ptr::from_ref(value), found);
+                found
+            }
+            Expr::Apply(_, args) | Expr::SeqOf(args) => args.iter().find_map(|arg| self.of(arg)),
+            Expr::Record(fields) => fields.iter().find_map(|(_, inner)| self.of(inner)),
+            Expr::With(base, changes) => self
+                .of(base)
+                .or_else(|| changes.iter().find_map(|(_, inner)| self.of(inner))),
+            Expr::Get(inner, _) => self.of(inner),
+            Expr::Sweep { source, body, .. } => self.of(source).or_else(|| self.of(body)),
+            _ => None,
         }
-        Expr::Apply(_, args) | Expr::SeqOf(args) => {
-            args.iter().find_map(|arg| cause_with(arg, bound))
-        }
-        Expr::Record(fields) => fields
-            .iter()
-            .find_map(|(_, inner)| cause_with(inner, bound)),
-        Expr::With(base, changes) => cause_with(base, bound).or_else(|| {
-            changes
-                .iter()
-                .find_map(|(_, inner)| cause_with(inner, bound))
-        }),
-        Expr::Get(inner, _) => cause_with(inner, bound),
-        Expr::Sweep { source, body, .. } => {
-            cause_with(source, bound).or_else(|| cause_with(body, bound))
-        }
-        _ => None,
     }
 }
 
@@ -431,5 +436,28 @@ mod tests {
         };
         assert_eq!(update_cause(&grown(total)), Some(UpdateCause::IntGrowth));
         assert_eq!(update_cause(&bound), Some(UpdateCause::IntGrowth));
+    }
+
+    #[test]
+    fn a_chain_of_bound_values_each_read_three_times_is_searched_once_per_value() {
+        const LEVELS: usize = 40;
+        let read_three_times = |slot| {
+            Expr::Choose(
+                Box::new(Expr::Apply(
+                    Op::Equal,
+                    vec![Expr::Local(slot), Expr::Const(Value::Int(0))],
+                )),
+                Box::new(Expr::Local(slot)),
+                Box::new(Expr::Local(slot)),
+            )
+        };
+        let chain = (1..LEVELS)
+            .rev()
+            .fold(read_three_times(LEVELS - 1), |body, slot| Expr::Bind {
+                slot,
+                value: Box::new(read_three_times(slot - 1)),
+                body: Box::new(body),
+            });
+        assert_eq!(update_cause(&chain), None);
     }
 }
