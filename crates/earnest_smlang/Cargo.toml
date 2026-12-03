@@ -10,7 +10,7 @@ keywords = ["model-checking", "verification", "smlang", "state-machine"]
 categories = ["development-tools::testing"]
 
 [dependencies]
-earnest = { path = "../earnest", version = "=0.3.3" }
+earnest = { path = "../earnest", version = "=0.3.4" }
 
 [dev-dependencies]
 smlang = "0.8.0"
