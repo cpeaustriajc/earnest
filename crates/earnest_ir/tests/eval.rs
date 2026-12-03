@@ -9,6 +9,7 @@ use earnest_ir::{
     Code, Expr, Fault, Frame, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep, eval, truth,
 };
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Sym, Symbols, Value};
+use earnest_value::{Notation, Quint};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1510,6 +1511,353 @@ proptest! {
         steps in proptest::collection::vec(any_step(), 1..12),
     ) {
         agreed_in_turn(&state, &locals, (&exprs, &others), &steps);
+    }
+}
+
+const ACTIONS: usize = 3;
+const STATES: usize = 2;
+
+#[derive(Clone, Debug)]
+enum Turn {
+    Value(usize, usize),
+    Truth(usize, usize),
+    Action(usize),
+    Put(usize, Value),
+    State(usize),
+}
+
+fn few_values() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        4 => (0_i64..3).prop_map(Value::Int),
+        1 => any_value(),
+    ]
+}
+
+fn any_turn() -> impl Strategy<Value = Turn> {
+    prop_oneof![
+        3 => (0..ACTIONS, 0..CODES).prop_map(|(action, at)| Turn::Value(action, at)),
+        3 => (0..ACTIONS, 0..CODES).prop_map(|(action, at)| Turn::Truth(action, at)),
+        2 => (0..ACTIONS).prop_map(Turn::Action),
+        2 => (0..SLOTS, few_values()).prop_map(|(slot, value)| Turn::Put(slot, value)),
+        1 => (0..STATES).prop_map(Turn::State),
+    ]
+}
+
+fn any_sum() -> impl Strategy<Value = Expr> {
+    let leaf = prop_oneof![
+        3 => (0..SLOTS).prop_map(Expr::Local),
+        1 => edge_number().prop_map(int),
+    ];
+    leaf.prop_recursive(2, 8, 2, |inner| {
+        (
+            prop_oneof![Just(Math::Add), Just(Math::Subtract), Just(Math::Multiply)],
+            inner.clone(),
+            inner,
+        )
+            .prop_map(|(math, left, right)| apply(Op::Math(math), &[left, right]))
+    })
+}
+
+fn any_comparison() -> impl Strategy<Value = Expr> {
+    (
+        prop_oneof![Just(Order::Less), Just(Order::Greater)],
+        any_sum(),
+        any_sum(),
+    )
+        .prop_map(|(order, left, right)| apply(Op::Order(order), &[left, right]))
+}
+
+fn any_loop() -> impl Strategy<Value = Expr> {
+    let source = prop_oneof![
+        4 => (0..FIELDS).prop_map(Expr::Field),
+        1 => any_expr(),
+    ];
+    let start = prop_oneof![3 => any_sum(), 1 => any_expr()];
+    let total = prop_oneof![3 => any_sum(), 1 => any_expr()];
+    let test = prop_oneof![3 => any_comparison(), 1 => any_expr()];
+    (
+        any_sweep(),
+        (0..SLOTS, 0..SLOTS),
+        source,
+        (start, total, test),
+        any::<bool>(),
+    )
+        .prop_map(
+            |((sweep, shelf), (total, item), source, (start, sum, test), folds)| {
+                let source = Box::new(source);
+                if folds {
+                    Expr::Fold {
+                        shelf,
+                        source,
+                        start: Box::new(start),
+                        total,
+                        item,
+                        body: Box::new(sum),
+                    }
+                } else {
+                    Expr::Sweep {
+                        sweep,
+                        shelf,
+                        slot: item,
+                        source,
+                        body: Box::new(test),
+                    }
+                }
+            },
+        )
+}
+
+fn any_field() -> impl Strategy<Value = Value> {
+    let numbers = || proptest::collection::vec((-3_i64..12).prop_map(Value::Int), 0..5);
+    prop_oneof![
+        2 => numbers().prop_map(Value::seq),
+        2 => numbers().prop_map(|all| Value::set(all.into_iter().collect())),
+        1 => any_value(),
+    ]
+}
+
+type Group = (Vec<Expr>, Vec<usize>);
+
+const IN_PLACE: [usize; SLOTS] = [0, 1, 2, 3];
+
+fn reading(expr: &Expr, order: &[usize]) -> Expr {
+    let boxed = |inner: &Expr| Box::new(reading(inner, order));
+    let all = |items: &[Expr]| items.iter().map(|item| reading(item, order)).collect();
+    let named = |fields: &[(Sym, Expr)]| {
+        fields
+            .iter()
+            .map(|(name, inner)| (*name, reading(inner, order)))
+            .collect()
+    };
+    match expr {
+        Expr::Local(slot) => Expr::Local(order.get(*slot).copied().unwrap_or(*slot)),
+        Expr::Bind { slot, value, body } => Expr::Bind {
+            slot: *slot,
+            value: boxed(value),
+            body: boxed(body),
+        },
+        Expr::Sweep {
+            sweep,
+            shelf,
+            slot,
+            source,
+            body,
+        } => Expr::Sweep {
+            sweep: *sweep,
+            shelf: *shelf,
+            slot: *slot,
+            source: boxed(source),
+            body: boxed(body),
+        },
+        Expr::Fold {
+            shelf,
+            source,
+            start,
+            total,
+            item,
+            body,
+        } => Expr::Fold {
+            shelf: *shelf,
+            source: boxed(source),
+            start: boxed(start),
+            total: *total,
+            item: *item,
+            body: boxed(body),
+        },
+        Expr::Apply(op, items) => Expr::Apply(*op, all(items)),
+        Expr::SetOf(items) => Expr::SetOf(all(items)),
+        Expr::SeqOf(items) => Expr::SeqOf(all(items)),
+        Expr::And(left, right) => Expr::And(boxed(left), boxed(right)),
+        Expr::Or(left, right) => Expr::Or(boxed(left), boxed(right)),
+        Expr::Choose(test, yes, no) => Expr::Choose(boxed(test), boxed(yes), boxed(no)),
+        Expr::Record(fields) => Expr::Record(named(fields)),
+        Expr::Get(inner, name) => Expr::Get(boxed(inner), *name),
+        Expr::With(base, changes) => Expr::With(boxed(base), named(changes)),
+        Expr::MapOf(entries) => Expr::MapOf(
+            entries
+                .iter()
+                .map(|(key, value)| (reading(key, order), reading(value, order)))
+                .collect(),
+        ),
+        _ => expr.clone(),
+    }
+}
+
+fn any_actions() -> impl Strategy<Value = Vec<Group>> {
+    let loops = proptest::collection::vec((0..SLOTS, any_loop()), 1..=SHARED_BINDINGS);
+    let action = (
+        proptest::collection::vec(
+            (
+                any_expr(),
+                proptest::collection::vec(any::<bool>(), SHARED_BINDINGS),
+            ),
+            1..=CODES,
+        ),
+        Just(IN_PLACE.to_vec()).prop_shuffle(),
+        prop_oneof![3 => Just(SLOTS), 1 => 0..=SLOTS],
+        proptest::option::of((0..CODES, 0..SLOTS, few_values())),
+    );
+    (loops, proptest::collection::vec(action, ACTIONS)).prop_map(|(loops, actions)| {
+        actions
+            .into_iter()
+            .map(|(bodies, order, count, rebound)| {
+                let mut exprs: Vec<Expr> = bodies
+                    .into_iter()
+                    .map(|(body, chosen)| reading(&scoped(&wrapped(body, &loops, &chosen)), &order))
+                    .collect();
+                if let Some((at, input, value)) = rebound {
+                    let rebinding = Expr::Bind {
+                        slot: order.get(input).copied().unwrap_or(SLOTS),
+                        value: Box::new(Expr::Const(value)),
+                        body: Box::new(int(0)),
+                    };
+                    exprs.insert(at.min(exprs.len()), rebinding);
+                }
+                (exprs, order.into_iter().take(count).collect())
+            })
+            .collect()
+    })
+}
+
+struct Sized {
+    any_size: bool,
+}
+
+impl Sized {
+    fn code(&self, code: Code) -> Code {
+        if self.any_size {
+            code.of_any_size()
+        } else {
+            code
+        }
+    }
+
+    fn frame<'f>(&self, frame: Frame<'f>) -> Frame<'f> {
+        if self.any_size {
+            frame.numbers_of(Notation::Quint(Quint::default()))
+        } else {
+            frame
+        }
+    }
+}
+
+fn agreed_across(actions: &[Group], states: &[Vec<Value>], turns: &[Turn], sized: &Sized) {
+    let across: Vec<Vec<Code>> = Code::across(actions.to_vec())
+        .into_iter()
+        .map(|codes| codes.into_iter().map(|code| sized.code(code)).collect())
+        .collect();
+    let apart: Vec<Vec<Code>> = actions
+        .iter()
+        .map(|(exprs, _)| {
+            Code::together(exprs.iter().cloned())
+                .into_iter()
+                .map(|code| sized.code(code))
+                .collect()
+        })
+        .collect();
+    let unbound: Vec<usize> = (0..SLOTS)
+        .filter(|slot| {
+            actions
+                .iter()
+                .flat_map(|(exprs, _)| exprs)
+                .all(|expr| unbound_by(expr).contains(slot))
+        })
+        .collect();
+    let read = |frame: &mut Frame<'_>| -> Vec<Result<Value, Fault>> {
+        unbound
+            .iter()
+            .map(|slot| eval(&Expr::Local(*slot), frame))
+            .collect()
+    };
+    let rebinds: Vec<bool> = actions
+        .iter()
+        .map(|(exprs, _)| exprs.iter().any(|expr| unbound_by(expr).len() < SLOTS))
+        .collect();
+    let mut last = None;
+    let mut inputs: Vec<Value> = vec![Value::Int(0); SLOTS];
+    let first = states.first().map_or(&[][..], Vec::as_slice);
+    let mut reference = sized.frame(Frame::new(first, SCOPED_SLOTS));
+    let mut alone = Frame::new(first, SCOPED_SLOTS);
+    let mut shared = Frame::new(first, SCOPED_SLOTS);
+    for turn in turns {
+        match turn {
+            Turn::Put(slot, value) => {
+                if let Some(place) = inputs.get_mut(*slot) {
+                    place.clone_from(value);
+                }
+            }
+            Turn::State(at) => {
+                let state = states.get(*at).map_or(&[][..], Vec::as_slice);
+                reference = sized.frame(Frame::new(state, SCOPED_SLOTS));
+                alone = Frame::reusing(state, SCOPED_SLOTS, alone.into_spare());
+                shared = Frame::reusing(state, SCOPED_SLOTS, shared.into_spare());
+            }
+            Turn::Value(..) | Turn::Truth(..) | Turn::Action(_) => {}
+        }
+        let asked: Vec<(usize, usize, bool)> = match turn {
+            Turn::Value(action, at) => vec![(*action, *at, false)],
+            Turn::Truth(action, at) => vec![(*action, *at, true)],
+            Turn::Action(action) => (0..=CODES).map(|at| (*action, at, false)).collect(),
+            Turn::Put(..) | Turn::State(_) => Vec::new(),
+        };
+        let left_a_rebinding = asked.first().is_some_and(|(action, ..)| {
+            last.is_some_and(|earlier| {
+                earlier != *action && rebinds.get(earlier).copied().unwrap_or(false)
+            })
+        });
+        if left_a_rebinding || asked.is_empty() {
+            for (slot, value) in inputs.iter().enumerate() {
+                reference.put(slot, value.clone());
+                alone.put(slot, value.clone());
+                shared.put(slot, value.clone());
+            }
+        }
+        for (action, at, tested) in asked {
+            last = Some(action);
+            let (Some(expr), Some(one), Some(each)) = (
+                actions.get(action).and_then(|(exprs, _)| exprs.get(at)),
+                apart.get(action).and_then(|codes| codes.get(at)),
+                across.get(action).and_then(|codes| codes.get(at)),
+            ) else {
+                continue;
+            };
+            if tested {
+                let answer = truth(expr, &mut reference);
+                assert_eq!(answer, one.truth(&mut alone), "alone at {turn:?}, {at}");
+                assert_eq!(answer, each.truth(&mut shared), "across at {turn:?}, {at}");
+            } else {
+                let answer = eval(expr, &mut reference);
+                assert_eq!(answer, one.eval(&mut alone), "alone at {turn:?}, {at}");
+                assert_eq!(answer, each.eval(&mut shared), "across at {turn:?}, {at}");
+            }
+            assert_eq!(
+                alone.computed_beyond_32_bits(),
+                shared.computed_beyond_32_bits(),
+                "the same mark for numbers beyond 32 bits after {turn:?}, {at}"
+            );
+            assert_eq!(
+                read(&mut alone),
+                read(&mut shared),
+                "the same slots no code binds after {turn:?}, {at}"
+            );
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4096))]
+
+    #[test]
+    fn codes_prepared_across_actions_agree_with_each_action_prepared_alone(
+        actions in any_actions(),
+        states in proptest::collection::vec(
+            proptest::collection::vec(any_field(), FIELDS),
+            STATES,
+        ),
+        turns in proptest::collection::vec(any_turn(), 1..24),
+        any_size in any::<bool>(),
+    ) {
+        agreed_across(&actions, &states, &turns, &Sized { any_size });
     }
 }
 

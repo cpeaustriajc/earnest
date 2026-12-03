@@ -105,6 +105,45 @@ impl Code {
             .collect()
     }
 
+    /// Prepares the expressions of several groups at once, such as the guard and updates of
+    /// each action of one model, each group with the slots of its inputs in order, and gives
+    /// each group's codes in the order given.
+    ///
+    /// Within a group the codes share parts as [`Code::together`] makes them. Across groups, a
+    /// part that holds a loop and reads only the state, the inputs and other such parts is
+    /// worked out once for each state and each set of values of the inputs it reads, by their
+    /// position in their group: a second group that reads it with the same values in its
+    /// inputs at the same positions reads that answer back, as long as both run in one frame,
+    /// one after the other, over one state. An input whose slot an expression binds is read as
+    /// any other slot, and gets no shared answer. Answers from another call are never read
+    /// back. Each code gives what [`crate::eval`] gives for its expression under the conditions
+    /// [`Code::together`] names, in any order of groups, with or without [`Frame::put`] between.
+    #[must_use]
+    pub fn across(groups: Vec<(Vec<Expr>, Vec<usize>)>) -> Vec<Vec<Self>> {
+        let borrowed: Vec<(&[Expr], &[usize])> = groups
+            .iter()
+            .map(|(exprs, inputs)| (exprs.as_slice(), inputs.as_slice()))
+            .collect();
+        let runs = canon::across(&borrowed);
+        let shared = Shared::across(&runs);
+        groups
+            .into_iter()
+            .zip(runs)
+            .map(|((exprs, inputs), runs)| {
+                let shared = shared.for_inputs(&inputs);
+                exprs
+                    .into_iter()
+                    .zip(runs)
+                    .map(|(expr, run)| Self {
+                        form: Form::of(&with_inputs(run, &inputs), &shared),
+                        expr,
+                        any_size: false,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// The same code with whole numbers of any size, as a Quint model's integers are:
     /// arithmetic that leaves 64 bits gives a [`Value::Big`] where it gives [`Fault::Overflow`].
     /// The code runs its 64-bit forms first, and only an evaluation that leaves 64 bits starts
@@ -272,6 +311,19 @@ impl Code {
             found => found,
         }
     }
+}
+
+fn with_inputs(mut expr: Expr, inputs: &[usize]) -> Expr {
+    expr.every_part_mut(&mut |part| {
+        if let Expr::Local(slot) = part
+            && let Some(input) = slot
+                .checked_sub(canon::INPUT_TOKEN)
+                .and_then(|token| inputs.get(token))
+        {
+            *slot = *input;
+        }
+    });
+    expr
 }
 
 fn scalar_of(value: &Value) -> Scalar {

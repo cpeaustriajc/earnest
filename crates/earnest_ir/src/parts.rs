@@ -27,6 +27,59 @@ impl Expr {
         }
     }
 
+    pub(crate) fn every_part_mut(&mut self, visit: &mut impl FnMut(&mut Self)) {
+        visit(self);
+        match self {
+            Self::Const(_) | Self::Field(_) | Self::Local(_) => {}
+            Self::Apply(_, items) | Self::SetOf(items) | Self::SeqOf(items) => {
+                for item in items.iter_mut() {
+                    item.every_part_mut(visit);
+                }
+            }
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.every_part_mut(visit);
+                right.every_part_mut(visit);
+            }
+            Self::Choose(test, yes, no) => {
+                test.every_part_mut(visit);
+                yes.every_part_mut(visit);
+                no.every_part_mut(visit);
+            }
+            Self::Bind { value, body, .. } => {
+                value.every_part_mut(visit);
+                body.every_part_mut(visit);
+            }
+            Self::Record(fields) => fields
+                .iter_mut()
+                .for_each(|(_, inner)| inner.every_part_mut(visit)),
+            Self::Get(inner, _) => inner.every_part_mut(visit),
+            Self::With(base, changes) => {
+                base.every_part_mut(visit);
+                for (_, inner) in changes {
+                    inner.every_part_mut(visit);
+                }
+            }
+            Self::MapOf(entries) => entries.iter_mut().for_each(|(key, value)| {
+                key.every_part_mut(visit);
+                value.every_part_mut(visit);
+            }),
+            Self::Sweep { source, body, .. } => {
+                source.every_part_mut(visit);
+                body.every_part_mut(visit);
+            }
+            Self::Fold {
+                source,
+                start,
+                body,
+                ..
+            } => {
+                source.every_part_mut(visit);
+                start.every_part_mut(visit);
+                body.every_part_mut(visit);
+            }
+        }
+    }
+
     /// Calls `visit` on each expression directly inside this one, in the order evaluation meets
     /// them. It does not go deeper: a caller that wants the whole tree calls it again on each part.
     pub fn each_part<'e>(&'e self, visit: &mut impl FnMut(&'e Self)) {

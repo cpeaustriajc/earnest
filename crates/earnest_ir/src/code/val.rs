@@ -1,6 +1,6 @@
 use super::cond::Cond;
 use super::num::{Num, Stop};
-use super::shared::Shared;
+use super::shared::{Recall, Shared};
 use crate::eval::{
     Folding, OWN_SLOT, Test, applied, changed, each, field_of, fields_of, mapped, named,
     wrong_or_null,
@@ -53,6 +53,7 @@ pub(super) struct Binding<T> {
     unit: u64,
     keeps: bool,
     value: Val,
+    recalled_by: Option<Recall>,
     pub(super) body: T,
 }
 
@@ -63,6 +64,7 @@ impl<T> Binding<T> {
             unit: shared.unit(),
             keeps: shared.keeps(slot),
             value: Val::of(value, shared),
+            recalled_by: shared.recalled_by(slot),
             body,
         }
     }
@@ -71,11 +73,29 @@ impl<T> Binding<T> {
         if self.keeps && frame.kept(self.unit, self.slot) {
             return Ok(());
         }
+        if let Some(recall) = &self.recalled_by {
+            return self.recall(recall, frame);
+        }
         let bound = self.value.eval(frame)?;
         frame.write(self.unit, self.slot, bound);
         if self.keeps {
             frame.keep(self.slot);
         }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn recall(&self, recall: &Recall, frame: &mut Frame<'_>) -> Result<(), Fault> {
+        let Recall { set, inputs } = recall;
+        let bound = if let Some(answer) = frame.recall(self.slot, *set, inputs) {
+            answer
+        } else {
+            let answer = self.value.eval(frame)?;
+            frame.remember(self.slot, *set, inputs, &answer);
+            answer
+        };
+        frame.write(self.unit, self.slot, bound);
+        frame.keep(self.slot);
         Ok(())
     }
 }

@@ -407,6 +407,8 @@ mod held_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
+mod pantry_tests;
+#[cfg(test)]
 mod reads_tests;
 #[cfg(test)]
 mod run_tests;
