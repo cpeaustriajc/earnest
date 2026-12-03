@@ -41,6 +41,8 @@ earnest confirm --quint specs/
 | `--time-limit <seconds>` | none | `verify`, `chart`, `report`, `confirm` | Stop a model after this long, including inside a single state if an action or rule runs too long |
 | `--jobs <n>` | all cores | `verify`, `chart`, `report`, `confirm` | Total worker threads for the run |
 | `--no-cache` | off | `verify` | Recheck every matched model even when unchanged; cached results for unchecked models stay stored |
+| `--allow-empty` | off | `verify` | Exit `0` when no model is checked |
+| `--domains` | off | `verify` | Report each field's domain, why a bound is missing, and whether storage and actions use packed rows |
 | `--max-arrows <n>` | `20` | `chart`, `report` | Maximum arrows drawn per chart (at least `1`) |
 | `--base <git ref>` | none | `verify`, `report` | Compare each model's rules, and each Quint check's properties and runs, with the same file at this commit ([rule changes](/reference/output/#rule-changes---base)) |
 | `--out <folder>` | required | `tla` | Directory where `<Model>.tla` and `<Model>.cfg` (and `<Model>_<setup>.tla` and `.cfg` per setup) are written |
@@ -84,8 +86,8 @@ To pin a build in a hook or in CI, compare this line.
 
 | Code | Meaning |
 |---|---|
-| `0` | Every checked model passed |
-| `1` | At least one rule broke, a model was stuck, out of range, or faulted, a model was unfinished, or a file was unreadable. Passing `--model` or `--rule` for a name declared in an unreadable file exits `1` and lists that file's problems |
+| `0` | Every checked model passed, and at least one model was checked (or `--allow-empty` was passed) |
+| `1` | At least one rule broke, a model was stuck, out of range, or faulted, a model was unfinished, a file was unreadable, or no model was checked without `--allow-empty`. Passing `--model` or `--rule` for a name declared in an unreadable file exits `1` and lists that file's problems |
 | `2` | Invalid flags, or no model matched `--model` or `--rule`. If a skipped test file holds the name, the error names that file and prints the `skipped` line before exiting. If unreadable files exist and none declares the name, the error names those unreadable files |
 
 ## Which files are models

@@ -58,13 +58,22 @@ fn whole(declaration: &Value) -> bool {
             text(declaration, "defName"),
             text(declaration, "qualifiedName"),
         ),
-        (Some("*"), None) | (None, Some(_))
+        (Some("*"), None) | (None, _)
     )
+}
+
+fn import_alias(declaration: &Value) -> Option<&str> {
+    text(declaration, "qualifiedName").or_else(|| {
+        text(declaration, "defName")
+            .is_none()
+            .then(|| text(declaration, "protoName"))
+            .flatten()
+    })
 }
 
 #[derive(Default)]
 struct Imported<'t> {
-    definitions: Vec<(&'t Value, String)>,
+    definitions: Vec<(&'t Value, &'t str, String)>,
     typedefs: Vec<(&'t Value, String)>,
     modules: Vec<&'t str>,
 }
@@ -77,29 +86,57 @@ fn named_alone(declaration: &Value) -> bool {
 fn imported_into<'t>(
     typechecked: &'t Typechecked,
     module: &'t Value,
-    (prefix, in_a_spec): (&str, bool),
+    prefix: &str,
     depth: usize,
     into: &mut Imported<'t>,
 ) -> Fill<()> {
     if depth > MOST_IMPORTS {
         return None;
     }
+    let owner = text(module, "name")?;
+    let mut seen_typedefs: HashSet<(u64, String)> = HashSet::new();
     for each in list(module, "declarations") {
         match text(each, "kind")? {
-            "def" => into.definitions.push((each, prefix.to_owned())),
-            "var" if in_a_spec => into.definitions.push((each, prefix.to_owned())),
-            "typedef" => into.typedefs.push((each, prefix.to_owned())),
-            "import" if whole(each) || (in_a_spec && named_alone(each)) => {
+            "def" | "var" => into.definitions.push((each, owner, prefix.to_owned())),
+            "typedef" => {
+                let id = number(each, "id")?;
+                for space in [prefix.to_owned(), format!("{owner}{SEPARATOR}")] {
+                    if seen_typedefs.insert((id, space.clone())) {
+                        into.typedefs.push((each, space));
+                    }
+                }
+            }
+            "assume" => {}
+            "export" if named_alone(each) || exported_space(module, each).is_some() => {}
+            "import" if whole(each) || named_alone(each) => {
                 let proto = text(each, "protoName")?;
                 let inner = typechecked.module(proto)?;
                 if !into.modules.contains(&proto) {
                     into.modules.push(proto);
                 }
-                let prefix = text(each, "qualifiedName").map_or_else(
+                let alias = import_alias(each);
+                let inner_prefix = alias.map_or_else(
                     || prefix.to_owned(),
                     |alias| format!("{prefix}{alias}{SEPARATOR}"),
                 );
-                imported_into(typechecked, inner, (&prefix, in_a_spec), depth + 1, into)?;
+                let before = into.typedefs.len();
+                imported_into(typechecked, inner, &inner_prefix, depth + 1, into)?;
+                let alias_prefix =
+                    alias.map_or_else(String::new, |alias| format!("{alias}{SEPARATOR}"));
+                let owner_space = format!("{owner}{SEPARATOR}{alias_prefix}");
+                let added: Vec<(&'t Value, String)> = into
+                    .typedefs
+                    .get(before..)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|(typedef, _)| {
+                        let id = number(typedef, "id")?;
+                        seen_typedefs
+                            .insert((id, owner_space.clone()))
+                            .then_some((*typedef, owner_space.clone()))
+                    })
+                    .collect();
+                into.typedefs.extend(added);
             }
             _ => return None,
         }
@@ -257,7 +294,7 @@ impl Typechecked {
         list(module, "declarations")
             .iter()
             .find_map(|each| match text(each, "kind")? {
-                "import" if whole(each) || (within.in_a_spec() && named_alone(each)) => {
+                "import" if whole(each) || named_alone(each) => {
                     let inner = self.module(text(each, "protoName")?)?;
                     let gathered = within == Within::Instance
                         && whole(each)
@@ -265,12 +302,7 @@ impl Typechecked {
                     let next = if gathered { within } else { within.inner() };
                     self.declaration_refused(inner, depth + 1, next)
                 }
-                "export"
-                    if within == Within::Instance
-                        && (named_alone(each) || exported_space(module, each).is_some()) =>
-                {
-                    None
-                }
+                "export" if named_alone(each) || exported_space(module, each).is_some() => None,
                 "instance" if within == Within::Instance => self
                     .module(text(each, "protoName")?)
                     .and_then(|inner| self.declaration_refused(inner, depth + 1, within)),
@@ -514,9 +546,9 @@ impl Within {
     fn takes(self, kind: &str) -> bool {
         let kinds: &[&str] = match self {
             Self::Instance => &["var", "def", "const", "typedef", "assume"],
-            Self::Import => &["var", "def", "typedef", "assume"],
-            Self::ImportedBySpec => &["var", "def", "typedef"],
-            Self::ImportedByImport => &["def", "typedef"],
+            Self::Import | Self::ImportedBySpec | Self::ImportedByImport => {
+                &["var", "def", "typedef", "assume"]
+            }
         };
         kinds.contains(&kind)
     }
@@ -528,6 +560,7 @@ struct Instance<'t> {
     namespace: String,
     visible: bool,
     declarations: HashMap<u64, &'t Value>,
+    exported: HashMap<u64, String>,
     constants: HashMap<u64, Constant<'t>>,
     typedefs: HashMap<String, &'t Value>,
     fresh_ids: bool,
@@ -571,7 +604,8 @@ struct Filler<'t> {
 
 struct PlainImport<'t> {
     definitions: Vec<&'t Value>,
-    nested: Vec<(&'t Value, String)>,
+    nested: Vec<(&'t Value, &'t str, String)>,
+    exported: HashMap<u64, String>,
     typedefs: Vec<(&'t Value, String)>,
     modules: Vec<&'t str>,
 }
@@ -606,15 +640,35 @@ fn imported_by_name(typechecked: &Typechecked, declaration: &Value) -> bool {
             .is_some_and(|proto| !typechecked.reaches_an_instance(proto))
 }
 
+fn exported_prefixes(module: &Value) -> Fill<Vec<(&str, String)>> {
+    list(module, "declarations")
+        .iter()
+        .filter(|each| text(each, "kind") == Some("export") && !named_alone(each))
+        .map(|each| {
+            let space = exported_space(module, each)?;
+            let prefix =
+                import_alias(each).map_or_else(String::new, |alias| format!("{alias}{SEPARATOR}"));
+            Some((space, prefix))
+        })
+        .collect()
+}
+
 fn plain_module<'t>(
     typechecked: &'t Typechecked,
     proto: &'t str,
     kept: &[&str],
 ) -> Fill<PlainImport<'t>> {
     let module = typechecked.module(proto)?;
+    let exported_whole = exported_prefixes(module)?;
+    let exported_alone: Vec<(&str, &str)> = list(module, "declarations")
+        .iter()
+        .filter(|each| text(each, "kind") == Some("export") && named_alone(each))
+        .filter_map(|each| Some((text(each, "protoName")?, text(each, "defName")?)))
+        .collect();
     let mut found = PlainImport {
         definitions: Vec::new(),
         nested: Vec::new(),
+        exported: HashMap::new(),
         typedefs: Vec::new(),
         modules: vec![proto],
     };
@@ -622,19 +676,43 @@ fn plain_module<'t>(
     for each in list(module, "declarations") {
         match text(each, "kind")? {
             "typedef" => found.typedefs.push((each, String::new())),
-            "assume" => {}
-            "import" if whole(each) => {
-                let proto = text(each, "protoName")?;
-                inner.modules.push(proto);
-                let prefix = text(each, "qualifiedName")
-                    .map_or_else(String::new, |alias| format!("{alias}{SEPARATOR}"));
+            "assume" | "export" => {}
+            "import" if whole(each) || named_alone(each) => {
+                let inner_proto = text(each, "protoName")?;
+                if !inner.modules.contains(&inner_proto) {
+                    inner.modules.push(inner_proto);
+                }
+                let alias = import_alias(each);
+                let prefix = alias.map_or_else(String::new, |alias| format!("{alias}{SEPARATOR}"));
+                let before = inner.definitions.len();
                 imported_into(
                     typechecked,
-                    typechecked.module(proto)?,
-                    (&prefix, false),
+                    typechecked.module(inner_proto)?,
+                    &prefix,
                     1,
                     &mut inner,
                 )?;
+                let space = alias.unwrap_or(inner_proto);
+                let whole_export = whole(each)
+                    .then(|| {
+                        exported_whole
+                            .iter()
+                            .find(|(each_space, _)| *each_space == space)
+                    })
+                    .flatten();
+                let brought = inner.definitions.get(before..).unwrap_or_default();
+                for (definition, owner, _) in brought {
+                    if *owner != inner_proto {
+                        continue;
+                    }
+                    let id = number(definition, "id")?;
+                    let name = text(definition, "name").unwrap_or_default();
+                    if let Some((_, export_prefix)) = whole_export {
+                        found.exported.insert(id, export_prefix.clone());
+                    } else if exported_alone.contains(&(space, name)) {
+                        found.exported.insert(id, String::new());
+                    }
+                }
             }
             kind if kept.contains(&kind) => found.definitions.push(each),
             _ => return None,
@@ -768,7 +846,7 @@ fn gathered_into<'t>(
             "import" if whole(each) || named_alone(each) => {
                 let proto = text(each, "protoName")?;
                 into.module_seen(proto);
-                let alias = text(each, "qualifiedName");
+                let alias = import_alias(each);
                 let inner = alias.map_or_else(
                     || prefix.to_owned(),
                     |alias| format!("{prefix}{alias}{SEPARATOR}"),
@@ -787,14 +865,14 @@ fn gathered_into<'t>(
                 imported_into(
                     typechecked,
                     typechecked.module(proto)?,
-                    (&inner, true),
+                    &inner,
                     1,
                     &mut into.imports,
                 )?;
                 let space = alias.unwrap_or(proto);
                 let whole_shown = whole(each) && exported.contains(&space);
                 let brought = into.imports.definitions.get(before..).unwrap_or_default();
-                for (definition, _) in brought.iter().filter(|_| !hidden) {
+                for (definition, _, _) in brought.iter().filter(|_| !hidden) {
                     let name = text(definition, "name");
                     if whole_shown || exported_alone.contains(&(space, name.unwrap_or_default())) {
                         into.shown.insert(number(definition, "id")?);
@@ -868,7 +946,7 @@ fn built_instance<'t>(
         imports,
     } = gathered;
     let mut imported = HashSet::new();
-    for (each, prefix) in imports.definitions {
+    for (each, _, prefix) in imports.definitions {
         let id = number(each, "id")?;
         if declarations.contains_key(&id) && !imported.contains(&id) {
             return None;
@@ -905,6 +983,7 @@ fn built_instance<'t>(
         namespace: format!("{main_name}{SEPARATOR}{}", alias.unwrap_or(proto)),
         visible: alias.is_none(),
         declarations,
+        exported: HashMap::new(),
         constants,
         typedefs,
         fresh_ids: false,
@@ -947,7 +1026,7 @@ fn imported_setup<'t>(
     if !whole(declaration) && !alone {
         return None;
     }
-    let alias = text(declaration, "qualifiedName");
+    let alias = import_alias(declaration);
     let proto = text(declaration, "protoName")?;
     let module = typechecked.module(proto)?;
     let mut gathered = Gathered::default();
@@ -966,42 +1045,50 @@ fn imported_setup<'t>(
     built_instance(gathered, main_name, (None, proto, alias))
 }
 
-fn aliased_import<'t>(alias: &'t str, found: PlainImport<'t>) -> Fill<Instance<'t>> {
-    let mut definitions = found.definitions;
-    let mut imported = HashSet::new();
-    let mut prefixes = HashMap::new();
-    for (definition, prefix) in &found.nested {
+fn insert_typedef<'t>(typedefs: &mut HashMap<String, &'t Value>, name: String, typedef: &'t Value) {
+    let differs = typedefs
+        .get(&name)
+        .is_some_and(|before| without_ids(before) != without_ids(typedef));
+    if !differs {
+        typedefs.insert(name, typedef);
+    }
+}
+
+fn aliased_import<'t>(
+    alias: &'t str,
+    found: PlainImport<'t>,
+    shared: &mut Unqualified<'t>,
+) -> Fill<Instance<'t>> {
+    let mut typedefs = HashMap::new();
+    for (each, prefix) in &found.typedefs {
+        let name = format!("{prefix}{}", text(each, "name")?);
+        insert_typedef(&mut typedefs, name.clone(), each);
+        insert_typedef(&mut shared.typedefs, name, each);
+    }
+    for (definition, owner, _) in found.nested {
         let id = number(definition, "id")?;
-        if !definitions
-            .iter()
-            .any(|each| number(each, "id") == Some(id))
-        {
-            imported.insert(id);
-            if !prefix.is_empty() {
-                prefixes.insert(id, prefix.clone());
-            }
+        if let std::collections::hash_map::Entry::Vacant(entry) = shared.own.entry(id) {
+            entry.insert(definition);
+            shared.hidden.insert(id);
+            shared.prefixes.insert(id, format!("{owner}{SEPARATOR}"));
         }
     }
-    definitions.extend(found.nested.into_iter().map(|(definition, _)| definition));
-    let typedefs = found
-        .typedefs
-        .into_iter()
-        .map(|(each, prefix)| Some((format!("{prefix}{}", text(each, "name")?), each)))
-        .collect::<Fill<HashMap<String, &Value>>>()?;
     Some(Instance {
         declared: None,
         alias: Some(alias),
         namespace: alias.to_owned(),
         visible: false,
-        declarations: definitions
+        declarations: found
+            .definitions
             .into_iter()
             .map(|definition| Some((number(definition, "id")?, definition)))
             .collect::<Fill<HashMap<u64, &Value>>>()?,
+        exported: found.exported,
         constants: HashMap::new(),
         typedefs,
         fresh_ids: false,
-        prefixes,
-        imported,
+        prefixes: HashMap::new(),
+        imported: HashSet::new(),
         imported_modules: Vec::new(),
         shared: HashSet::new(),
     })
@@ -1016,27 +1103,51 @@ struct Unqualified<'t> {
 }
 
 impl<'t> Unqualified<'t> {
+    fn has_plain_name(&self, name: &str) -> bool {
+        self.own
+            .iter()
+            .any(|(id, each)| !self.prefixes.contains_key(id) && text(each, "name") == Some(name))
+    }
+
     fn take(&mut self, found: PlainImport<'t>, names: Option<&[&str]>) -> Fill<()> {
         for definition in found.definitions {
             let id = number(definition, "id")?;
             self.own.insert(id, definition);
+            self.prefixes.remove(&id);
             let name = text(definition, "name").unwrap_or_default();
             if names.is_some_and(|names| !names.contains(&name)) {
                 self.hidden.insert(id);
+            } else {
+                self.hidden.remove(&id);
             }
         }
-        for (definition, prefix) in found.nested {
+        for (definition, owner, prefix) in found.nested {
             let id = number(definition, "id")?;
-            if self.own.insert(id, definition).is_none() {
+            let name = text(definition, "name").unwrap_or_default();
+            if let Some(export_prefix) = found.exported.get(&id)
+                && names.is_none_or(|names| names.contains(&name))
+            {
+                self.own.insert(id, definition);
+                self.hidden.remove(&id);
+                if export_prefix.is_empty() {
+                    self.prefixes.remove(&id);
+                } else {
+                    self.prefixes.insert(id, export_prefix.clone());
+                }
+            } else if !self.own.contains_key(&id) {
+                let clashes = prefix.is_empty() && self.has_plain_name(name);
+                self.own.insert(id, definition);
                 self.hidden.insert(id);
                 if !prefix.is_empty() {
                     self.prefixes.insert(id, prefix);
+                } else if clashes {
+                    self.prefixes.insert(id, format!("{owner}{SEPARATOR}"));
                 }
             }
         }
         for (typedef, prefix) in found.typedefs {
-            self.typedefs
-                .insert(format!("{prefix}{}", text(typedef, "name")?), typedef);
+            let name = format!("{prefix}{}", text(typedef, "name")?);
+            insert_typedef(&mut self.typedefs, name, typedef);
         }
         Some(())
     }
@@ -1092,7 +1203,6 @@ impl<'t> Filler<'t> {
         let mut instances: Vec<Instance<'t>> = Vec::new();
         let mut taken = Unqualified::default();
         let mut copies: HashMap<&str, usize> = HashMap::new();
-        let mut spaces: HashMap<&str, Option<&str>> = HashMap::new();
         let mut exports = Vec::new();
         let mut protos: HashMap<&str, usize> = HashMap::new();
         for declaration in list(main, "declarations") {
@@ -1123,22 +1233,20 @@ impl<'t> Filler<'t> {
                         plain_import(typechecked, declaration, &kept)?
                     };
                     let names = by_name.then(|| named_from(main, proto));
-                    let space = text(declaration, "qualifiedName");
                     for module in &found.modules {
                         *copies.entry(module).or_insert(0) += 1;
-                        let pure = typechecked.only_definitions(module);
-                        if *spaces.entry(module).or_insert(space) != space && !pure {
-                            return None;
-                        }
                     }
-                    match text(declaration, "qualifiedName") {
+                    match import_alias(declaration) {
                         None => taken.take(found, names.as_deref())?,
-                        Some(alias) => instances.push(aliased_import(alias, found)?),
+                        Some(alias) => instances.push(aliased_import(alias, found, &mut taken)?),
                     }
                 }
                 "export" => exports.push(declaration),
                 "def" | "var" => {
-                    taken.own.insert(number(declaration, "id")?, declaration);
+                    let id = number(declaration, "id")?;
+                    taken.own.insert(id, declaration);
+                    taken.hidden.remove(&id);
+                    taken.prefixes.remove(&id);
                 }
                 "typedef" => {
                     taken
@@ -1228,7 +1336,10 @@ impl<'t> Filler<'t> {
                 let instance = self.instances.get(position)?;
                 (&instance.typedefs, instance.prefix(target))
             }
-            None => (&self.own_typedefs, ""),
+            None => (
+                &self.own_typedefs,
+                self.own_prefixes.get(&target).map_or("", String::as_str),
+            ),
         };
         let mut annotation = annotation.clone();
         for _ in 0..MOST_ALIASES {
@@ -1348,17 +1459,22 @@ impl<'t> Filler<'t> {
         format!("{prefix}{name}")
     }
 
+    fn plain_owner(&self, target: u64) -> Option<usize> {
+        let position = *self.by_declaration.get(&target)?;
+        let each = self.instances.get(position)?;
+        (each.declared.is_none() && !each.fresh_ids).then_some(position)
+    }
+
     fn owner(&self, entry: &Value, target: u64, within: Option<usize>) -> Option<usize> {
         if let Some(position) = within {
-            return self
-                .instances
-                .get(position)
-                .filter(|each| {
-                    each.declarations.contains_key(&target) || each.constants.contains_key(&target)
-                })
-                .map(|_| position);
+            if self.instances.get(position).is_some_and(|each| {
+                each.declarations.contains_key(&target) || each.constants.contains_key(&target)
+            }) {
+                return Some(position);
+            }
+            return self.plain_owner(target);
         }
-        if self.own.contains_key(&target) {
+        if self.own.contains_key(&target) && !self.hidden.contains(&target) {
             return None;
         }
         entry
@@ -1377,7 +1493,7 @@ impl<'t> Filler<'t> {
         let kind = text(entry, "kind")?;
         let top = number(entry, "depth").unwrap_or(0) == 0 && kind != "param";
         let owner = self.owner(entry, target, within);
-        let local = within.or(owner);
+        let local = if top { owner } else { within };
         if top {
             if owner.is_none() && !self.own.contains_key(&target) {
                 return None;
@@ -1398,17 +1514,16 @@ impl<'t> Filler<'t> {
             .get(&(local, target))
             .cloned()
             .unwrap_or_else(|| written.to_owned());
-        Some(match (within, owner) {
-            (Some(_), Some(_)) if top => namespaced(
-                &self.namespace_of(within)?,
-                &self.prefixed(owner, target, text(entry, "name")?),
-            ),
-            (Some(_), _) => namespaced(&self.namespace_of(within)?, &base),
-            (None, Some(_)) if top => namespaced(
+        Some(match (top, owner) {
+            (true, Some(_)) => namespaced(
                 &self.namespace_of(owner)?,
                 &self.prefixed(owner, target, text(entry, "name")?),
             ),
-            _ => base,
+            (true, None) => self.prefixed(None, target, text(entry, "name")?),
+            (false, _) => match self.namespace_of(within) {
+                Some(space) => namespaced(&space, &base),
+                None => base,
+            },
         })
     }
 
@@ -1491,11 +1606,10 @@ impl<'t> Filler<'t> {
     }
 
     fn named(&self, name: &str, qualifiers: &[&str]) -> Fill<Target> {
-        let fits = |declaration: &Value, wanted: &str| {
-            text(declaration, "name") == Some(wanted)
-                && declaration
-                    .get("expr")
-                    .is_none_or(|expr| text(expr, "kind") != Some("lambda"))
+        let fits_kind = |declaration: &Value| {
+            declaration
+                .get("expr")
+                .is_none_or(|expr| text(expr, "kind") != Some("lambda"))
                 && match text(declaration, "kind") {
                     Some("var") => qualifiers.contains(&"var"),
                     Some("def") => text(declaration, "qualifier")
@@ -1503,19 +1617,24 @@ impl<'t> Filler<'t> {
                     _ => false,
                 }
         };
-        let mut found: Vec<(Option<usize>, u64, &str)> = Vec::new();
+        let fits = |declaration: &Value, wanted: &str| {
+            text(declaration, "name") == Some(wanted) && fits_kind(declaration)
+        };
+        let mut found: Vec<(Option<usize>, u64)> = Vec::new();
         let (alias, wanted) = name
             .split_once(SEPARATOR)
             .map_or((None, name), |(alias, rest)| (Some(alias), rest));
-        if alias.is_none() {
-            found.extend(
-                self.own
-                    .iter()
-                    .filter(|(id, _)| !self.hidden.contains(id))
-                    .filter(|(_, declaration)| fits(declaration, wanted))
-                    .map(|(id, _)| (None, *id, wanted)),
-            );
-        }
+        found.extend(
+            self.own
+                .iter()
+                .filter(|(id, _)| !self.hidden.contains(id))
+                .filter(|(id, declaration)| {
+                    fits_kind(declaration)
+                        && text(declaration, "name")
+                            .is_some_and(|decl_name| self.prefixed(None, **id, decl_name) == name)
+                })
+                .map(|(id, _)| (None, *id)),
+        );
         for (position, each) in self.instances.iter().enumerate() {
             let seen = match alias {
                 Some(_) => each.alias == alias,
@@ -1527,19 +1646,22 @@ impl<'t> Filler<'t> {
                         .iter()
                         .filter(|(id, _)| !each.imported.contains(id))
                         .filter(|(_, declaration)| fits(declaration, wanted))
-                        .map(|(id, _)| (Some(position), *id, wanted)),
+                        .map(|(id, _)| (Some(position), *id)),
                 );
+                found.extend(each.exported.iter().filter_map(|(id, prefix)| {
+                    let declaration = self.own.get(id)?;
+                    let decl_name = text(declaration, "name")?;
+                    (fits_kind(declaration) && format!("{prefix}{decl_name}") == wanted)
+                        .then_some((None, *id))
+                }));
             }
         }
-        let [(within, target, written)] = found.as_slice() else {
+        let [(within, target)] = found.as_slice() else {
             return None;
         };
         let (within, target) = (*within, *target);
-        let declaration = match within {
-            Some(position) => *self.instances.get(position)?.declarations.get(&target)?,
-            None => *self.own.get(&target)?,
-        };
-        let shown = self.renamed_name(&self.prefixed(within, target, written), within);
+        let declaration = self.declaration(within, target)?;
+        let shown = self.shown_name(within, target)?;
         Some((within, target, shown, kind_of(declaration)))
     }
 
@@ -1591,19 +1713,27 @@ impl<'t> Filler<'t> {
         Some(())
     }
 
-    fn played(&self, runs: &Runs) -> Vec<(usize, u64)> {
+    fn played(&self, runs: &Runs) -> Vec<(Option<usize>, u64)> {
         let mut found = Vec::new();
         for (position, each) in self.instances.iter().enumerate() {
-            let mut runs_here: Vec<(u64, &str)> = each
+            let mut runs_here: Vec<(u64, Option<usize>)> = each
                 .declarations
                 .iter()
                 .filter(|(id, _)| !each.imported.contains(id))
                 .filter(|(_, declaration)| text(declaration, "qualifier") == Some("run"))
                 .filter_map(|(id, declaration)| Some((*id, text(declaration, "name")?)))
                 .filter(|(_, name)| runs.plays(name, each.alias))
+                .map(|(id, _)| (id, Some(position)))
+                .chain(each.exported.iter().filter_map(|(id, prefix)| {
+                    let declaration = self.own.get(id)?;
+                    let name = text(declaration, "name")?;
+                    (text(declaration, "qualifier") == Some("run")
+                        && runs.plays(&format!("{prefix}{name}"), each.alias))
+                    .then_some((*id, None))
+                }))
                 .collect();
             runs_here.sort_unstable();
-            found.extend(runs_here.into_iter().map(|(id, _)| (position, id)));
+            found.extend(runs_here.into_iter().map(|(id, within)| (within, id)));
         }
         found
     }
@@ -1646,9 +1776,9 @@ impl<'t> Filler<'t> {
 
     fn reach_runs(&mut self, runs: &Runs) -> Fill<Option<Runs>> {
         let mut played = Vec::new();
-        for (position, run) in self.played(runs) {
-            played.push(self.shown_name(Some(position), run)?);
-            self.reach(run, Some(position))?;
+        for (within, run) in self.played(runs) {
+            played.push(self.shown_name(within, run)?);
+            self.reach(run, within)?;
         }
         let mut imported_runs: Vec<u64> = self
             .own

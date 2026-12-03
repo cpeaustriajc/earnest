@@ -86,8 +86,8 @@ fn the_search_holds_only_what_init_step_and_the_properties_reach_and_a_run_its_o
     );
     assert_eq!(
         own(&model, "fixedStartsAtZeroTest"),
-        Vec::<&str>::new(),
-        "`Fixed::init` is the module's `init`, so the run starts where the search does"
+        ["Fixed::n"],
+        "`Fixed::n` is tightened for the search, so the run keeps `Fixed::n` with its open domain"
     );
     assert_eq!(starts(&model, "fixedStartsAtZeroTest"), [None]);
 }

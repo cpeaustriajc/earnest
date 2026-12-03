@@ -197,53 +197,62 @@ fn judge(outcome: &mut Outcome, expected: &[String]) {
     };
 }
 
+pub(crate) fn explore_one(
+    expecting: &Expecting<'_>,
+    bounds: Bounds,
+    graphs: Graphs,
+    helpers: &earnest_check::Helpers,
+) -> Ran {
+    let search = &expecting.search;
+    let limits = Limits {
+        max_states: bounds.max_states,
+        time_limit: bounds.time_limit,
+        jobs: 1,
+        helpers: Some(helpers.clone()),
+        keep_graph: graphs != Graphs::Dropped,
+        outline: graphs != Graphs::Dropped,
+        only_rule: search.only_rule.map(str::to_owned),
+        stop_once_broken: if expecting.stops == Stops::Early {
+            stop_once_broken(search, expecting.expected)
+        } else {
+            Vec::new()
+        },
+    };
+    let began = Instant::now();
+    let mut outcome = match only_a_run(search) {
+        Some(played) => explore(&played, &limits),
+        None => explore(search.model, &limits),
+    };
+    let elapsed = began.elapsed();
+    judge(&mut outcome, expecting.expected);
+    name_the_mark_of_a_rule_that_is_not_a_boolean(&mut outcome, expecting);
+    let chart = match graphs {
+        Graphs::Charted { max_arrows } => outcome
+            .outline
+            .take()
+            .map(|outline| chart_outline(&outline, max_arrows))
+            .or_else(|| {
+                outcome
+                    .graph
+                    .take()
+                    .map(|graph| chart_with_limit(&graph, max_arrows))
+            }),
+        Graphs::Dropped => None,
+    };
+    Ran {
+        outcome,
+        elapsed,
+        chart,
+    }
+}
+
 pub(crate) fn explore_expecting(
     searches: &[Expecting<'_>],
     bounds: Bounds,
     graphs: Graphs,
 ) -> Vec<Ran> {
     run_each(searches, bounds.jobs, |expecting, helpers| {
-        let search = &expecting.search;
-        let limits = Limits {
-            max_states: bounds.max_states,
-            time_limit: bounds.time_limit,
-            jobs: 1,
-            helpers: Some(helpers.clone()),
-            keep_graph: graphs != Graphs::Dropped,
-            outline: graphs != Graphs::Dropped,
-            only_rule: search.only_rule.map(str::to_owned),
-            stop_once_broken: if expecting.stops == Stops::Early {
-                stop_once_broken(search, expecting.expected)
-            } else {
-                Vec::new()
-            },
-        };
-        let began = Instant::now();
-        let mut outcome = match only_a_run(search) {
-            Some(played) => explore(&played, &limits),
-            None => explore(search.model, &limits),
-        };
-        let elapsed = began.elapsed();
-        judge(&mut outcome, expecting.expected);
-        name_the_mark_of_a_rule_that_is_not_a_boolean(&mut outcome, expecting);
-        let chart = match graphs {
-            Graphs::Charted { max_arrows } => outcome
-                .outline
-                .take()
-                .map(|outline| chart_outline(&outline, max_arrows))
-                .or_else(|| {
-                    outcome
-                        .graph
-                        .take()
-                        .map(|graph| chart_with_limit(&graph, max_arrows))
-                }),
-            Graphs::Dropped => None,
-        };
-        Ran {
-            outcome,
-            elapsed,
-            chart,
-        }
+        explore_one(expecting, bounds, graphs, helpers)
     })
 }
 
