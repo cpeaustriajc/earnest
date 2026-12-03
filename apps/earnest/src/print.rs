@@ -6,7 +6,7 @@ use crate::run::{
     whole_of,
 };
 use earnest_chart::{RuleChange, RuleChanges, one_line, rule_change_lines_noting};
-use earnest_check::EVERY_EXPECTED_FOUND;
+use earnest_check::{EVERY_EXPECTED_FOUND, Packing, packing};
 use earnest_diagnostics::Problem;
 use earnest_ir::Model;
 use serde::Serialize;
@@ -14,6 +14,42 @@ use std::io::{self, Write};
 
 const INDENT: &str = "  ";
 const STATUS_WIDTH: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Empty {
+    Allowed,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DomainReport {
+    Off,
+    On,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CheckedMeta {
+    pub(crate) expected: Vec<String>,
+    pub(crate) reachable: Vec<String>,
+    pub(crate) counts: Option<(String, bool)>,
+    pub(crate) unread: Vec<Problem>,
+    pub(crate) domains: Option<Packing>,
+}
+
+pub(crate) fn meta_of(readable: &Readable, domains: DomainReport) -> CheckedMeta {
+    CheckedMeta {
+        expected: readable.expected.clone(),
+        reachable: readable.reachable.clone(),
+        counts: readable
+            .counted
+            .then(|| (counts_of(&readable.model), only_runs(&readable.model))),
+        unread: readable.unread.clone(),
+        domains: match domains {
+            DomainReport::On => Some(packing(&readable.model)),
+            DomainReport::Off => None,
+        },
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Since<'a> {
@@ -28,6 +64,7 @@ pub(crate) struct Verified<'a> {
     pub(crate) skipped: &'a [String],
     pub(crate) no_model: &'a [String],
     pub(crate) checked: &'a [Checked],
+    pub(crate) meta: &'a [CheckedMeta],
     pub(crate) since: Option<Since<'a>>,
 }
 
@@ -41,8 +78,15 @@ pub(crate) struct Summary {
 }
 
 impl Summary {
-    pub(crate) fn everything_passed(&self) -> bool {
-        self.fail == 0 && self.unfinished == 0 && self.unreadable == 0
+    pub(crate) fn is_empty(&self) -> bool {
+        self.models == 0 && self.unreadable == 0
+    }
+
+    pub(crate) fn everything_passed(&self, empty: Empty) -> bool {
+        self.fail == 0
+            && self.unfinished == 0
+            && self.unreadable == 0
+            && (empty == Empty::Allowed || self.models > 0)
     }
 }
 
@@ -75,18 +119,35 @@ struct Expecting<'a> {
     runs_not_played: &'a [String],
     #[serde(rename = "notJudged", skip_serializing_if = "<[_]>::is_empty")]
     not_judged: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    domains: Option<&'a Packing>,
+}
+
+#[derive(Debug, Serialize)]
+struct WithDomains<'a> {
+    #[serde(flatten)]
+    result: &'a ModelResult,
+    domains: &'a Packing,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum Shown<'a> {
     Plain(&'a ModelResult),
+    WithDomains(WithDomains<'a>),
     Expecting(Expecting<'a>),
 }
 
-fn shown<'a>(result: &'a ModelResult, (expected, reachable): Marked<'_>) -> Shown<'a> {
+fn shown<'a>(
+    result: &'a ModelResult,
+    (expected, reachable): Marked<'_>,
+    domains: Option<&'a Packing>,
+) -> Shown<'a> {
     if expected.is_empty() {
-        return Shown::Plain(result);
+        return match domains {
+            Some(domains) => Shown::WithDomains(WithDomains { result, domains }),
+            None => Shown::Plain(result),
+        };
     }
     Shown::Expecting(Expecting {
         name: &result.name,
@@ -113,6 +174,7 @@ fn shown<'a>(result: &'a ModelResult, (expected, reachable): Marked<'_>) -> Show
         findings: &result.findings,
         runs_not_played: &result.runs_not_played,
         not_judged: &result.not_judged,
+        domains,
     })
 }
 
@@ -135,6 +197,52 @@ type Marked<'a> = (&'a [String], &'a [String]);
 fn counted(count: usize, one: &str, many: &str) -> String {
     let noun = if count == 1 { one } else { many };
     format!("{count} {noun}")
+}
+
+fn domain_lines(packing: &Packing) -> Vec<String> {
+    let storage = if packing.packed_storage {
+        format!("packed ({})", counted(packing.row_words, "word", "words"))
+    } else {
+        let grown = packing
+            .fields
+            .iter()
+            .filter(|field| field.storage == earnest_check::FieldStorage::Grown)
+            .count();
+        format!(
+            "general ({})",
+            counted(grown, "grown field", "grown fields")
+        )
+    };
+    let fast = packing.actions.packed.saturating_add(packing.actions.flat);
+    let actions = format!(
+        "{fast}/{} packed ({} row, {} flat, {} general)",
+        packing.actions.total,
+        packing.actions.packed,
+        packing.actions.flat,
+        packing.actions.general
+    );
+    let mut lines = vec![format!(
+        "{INDENT}domains{INDENT}storage: {storage}{INDENT}actions: {actions}"
+    )];
+    for field in &packing.fields {
+        let mut line = format!(
+            "{INDENT}{INDENT}{}{INDENT}{}{INDENT}{} ({})",
+            one_line(&field.name),
+            one_line(&field.domain),
+            field.storage.word(),
+            counted(
+                usize::try_from(field.bits).unwrap_or(usize::MAX),
+                "bit",
+                "bits"
+            )
+        );
+        if let Some(reason) = &field.reason {
+            line.push_str(INDENT);
+            line.push_str(&one_line(reason));
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 impl Verified<'_> {
@@ -168,32 +276,49 @@ impl Verified<'_> {
             .find(|readable| checked.is_of(readable))
     }
 
-    fn expected_of(&self, checked: &Checked) -> Marked<'_> {
+    fn expected_of(&self, index: usize, checked: &Checked) -> Marked<'_> {
+        if let Some(meta) = self.meta.get(index) {
+            return (meta.expected.as_slice(), meta.reachable.as_slice());
+        }
         self.readable_of(checked).map_or((&[], &[]), |readable| {
             (readable.expected.as_slice(), readable.reachable.as_slice())
         })
     }
 
+    fn unread_of(&self, index: usize, checked: &Checked) -> &[Problem] {
+        if let Some(meta) = self.meta.get(index) {
+            return meta.unread.as_slice();
+        }
+        self.readable_of(checked)
+            .map_or(&[][..], |readable| readable.unread.as_slice())
+    }
+
     pub(crate) fn text(&self) -> String {
         let mut lines = Vec::new();
-        let mut checked = self.checked.iter().peekable();
+        let mut checked = self.checked.iter().enumerate().peekable();
         for file in self.files {
             if !file.problems().is_empty() {
                 lines.extend(unreadable_lines(file));
             }
-            while let Some(next) = checked.next_if(|next| next.result.file == file.path) {
-                let counts = self
-                    .readable_of(next)
-                    .filter(|readable| readable.counted)
-                    .map(|readable| (counts_of(&readable.model), only_runs(&readable.model)));
+            while let Some((index, next)) =
+                checked.next_if(|(_, next)| next.result.file == file.path)
+            {
+                let counts = match self.meta.get(index) {
+                    Some(meta) => meta.counts.clone(),
+                    None => self
+                        .readable_of(next)
+                        .filter(|readable| readable.counted)
+                        .map(|readable| (counts_of(&readable.model), only_runs(&readable.model))),
+                };
                 lines.push(model_line(
                     &next.result,
                     counts.as_ref().map(|(text, only)| (text.as_str(), *only)),
                 ));
+                if let Some(domains) = self.meta.get(index).and_then(|meta| meta.domains.as_ref()) {
+                    lines.extend(domain_lines(domains));
+                }
                 lines.extend(not_played_line(&next.result));
-                let unread = self
-                    .readable_of(next)
-                    .map_or(&[][..], |readable| readable.unread.as_slice());
+                let unread = self.unread_of(index, next);
                 lines.extend(
                     not_judged_lines(&next.result.not_judged, unread)
                         .into_iter()
@@ -225,13 +350,36 @@ impl Verified<'_> {
     }
 
     pub(crate) fn json(&self) -> Result<String, String> {
+        let mut unreadable: Vec<&Problem> = Vec::new();
+        let mut checked_iter = self.checked.iter().enumerate().peekable();
+        for file in self.files {
+            unreadable.extend(file.problems());
+            if self.meta.is_empty() {
+                unreadable.extend(file.models().iter().flat_map(|readable| &readable.unread));
+            } else {
+                while let Some((index, _)) =
+                    checked_iter.next_if(|(_, next)| next.result.file == file.path)
+                {
+                    if let Some(meta) = self.meta.get(index) {
+                        unreadable.extend(&meta.unread);
+                    }
+                }
+            }
+        }
         let document = Document {
             models: self
                 .checked
                 .iter()
-                .map(|checked| shown(&checked.result, self.expected_of(checked)))
+                .enumerate()
+                .map(|(index, checked)| {
+                    shown(
+                        &checked.result,
+                        self.expected_of(index, checked),
+                        self.meta.get(index).and_then(|meta| meta.domains.as_ref()),
+                    )
+                })
                 .collect(),
-            unreadable: self.files.iter().flat_map(problems_of).collect(),
+            unreadable,
             skipped: self.skipped,
             no_model: self.no_model,
             rule_changes: self.since.map_or(&[], |since| since.changes),
@@ -241,12 +389,6 @@ impl Verified<'_> {
         serde_json::to_string_pretty(&document)
             .map_err(|error| format!("the results can't be written as JSON: {error}"))
     }
-}
-
-fn problems_of(file: &ModelFile) -> impl Iterator<Item = &Problem> {
-    file.problems()
-        .iter()
-        .chain(file.models().iter().flat_map(|readable| &readable.unread))
 }
 
 fn only_runs(model: &Model) -> bool {
@@ -439,7 +581,7 @@ pub(crate) fn to_stderr(text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Since, Summary, Verified, shown, summary_line, write_line};
+    use super::{Empty, Since, Summary, Verified, shown, summary_line, write_line};
     use crate::changes::{Difference, Kind, Wording};
     use crate::discovery::{Found, Language};
     use crate::reading::{ModelFile, load};
@@ -527,9 +669,9 @@ mod tests {
             not_judged: vec!["picked".to_owned()],
             ..result("A", "src/a.model.ts", Status::Unfinished)
         };
-        let plain = serde_json::to_value(shown(&result, (&[], &[]))).unwrap_or_default();
-        let marked =
-            serde_json::to_value(shown(&result, (&["fine".to_owned()], &[]))).unwrap_or_default();
+        let plain = serde_json::to_value(shown(&result, (&[], &[]), None)).unwrap_or_default();
+        let marked = serde_json::to_value(shown(&result, (&["fine".to_owned()], &[]), None))
+            .unwrap_or_default();
         for key in ["runsNotPlayed", "notJudged"] {
             assert_eq!(marked[key], plain[key], "{key}: {marked}");
         }
@@ -545,6 +687,7 @@ mod tests {
             skipped: &[],
             no_model: &[],
             checked: &checked,
+            meta: &[],
             since: None,
         };
         let problem = &files[1].problems()[0];
@@ -584,6 +727,7 @@ unfinished  Z  1000 states so far  3 ms  (state limit of 1000)  (cached)
             skipped: &[],
             no_model: &[],
             checked: &checked,
+            meta: &[],
             since: Some(Since {
                 base: "origin/main",
                 changes: &changes,
@@ -635,12 +779,22 @@ unfinished  Z  1000 states so far  3 ms  (state limit of 1000)  (cached)
             "4 models: 1 pass, 1 fail, 1 unfinished, 1 unreadable",
             "the last line of the README's text example"
         );
-        assert!(summary(2, 2, 0).everything_passed(), "two models pass");
         assert!(
-            !summary(2, 2, 1).everything_passed(),
+            summary(2, 2, 0).everything_passed(Empty::Failed),
+            "two models pass"
+        );
+        assert!(
+            !summary(2, 2, 1).everything_passed(Empty::Failed),
             "a file is unreadable"
         );
-        assert!(summary(0, 0, 0).everything_passed(), "nothing to check");
+        assert!(
+            !summary(0, 0, 0).everything_passed(Empty::Failed),
+            "nothing checked fails without `--allow-empty`"
+        );
+        assert!(
+            summary(0, 0, 0).everything_passed(Empty::Allowed),
+            "nothing checked passes with `--allow-empty`"
+        );
     }
 
     #[test]
@@ -651,6 +805,7 @@ unfinished  Z  1000 states so far  3 ms  (state limit of 1000)  (cached)
             skipped: &[],
             no_model: &[],
             checked: &checked,
+            meta: &[],
             since: None,
         };
         let document: Value = serde_json::from_str(&verified.json().unwrap()).unwrap();
@@ -705,6 +860,7 @@ unfinished  Z  1000 states so far  3 ms  (state limit of 1000)  (cached)
             skipped: &[],
             no_model: &[],
             checked: &checked,
+            meta: &[],
             since: None,
         }
         .text();

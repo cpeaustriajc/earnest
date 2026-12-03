@@ -333,6 +333,16 @@ impl FromRows {
         from_rows.flat = OnFlat::of(model, store, (slots, moves), &from_rows);
         from_rows
     }
+
+    pub(crate) fn uses_flat_action(&self, position: usize) -> bool {
+        self.flat.actions.get(position).is_some_and(Option::is_some)
+    }
+}
+
+impl Move<'_> {
+    pub(crate) fn uses_packed_row(&self) -> bool {
+        !matches!(self.from_row, FromRow::Not)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

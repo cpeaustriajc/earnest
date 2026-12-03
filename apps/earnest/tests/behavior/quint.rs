@@ -188,7 +188,7 @@ fn a_named_json_file_that_is_not_compiled_quint_is_not_read() {
 fn a_folder_search_does_not_pick_up_compiled_quint() {
     let sandbox = with_compiled(&["counter"]);
     let run = sandbox.earnest(&["verify", "models", "--json"]);
-    run.exits(0);
+    run.exits(1);
     assert!(
         models(&run.json()).is_empty(),
         "a compiled module is checked only when it is named\n{run}"
