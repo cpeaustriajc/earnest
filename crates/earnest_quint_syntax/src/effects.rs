@@ -1003,6 +1003,20 @@ impl crate::files::Parsed {
     }
 
     fn analyze_added_here(&self, table: &Json, definitions: &[Json]) -> Result<(), crate::Problem> {
+        let output = self.typecheck()?;
+        let modules = match output.get("modules") {
+            Some(Json::List(modules)) => modules.as_slice(),
+            _ => &[],
+        };
+        self.analyzed_with_added(modules, table, definitions)
+    }
+
+    pub(crate) fn analyzed_with_added(
+        &self,
+        typed: &[Json],
+        table: &Json,
+        definitions: &[Json],
+    ) -> Result<(), crate::Problem> {
         let crashed = |inference::Crash(why)| crate::Problem {
             code: "unreadable".to_owned(),
             message: format!(
@@ -1019,12 +1033,7 @@ impl crate::files::Parsed {
                 .collect(),
             _ => BTreeMap::new(),
         };
-        let output = self.typecheck()?;
-        let modules = match output.get("modules") {
-            Some(Json::List(modules)) => modules.clone(),
-            _ => Vec::new(),
-        };
-        let analysis = analyze(&modules, self.entries(), &|_| None).map_err(crashed)?;
+        let analysis = analyze(typed, self.entries(), &|_| None).map_err(crashed)?;
         analyze_added(&analysis.schemes, &entries, definitions, &|_| None).map_err(crashed)
     }
 }
