@@ -1,5 +1,5 @@
 use crate::json::{Expr as Quint, Scheme};
-use crate::reader::{Read, Reader, constant, endless};
+use crate::reader::{Read, Reader, endless};
 use earnest_ir::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
 use earnest_value::{MOST_VALUES_LISTED, Sym, Value};
 use std::collections::BTreeSet;
@@ -549,7 +549,7 @@ impl<'a> Reader<'a> {
     fn powerset(&mut self, opcode: &str, args: &'a [Quint]) -> Read<Expr> {
         self.given(opcode, args, 1)?;
         let source = self.pure(&args[0])?;
-        match constant(&source, self.slots)? {
+        match self.constant(&source)? {
             Some(Value::Set(items))
                 if u32::try_from(items.len()).is_ok_and(|count| count <= MOST_POWERSET_ITEMS) =>
             {
@@ -634,6 +634,7 @@ impl<'a> Reader<'a> {
 
     fn read_field_names(&mut self, record: &'a Quint) -> Read<Vec<Sym>> {
         let read = self.pure(record)?;
+        let read = self.settled(&read);
         let typed = match &read {
             Expr::Record(fields) => return Ok(fields.iter().map(|(name, _)| *name).collect()),
             Expr::Field(position) => self
@@ -645,7 +646,7 @@ impl<'a> Reader<'a> {
         if let Some(names) = typed {
             return Ok(names.into_iter().map(|name| self.text(name)).collect());
         }
-        match constant(&read, self.slots)? {
+        match self.constant(&read)? {
             Some(Value::Record(fields)) => Ok(fields.iter().map(|(name, _)| *name).collect()),
             _ => self.refuse(
                 "`fieldNames`",
