@@ -16,8 +16,8 @@ enum Reached {
 impl Reached {
     fn condition(self) -> Option<Expr> {
         match self {
-            Self::First => Some(truth(true)),
-            Self::Clean => Some(truth(false)),
+            Self::First => Some(ALWAYS),
+            Self::Clean => Some(NEVER),
             Self::When(condition) => Some(condition),
             Self::Unsure => None,
         }
@@ -114,29 +114,24 @@ fn binders(expr: &Expr) -> Vec<usize> {
     }
 }
 
-fn truth(value: bool) -> Expr {
-    Expr::Const(Value::Bool(value))
-}
-
-fn is_truth(expr: &Expr, value: bool) -> bool {
-    *expr == truth(value)
-}
+const ALWAYS: Expr = Expr::Const(Value::Bool(true));
+const NEVER: Expr = Expr::Const(Value::Bool(false));
 
 fn either(first: Expr, second: Expr) -> Expr {
-    if is_truth(&first, true) || is_truth(&second, false) {
+    if first == ALWAYS || second == NEVER {
         return first;
     }
-    if is_truth(&first, false) || is_truth(&second, true) {
+    if first == NEVER || second == ALWAYS {
         return second;
     }
     Expr::Or(Box::new(first), Box::new(second))
 }
 
 fn both(first: Expr, second: Expr) -> Expr {
-    if is_truth(&first, false) || is_truth(&second, true) {
+    if first == NEVER || second == ALWAYS {
         return first;
     }
-    if is_truth(&first, true) || is_truth(&second, false) {
+    if first == ALWAYS || second == NEVER {
         return second;
     }
     Expr::And(Box::new(first), Box::new(second))
@@ -156,9 +151,9 @@ fn chosen(test: &Expr, then: Expr, otherwise: Expr) -> Expr {
 }
 
 fn when(condition: Expr) -> Reached {
-    if is_truth(&condition, false) {
+    if condition == NEVER {
         Reached::Clean
-    } else if is_truth(&condition, true) {
+    } else if condition == ALWAYS {
         Reached::First
     } else {
         Reached::When(condition)
@@ -166,7 +161,7 @@ fn when(condition: Expr) -> Reached {
 }
 
 fn in_order<'e>(parts: impl IntoIterator<Item = &'e Expr>, slot: usize) -> Reached {
-    let mut condition = truth(false);
+    let mut condition = NEVER;
     for part in parts {
         match reached(part, slot) {
             Reached::Clean => {}
@@ -177,10 +172,11 @@ fn in_order<'e>(parts: impl IntoIterator<Item = &'e Expr>, slot: usize) -> Reach
     when(condition)
 }
 
-fn then_faults(reached: Reached) -> Reached {
-    match reached {
-        Reached::First => Reached::First,
-        _ => Reached::Unsure,
+fn then_faults(reached: &Reached) -> Reached {
+    if *reached == Reached::First {
+        Reached::First
+    } else {
+        Reached::Unsure
     }
 }
 
@@ -217,7 +213,7 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
         Expr::Local(read) if *read == slot => Reached::First,
         Expr::Const(_) | Expr::Field(_) | Expr::Local(_) => Reached::Clean,
         Expr::Apply(op, arguments) if never_faults(*op) => in_order(arguments, slot),
-        Expr::Apply(_, arguments) => then_faults(in_order(arguments, slot)),
+        Expr::Apply(_, arguments) => then_faults(&in_order(arguments, slot)),
         Expr::And(first, second) => match (reached(first, slot), reached(second, slot)) {
             (Reached::First, _) => Reached::First,
             (Reached::Clean, second) => match second.condition() {
@@ -253,14 +249,14 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
         Expr::Record(fields) => in_order(fields.iter().map(|(_, each)| each), slot),
         Expr::SetOf(items) | Expr::SeqOf(items) => in_order(items, slot),
         Expr::MapOf(entries) => in_order(entries.iter().flat_map(|(key, each)| [key, each]), slot),
-        Expr::Get(inner, _) => then_faults(reached(inner, slot)),
-        Expr::With(base, changes) => then_faults(in_order(
+        Expr::Get(inner, _) => then_faults(&reached(inner, slot)),
+        Expr::With(base, changes) => then_faults(&in_order(
             std::iter::once(&**base).chain(changes.iter().map(|(_, each)| each)),
             slot,
         )),
         Expr::Sweep { source, body, .. } => match reached(source, slot) {
             Reached::Clean if reached(body, slot) == Reached::Clean => Reached::Clean,
-            source => then_faults(source),
+            source => then_faults(&source),
         },
         Expr::Fold {
             source,
@@ -269,21 +265,19 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
             ..
         } => match in_order([&**source, &**start], slot) {
             Reached::Clean if reached(body, slot) == Reached::Clean => Reached::Clean,
-            before => then_faults(before),
+            before => then_faults(&before),
         },
         _ => Reached::Unsure,
     }
 }
 
 fn reads(expr: &Expr, slot: usize) -> usize {
-    match expr {
-        Expr::Local(read) => usize::from(*read == slot),
-        _ => {
-            let mut count = 0_usize;
-            expr.each_part(&mut |part| count = count.saturating_add(reads(part, slot)));
-            count
-        }
+    if let Expr::Local(read) = expr {
+        return usize::from(*read == slot);
     }
+    let mut count = 0_usize;
+    expr.each_part(&mut |part| count = count.saturating_add(reads(part, slot)));
+    count
 }
 
 fn nodes(expr: &Expr, most: usize) -> usize {
@@ -362,11 +356,17 @@ fn each_part_mut(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
             visit(value);
             visit(body);
         }
-        Expr::Record(fields) => fields.iter_mut().for_each(|(_, each)| visit(each)),
+        Expr::Record(fields) => {
+            for (_, each) in fields {
+                visit(each);
+            }
+        }
         Expr::Get(inner, _) => visit(inner),
         Expr::With(base, changes) => {
             visit(base);
-            changes.iter_mut().for_each(|(_, each)| visit(each));
+            for (_, each) in changes {
+                visit(each);
+            }
         }
         Expr::MapOf(entries) => entries.iter_mut().for_each(|(key, each)| {
             visit(key);

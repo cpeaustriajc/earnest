@@ -1,5 +1,5 @@
 use crate::read;
-use earnest_ir::{Action, Code, Fault, Model};
+use earnest_ir::{Action, Code, Fault, Model, Rule};
 use earnest_value::Value;
 
 const HELD: &str = include_str!("../fixtures/held.json");
@@ -17,12 +17,16 @@ fn evaluated(code: &Code, slots: usize, at: i64) -> Result<Value, Fault> {
     code.eval(&mut crate::frame(&state, slots))
 }
 
-fn rule(model: &Model, id: &str) -> Result<Value, Fault> {
-    let found = model
+fn found_rule<'m>(model: &'m Model, id: &str) -> &'m Rule {
+    model
         .rules
         .iter()
         .find(|rule| rule.id == id)
-        .unwrap_or_else(|| panic!("no rule {id}"));
+        .unwrap_or_else(|| panic!("no rule {id}"))
+}
+
+fn rule(model: &Model, id: &str) -> Result<Value, Fault> {
+    let found = found_rule(model, id);
     evaluated(&found.holds, found.slots, 0)
 }
 
@@ -34,14 +38,16 @@ fn action<'m>(model: &'m Model, id: &str) -> &'m Action {
         .unwrap_or_else(|| panic!("no action {id}"))
 }
 
-fn update(action: &Action, at: i64) -> Result<Value, Fault> {
-    let code = action
+fn first_update(action: &Action) -> &Code {
+    action
         .updates
         .first()
-        .cloned()
-        .flatten()
-        .unwrap_or_else(|| panic!("{} updates its variable", action.id));
-    evaluated(&code, action.slots, at)
+        .and_then(Option::as_ref)
+        .unwrap_or_else(|| panic!("{} updates its variable", action.id))
+}
+
+fn update(action: &Action, at: i64) -> Result<Value, Fault> {
+    evaluated(first_update(action), action.slots, at)
 }
 
 #[test]
