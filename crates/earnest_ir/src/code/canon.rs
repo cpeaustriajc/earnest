@@ -1,4 +1,5 @@
 use crate::eval::OWN_SLOT;
+use crate::parts::Binders;
 use crate::{Expr, Op, Shelf, Sweep};
 use earnest_value::{Sym, Value};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -8,6 +9,9 @@ const WORTH_KEEPING: u32 = 4;
 const PLAIN_STEP: u32 = 1;
 const COLLECTION_STEP: u32 = 2;
 const LOOKUP_STEP: u32 = 4;
+
+pub(super) const INPUT_TOKEN: usize = OWN_SLOT >> 1;
+pub(super) const INPUT_TOKENS: usize = 64;
 
 type Id = usize;
 
@@ -123,6 +127,7 @@ struct Canon {
     scope: Vec<(usize, usize)>,
     kept_apart: FxHashSet<usize>,
     reaches: FxHashMap<usize, Reach>,
+    inputs: Vec<Option<usize>>,
 }
 
 pub(super) fn prepared(exprs: &[Expr]) -> Option<Vec<Expr>> {
@@ -134,9 +139,13 @@ pub(super) fn prepared(exprs: &[Expr]) -> Option<Vec<Expr>> {
 }
 
 pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
+    across(&[(exprs, &[])]).into_iter().flatten().collect()
+}
+
+pub(super) fn across(groups: &[(&[Expr], &[usize])]) -> Vec<Vec<Expr>> {
     let mut free = FxHashSet::default();
     let mut open = Vec::new();
-    for expr in exprs {
+    for expr in groups.iter().flat_map(|(exprs, _)| exprs.iter()) {
         gather_free(expr, &mut open, &mut free);
     }
     let mut canon = Canon {
@@ -149,10 +158,22 @@ pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
         scope: Vec::new(),
         kept_apart: free,
         reaches: FxHashMap::default(),
+        inputs: Vec::new(),
     };
-    let roots: Vec<Id> = exprs.iter().map(|expr| canon.visit(expr)).collect();
+    let binders = Binders::of(groups.iter().flat_map(|(exprs, _)| exprs.iter()));
+    let roots: Vec<Vec<Id>> = groups
+        .iter()
+        .map(|(exprs, inputs)| {
+            canon.inputs = inputs
+                .iter()
+                .take(INPUT_TOKENS)
+                .map(|slot| (!binders.bound(*slot)).then_some(*slot))
+                .collect();
+            exprs.iter().map(|expr| canon.visit(expr)).collect()
+        })
+        .collect();
     let mut counts = vec![0_u32; canon.nodes.len()];
-    for root in &roots {
+    for root in roots.iter().flatten() {
         canon.count(*root, &mut counts);
     }
     for (id, count) in counts.iter().enumerate() {
@@ -162,7 +183,12 @@ pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
     }
     roots
         .iter()
-        .map(|root| canon.build(*root, &counts))
+        .map(|group| {
+            group
+                .iter()
+                .map(|root| canon.build(*root, &counts))
+                .collect()
+        })
         .collect()
 }
 
@@ -510,11 +536,19 @@ impl Canon {
     }
 
     fn renamed(&self, slot: usize) -> usize {
-        self.scope
+        match self
+            .scope
             .iter()
             .rev()
             .find(|(original, _)| *original == slot)
-            .map_or(slot, |(_, renamed)| *renamed)
+        {
+            Some((_, renamed)) => *renamed,
+            None => self
+                .inputs
+                .iter()
+                .position(|input| *input == Some(slot))
+                .map_or(slot, |token| INPUT_TOKEN.saturating_add(token)),
+        }
     }
 
     fn apart_or(&mut self, original: usize, renamed: usize) -> usize {

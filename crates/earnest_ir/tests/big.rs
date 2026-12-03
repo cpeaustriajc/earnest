@@ -2,6 +2,7 @@
 //! [`Code::of_any_size`] and the reference walk in a frame of Quint's numbers give the number
 //! exact arithmetic gives, where a plain code gives [`Fault::Overflow`].
 
+use earnest_ir::Scalar;
 use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, Order, SeqOp, eval, truth};
 use earnest_value::{BigInt, Notation, Quint, Value};
 use proptest::prelude::*;
@@ -48,6 +49,24 @@ fn both(expr: &Expr, state: &[Value]) -> Gave {
         tested.is_err(),
         reference.is_err(),
         "`scalar` faults exactly when `eval` does on {expr:?}"
+    );
+    let code = Code::new(expr.clone()).of_any_size();
+    let mut valued = Frame::new(state, SLOTS);
+    let mut scalar = Frame::new(state, SLOTS);
+    let _ = code.eval(&mut valued);
+    assert_eq!(
+        code.scalar(&mut scalar),
+        reference.clone().map(|value| match value {
+            Value::Int(number) => Scalar::Int(number),
+            Value::Bool(flag) => Scalar::Bool(flag),
+            _ => Scalar::Other,
+        }),
+        "`scalar` gives the number or `Other` for one past 64 bits on {expr:?}"
+    );
+    assert_eq!(
+        scalar.computed_beyond_32_bits(),
+        valued.computed_beyond_32_bits(),
+        "`scalar` notes a number beyond 32 bits as `eval` does on {expr:?}"
     );
     Gave(reference)
 }
@@ -388,4 +407,57 @@ fn a_number_past_64_bits_equals_only_itself_and_is_beyond_32_bits() {
         frame.computed_beyond_32_bits(),
         "TLC can't hold the number, so `confirm` is told"
     );
+}
+
+#[derive(Debug)]
+struct Judged(Result<bool, Fault>);
+
+fn truths(expr: &Expr, state: &[Value]) -> Judged {
+    let reference = truth(expr, &mut Frame::new(state, SLOTS).numbers_of(quint()));
+    let prepared = Code::new(expr.clone())
+        .of_any_size()
+        .truth(&mut Frame::new(state, SLOTS));
+    assert_eq!(
+        reference, prepared,
+        "the walk and the code agree on {expr:?}"
+    );
+    Judged(reference)
+}
+
+#[test]
+fn a_code_answers_a_value_and_a_test_alike_whatever_its_top() {
+    let past = apply(
+        Op::Math(Math::Add),
+        vec![Expr::Field(0), constant(Value::Int(1))],
+    );
+    let held = |body: Expr| Expr::Bind {
+        slot: 1,
+        value: Box::new(past.clone()),
+        body: Box::new(body),
+    };
+    let above = apply(
+        Op::Order(Order::Greater),
+        vec![Expr::Local(1), constant(Value::Int(0))],
+    );
+    let state = [Value::Int(i64::MAX), Value::Bool(true)];
+    let test = held(Expr::And(Box::new(above.clone()), Box::new(Expr::Field(1))));
+    assert_eq!(both(&test, &state).0, Ok(Value::Bool(true)));
+    assert_eq!(truths(&test, &state).0, Ok(true));
+    let number = held(Expr::Local(1));
+    assert_eq!(both(&number, &state).0, Ok(number_past_max()));
+    assert_eq!(truths(&number, &state).0, Err(Fault::WrongKind));
+    let chosen = Expr::Choose(
+        Box::new(Expr::Field(1)),
+        Box::new(held(above)),
+        Box::new(constant(Value::Int(3))),
+    );
+    assert_eq!(both(&chosen, &state).0, Ok(Value::Bool(true)));
+    assert_eq!(truths(&chosen, &state).0, Ok(true));
+    let read = Expr::Field(1);
+    assert_eq!(truths(&read, &state).0, Ok(true));
+    assert_eq!(truths(&Expr::Field(0), &state).0, Err(Fault::WrongKind));
+}
+
+fn number_past_max() -> Value {
+    number("9223372036854775808")
 }

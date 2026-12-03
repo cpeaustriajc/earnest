@@ -1,3 +1,4 @@
+use super::canon::{INPUT_TOKEN, INPUT_TOKENS};
 use crate::Expr;
 use crate::eval::NO_UNIT;
 use crate::parts::{Binder, Binders, Scope};
@@ -13,16 +14,29 @@ enum Kind {
     Varied,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Shared {
     unit: u64,
     kinds: FxHashMap<usize, Kind>,
     repeated: FxHashMap<usize, bool>,
+    inputs_read: FxHashMap<usize, u64>,
+    recalled: FxHashMap<usize, Box<[usize]>>,
+    set: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Recall {
+    pub(super) set: u64,
+    pub(super) inputs: Box<[usize]>,
 }
 
 impl Shared {
     pub(super) fn of(exprs: &[Expr]) -> Self {
-        let binders = Binders::of(exprs);
+        Self::of_each(&exprs.iter())
+    }
+
+    fn of_each<'e>(exprs: &(impl Iterator<Item = &'e Expr> + Clone)) -> Self {
+        let binders = Binders::of(exprs.clone());
         let mut shared = Self {
             unit: NEXT_UNIT.fetch_add(1, Ordering::Relaxed),
             kinds: binders
@@ -33,10 +47,63 @@ impl Shared {
                 .of_slot()
                 .map(|(slot, all)| (slot, repeated(all)))
                 .collect(),
+            inputs_read: FxHashMap::default(),
+            recalled: FxHashMap::default(),
+            set: NO_UNIT,
         };
         let mut scope = Scope::default();
-        while exprs.iter().any(|expr| shared.narrowed(expr, &mut scope)) {}
+        while exprs.clone().any(|expr| shared.narrowed(expr, &mut scope)) {}
         shared
+    }
+
+    pub(super) fn across(groups: &[Vec<Expr>]) -> Self {
+        let exprs = groups.iter().flatten();
+        let mut shared = Self::of_each(&exprs);
+        shared.set = NEXT_UNIT.fetch_add(1, Ordering::Relaxed);
+        let binders = Binders::of(exprs);
+        let values: FxHashMap<usize, &Expr> = binders
+            .of_slot()
+            .filter(|(slot, _)| shared.steady(*slot))
+            .filter_map(|(slot, all)| match all.first() {
+                Some(Binder::Bind { value, .. }) => Some((slot, *value)),
+                _ => None,
+            })
+            .collect();
+        let walk = Walk {
+            values: &values,
+            binders: &binders,
+        };
+        let mut read = FxHashMap::default();
+        shared.inputs_read = values
+            .iter()
+            .filter(|(slot, value)| shared.keeps(**slot) && holds_a_loop(value))
+            .filter_map(|(slot, _)| Some((*slot, walk.inputs_of(*slot, &mut read)?)))
+            .collect();
+        shared
+    }
+
+    pub(super) fn for_inputs(&self, inputs: &[usize]) -> Self {
+        let mut shared = self.clone();
+        shared.unit = NEXT_UNIT.fetch_add(1, Ordering::Relaxed);
+        shared.recalled = self
+            .inputs_read
+            .iter()
+            .filter_map(|(slot, read)| {
+                let slots: Option<Box<[usize]>> = (0..INPUT_TOKENS)
+                    .filter(|token| read & (1_u64 << token) != 0)
+                    .map(|token| inputs.get(token).copied())
+                    .collect();
+                Some((*slot, slots?))
+            })
+            .collect();
+        shared
+    }
+
+    pub(super) fn recalled_by(&self, slot: usize) -> Option<Recall> {
+        self.recalled.get(&slot).map(|inputs| Recall {
+            set: self.set,
+            inputs: inputs.clone(),
+        })
     }
 
     pub(super) fn unit(&self) -> u64 {
@@ -180,5 +247,56 @@ fn repeated(all: &[Binder<'_>]) -> bool {
         [] => false,
         [Binder::Bind { in_a_sweep, .. }] => *in_a_sweep,
         _ => true,
+    }
+}
+
+fn holds_a_loop(expr: &Expr) -> bool {
+    if matches!(expr, Expr::Sweep { .. } | Expr::Fold { .. }) {
+        return true;
+    }
+    let mut found = false;
+    expr.each_part(&mut |part| found |= holds_a_loop(part));
+    found
+}
+
+struct Walk<'w, 'e> {
+    values: &'w FxHashMap<usize, &'e Expr>,
+    binders: &'w Binders<'e>,
+}
+
+impl Walk<'_, '_> {
+    fn inputs_of(&self, slot: usize, read: &mut FxHashMap<usize, Option<u64>>) -> Option<u64> {
+        if let Some(known) = read.get(&slot) {
+            return *known;
+        }
+        read.insert(slot, None);
+        let found = self
+            .values
+            .get(&slot)
+            .and_then(|value| self.inputs_in(value, read));
+        read.insert(slot, found);
+        found
+    }
+
+    fn inputs_in(&self, expr: &Expr, read: &mut FxHashMap<usize, Option<u64>>) -> Option<u64> {
+        if let Expr::Local(slot) = expr {
+            let token = slot.wrapping_sub(INPUT_TOKEN);
+            return if token < INPUT_TOKENS {
+                Some(1_u64 << token)
+            } else if self.values.contains_key(slot) {
+                self.inputs_of(*slot, read)
+            } else if self.binders.bound(*slot) {
+                Some(0)
+            } else {
+                None
+            };
+        }
+        let mut found = Some(0_u64);
+        expr.each_part(&mut |part| {
+            found = found
+                .zip(self.inputs_in(part, read))
+                .map(|(one, other)| one | other);
+        });
+        found
     }
 }

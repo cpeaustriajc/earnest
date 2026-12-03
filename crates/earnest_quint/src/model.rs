@@ -156,6 +156,44 @@ pub(crate) fn picks(
 }
 
 pub(crate) fn action(id: String, path: &Path, fields: &[String], slots: usize) -> Read<Action> {
+    let mut unready = unready(id, path, fields, slots)?;
+    let codes = Code::together(std::mem::take(&mut unready.exprs));
+    Ok(unready.ready(codes))
+}
+
+fn actions_across<'p>(
+    each: impl IntoIterator<Item = (String, &'p Path)>,
+    fields: &[String],
+    slots: usize,
+    refused: &mut Vec<Refusal>,
+) -> Vec<Action> {
+    let mut unready: Vec<Unready> = each
+        .into_iter()
+        .filter_map(|(id, path)| kept(unready(id, path, fields, slots), refused))
+        .collect();
+    let groups = unready
+        .iter_mut()
+        .map(|action| {
+            let inputs = action.inputs.iter().map(|input| input.slot).collect();
+            (std::mem::take(&mut action.exprs), inputs)
+        })
+        .collect();
+    unready
+        .into_iter()
+        .zip(Code::across(groups))
+        .map(|(action, codes)| action.ready(codes))
+        .collect()
+}
+
+struct Unready {
+    id: String,
+    exprs: Vec<Expr>,
+    changed: Vec<bool>,
+    inputs: Vec<Input>,
+    slots: usize,
+}
+
+fn unready(id: String, path: &Path, fields: &[String], slots: usize) -> Read<Unready> {
     let updates = assigned(path, fields, &id)?;
     let changed: Vec<bool> = updates
         .iter()
@@ -163,20 +201,15 @@ pub(crate) fn action(id: String, path: &Path, fields: &[String], slots: usize) -
         .map(|(position, update)| *update != Expr::Field(position))
         .collect();
     let guard = all_of(path.guards.clone());
-    let mut prepared = Code::together(
-        std::iter::once(guard).chain(
+    let exprs = std::iter::once(guard)
+        .chain(
             updates
                 .into_iter()
                 .zip(&changed)
                 .filter(|(_, changes)| **changes)
                 .map(|(update, _)| update),
-        ),
-    )
-    .into_iter()
-    .map(Code::of_any_size);
-    let guard = prepared
-        .next()
-        .unwrap_or_else(|| code(Expr::Const(Value::Bool(true))));
+        )
+        .collect();
     let slots = path
         .choices
         .iter()
@@ -184,10 +217,10 @@ pub(crate) fn action(id: String, path: &Path, fields: &[String], slots: usize) -
         .max()
         .unwrap_or(0)
         .max(slots);
-    Ok(Action {
-        label: id.clone(),
+    Ok(Unready {
         id,
-        line: DECLARED_ON,
+        exprs,
+        changed,
         inputs: path
             .choices
             .iter()
@@ -198,13 +231,30 @@ pub(crate) fn action(id: String, path: &Path, fields: &[String], slots: usize) -
                 values: choice.values.clone(),
             })
             .collect(),
-        guard,
-        updates: changed
-            .into_iter()
-            .map(|changes| if changes { prepared.next() } else { None })
-            .collect(),
         slots,
     })
+}
+
+impl Unready {
+    fn ready(self, codes: Vec<Code>) -> Action {
+        let mut prepared = codes.into_iter().map(Code::of_any_size);
+        let guard = prepared
+            .next()
+            .unwrap_or_else(|| code(Expr::Const(Value::Bool(true))));
+        Action {
+            label: self.id.clone(),
+            id: self.id,
+            line: DECLARED_ON,
+            inputs: self.inputs,
+            guard,
+            updates: self
+                .changed
+                .into_iter()
+                .map(|changes| if changes { prepared.next() } else { None })
+                .collect(),
+            slots: self.slots,
+        }
+    }
 }
 
 fn kept<T>(read: Read<T>, refused: &mut Vec<Refusal>) -> Option<T> {
@@ -393,11 +443,12 @@ fn parts<'a>(
         Quint::Name { name, .. } => name.clone(),
         _ => step.name.clone(),
     };
-    let actions: Vec<Action> = ids(&stepping, &fallback)
-        .into_iter()
-        .zip(&stepping)
-        .filter_map(|(id, path)| kept(action(id, path, names, reader.slots), &mut refused))
-        .collect();
+    let actions = actions_across(
+        ids(&stepping, &fallback).into_iter().zip(&stepping),
+        names,
+        reader.slots,
+        &mut refused,
+    );
     if refused.len() > searched_from {
         reader.unread.search = true;
     }
