@@ -44,7 +44,7 @@ pub(crate) fn copied_while_read(value: &Expr) -> bool {
 }
 
 pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usize]) -> Expr {
-    let reads = reads(&body, slot);
+    let reads = reads(&body, slot, MOST_NODES_COPIED + 2);
     if reads == 0 {
         return body;
     }
@@ -60,7 +60,7 @@ pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usiz
 }
 
 fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: &[usize]) -> Expr {
-    match reads(&expr, slot) {
+    match reads(&expr, slot, 2) {
         0 => return expr,
         1 => {
             substitute(&mut expr, slot, value);
@@ -285,12 +285,16 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
     }
 }
 
-fn reads(expr: &Expr, slot: usize) -> usize {
+fn reads(expr: &Expr, slot: usize, most: usize) -> usize {
     if let Expr::Local(read) = expr {
         return usize::from(*read == slot);
     }
     let mut count = 0_usize;
-    expr.each_part(&mut |part| count = count.saturating_add(reads(part, slot)));
+    expr.each_part(&mut |part| {
+        if count < most {
+            count = count.saturating_add(reads(part, slot, most - count));
+        }
+    });
     count
 }
 
