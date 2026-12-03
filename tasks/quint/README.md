@@ -6123,7 +6123,7 @@ Judged by hand, not held by a test: the 21 files `generate.py --slow` adds, on t
 - The unit tests of `src/inference/tests.rs`: the bounds on unification and on type nodes, just
   under and just over, and the largest table of the samples ten times under the bound.
 
-## Preparing a check of many instances: memory, beside #96: report
+## Preparing a check of many instances: memory (beside #96): report
 
 A module marked `/// @check` with no rules, which only plays runs, reached five instances of one
 large spec: three setups that each import the spec with their own constants, and two direct
@@ -6155,8 +6155,9 @@ Massif at `--size 100`, N = 5, agrees: of 434 MB of heap at the peak, 208 MB are
 for each instance and 88 MB the clone in `built`. The types of `Spec` are 13.4 of the 14.8 MB of
 typecheck text: each id of a `match` over 200 variants holds the whole sum type, as #96 says.
 Only `keep_type` reads `types`, for the variables and the arguments of `fieldNames`: 2 ids of
-`Spec`'s 6,273. With the copies left out (a scratch build that skipped `with_repeats_copied`, so that its
-instances shared one copy of `Spec`), N = 5 peaked at 386 MiB, against 1,671: the copies were 1,285 MiB of it.
+`Spec`'s 6,273. With the copies left out (a scratch build that skipped `with_repeats_copied`, so
+that its instances shared one copy of `Spec`), N = 5 peaked at 386 MiB, against 1,671: the copies
+were 1,285 MiB of it.
 
 So the cause was the setup builder copying every id's type: the whole clone, then one copy of all
 of `Spec`'s types for each further instance, and for instances the check never reaches (checking
@@ -6208,5 +6209,4 @@ now the front end's typecheck.
 - What is left grows with N in the built module itself: at 100 variants in a debug build,
   `setup` for `Check` adds about 8 MiB for each further instance [ran]; that it is the copied
   `Spec` module and its `table` entries, held in the copy, in `Filler`'s output and in its text,
-  is [inferred]. In the release CLI
-  at 200 variants it stays under the front end's own peak.
+  is [inferred]. In the release CLI at 200 variants it stays under the front end's own peak.
