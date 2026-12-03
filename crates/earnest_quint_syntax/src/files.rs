@@ -111,8 +111,23 @@ pub struct Spot<'a> {
 }
 
 struct Pending {
-    module: Json,
+    imports: Vec<Json>,
     trail: Vec<String>,
+}
+
+fn imports_of(module: &Json) -> Vec<Json> {
+    let Some(Json::List(declarations)) = module.get("declarations") else {
+        return Vec::new();
+    };
+    declarations
+        .iter()
+        .filter(|declaration| {
+            let kind = declaration.get("kind");
+            (kind == Some(&Json::text("import")) || kind == Some(&Json::text("instance")))
+                && matches!(declaration.get("fromSource"), Some(Json::Text(from)) if !from.is_empty())
+        })
+        .cloned()
+        .collect()
 }
 
 /// Reads the file at `path` and every file it imports, as `quint parse` reads them.
@@ -151,27 +166,17 @@ fn read_here(path: &str, load: &mut dyn FnMut(&str) -> Option<String>) -> Result
     let mut worklist: VecDeque<Pending> = main
         .iter()
         .map(|module| Pending {
-            module: module.clone(),
+            imports: imports_of(module),
             trail: vec![path.to_owned()],
         })
         .collect();
     let mut by_file: Vec<Vec<Json>> = vec![main];
     let mut visited: Vec<(String, String)> = vec![(path.to_lowercase(), path.to_owned())];
-    while let Some(Pending { module, trail }) = worklist.pop_front() {
-        let Some(Json::List(declarations)) = module.get("declarations") else {
-            continue;
-        };
-        for declaration in declarations {
-            let kind = declaration.get("kind");
-            if kind != Some(&Json::text("import")) && kind != Some(&Json::text("instance")) {
-                continue;
-            }
+    while let Some(Pending { imports, trail }) = worklist.pop_front() {
+        for declaration in &imports {
             let Some(Json::Text(from)) = declaration.get("fromSource") else {
                 continue;
             };
-            if from.is_empty() {
-                continue;
-            }
             let importing = trail.last().map_or("", String::as_str);
             let target = normalize(&format!("{}/{from}.qnt", parent(importing)));
             let lower = target.to_lowercase();
@@ -209,7 +214,7 @@ fn read_here(path: &str, load: &mut dyn FnMut(&str) -> Option<String>) -> Result
                 let mut longer = trail.clone();
                 longer.push(target.clone());
                 worklist.push_back(Pending {
-                    module: module.clone(),
+                    imports: imports_of(module),
                     trail: longer,
                 });
             }

@@ -1226,6 +1226,8 @@ impl QuintPlan {
         }));
         assign_positions(&mut checks);
         let checks = filter_checks(checks, &places, selection);
+        let mut places = places;
+        places.retain(|file, _| checks.iter().any(|job| job.real == *file));
         Self {
             checks,
             places,
