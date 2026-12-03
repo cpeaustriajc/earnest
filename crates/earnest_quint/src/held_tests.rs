@@ -1,7 +1,7 @@
 use crate::held::placed;
 use crate::read;
 use earnest_ir::{Action, Code, Expr, Fault, Math, Model, Op, Rule};
-use earnest_value::Value;
+use earnest_value::{Symbols, Value};
 
 const HELD: &str = include_str!("../fixtures/held.json");
 const CHAIN_OF_VALUES: &str = include_str!("../fixtures/chainvals.json");
@@ -112,6 +112,26 @@ fn a_held_value_is_bound_inside_the_binder_of_a_slot_it_reads() {
     );
     let code = Code::new(placed(body, held, &value, &[]));
     assert_eq!(evaluated(&code, 2, 0), Ok(Value::Bool(true)));
+}
+
+#[test]
+fn a_held_value_read_in_a_change_faults_after_the_base_of_the_change() {
+    let held = 0;
+    let by_zero = added((1..8).map(|number| {
+        Expr::Apply(
+            Op::Math(Math::Divide),
+            vec![Expr::Const(Value::Int(number)), Expr::Const(Value::Int(0))],
+        )
+    }));
+    let changed = Expr::With(
+        Box::new(Expr::Const(Value::Null)),
+        vec![(
+            Symbols::default().intern("total"),
+            added((0..6).map(|_| Expr::Local(held))),
+        )],
+    );
+    let code = Code::new(placed(changed, held, &by_zero, &[]));
+    assert_eq!(evaluated(&code, 1, 0), Err(Fault::NullRead));
 }
 
 #[test]

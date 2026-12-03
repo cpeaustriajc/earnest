@@ -268,11 +268,7 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
             faulting,
         ),
         Expr::Get(inner, _) => then_faults(&reached(inner, slot, faulting)),
-        Expr::With(base, changes) => then_faults(&in_order(
-            std::iter::once(&**base).chain(changes.iter().map(|(_, each)| each)),
-            slot,
-            faulting,
-        )),
+        Expr::With(base, _) => then_faults(&reached(base, slot, faulting)),
         Expr::Sweep { source, body, .. } => match reached(source, slot, faulting) {
             Reached::Clean if reached(body, slot, faulting) == Reached::Clean => Reached::Clean,
             source => then_faults(&source),
