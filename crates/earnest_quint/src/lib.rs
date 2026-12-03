@@ -28,6 +28,7 @@ mod setup;
 mod spans;
 mod starts;
 mod temporal;
+mod typecheck_read;
 mod view;
 
 use earnest_diagnostics::{Place, Problem};

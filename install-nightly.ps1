@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-$nightlyVersion = 'v0.3.2-nightly'
+$nightlyVersion = 'v0.3.3-nightly'
 $installScriptUrl = 'https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1'
 
 if (-not $env:EARNEST_VERSION) {

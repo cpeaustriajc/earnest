@@ -1,5 +1,4 @@
-use crate::{Runs, TESTS_END_WITH};
-use serde::Deserialize;
+use crate::{Runs, TESTS_END_WITH, typecheck_read};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -144,18 +143,26 @@ fn imported_into<'t>(
     Some(())
 }
 
-fn most_id(value: &Value) -> u64 {
+fn typed_ids(value: &Value, wanted: &mut HashSet<String>) {
     match value {
-        Value::Object(fields) => fields
-            .iter()
-            .map(|(key, field)| {
-                let own = if key == "id" { field.as_u64() } else { None };
-                own.unwrap_or(0).max(most_id(field))
-            })
-            .max()
-            .unwrap_or(0),
-        Value::Array(items) => items.iter().map(most_id).max().unwrap_or(0),
-        _ => 0,
+        Value::Object(fields) => {
+            let kind = text(value, "kind");
+            if kind == Some("var")
+                && value.get("typeAnnotation").is_some()
+                && let Some(id) = number(value, "id")
+            {
+                wanted.insert(id.to_string());
+            }
+            if kind == Some("app") && text(value, "opcode") == Some(FIELD_NAMES) {
+                let args = list(value, "args")
+                    .iter()
+                    .filter_map(|arg| number(arg, "id"));
+                wanted.extend(args.map(|id| id.to_string()));
+            }
+            fields.values().for_each(|field| typed_ids(field, wanted));
+        }
+        Value::Array(items) => items.iter().for_each(|item| typed_ids(item, wanted)),
+        _ => {}
     }
 }
 
@@ -316,27 +323,29 @@ impl Typechecked {
     #[must_use]
     pub fn read(source: &str) -> Option<Self> {
         let exact = crate::json::exact(source);
-        let mut reader = serde_json::Deserializer::from_str(&exact);
-        reader.disable_recursion_limit();
-        let value = Value::deserialize(&mut reader).ok()?;
-        reader.end().ok()?;
-        if !list(&value, "errors").is_empty() || text(&value, "stage") != Some("typechecking") {
+        let next = typecheck_read::most_id(&exact)?.checked_add(1)?;
+        let fields = typecheck_read::fields(&exact)?;
+        let field = |key: &str| {
+            fields
+                .get(key)
+                .and_then(|raw| typecheck_read::parsed::<Value>(raw.get()))
+        };
+        let reported = field("errors")
+            .is_some_and(|errors| errors.as_array().is_some_and(|errors| !errors.is_empty()));
+        if reported || field("stage").as_ref().and_then(Value::as_str) != Some("typechecking") {
             return None;
         }
-        let next = most_id(&value).checked_add(1)?;
-        let Value::Object(mut fields) = value else {
+        let Some(Value::Array(modules)) = field("modules") else {
             return None;
         };
-        let Some(Value::Array(modules)) = fields.remove("modules") else {
-            return None;
-        };
-        let Some(Value::Object(table)) = fields.remove("table") else {
-            return None;
-        };
-        let types = match fields.remove("types") {
-            Some(Value::Object(types)) => types,
-            _ => Map::new(),
-        };
+        let table = typecheck_read::table_read(fields.get("table")?.get())?;
+        let mut wanted = HashSet::new();
+        for module in &modules {
+            typed_ids(module, &mut wanted);
+        }
+        let types = fields.get("types").map_or_else(Map::new, |raw| {
+            typecheck_read::types_read(raw.get(), &wanted)
+        });
         Some(Self {
             modules,
             table,
@@ -402,60 +411,128 @@ impl Typechecked {
                 .filter_map(|each| text(each, "protoName").map(str::to_owned))
                 .collect()
         });
-        let mut copied: Option<Self> = None;
+        let mut copying: Option<Copying> = None;
         let mut position = 0;
-        while let Some(module) = copied.as_ref().unwrap_or(self).modules.get(position) {
-            let repeats: Vec<usize> = if text(module, "name") == Some(main) {
+        while let Some(module) = copying
+            .as_ref()
+            .map_or(self, |each| &each.typechecked)
+            .modules
+            .get(position)
+        {
+            let repeats: Vec<Option<u64>> = if text(module, "name") == Some(main) {
                 Vec::new()
             } else {
                 list(module, "declarations")
                     .iter()
-                    .enumerate()
-                    .filter(|(_, each)| text(each, "kind") == Some("instance"))
-                    .filter_map(|(index, each)| {
+                    .filter(|each| text(each, "kind") == Some("instance"))
+                    .filter_map(|each| {
                         let proto = text(each, "protoName")?;
                         let repeated = !seen.insert(proto.to_owned());
-                        repeated.then_some(index)
+                        repeated.then(|| number(each, "id"))
                     })
                     .collect()
             };
             if !repeats.is_empty() {
-                let owned = copied.get_or_insert_with(|| self.clone());
-                for index in repeats {
-                    owned.copy_instanced(position, index)?;
+                let owned = copying.get_or_insert_with(|| Copying::new(self, main));
+                for instance in repeats {
+                    owned.copy_instanced(position, instance?)?;
                 }
-                if owned.modules.len() > MOST_MODULES {
+                if owned.typechecked.modules.len() > MOST_MODULES {
                     return None;
                 }
             }
             position += 1;
         }
-        Some(copied)
+        Some(copying.map(|each| each.typechecked))
     }
 
-    fn copy_instanced(&mut self, position: usize, index: usize) -> Fill<()> {
-        let instance = self
+    fn reached_from<'t>(&'t self, main: &'t str) -> HashSet<&'t str> {
+        let mut reached = HashSet::from([main]);
+        let mut waiting = vec![main];
+        while let Some(name) = waiting.pop() {
+            let modules = self
+                .modules
+                .iter()
+                .filter(|module| text(module, "name") == Some(name));
+            for each in modules.flat_map(|module| list(module, "declarations")) {
+                if let Some(proto) = text(each, "protoName")
+                    && reached.insert(proto)
+                {
+                    waiting.push(proto);
+                }
+            }
+        }
+        reached
+    }
+}
+
+struct Copying {
+    typechecked: Typechecked,
+    whole: Vec<bool>,
+    outlined_ids: HashMap<String, Vec<u64>>,
+}
+
+impl Copying {
+    fn new(typechecked: &Typechecked, main: &str) -> Self {
+        let reached = typechecked.reached_from(main);
+        let mut whole = Vec::with_capacity(typechecked.modules.len());
+        let mut outlined_ids = HashMap::new();
+        let modules = typechecked
             .modules
-            .get(position)?
-            .get("declarations")?
-            .get(index)?;
-        let instance_id = number(instance, "id")?;
+            .iter()
+            .map(|module| {
+                let name = text(module, "name");
+                let kept_whole = name.is_some_and(|name| reached.contains(name));
+                whole.push(kept_whole);
+                if kept_whole {
+                    return module.clone();
+                }
+                if let Some(name) = name {
+                    outlined_ids.insert(name.to_owned(), sorted_ids(module));
+                }
+                outline(module)
+            })
+            .collect();
+        Self {
+            typechecked: Typechecked {
+                modules,
+                table: typechecked.table.clone(),
+                types: typechecked.types.clone(),
+                next: typechecked.next,
+            },
+            whole,
+            outlined_ids,
+        }
+    }
+
+    fn copy_instanced(&mut self, position: usize, instance_id: u64) -> Fill<()> {
+        let held = &mut self.typechecked;
+        let owner_whole = *self.whole.get(position)?;
+        let instance = list(held.modules.get(position)?, "declarations")
+            .iter()
+            .find(|each| is_instance(each, instance_id))?;
         let proto = text(instance, "protoName")?.to_owned();
-        let mut copy = self.module(&proto)?.clone();
-        let mut ids = HashSet::new();
-        ids_in(&copy, &mut ids);
-        let mut sorted: Vec<u64> = ids.into_iter().collect();
-        sorted.sort_unstable();
+        let source = held.module(&proto)?;
+        let (ids, source_whole) = match self.outlined_ids.get(&proto) {
+            Some(ids) => (ids.clone(), false),
+            None => (sorted_ids(source), true),
+        };
+        let copy_whole = owner_whole && source_whole;
+        let mut copy = if copy_whole {
+            source.clone()
+        } else {
+            outline(source)
+        };
         let mut fresh = HashMap::new();
-        for id in sorted {
-            fresh.insert(id, self.next);
-            self.next = self.next.checked_add(1)?;
+        for id in &ids {
+            fresh.insert(*id, held.next);
+            held.next = held.next.checked_add(1)?;
         }
         renumbered(&mut copy, &fresh);
-        let name = format!("{proto}{SEPARATOR}{}", self.modules.len());
+        let name = format!("{proto}{SEPARATOR}{}", held.modules.len());
         copy["name"] = Value::String(name.clone());
         let mut added = Vec::new();
-        for (key, entry) in &mut self.table {
+        for (key, entry) in &mut held.table {
             let used = key.parse::<u64>().ok().and_then(|id| fresh.get(&id));
             if let Some(new) = used {
                 let mut moved = entry.clone();
@@ -469,25 +546,53 @@ impl Typechecked {
                 renumbered(entry, &fresh);
             }
         }
-        self.table.extend(added);
+        held.table.extend(added);
         let types: Vec<(String, Value)> = fresh
             .iter()
             .filter_map(|(old, new)| {
-                let mut scheme = self.types.get(&old.to_string())?.clone();
+                let mut scheme = held.types.get(&old.to_string())?.clone();
                 renumbered(&mut scheme, &fresh);
                 Some((new.to_string(), scheme))
             })
             .collect();
-        self.types.extend(types);
-        let instance = self
+        held.types.extend(types);
+        let instance = held
             .modules
             .get_mut(position)?
             .get_mut("declarations")?
-            .get_mut(index)?;
-        instance["protoName"] = Value::String(name);
-        self.modules.push(copy);
+            .as_array_mut()?
+            .iter_mut()
+            .find(|each| is_instance(each, instance_id))?;
+        instance["protoName"] = Value::String(name.clone());
+        held.modules.push(copy);
+        self.whole.push(copy_whole);
+        if !copy_whole {
+            let renumbered_ids = ids.iter().filter_map(|id| fresh.get(id).copied());
+            self.outlined_ids.insert(name, renumbered_ids.collect());
+        }
         Some(())
     }
+}
+
+fn is_instance(declaration: &Value, id: u64) -> bool {
+    text(declaration, "kind") == Some("instance") && number(declaration, "id") == Some(id)
+}
+
+fn sorted_ids(module: &Value) -> Vec<u64> {
+    let mut ids = HashSet::new();
+    ids_in(module, &mut ids);
+    let mut sorted: Vec<u64> = ids.into_iter().collect();
+    sorted.sort_unstable();
+    sorted
+}
+
+fn outline(module: &Value) -> Value {
+    let instances: Vec<Value> = list(module, "declarations")
+        .iter()
+        .filter(|each| text(each, "kind") == Some("instance"))
+        .cloned()
+        .collect();
+    json!({ "name": module.get("name"), "declarations": instances })
 }
 
 fn without_ids(value: &Value) -> Value {
