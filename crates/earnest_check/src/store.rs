@@ -61,7 +61,7 @@ fn decode(codecs: &[Codec], row: &[u64], values: &mut Vec<Value>) {
 
 impl Store {
     pub(crate) fn new(fields: &[Field], most: usize, lookup: Lookup) -> Self {
-        let domains: Vec<&Domain> = fields.iter().map(|field| &field.domain).collect();
+        let domains: Vec<&Domain> = fields.iter().map(Field::stored).collect();
         let bags = Arc::new(Bags::default());
         let kinds: Vec<(Kind, u32)> = domains
             .iter()
@@ -215,9 +215,12 @@ impl Store {
                 .position(|(field, value)| !field.domain.contains(value));
         }
         self.grown.iter().copied().find(|position| {
-            self.codecs
-                .get(*position)
-                .is_some_and(|codec| !codec.inside(codec.read(row)))
+            self.codecs.get(*position).is_some_and(|codec| {
+                !codec.inside(codec.read(row))
+                    && fields.get(*position).is_none_or(|field| {
+                        field.guess.is_none() || !field.domain.contains(&codec.get(row))
+                    })
+            })
         })
     }
 
@@ -362,6 +365,7 @@ mod tests {
                 sym: symbols.intern(name),
                 domain: Domain::Int { lo: 0, hi: highest },
                 starts: vec![Value::Int(0)],
+                guess: None,
             })
             .collect()
     }

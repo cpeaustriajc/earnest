@@ -1243,6 +1243,7 @@ fn own_fields(run: &mut Run<'_, '_>, touched: &[&(u64, String, Domain)]) -> Vec<
                 sym: run.reader.symbols.intern(name),
                 domain: domain.clone(),
                 starts: values,
+                guess: None,
             }
         })
         .collect()

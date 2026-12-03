@@ -1,4 +1,4 @@
-use earnest_ir::{Action, Expr, MapOp, Math, Op, Order, Pick, SeqOp, SetOp, Shelf, Sweep};
+use earnest_ir::{Action, Expr, Guess, MapOp, Math, Op, Order, Pick, SeqOp, SetOp, Shelf, Sweep};
 use earnest_value::{Domain, Sym, Value};
 use std::collections::HashMap;
 
@@ -11,6 +11,13 @@ const NARROW_STEPS: usize = 8;
 const FOLD_STEPS: usize = 6;
 const MAX_FOLD_UNROLL: usize = 128;
 const MAX_FIELD_THRESHOLDS: usize = 32;
+const GUESSED_VALUES: i64 = 1 << 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bounds {
+    Proven,
+    Guessed,
+}
 
 #[derive(Clone, Debug, Default)]
 struct Thresholds {
@@ -326,43 +333,97 @@ impl Abs {
         }
     }
 
-    fn to_domain(&self) -> Option<Domain> {
+    fn to_domain(&self, bounds: Bounds) -> Option<Domain> {
         match self {
             Self::Bool => Some(Domain::Bool),
             Self::Int {
                 lo: Some(lo),
                 hi: Some(hi),
             } if lo <= hi => Some(Domain::Int { lo: *lo, hi: *hi }),
+            Self::Int { lo, hi } if bounds == Bounds::Guessed => guessed_range(*lo, *hi),
             Self::OneOf(values) => Some(Domain::OneOf(values.clone())),
             Self::Record(fields) => {
                 let mut out = Vec::with_capacity(fields.len());
                 for (name, inner) in fields {
-                    out.push((*name, inner.to_inner_domain()?));
+                    out.push((*name, inner.to_inner_domain(bounds)?));
                 }
                 Some(Domain::Record(out))
             }
-            Self::Set(item) => Some(Domain::Set(Box::new(item.to_inner_domain()?))),
+            Self::Set(item) => Some(Domain::Set(Box::new(item.to_inner_domain(Bounds::Proven)?))),
             Self::Map { key, value } => Some(Domain::Map(
-                Box::new(key.to_inner_domain()?),
-                Box::new(value.to_inner_domain()?),
+                Box::new(key.to_inner_domain(Bounds::Proven)?),
+                Box::new(value.to_inner_domain(bounds)?),
             )),
             Self::Seq {
                 item,
                 max: Some(max),
             } if *max <= MAX_SEQ_LEN => Some(Domain::Seq {
-                item: Box::new(item.to_inner_domain()?),
+                item: Box::new(item.to_inner_domain(bounds)?),
                 max: *max,
             }),
             Self::Bottom | Self::Top | Self::Int { .. } | Self::Seq { .. } => None,
         }
     }
 
-    fn to_inner_domain(&self) -> Option<Domain> {
+    fn to_inner_domain(&self, bounds: Bounds) -> Option<Domain> {
         match self {
             Self::Bottom => Some(Domain::OneOf(Vec::new())),
-            other => other.to_domain(),
+            other => other.to_domain(bounds),
         }
     }
+
+    fn capped(&self) -> Self {
+        match self {
+            Self::Int {
+                lo: Some(lo),
+                hi: None,
+            } => Self::Int {
+                lo: Some(*lo),
+                hi: Some(*lo),
+            },
+            Self::Int {
+                lo: None,
+                hi: Some(hi),
+            } => Self::Int {
+                lo: Some(*hi),
+                hi: Some(*hi),
+            },
+            Self::Int { lo: None, hi: None } => Self::Int {
+                lo: Some(0),
+                hi: Some(0),
+            },
+            Self::Record(fields) => Self::Record(
+                fields
+                    .iter()
+                    .map(|(name, inner)| (*name, inner.capped()))
+                    .collect(),
+            ),
+            Self::Set(item) => Self::Set(Box::new(item.capped())),
+            Self::Map { key, value } => Self::Map {
+                key: Box::new(key.capped()),
+                value: Box::new(value.capped()),
+            },
+            Self::Seq { item, max } => Self::Seq {
+                item: Box::new(item.capped()),
+                max: *max,
+            },
+            other => other.clone(),
+        }
+    }
+}
+
+fn guessed_range(lo: Option<i64>, hi: Option<i64>) -> Option<Domain> {
+    let span = GUESSED_VALUES.checked_sub(1)?;
+    let (lo, hi) = match (lo, hi) {
+        (Some(lo), None) => (lo, lo.checked_add(span)?),
+        (None, Some(hi)) => (hi.checked_sub(span)?, hi),
+        (None, None) => {
+            let below = GUESSED_VALUES.checked_div(2)?;
+            (below.checked_neg()?, span.checked_sub(below)?)
+        }
+        (Some(_), Some(_)) => return None,
+    };
+    Some(Domain::Int { lo, hi })
 }
 
 fn min_lo(left: Option<i64>, right: Option<i64>) -> Option<i64> {
@@ -1510,46 +1571,72 @@ fn step_all(
 ) -> Vec<Abs> {
     let mut produced = seed.to_vec();
     for (action_idx, action) in actions.iter().enumerate() {
-        let mut env = Env {
-            fields: current,
-            locals: Vec::with_capacity(action.inputs.len()),
-            binds: Vec::new(),
-            facts: Facts::default(),
-        };
-        for (input_idx, input) in action.inputs.iter().enumerate() {
-            let value = if let Some(from) = picks.get(&(action_idx, input_idx)) {
-                match env.eval(from) {
-                    Abs::Bottom => Abs::Bottom,
-                    Abs::Set(elem) => *elem,
-                    _ => Abs::Top,
-                }
-            } else if !input.values.is_empty() {
-                input
-                    .values
-                    .iter()
-                    .fold(Abs::Bottom, |acc, each| acc.join(&Abs::of_value(each)))
-            } else {
-                Abs::of_domain(&input.domain)
-            };
-            env.locals.push((input.slot, value));
-        }
-        extract_facts(
-            action.guard.expr(),
-            Polarity::Positive,
-            &mut env.binds,
-            &mut env.facts,
-        );
-        for (field_idx, update) in action.updates.iter().enumerate() {
-            let Some(code) = update else {
-                continue;
-            };
-            let value = env.eval(code.expr());
-            if let Some(slot) = produced.get_mut(field_idx) {
-                *slot = slot.join(&value);
-            }
-        }
+        step_one(current, (action_idx, action), picks, &mut produced);
     }
     produced
+}
+
+fn step_one(
+    current: &[Abs],
+    (action_idx, action): (usize, &Action),
+    picks: &HashMap<(usize, usize), &Expr>,
+    produced: &mut [Abs],
+) {
+    let mut env = Env {
+        fields: current,
+        locals: Vec::with_capacity(action.inputs.len()),
+        binds: Vec::new(),
+        facts: Facts::default(),
+    };
+    for (input_idx, input) in action.inputs.iter().enumerate() {
+        let value = if let Some(from) = picks.get(&(action_idx, input_idx)) {
+            match env.eval(from) {
+                Abs::Bottom => Abs::Bottom,
+                Abs::Set(elem) => *elem,
+                _ => Abs::Top,
+            }
+        } else if !input.values.is_empty() {
+            input
+                .values
+                .iter()
+                .fold(Abs::Bottom, |acc, each| acc.join(&Abs::of_value(each)))
+        } else {
+            Abs::of_domain(&input.domain)
+        };
+        env.locals.push((input.slot, value));
+    }
+    extract_facts(
+        action.guard.expr(),
+        Polarity::Positive,
+        &mut env.binds,
+        &mut env.facts,
+    );
+    for (field_idx, update) in action.updates.iter().enumerate() {
+        let Some(code) = update else {
+            continue;
+        };
+        let value = env.eval(code.expr());
+        if let Some(slot) = produced.get_mut(field_idx) {
+            *slot = slot.join(&value);
+        }
+    }
+}
+
+fn unbounded_in(
+    current: &[Abs],
+    position: usize,
+    actions: &[Action],
+    picks: &HashMap<(usize, usize), &Expr>,
+) -> Option<usize> {
+    let capped: Vec<Abs> = current.iter().map(Abs::capped).collect();
+    let within = capped.get(position)?;
+    actions.iter().enumerate().position(|(action_idx, action)| {
+        let mut produced = vec![Abs::Bottom; capped.len()];
+        step_one(&capped, (action_idx, action), picks, &mut produced);
+        produced
+            .get(position)
+            .is_some_and(|value| !value.subset_of(within))
+    })
 }
 
 fn field_root(expr: &Expr) -> Option<usize> {
@@ -1688,14 +1775,28 @@ fn is_post_fixpoint(produced: &[Abs], candidate: &[Abs]) -> bool {
         .all(|(next, bound)| next.subset_of(bound))
 }
 
+pub(crate) struct Inferred {
+    pub(crate) domains: Vec<Domain>,
+    pub(crate) guesses: Vec<Option<Guess>>,
+}
+
+impl Inferred {
+    fn unchanged(initial: &[Domain]) -> Self {
+        Self {
+            domains: initial.to_vec(),
+            guesses: vec![None; initial.len()],
+        }
+    }
+}
+
 pub(crate) fn infer(
     initial: &[Domain],
     starts: &[Vec<Value>],
     actions: &[Action],
     picks: &[Pick],
-) -> Vec<Domain> {
+) -> Inferred {
     if initial.is_empty() || starts.is_empty() {
-        return initial.to_vec();
+        return Inferred::unchanged(initial);
     }
     let pick_map: HashMap<(usize, usize), &Expr> = picks
         .iter()
@@ -1736,7 +1837,7 @@ pub(crate) fn infer(
         };
     }
     if !converged {
-        return initial.to_vec();
+        return Inferred::unchanged(initial);
     }
     for _ in 0..NARROW_STEPS {
         let candidate = step_all(&current, &seed, actions, &pick_map);
@@ -1752,9 +1853,14 @@ pub(crate) fn infer(
     }
     let verified = step_all(&current, &seed, actions, &pick_map);
     if !is_post_fixpoint(&seed, &current) || !is_post_fixpoint(&verified, &current) {
-        return initial.to_vec();
+        return Inferred::unchanged(initial);
     }
-    initial
+    let holds_starts = |position: usize, domain: &Domain| {
+        starts
+            .iter()
+            .all(|state| state.get(position).is_some_and(|v| domain.contains(v)))
+    };
+    let domains: Vec<Domain> = initial
         .iter()
         .zip(&current)
         .enumerate()
@@ -1762,28 +1868,49 @@ pub(crate) fn infer(
             if *base != Domain::Any {
                 return base.clone();
             }
-            let Some(domain) = inferred.to_domain() else {
-                return Domain::Any;
-            };
-            if starts
-                .iter()
-                .all(|state| state.get(position).is_some_and(|v| domain.contains(v)))
-            {
-                domain
-            } else {
-                Domain::Any
+            match inferred.to_domain(Bounds::Proven) {
+                Some(domain) if holds_starts(position, &domain) => domain,
+                _ => Domain::Any,
             }
         })
-        .collect()
+        .collect();
+    let guesses = domains
+        .iter()
+        .zip(&current)
+        .enumerate()
+        .map(|(position, (proven, inferred))| {
+            if *proven != Domain::Any {
+                return None;
+            }
+            let domain = inferred
+                .to_domain(Bounds::Guessed)
+                .filter(|domain| holds_starts(position, domain))?;
+            Some(Guess {
+                domain,
+                unbounded_in: unbounded_in(&current, position, actions, &pick_map),
+            })
+        })
+        .collect();
+    Inferred { domains, guesses }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::infer;
     use crate::code;
-    use earnest_ir::{Action, Expr, Input, Layout, MapOp, Math, Op, Order, Pick, SeqOp, SetOp};
+    use earnest_ir::{
+        Action, Expr, Guess, Input, Layout, MapOp, Math, Op, Order, Pick, SeqOp, SetOp,
+    };
     use earnest_value::{Domain, Symbols, Value};
     use std::collections::{BTreeMap, BTreeSet};
+
+    fn infer(
+        initial: &[Domain],
+        starts: &[Vec<Value>],
+        actions: &[Action],
+        picks: &[Pick],
+    ) -> Vec<Domain> {
+        super::infer(initial, starts, actions, picks).domains
+    }
 
     fn action(inputs: Vec<Input>, guard: Expr, updates: Vec<Option<Expr>>) -> Action {
         Action {
@@ -2048,6 +2175,39 @@ mod tests {
             domains,
             [Domain::Any, Domain::Any],
             "unbounded growth and i64 overflow fall back to Any"
+        );
+    }
+
+    #[test]
+    fn an_unguarded_counter_is_guessed_and_names_its_update_but_overflow_is_not() {
+        let starts = vec![vec![Value::Int(0), Value::Int(i64::MAX)]];
+        let hold = action(Vec::new(), Expr::Const(Value::Bool(true)), vec![None, None]);
+        let step = action(
+            Vec::new(),
+            Expr::Const(Value::Bool(true)),
+            vec![
+                Some(Expr::Apply(
+                    Op::Math(Math::Add),
+                    vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+                )),
+                Some(Expr::Apply(
+                    Op::Math(Math::Add),
+                    vec![Expr::Field(1), Expr::Const(Value::Int(1))],
+                )),
+            ],
+        );
+        let inferred = super::infer(&[Domain::Any, Domain::Any], &starts, &[hold, step], &[]);
+        assert_eq!(inferred.domains, [Domain::Any, Domain::Any]);
+        assert_eq!(
+            inferred.guesses,
+            [
+                Some(Guess {
+                    domain: Domain::Int { lo: 0, hi: 65_535 },
+                    unbounded_in: Some(1),
+                }),
+                None,
+            ],
+            "the counter is stored in 16 bits from its start; a range past i64 is not guessed"
         );
     }
 

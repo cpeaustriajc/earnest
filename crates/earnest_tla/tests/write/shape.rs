@@ -219,6 +219,7 @@ fn field() -> BoxedStrategy<Field> {
                 sym: syms[0],
                 domain: declared,
                 starts,
+                guess: None,
             }
         })
         .boxed()

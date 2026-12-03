@@ -324,6 +324,33 @@ pub struct Field {
     /// The values the field can start at. The start states are every combination across the
     /// fields.
     pub starts: Vec<Value>,
+    /// A narrower domain to store the field's values in, where the reader proves no bound for
+    /// `domain`. `None` stores them in `domain`.
+    pub guess: Option<Guess>,
+}
+
+impl Field {
+    /// The domain the search lays the field's values out in: the guess when there is one.
+    #[must_use]
+    pub fn stored(&self) -> &Domain {
+        self.guess
+            .as_ref()
+            .map_or(&self.domain, |guess| &guess.domain)
+    }
+}
+
+/// A domain guessed for a field whose [`Field::domain`] has no bound the reader could prove.
+///
+/// It only says how to store the field's values. A value outside it is still in range: the
+/// search keeps a state that holds one whole, on the general path, and gives the answer it gives
+/// without the guess.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guess {
+    /// The domain the field's values are laid out in.
+    pub domain: Domain,
+    /// The position in [`Model::actions`] of the first action whose update the reader found no
+    /// bound for, named in the report.
+    pub unbounded_in: Option<usize>,
 }
 
 /// One input of an action.

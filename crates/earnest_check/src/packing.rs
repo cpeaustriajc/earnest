@@ -59,7 +59,8 @@ pub struct ActionPacking {
 pub struct FieldPacking {
     /// Field name as written in the model.
     pub name: String,
-    /// Compact description of the field's domain.
+    /// Compact description of the domain the field's values are stored in, which starts with
+    /// `guessed` when the reader proved no bound and the search stores them in a guessed range.
     pub domain: String,
     /// How the state store encodes values of this field.
     pub storage: FieldStorage,
@@ -116,9 +117,14 @@ pub fn packing(model: &Model) -> Packing {
                 .field_encoding(position)
                 .unwrap_or((FieldStorage::Grown, 0));
             let reason = missing_bound_reason(model, position, &field.domain, storage);
+            let domain = format_domain(field.stored(), &model.symbols);
             FieldPacking {
                 name: field.name.clone(),
-                domain: format_domain(&field.domain, &model.symbols),
+                domain: if field.guess.is_some() {
+                    format!("guessed {domain}")
+                } else {
+                    domain
+                },
                 storage,
                 bits,
                 reason,
@@ -237,7 +243,14 @@ fn missing_bound_reason(
     let mut updated_by: Option<&str> = None;
     let mut found_cause: Option<UpdateCause> = None;
     let mut open_input = false;
-    for action in &model.actions {
+    let unbounded_in = field.guess.as_ref().and_then(|guess| guess.unbounded_in);
+    let named = model
+        .actions
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| unbounded_in.is_none_or(|only| only == *at))
+        .map(|(_, action)| action);
+    for action in named {
         let Some(Some(code)) = action.updates.get(position) else {
             continue;
         };
@@ -294,6 +307,7 @@ mod tests {
                 sym,
                 domain,
                 starts: vec![Value::Int(0)],
+                guess: None,
             }],
             actions: vec![Action {
                 id: "step".to_owned(),
