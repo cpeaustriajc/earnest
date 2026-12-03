@@ -37,7 +37,7 @@ const QUINT: &str = "quint/";
 /// The benchmark's Quint files name no check, so the gate writes this line above its copy.
 const QUINT_CHECK: &str = "/// @check init = init, step = step, inside\n";
 
-pub(crate) const CASES: [Case; 9] = [
+pub(crate) const CASES: [Case; 10] = [
     Case {
         model: "grid_1m",
         workers: 1,
@@ -81,6 +81,11 @@ pub(crate) const CASES: [Case; 9] = [
     Case {
         model: "quint/grid_1m",
         workers: 4,
+        most_above: 100,
+    },
+    Case {
+        model: "quint/dials",
+        workers: 1,
         most_above: 100,
     },
 ];
@@ -296,7 +301,7 @@ fn progress(case: &Case) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-const LONGEST_FIRST: [usize; CASES.len()] = [7, 8, 3, 6, 2, 1, 0, 5, 4];
+const LONGEST_FIRST: [usize; CASES.len()] = [9, 7, 8, 3, 6, 2, 1, 0, 5, 4];
 
 fn run_all<T, F>(work: F) -> Result<Vec<T>, String>
 where

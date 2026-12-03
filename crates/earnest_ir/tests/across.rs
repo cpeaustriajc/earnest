@@ -329,3 +329,88 @@ fn a_part_read_again_after_another_code_binds_its_input_slot_reads_the_slot_anew
         "the last update of the first action reads the 7 its middle update bound"
     );
 }
+
+#[test]
+fn a_part_that_reads_one_input_of_its_action_is_worked_out_once_for_each_value_of_that_input() {
+    let actions = Actions {
+        groups: vec![(
+            vec![
+                math(
+                    Math::Add,
+                    scaled_total(FIRST_INPUT),
+                    Expr::Local(SECOND_INPUT),
+                ),
+                math(
+                    Math::Subtract,
+                    scaled_total(FIRST_INPUT),
+                    Expr::Local(SECOND_INPUT),
+                ),
+            ],
+            vec![FIRST_INPUT, SECOND_INPUT],
+        )],
+    };
+    let codes = Code::across(actions.groups.clone());
+    let state = [list(LONG_LIST)];
+    let each_second_value = |frame: &mut Frame<'_>| -> Vec<Result<Value, Fault>> {
+        frame.put(FIRST_INPUT, Value::Int(2));
+        (0..3)
+            .flat_map(|second| {
+                frame.put(SECOND_INPUT, Value::Int(second));
+                codes[0]
+                    .iter()
+                    .map(|code| code.eval(frame))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let free = each_second_value(&mut Frame::new(&state, SLOTS));
+    let mut walked = Frame::new(&state, SLOTS);
+    walked.put(FIRST_INPUT, Value::Int(2));
+    let expected: Vec<Result<Value, Fault>> = (0..3)
+        .flat_map(|second| {
+            walked.put(SECOND_INPUT, Value::Int(second));
+            actions.groups[0]
+                .0
+                .iter()
+                .map(|expr| eval(expr, &mut walked))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(free, expected);
+    let () = ONE_FOLD_OF_EACH_KIND_FITS_AND_FOUR_DO_NOT;
+    let mut late = Frame::new(&state, SLOTS).until(Some(Instant::now()));
+    assert_eq!(
+        each_second_value(&mut late),
+        free,
+        "the total is folded once for the three values of the input it does not read"
+    );
+}
+
+#[test]
+fn a_part_that_reads_every_input_of_its_only_action_gives_the_walk_s_answer_for_each_value() {
+    let actions = Actions {
+        groups: vec![
+            (
+                vec![
+                    scaled_total(FIRST_INPUT),
+                    math(Math::Add, scaled_total(FIRST_INPUT), int(1)),
+                ],
+                vec![FIRST_INPUT],
+            ),
+            (vec![squared_total()], vec![SECOND_INPUT]),
+        ],
+    };
+    let codes = Code::across(actions.groups.clone());
+    let state = [list(5)];
+    let mut frame = Frame::new(&state, SLOTS);
+    for round in 0..2 {
+        for number in 0..MORE_VALUES_THAN_ARE_KEPT {
+            let inputs = [(FIRST_INPUT, number), (SECOND_INPUT, number)];
+            assert_eq!(
+                prepared(&codes, &mut frame, &inputs),
+                reference(&actions, &state, &inputs),
+                "the value {number} in round {round}"
+            );
+        }
+    }
+}
