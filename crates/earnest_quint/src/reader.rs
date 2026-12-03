@@ -1,6 +1,6 @@
 use crate::builtins::{Builtin, builtin, not_read};
 use crate::data::{ANY_OTHER_TAG, TAG, VALUE, data_builtin};
-use crate::held::{Holds, copied_while_read, placed};
+use crate::held::{Holds, can_fault, copied_while_read, placed};
 use crate::json::{Compiled, Declaration, Def, Entry, Expr as Quint, Param, Scheme};
 use crate::names::shortest;
 use crate::reach::variables_reached;
@@ -112,21 +112,21 @@ pub(crate) struct Path {
 }
 
 impl Holds for Vec<Path> {
-    fn place(&mut self, slot: usize, value: &Expr) {
+    fn place(&mut self, slot: usize, value: &Expr, faulting: &[usize]) {
         for path in self {
             for choice in &mut path.choices {
                 if let Some(set) = &mut choice.from {
-                    set.place(slot, value);
+                    set.place(slot, value, faulting);
                 }
             }
             for guard in &mut path.guards {
-                guard.place(slot, value);
+                guard.place(slot, value, faulting);
             }
             for (_, assigned) in &mut path.assigns {
-                assigned.place(slot, value);
+                assigned.place(slot, value, faulting);
             }
             for given in path.given.iter_mut().flatten() {
-                given.place(slot, value);
+                given.place(slot, value, faulting);
             }
         }
     }
@@ -228,7 +228,15 @@ pub(crate) fn endless(name: &str) -> Option<&'static str> {
 struct Held {
     slot: usize,
     value: Expr,
+    can_fault: bool,
     call: Option<(u64, Vec<Expr>)>,
+}
+
+fn faulting<'h>(held: impl IntoIterator<Item = &'h Held>) -> Vec<usize> {
+    held.into_iter()
+        .filter(|each| each.can_fault)
+        .map(|each| each.slot)
+        .collect()
 }
 
 pub(crate) struct Reader<'a> {
@@ -544,8 +552,10 @@ impl<'a> Reader<'a> {
         self.scopes = self.scopes.saturating_sub(1);
         let opened = self.held.split_off(mark);
         let mut result = result?;
+        let mut faulting = faulting(self.held.iter().chain(&opened));
         for held in opened.iter().rev() {
-            result.place(held.slot, &held.value);
+            faulting.retain(|slot| *slot != held.slot);
+            result.place(held.slot, &held.value, &faulting);
         }
         Ok(result)
     }
@@ -556,7 +566,13 @@ impl<'a> Reader<'a> {
         }
         let slot = self.slots;
         self.slots = self.slots.saturating_add(1);
-        self.held.push(Held { slot, value, call });
+        let can_fault = can_fault(&value, slot, &faulting(&self.held));
+        self.held.push(Held {
+            slot,
+            value,
+            can_fault,
+            call,
+        });
         Expr::Local(slot)
     }
 
@@ -583,8 +599,10 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn settled(&self, expr: &Expr) -> Expr {
+        let mut faulting = faulting(&self.held);
         self.held.iter().rev().fold(expr.clone(), |settled, held| {
-            placed(settled, held.slot, &held.value)
+            faulting.retain(|slot| *slot != held.slot);
+            placed(settled, held.slot, &held.value, &faulting)
         })
     }
 

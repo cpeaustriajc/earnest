@@ -25,21 +25,25 @@ impl Reached {
 }
 
 pub(crate) trait Holds {
-    fn place(&mut self, slot: usize, value: &Expr);
+    fn place(&mut self, slot: usize, value: &Expr, faulting: &[usize]);
 }
 
 impl Holds for Expr {
-    fn place(&mut self, slot: usize, value: &Expr) {
+    fn place(&mut self, slot: usize, value: &Expr, faulting: &[usize]) {
         let body = std::mem::replace(self, Expr::Const(Value::Null));
-        *self = placed(body, slot, value);
+        *self = placed(body, slot, value, faulting);
     }
+}
+
+pub(crate) fn can_fault(value: &Expr, slot: usize, faulting: &[usize]) -> bool {
+    reached(value, slot, faulting) != Reached::Clean
 }
 
 pub(crate) fn copied_while_read(value: &Expr) -> bool {
     nodes(value, MOST_NODES_COPIED_WHILE_READ) <= MOST_NODES_COPIED_WHILE_READ
 }
 
-pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr) -> Expr {
+pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usize]) -> Expr {
     let reads = reads(&body, slot);
     if reads == 0 {
         return body;
@@ -52,10 +56,10 @@ pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr) -> Expr {
     }
     let mut free = Vec::new();
     free_slots(value, &mut Vec::new(), &mut free);
-    descend(body, slot, value, &free)
+    descend(body, slot, value, &free, faulting)
 }
 
-fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize]) -> Expr {
+fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: &[usize]) -> Expr {
     match reads(&expr, slot) {
         0 => return expr,
         1 => {
@@ -66,7 +70,7 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize]) -> Expr {
     }
     let binds_free = binders(&expr).iter().any(|bound| free.contains(bound));
     if !binds_free {
-        let held = match reached(&expr, slot) {
+        let held = match reached(&expr, slot, faulting) {
             Reached::First => Some(value.clone()),
             Reached::When(condition) if holds_at_entry(&condition, &expr) => Some(Expr::Choose(
                 Box::new(condition),
@@ -85,7 +89,7 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize]) -> Expr {
     }
     each_part_mut(&mut expr, &mut |part| {
         let taken = std::mem::replace(part, Expr::Const(Value::Null));
-        *part = descend(taken, slot, value, free);
+        *part = descend(taken, slot, value, free, faulting);
     });
     expr
 }
@@ -160,10 +164,14 @@ fn when(condition: Expr) -> Reached {
     }
 }
 
-fn in_order<'e>(parts: impl IntoIterator<Item = &'e Expr>, slot: usize) -> Reached {
+fn in_order<'e>(
+    parts: impl IntoIterator<Item = &'e Expr>,
+    slot: usize,
+    faulting: &[usize],
+) -> Reached {
     let mut condition = NEVER;
     for part in parts {
-        match reached(part, slot) {
+        match reached(part, slot, faulting) {
             Reached::Clean => {}
             Reached::When(each) => condition = either(condition, each),
             other => return other,
@@ -208,13 +216,17 @@ fn never_faults(op: Op) -> bool {
     )
 }
 
-fn reached(expr: &Expr, slot: usize) -> Reached {
+fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
     match expr {
         Expr::Local(read) if *read == slot => Reached::First,
+        Expr::Local(read) if faulting.contains(read) => Reached::Unsure,
         Expr::Const(_) | Expr::Field(_) | Expr::Local(_) => Reached::Clean,
-        Expr::Apply(op, arguments) if never_faults(*op) => in_order(arguments, slot),
-        Expr::Apply(_, arguments) => then_faults(&in_order(arguments, slot)),
-        Expr::And(first, second) => match (reached(first, slot), reached(second, slot)) {
+        Expr::Apply(op, arguments) if never_faults(*op) => in_order(arguments, slot, faulting),
+        Expr::Apply(_, arguments) => then_faults(&in_order(arguments, slot, faulting)),
+        Expr::And(first, second) => match (
+            reached(first, slot, faulting),
+            reached(second, slot, faulting),
+        ) {
             (Reached::First, _) => Reached::First,
             (Reached::Clean, second) => match second.condition() {
                 Some(condition) => when(both((**first).clone(), condition)),
@@ -223,7 +235,10 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
             (Reached::When(condition), Reached::Clean) => Reached::When(condition),
             _ => Reached::Unsure,
         },
-        Expr::Or(first, second) => match (reached(first, slot), reached(second, slot)) {
+        Expr::Or(first, second) => match (
+            reached(first, slot, faulting),
+            reached(second, slot, faulting),
+        ) {
             (Reached::First, _) => Reached::First,
             (Reached::Clean, second) => match second.condition() {
                 Some(condition) => when(both(negated((**first).clone()), condition)),
@@ -232,11 +247,11 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
             (Reached::When(condition), Reached::Clean) => Reached::When(condition),
             _ => Reached::Unsure,
         },
-        Expr::Choose(test, then, otherwise) => match reached(test, slot) {
+        Expr::Choose(test, then, otherwise) => match reached(test, slot, faulting) {
             Reached::Clean => {
                 match (
-                    reached(then, slot).condition(),
-                    reached(otherwise, slot).condition(),
+                    reached(then, slot, faulting).condition(),
+                    reached(otherwise, slot, faulting).condition(),
                 ) {
                     (Some(then), Some(otherwise)) => when(chosen(test, then, otherwise)),
                     _ => Reached::Unsure,
@@ -245,17 +260,22 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
             Reached::First => Reached::First,
             _ => Reached::Unsure,
         },
-        Expr::Bind { value, body, .. } => in_order([&**value, &**body], slot),
-        Expr::Record(fields) => in_order(fields.iter().map(|(_, each)| each), slot),
-        Expr::SetOf(items) | Expr::SeqOf(items) => in_order(items, slot),
-        Expr::MapOf(entries) => in_order(entries.iter().flat_map(|(key, each)| [key, each]), slot),
-        Expr::Get(inner, _) => then_faults(&reached(inner, slot)),
+        Expr::Bind { value, body, .. } => in_order([&**value, &**body], slot, faulting),
+        Expr::Record(fields) => in_order(fields.iter().map(|(_, each)| each), slot, faulting),
+        Expr::SetOf(items) | Expr::SeqOf(items) => in_order(items, slot, faulting),
+        Expr::MapOf(entries) => in_order(
+            entries.iter().flat_map(|(key, each)| [key, each]),
+            slot,
+            faulting,
+        ),
+        Expr::Get(inner, _) => then_faults(&reached(inner, slot, faulting)),
         Expr::With(base, changes) => then_faults(&in_order(
             std::iter::once(&**base).chain(changes.iter().map(|(_, each)| each)),
             slot,
+            faulting,
         )),
-        Expr::Sweep { source, body, .. } => match reached(source, slot) {
-            Reached::Clean if reached(body, slot) == Reached::Clean => Reached::Clean,
+        Expr::Sweep { source, body, .. } => match reached(source, slot, faulting) {
+            Reached::Clean if reached(body, slot, faulting) == Reached::Clean => Reached::Clean,
             source => then_faults(&source),
         },
         Expr::Fold {
@@ -263,8 +283,8 @@ fn reached(expr: &Expr, slot: usize) -> Reached {
             start,
             body,
             ..
-        } => match in_order([&**source, &**start], slot) {
-            Reached::Clean if reached(body, slot) == Reached::Clean => Reached::Clean,
+        } => match in_order([&**source, &**start], slot, faulting) {
+            Reached::Clean if reached(body, slot, faulting) == Reached::Clean => Reached::Clean,
             before => then_faults(&before),
         },
         _ => Reached::Unsure,

@@ -43,6 +43,25 @@ module held {
     if (xs[n] > 5) many(bad) else true
   }
 
+  pure def eight(v: int): int = v + v + v + v + v + v + v + v
+  pure def heldBeforeHeld(n: int): bool = {
+    val missing = xs[n + 5] + xs[n + 6] * xs[n + 7]
+    val byZero = (n + 1) / n + (n + 2) / n * (n + 3) / n
+    missing + eight(byZero) > 0
+  }
+  pure def heldBeforeHeldTurned(n: int): bool = {
+    val byZero = (n + 1) / n + (n + 2) / n * (n + 3) / n
+    val missing = xs[n + 5] + xs[n + 6] * xs[n + 7]
+    byZero + eight(missing) > 0
+  }
+  pure def heldInATestAfterHeld(n: int): bool = {
+    val byZero = (n + 1) / n + (n + 2) / n * (n + 3) / n
+    val missing = m.get(n + 5) + m.get(n + 6) * m.get(n + 7)
+    val safe = n * 2 + n * 3 + n * 4 + n * 5 + 1
+    byZero + (if (missing > 0) eight(safe) else 0) > 0
+  }
+  pure def firstPlusEight(first: int, second: int): int = first + eight(second)
+
   val falseIf = underFalseIf(x)
   val falseAnd = untakenAnd(x)
   val trueOr = untakenOr(x)
@@ -52,6 +71,10 @@ module held {
   val earlierFault = otherFaultFirst(x)
   val earlierSibling = otherFaultBefore(x)
   val testThatCanFault = faultingTestOneBranch(x)
+  val earlierHeld = heldBeforeHeld(x)
+  val earlierHeldTurned = heldBeforeHeldTurned(x)
+  val earlierHeldInATest = heldInATestAfterHeld(x)
+  val earlierArgument = firstPlusEight(xs[x + 5] + xs[x + 6] * xs[x + 7], (x + 1) / x + (x + 2) / x * (x + 3) / x) > 0
 
   action init = x' = 0
   action guarded = {

@@ -74,6 +74,15 @@ fn a_value_that_faults_faults_where_it_is_read_and_after_an_earlier_fault() {
 }
 
 #[test]
+fn of_two_values_that_fault_the_one_quint_reads_first_gives_the_fault() {
+    let held = model("held.json", HELD);
+    assert_eq!(rule(&held, "earlierHeld"), Err(Fault::Missing));
+    assert_eq!(rule(&held, "earlierHeldTurned"), Err(Fault::ByZero));
+    assert_eq!(rule(&held, "earlierHeldInATest"), Err(Fault::ByZero));
+    assert_eq!(rule(&held, "earlierArgument"), Err(Fault::Missing));
+}
+
+#[test]
 fn a_value_that_faults_is_not_evaluated_by_a_guard_that_fails_or_does_not_read_it() {
     let held = model("held.json", HELD);
     let guarded = action(&held, "guarded");
