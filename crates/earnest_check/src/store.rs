@@ -33,6 +33,7 @@ pub(crate) struct Store {
     count: usize,
     index: Index,
     grown: Vec<usize>,
+    guessed: Vec<Option<Domain>>,
     wide: FxHashMap<usize, Box<[Value]>>,
     wide_ids: FxHashMap<Box<[Value]>, usize>,
 }
@@ -97,8 +98,13 @@ impl Store {
             .filter(|(_, codec)| matches!(codec.kind, Kind::Grown { .. }))
             .map(|(position, _)| position)
             .collect();
+        let guessed = fields
+            .iter()
+            .map(|field| field.guess.is_some().then(|| field.domain.clone()))
+            .collect();
         Self {
             grown,
+            guessed,
             codecs,
             rows: Rows::new(layout.stride()),
             index: Index::new(layout.stride(), most, lookup),
@@ -215,11 +221,23 @@ impl Store {
                 .position(|(field, value)| !field.domain.contains(value));
         }
         self.grown.iter().copied().find(|position| {
+            self.codecs
+                .get(*position)
+                .is_some_and(|codec| !codec.inside(codec.read(row)))
+        })?;
+        self.outside_guessed(row)
+    }
+
+    #[inline(never)]
+    fn outside_guessed(&self, row: &[u64]) -> Option<usize> {
+        self.grown.iter().copied().find(|position| {
             self.codecs.get(*position).is_some_and(|codec| {
                 !codec.inside(codec.read(row))
-                    && fields.get(*position).is_none_or(|field| {
-                        field.guess.is_none() || !field.domain.contains(&codec.get(row))
-                    })
+                    && !self
+                        .guessed
+                        .get(*position)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|domain| domain.contains(&codec.get(row)))
             })
         })
     }
