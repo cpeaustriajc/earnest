@@ -1347,3 +1347,56 @@ fn a_guessed_field_in_grown_storage_is_not_outside_where_a_count_passes_the_gues
         assert_eq!(last_state(tally, 1)["sales"], 1_240_000, "{run}");
     }
 }
+
+const LAMPS_QUINT: &str = "module Lamps {\n\
+  const Last: int\n\
+  type Lamp = { lit: bool, since: int, flips: int }\n\
+  type Room = { now: int, door: bool, a: Lamp, b: Lamp, c: Lamp, visits: int, mood: str }\n\
+  var room: Room\n\
+  pure val dark: Lamp = { lit: false, since: 0, flips: 0 }\n\
+  def mayTick: bool = room.now < Last\n\
+  def flipped(lamp: Lamp): Lamp = { lit: not(lamp.lit), since: room.now + 1, flips: if (lamp.flips < 3) lamp.flips + 1 else lamp.flips }\n\
+  action init = room' = { now: 0, door: false, a: dark, b: dark, c: dark, visits: 0, mood: \"calm\" }\n\
+  action tick = all { mayTick, room' = { ...room, now: room.now + 1, door: not(room.door) } }\n\
+  action switchA = all { mayTick, room' = { ...room, now: room.now + 1, a: flipped(room.a) } }\n\
+  action switchB = all { mayTick, room' = { ...room, now: room.now + 1, b: flipped(room.b) } }\n\
+  action switchC = all { mayTick, room' = { ...room, now: room.now + 1, c: flipped(room.c) } }\n\
+  action visit = all {\n\
+    mayTick,\n\
+    room' = { ...room, now: room.now + 1, visits: room.visits + 1, mood: if (room.a.lit) \"glad\" else \"calm\" },\n\
+  }\n\
+  action step = any { tick, switchA, switchB, switchC, visit }\n\
+  val InTime = room.now >= 0 and room.now <= Last\n\
+}\n\n\
+/// @check InTime\n\
+module Evening {\n\
+  import Lamps(Last = 12).*\n\
+}\n";
+
+#[test]
+fn a_million_state_record_with_one_unbounded_count_runs_on_packed_rows() {
+    let sandbox = Sandbox::empty();
+    let guarded = LAMPS_QUINT.replace(
+        "mayTick,\nroom' = { ...room, now: room.now + 1, visits",
+        "mayTick,\nroom.visits < 9,\nroom' = { ...room, now: room.now + 1, visits",
+    );
+    for (source, states) in [(LAMPS_QUINT, 994_978), (guarded.as_str(), 994_436)] {
+        sandbox.write("specs/Lamps.qnt", source);
+        let run = sandbox.earnest(&[
+            "verify",
+            "specs",
+            "--no-cache",
+            "--domains",
+            "--json",
+            "--jobs",
+            "2",
+        ]);
+        run.exits(0);
+        let report = run.json();
+        let evening = model(&report, "Evening");
+        assert_eq!(evening["states"], states, "{run}");
+        assert_eq!(evening["domains"]["packedStorage"], true, "{evening}");
+        assert_eq!(evening["domains"]["actions"]["flat"], 5, "{evening}");
+        assert_eq!(evening["domains"]["actions"]["general"], 0, "{evening}");
+    }
+}
