@@ -66,7 +66,8 @@ pub struct FieldPacking {
     pub storage: FieldStorage,
     /// Number of bits the field occupies in a packed state row.
     pub bits: u32,
-    /// Why a finite bound or packed layout is missing, when the field falls back to open or grown storage.
+    /// Why a finite bound or packed layout is missing: the field falls back to open or grown
+    /// storage, or its `domain` starts with `guessed` and the reason names the update with no bound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

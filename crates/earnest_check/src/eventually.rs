@@ -719,7 +719,10 @@ impl Search<'_> {
     fn walk(&self, walked: &[Walked<'_>], edges: &Edges, parts: &mut [Part]) -> Option<()> {
         let states = self.store.len();
         let mut possible = vec![Vec::with_capacity(states); walked.len()];
-        let mut arrows = vec![vec![false; edges.all.len()]; walked.len()];
+        let mut arrows: Vec<Vec<bool>> = walked
+            .iter()
+            .map(|each| vec![false; if each.narrowed { edges.all.len() } else { 0 }])
+            .collect();
         let mut ways: Vec<Vec<Option<Vec<Way>>>> = Vec::with_capacity(walked.len());
         for from in 0..states {
             let before = self.store.state(from);
@@ -741,6 +744,9 @@ impl Search<'_> {
                 let action = usize::try_from(edge.action).unwrap_or(usize::MAX);
                 let mut after: Option<Vec<Value>> = None;
                 for ((each, listed), flags) in walked.iter().zip(&ways).zip(&mut arrows) {
+                    if !each.narrowed {
+                        continue;
+                    }
                     let counts = each.part.contains(&action)
                         || self.taken_by_some(
                             &each.steps,
