@@ -7,6 +7,7 @@ use crate::names::Entry;
 use crate::names::Raised;
 pub(crate) use checks::TypeOf;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::{self, Write};
 use std::rc::Rc;
 
 pub(crate) use inference::{analyze, analyze_added};
@@ -246,47 +247,83 @@ impl ErrorTree {
 }
 
 fn entity_text(entity: &Entity) -> String {
+    let mut text = String::new();
+    write_entity(entity, &mut text).unwrap_or_default();
+    text
+}
+
+fn write_entity(entity: &Entity, out: &mut impl Write) -> fmt::Result {
     match entity {
-        Entity::Concrete(variables) => variables
-            .iter()
-            .map(|variable| format!("'{}'", variable.name))
-            .collect::<Vec<_>>()
-            .join(", "),
-        Entity::Variable(name) => name.to_string(),
-        Entity::Union(entities) => entities
-            .iter()
-            .map(entity_text)
-            .collect::<Vec<_>>()
-            .join(", "),
+        Entity::Concrete(variables) => {
+            for (index, variable) in variables.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write!(out, "'{}'", variable.name)?;
+            }
+            Ok(())
+        }
+        Entity::Variable(name) => out.write_str(name),
+        Entity::Union(entities) => {
+            for (index, inner) in entities.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write_entity(inner, out)?;
+            }
+            Ok(())
+        }
     }
 }
 
-fn component_text(component: &Component) -> String {
-    format!(
-        "{}[{}]",
-        component.kind.title(),
-        entity_text(&component.entity)
-    )
+pub(crate) fn effect_text(effect: &Effect) -> String {
+    let mut text = String::new();
+    write_effect(effect, &mut text).unwrap_or_default();
+    text
 }
 
-pub(crate) fn effect_text(effect: &Effect) -> String {
+fn write_effect(effect: &Effect, out: &mut impl Write) -> fmt::Result {
     match effect {
-        Effect::Concrete(components) if components.is_empty() => "Pure".to_owned(),
-        Effect::Concrete(components) => components
-            .iter()
-            .map(component_text)
-            .collect::<Vec<_>>()
-            .join(" & "),
-        Effect::Variable(name) => name.to_string(),
-        Effect::Arrow(params, result) => format!(
-            "({}) => {}",
-            params
-                .iter()
-                .map(effect_text)
-                .collect::<Vec<_>>()
-                .join(", "),
-            effect_text(result)
-        ),
+        Effect::Concrete(components) if components.is_empty() => out.write_str("Pure"),
+        Effect::Concrete(components) => {
+            for (index, component) in components.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(" & ")?;
+                }
+                out.write_str(component.kind.title())?;
+                out.write_char('[')?;
+                write_entity(&component.entity, out)?;
+                out.write_char(']')?;
+            }
+            Ok(())
+        }
+        Effect::Variable(name) => out.write_str(name),
+        Effect::Arrow(params, result) => {
+            out.write_char('(')?;
+            for (index, param) in params.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write_effect(param, out)?;
+            }
+            out.write_str(") => ")?;
+            write_effect(result, out)
+        }
+    }
+}
+
+fn same_text(one: &Effect, other: &Effect) -> bool {
+    let written = effect_text(one);
+    let mut rest = Rest(&written);
+    write_effect(other, &mut rest).is_ok() && rest.0.is_empty()
+}
+
+struct Rest<'a>(&'a str);
+
+impl Write for Rest<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0 = self.0.strip_prefix(text).ok_or(fmt::Error)?;
+        Ok(())
     }
 }
 
@@ -565,13 +602,15 @@ fn bind_entity(name: &Rc<str>, entity: &Entity) -> Substitutions {
 }
 
 pub(crate) fn unify(first: &Effect, second: &Effect) -> Result<Substitutions, ErrorTree> {
-    let location = format!(
-        "Trying to unify {} and {}",
-        effect_text(first),
-        effect_text(second)
-    );
+    let location = || {
+        format!(
+            "Trying to unify {} and {}",
+            effect_text(first),
+            effect_text(second)
+        )
+    };
     let (one, other) = (simplify(first), simplify(second));
-    if effect_text(&one) == effect_text(&other) {
+    if same_text(&one, &other) {
         return Ok(Vec::new());
     }
     match (&one, &other) {
@@ -580,29 +619,29 @@ pub(crate) fn unify(first: &Effect, second: &Effect) -> Result<Substitutions, Er
         }
         (Effect::Concrete(components), Effect::Concrete(other_components)) => {
             unify_concrete(components, other_components)
-                .map_err(|tree| ErrorTree::wrapped(&location, tree))
+                .map_err(|tree| ErrorTree::wrapped(&location(), tree))
         }
         (Effect::Variable(name), _) => {
-            bind_effect(name, &other).map_err(|message| ErrorTree::leaf(location, message))
+            bind_effect(name, &other).map_err(|message| ErrorTree::leaf(location(), message))
         }
         (_, Effect::Variable(name)) => {
-            bind_effect(name, &one).map_err(|message| ErrorTree::leaf(location, message))
+            bind_effect(name, &one).map_err(|message| ErrorTree::leaf(location(), message))
         }
         _ => Err(ErrorTree::leaf(
-            location,
+            location(),
             "Can't unify different types of effects".to_owned(),
         )),
     }
 }
 
 fn unify_arrows(
-    location: &str,
+    location: &dyn Fn() -> String,
     (params, result): (&[Effect], &Effect),
     (other_params, other_result): (&[Effect], &Effect),
 ) -> Result<Substitutions, ErrorTree> {
     if params.len() != other_params.len() {
         return Err(ErrorTree::leaf(
-            location.to_owned(),
+            location(),
             format!(
                 "Expected {} arguments, got {}",
                 params.len(),
@@ -623,7 +662,7 @@ fn unify_arrows(
         }
         applied_and_unified(&substitutions, &arrow.1, &other_arrow.1)
     })();
-    unified.map_err(|tree| ErrorTree::wrapped(location, tree))
+    unified.map_err(|tree| ErrorTree::wrapped(&location(), tree))
 }
 
 fn applied_and_unified(
@@ -637,7 +676,7 @@ fn applied_and_unified(
 
 fn simplify_arrow(params: &[Effect], result: Effect) -> ((Vec<Effect>, Effect), Substitutions) {
     if let [Effect::Concrete(components)] = params
-        && effect_text(&params[0]) == effect_text(&result)
+        && same_text(&params[0], &result)
     {
         let hashed = components
             .iter()
