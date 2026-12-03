@@ -1,14 +1,15 @@
-use crate::cache::{ENGINE, fingerprint_of, folder_in, write_whole};
+use crate::cache::{ENGINE, fingerprint_of, folder_in, lasts, write_whole};
 use crate::plan::{Planned, Spot, Viewing};
 use crate::print::{CheckedMeta, DomainReport};
 use crate::reading::Declared;
 use crate::run::{Bounds, Checked};
-use earnest_check::stopped_by_time_limit;
 use earnest_diagnostics::Problem;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const ENTRIES: &str = "files";
 const LAYOUT: &str = "1";
@@ -27,6 +28,29 @@ fn fingerprint(bytes: &[u8]) -> Fingerprint {
         second: fingerprint_of(&[bytes, b"second"]),
     }
 }
+
+thread_local! {
+    static RECORDED: RefCell<Option<Vec<ReadFile>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn read_text(path: &str) -> Option<String> {
+    let bytes = fs::read(path).ok();
+    RECORDED.with_borrow_mut(|recorded| {
+        if let Some(reads) = recorded {
+            reads.push(ReadFile::of(path, bytes.as_deref()));
+        }
+    });
+    bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub(crate) fn recording<T>(work: impl FnOnce() -> T) -> (T, Vec<ReadFile>) {
+    let outer = RECORDED.replace(Some(Vec::new()));
+    let done = work();
+    let reads = RECORDED.replace(outer).unwrap_or_default();
+    (done, reads)
+}
+
+pub(crate) type LaterReads = Arc<Mutex<Vec<ReadFile>>>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ReadFile {
@@ -134,6 +158,7 @@ struct Entry {
 pub(crate) struct Fresh {
     inputs: Inputs,
     reads: Vec<ReadFile>,
+    later: LaterReads,
     found: Result<Found, Problem>,
     checks: Vec<(usize, String)>,
 }
@@ -147,13 +172,22 @@ impl Fresh {
         Self { checks, ..self }
     }
 
+    pub(crate) fn later(&self) -> LaterReads {
+        Arc::clone(&self.later)
+    }
+
+    fn read_alike(&self) -> bool {
+        self.later
+            .lock()
+            .is_ok_and(|later| later.iter().all(|read| self.reads.contains(read)))
+            && self
+                .reads
+                .iter()
+                .all(|read| ReadFile::now(Path::new(&read.path)) == *read)
+    }
+
     pub(crate) fn lasts(&self, checked: &Checked) -> bool {
-        self.inputs.time_limit_seconds.is_none()
-            || !checked
-                .result
-                .reason
-                .as_deref()
-                .is_some_and(stopped_by_time_limit)
+        lasts(self.inputs.time_limit_seconds, checked)
     }
 }
 
@@ -205,9 +239,12 @@ impl Unchanged {
         }
     }
 
-    fn entry_path(&self, shown: &str) -> PathBuf {
-        self.root
-            .join(format!("{:016x}.json", fingerprint_of(&[shown.as_bytes()])))
+    fn entry_path(&self, (shown, _, named): Candidate<'_>) -> PathBuf {
+        let named: &[u8] = if named { b"named" } else { b"found" };
+        self.root.join(format!(
+            "{:016x}.json",
+            fingerprint_of(&[shown.as_bytes(), named])
+        ))
     }
 
     pub(crate) fn kept(
@@ -218,7 +255,7 @@ impl Unchanged {
         if self.serving == Serving::Withheld {
             return None;
         }
-        let text = fs::read_to_string(self.entry_path(candidate.0)).ok()?;
+        let text = fs::read_to_string(self.entry_path(candidate)).ok()?;
         let entry: Entry = serde_json::from_str(&text).ok()?;
         if entry.inputs != self.inputs(candidate) {
             return None;
@@ -244,20 +281,18 @@ impl Unchanged {
         Fresh {
             inputs: self.inputs(candidate),
             reads,
+            later: Arc::default(),
             found,
             checks: Vec::new(),
         }
     }
 
     pub(crate) fn keep(&self, fresh: Fresh, outcomes: Vec<Outcome>) {
-        let unchanged = fresh
-            .reads
-            .iter()
-            .all(|read| ReadFile::now(Path::new(&read.path)) == *read);
-        if !unchanged {
+        if !fresh.read_alike() {
             return;
         }
-        let path = self.entry_path(&fresh.inputs.shown);
+        let inputs = &fresh.inputs;
+        let path = self.entry_path((&inputs.shown, Path::new(&inputs.real), inputs.named));
         let entry = Entry {
             inputs: fresh.inputs,
             reads: fresh.reads,
@@ -384,7 +419,7 @@ mod tests {
         let file = store.path().join("check.qnt");
         fs::write(&file, "module Check {}\n").unwrap();
         let unchanged = kept_in(store.path(), &file);
-        let entry = unchanged.entry_path(SHOWN);
+        let entry = unchanged.entry_path((SHOWN, Path::new(""), false));
         let text = fs::read_to_string(&entry).unwrap();
         let engine = format!("\"engine\":\"{}\"", super::ENGINE);
         assert!(text.contains(&engine), "the entry names the build: {text}");
@@ -432,8 +467,33 @@ mod tests {
         fs::write(&file, "module Check { }\n").unwrap();
         unchanged.keep(fresh, vec![outcome()]);
         assert!(
-            !unchanged.entry_path(SHOWN).exists(),
+            !unchanged.entry_path((SHOWN, Path::new(""), false)).exists(),
             "nothing is written for a file that changed during the run"
+        );
+    }
+
+    #[test]
+    fn a_file_a_later_parse_of_the_run_read_otherwise_is_not_kept() {
+        let store = tempfile::tempdir().unwrap();
+        let file = store.path().join("check.qnt");
+        let path = file.to_string_lossy().into_owned();
+        fs::write(&file, "module Check {}\n").unwrap();
+        let unchanged = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        let planned = ReadFile::now(&file);
+        let fresh = unchanged.fresh((SHOWN, &file, false), vec![planned], Ok(Found::default()));
+        fs::remove_file(&file).unwrap();
+        let ((), later) = super::recording(|| {
+            assert!(
+                super::read_text(&path).is_none(),
+                "the compile can't read it"
+            );
+        });
+        fresh.later().lock().unwrap().extend(later);
+        fs::write(&file, "module Check {}\n").unwrap();
+        unchanged.keep(fresh, vec![outcome()]);
+        assert!(
+            !unchanged.entry_path((SHOWN, Path::new(""), false)).exists(),
+            "a file that read otherwise in a later parse of the run is not kept, though it is back"
         );
     }
 

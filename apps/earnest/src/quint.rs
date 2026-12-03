@@ -8,7 +8,9 @@ use crate::plan::{Labels, Plan, Planned, Spot, Viewing, planned};
 use crate::reading::{Content, Declared, ModelFile, Readable};
 use crate::run::whole_of;
 use crate::typecheck::typechecked;
-use crate::unchanged::{Found, Fresh, Kept, Outcome, ReadFile, Unchanged};
+use crate::unchanged::{
+    Found, Fresh, Kept, LaterReads, Outcome, ReadFile, Unchanged, read_text, recording,
+};
 use crate::workers::{run_each, stack_of_this_worker};
 use earnest_check::Helpers;
 use earnest_diagnostics::{Place, Problem};
@@ -254,7 +256,7 @@ pub(crate) fn with_front_end<T>(work: impl FnOnce() -> T) -> T {
 pub(crate) fn front_end(shown: &str) -> Result<Parsed, earnest_quint_syntax::Problem> {
     #[cfg(test)]
     tests::record_front_end(shown);
-    read(&normalized(Path::new(shown)), |path| quint_text(path).ok())
+    read(&normalized(Path::new(shown)), read_text)
 }
 
 fn front_end_reading(
@@ -1045,9 +1047,11 @@ fn found_checks(
     let mut places: HashMap<PathBuf, Places> = HashMap::new();
     let mut planned: HashMap<PathBuf, Result<Planned, Problem>> = HashMap::new();
     let mut fresh: Vec<(PathBuf, Fresh)> = Vec::new();
+    let by_file: HashMap<&PathBuf, &Candidate> =
+        to_parse.iter().map(|each| (&each.real, *each)).collect();
     for (file, (read, reads)) in parsed_all(&to_parse, jobs, needed) {
         if let Some(unchanged) = unchanged
-            && let Some(candidate) = to_parse.iter().find(|each| each.real == file)
+            && let Some(candidate) = by_file.get(&file)
         {
             let found = read
                 .as_ref()
@@ -1321,6 +1325,7 @@ pub(crate) struct QuintPlan {
     problems: Vec<ModelFile>,
     kept: Vec<(String, Outcome)>,
     fresh: Vec<Fresh>,
+    later: HashMap<PathBuf, LaterReads>,
 }
 
 impl QuintPlan {
@@ -1356,19 +1361,26 @@ impl QuintPlan {
         let checked: HashSet<&PathBuf> = checks.iter().map(|job| &job.real).collect();
         places.retain(|file, _| checked.contains(file));
         let whole = selection.model.is_none() && selection.rule.is_none();
-        let fresh = fresh
+        let mut of_file: HashMap<&PathBuf, Vec<(usize, String)>> = HashMap::new();
+        for (at, job) in checks.iter().enumerate() {
+            of_file
+                .entry(&job.real)
+                .or_default()
+                .push((at, job.model_name().to_owned()));
+        }
+        let fresh: Vec<(PathBuf, Fresh)> = fresh
             .into_iter()
             .filter(|_| whole)
             .map(|(file, fresh)| {
-                let of_file: Vec<(usize, String)> = checks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, job)| job.real == file)
-                    .map(|(at, job)| (at, job.model_name().to_owned()))
-                    .collect();
-                fresh.with_checks(of_file)
+                let checks = of_file.remove(&file).unwrap_or_default();
+                (file, fresh.with_checks(checks))
             })
             .collect();
+        let later = fresh
+            .iter()
+            .map(|(file, fresh)| (file.clone(), fresh.later()))
+            .collect();
+        let fresh = fresh.into_iter().map(|(_, fresh)| fresh).collect();
         let kept = kept
             .into_iter()
             .filter(|(_, outcome)| selection.model.is_none_or(|name| outcome.name() == name))
@@ -1379,6 +1391,7 @@ impl QuintPlan {
             problems: one_per_file(problems),
             kept,
             fresh,
+            later,
         }
     }
 
@@ -1467,15 +1480,27 @@ impl QuintPlan {
         let results = run_each(&self.checks, jobs, |job, helpers| {
             let places = self.places.get(&job.real);
             let needs_typecheck = places.is_some_and(|found| builds(found, job));
-            let file = if needs_typecheck && let Some(cache) = typechecks.get(&job.real) {
-                let loaded = cache.acquire();
-                let built =
-                    prepare_single(job, loaded.as_ref().as_ref(), places, SourceText::Compact);
-                drop(loaded);
-                cache.release();
-                built
-            } else {
-                prepare_single(job, None, places, SourceText::Compact)
+            let prepare = || {
+                if needs_typecheck && let Some(cache) = typechecks.get(&job.real) {
+                    let loaded = cache.acquire();
+                    let built =
+                        prepare_single(job, loaded.as_ref().as_ref(), places, SourceText::Compact);
+                    drop(loaded);
+                    cache.release();
+                    built
+                } else {
+                    prepare_single(job, None, places, SourceText::Compact)
+                }
+            };
+            let file = match self.later.get(&job.real) {
+                Some(later) => {
+                    let (file, reads) = recording(prepare);
+                    if let Ok(mut later) = later.lock() {
+                        later.extend(reads);
+                    }
+                    file
+                }
+                None => prepare(),
             };
             work(file, helpers)
         });

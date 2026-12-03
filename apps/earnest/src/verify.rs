@@ -13,7 +13,6 @@ use crate::run::{
 };
 use crate::select::{Target, select_with_removed};
 use crate::unchanged::{Fresh, Outcome, Serving, Unchanged};
-use earnest_check::stopped_by_time_limit;
 use std::path::Path;
 use std::ptr;
 use std::sync::Mutex;
@@ -87,15 +86,6 @@ fn cached_as(file: &ModelFile) -> String {
     }
 }
 
-fn is_lasting(key: &Key, checked: &Checked) -> bool {
-    !(key.has_time_limit()
-        && checked
-            .result
-            .reason
-            .as_deref()
-            .is_some_and(stopped_by_time_limit))
-}
-
 fn keep(entry: &Entry<'_>, cache: &Cache) {
     if entry.fresh.is_empty() {
         return;
@@ -105,12 +95,7 @@ fn keep(entry: &Entry<'_>, cache: &Cache) {
         .stored
         .iter()
         .filter(still_current)
-        .chain(
-            entry
-                .fresh
-                .iter()
-                .filter(|fresh| is_lasting(&entry.key, fresh)),
-        )
+        .chain(entry.fresh.iter().filter(|fresh| entry.key.lasts(fresh)))
         .cloned()
         .collect();
     if let Err(error) = cache.store(&entry.key, &models) {
@@ -122,7 +107,7 @@ fn keep(entry: &Entry<'_>, cache: &Cache) {
 }
 
 fn keep_one(cache: &Cache, lock: &Mutex<()>, key: &Key, path: &str, fresh: &Checked) {
-    if !is_lasting(key, fresh) {
+    if !key.lasts(fresh) {
         return;
     }
     let Ok(_guard) = lock.lock() else {
