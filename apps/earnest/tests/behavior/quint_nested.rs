@@ -485,3 +485,189 @@ fn a_check_of_runs_that_still_cannot_be_built_names_the_cause_before_the_advice(
         "{report}"
     );
 }
+
+const PLAIN_COUNTER: &str = "module Counter {
+  var n: int
+  action init = n' = 0
+  action step = n' = n + 1
+  val small = n < 100
+  run innerTest = init.then(step).expect(n == 1)
+}
+";
+
+const PLAIN_COUNTER_TEST: &str = "module CounterTest {
+  import Counter.* from \"./Counter\"
+  run startsAtZeroTest = init.then(all { assert(n == 0), step })
+  run stepsOnceTest = init.then(step).then(all { assert(n == 1), step })
+}
+";
+
+#[test]
+fn a_check_that_only_imports_plain_test_modules_plays_their_runs_with_quint_names() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/Counter.qnt", PLAIN_COUNTER);
+    sandbox.write("specs/CounterTest.qnt", PLAIN_COUNTER_TEST);
+    sandbox.write(
+        "specs/All.qnt",
+        "/// @check\nmodule All {\n  import CounterTest as CounterTest from \"./CounterTest\"\n}\n",
+    );
+    sandbox.write(
+        "specs/Bare.qnt",
+        "/// @check\nmodule Bare {\n  import CounterTest from \"./CounterTest\"\n}\n",
+    );
+    sandbox.write(
+        "specs/Star.qnt",
+        "/// @check\nmodule Star {\n  import CounterTest.* from \"./CounterTest\"\n}\n",
+    );
+
+    for (file, main, expected_quint) in [
+        (
+            "specs/All.qnt",
+            "All",
+            [
+                ("startsAtZeroTest", "CounterTest::startsAtZeroTest"),
+                ("stepsOnceTest", "CounterTest::stepsOnceTest"),
+            ],
+        ),
+        (
+            "specs/Bare.qnt",
+            "Bare",
+            [
+                ("startsAtZeroTest", "CounterTest::startsAtZeroTest"),
+                ("stepsOnceTest", "CounterTest::stepsOnceTest"),
+            ],
+        ),
+        (
+            "specs/Star.qnt",
+            "Star",
+            [
+                ("startsAtZeroTest", "startsAtZeroTest"),
+                ("stepsOnceTest", "stepsOnceTest"),
+            ],
+        ),
+    ] {
+        let run = sandbox.earnest(&["verify", "--no-cache", "--json", file]);
+        run.exits(0);
+        let report = run.json();
+        let found = model(&report, main);
+        assert_eq!(found["status"], "pass", "{report}");
+        assert!(found.get("runsNotPlayed").is_none(), "{report}");
+        assert_eq!(
+            verdicts(found),
+            pairs(&[("startsAtZeroTest", "holds"), ("stepsOnceTest", "holds")]),
+            "`{main}` plays only `CounterTest`'s runs, not `Counter::innerTest`: {report}"
+        );
+        let named: Vec<(String, String)> = found["rules"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|rule| {
+                (
+                    rule["id"].as_str().unwrap_or_default().to_owned(),
+                    rule["quintName"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(named, pairs(&expected_quint), "{report}");
+    }
+}
+
+#[test]
+fn a_check_importing_multiple_plain_test_modules_sharing_state_plays_every_run() {
+    let sandbox = Sandbox::empty();
+    sandbox.write(
+        "specs/Counter.qnt",
+        "module Counter {
+  type Step = int
+  var n: Step
+  action init = n' = 0
+  action step = n' = n + 1
+}
+",
+    );
+    sandbox.write(
+        "specs/Other.qnt",
+        "module Other {
+  type Step = bool
+  var n: Step
+  action init = n' = false
+  action step = n' = not(n)
+}
+",
+    );
+    sandbox.write(
+        "specs/TestA.qnt",
+        "module TestA {
+  import Counter.* from \"./Counter\"
+  run sameTest = init.then(step).expect(n == 1)
+  run onlyATest = init.expect(n == 0)
+}
+",
+    );
+    sandbox.write(
+        "specs/TestB.qnt",
+        "module TestB {
+  import Counter.* from \"./Counter\"
+  run sameTest = init.then(step).then(step).expect(n == 2)
+  run brokenBTest = init.then(step).expect(n == 9)
+}
+",
+    );
+    sandbox.write(
+        "specs/TestOther.qnt",
+        "module TestOther {
+  import Other.* from \"./Other\"
+  run flipsTest = init.then(step).expect(n == true)
+}
+",
+    );
+    sandbox.write(
+        "specs/All.qnt",
+        "/// @check
+module All {
+  import TestA as A from \"./TestA\"
+  import TestB as B from \"./TestB\"
+  import TestOther as O from \"./TestOther\"
+}
+",
+    );
+    let run = sandbox.earnest(&["verify", "--no-cache", "--json", "specs/All.qnt"]);
+    run.exits(1);
+    let report = run.json();
+    let all = model(&report, "All");
+    assert_eq!(all["status"], "fail", "{report}");
+    assert!(all.get("runsNotPlayed").is_none(), "{report}");
+    assert_eq!(
+        verdicts(all),
+        pairs(&[
+            ("A::sameTest", "holds"),
+            ("onlyATest", "holds"),
+            ("B::sameTest", "holds"),
+            ("brokenBTest", "broken"),
+            ("flipsTest", "holds"),
+        ]),
+        "{report}"
+    );
+    let named: Vec<(String, String)> = all["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|rule| {
+            (
+                rule["id"].as_str().unwrap_or_default().to_owned(),
+                rule["quintName"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        pairs(&[
+            ("A::sameTest", "A::sameTest"),
+            ("onlyATest", "A::onlyATest"),
+            ("B::sameTest", "B::sameTest"),
+            ("brokenBTest", "B::brokenBTest"),
+            ("flipsTest", "O::flipsTest"),
+        ]),
+        "{report}"
+    );
+}

@@ -149,6 +149,17 @@ impl Store {
         })
     }
 
+    pub(crate) fn is_packed(&self) -> bool {
+        self.grown.is_empty()
+    }
+
+    pub(crate) fn field_encoding(
+        &self,
+        position: usize,
+    ) -> Option<(crate::packing::FieldStorage, u32)> {
+        self.codecs.get(position).map(Codec::storage)
+    }
+
     pub(crate) fn values_of(&self, row: &[u64]) -> Box<[Value]> {
         self.codecs.iter().map(|codec| codec.get(row)).collect()
     }
