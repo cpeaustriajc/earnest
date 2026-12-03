@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::support::{Run, Sandbox, find_model, model, repository, without_timings};
+use crate::support::{Run, Sandbox, find_model, model, models, repository, without_timings};
 use serde_json::Value;
 
 const FAKE: &str = r##"#!/bin/sh
@@ -788,5 +788,213 @@ fn a_pick_among_every_integer_is_reported_at_its_line_in_the_quint_file() {
     assert!(
         message_of(&run.json()).contains("`Int.oneOf()` picks among numbers without end"),
         "{run}"
+    );
+}
+
+#[test]
+fn model_and_rule_do_not_prepare_unselected_quint_siblings() {
+    let sandbox = Sandbox::empty();
+    sandbox.write(
+        "specs/Selected.qnt",
+        "/// @check selectedOk\n\
+         module Selected {\n\
+           var x: int\n\
+           action init = x' = 0\n\
+           action step = all { x < 2, x' = x + 1 }\n\
+           val selectedOk = x <= 2\n\
+         }\n",
+    );
+    sandbox.write(
+        "specs/BrokenSibling.qnt",
+        "/// @check brokenOk\n\
+         module BrokenSibling {\n\
+           var y: int\n\
+           action init = y' = 0\n\
+           action step = { nondet v = Int.oneOf() y' = v }\n\
+           val brokenOk = y >= 0\n\
+         }\n",
+    );
+
+    let by_model = sandbox.earnest(&["verify", "specs", "--model", "Selected", "--json"]);
+    by_model.exits(0);
+    let report = by_model.json();
+    assert_eq!(models(&report).len(), 1, "{by_model}");
+    assert_eq!(report["summary"]["unreadable"], 0, "{by_model}");
+    assert_eq!(model(&report, "Selected")["status"], "pass", "{by_model}");
+
+    let by_rule = sandbox.earnest(&["verify", "specs", "--rule", "selectedOk", "--json"]);
+    by_rule.exits(0);
+    let report = by_rule.json();
+    assert_eq!(models(&report).len(), 1, "{by_rule}");
+    assert_eq!(report["summary"]["unreadable"], 0, "{by_rule}");
+    assert_eq!(model(&report, "Selected")["status"], "pass", "{by_rule}");
+}
+
+#[test]
+fn streaming_verify_across_many_quint_setups_matches_across_jobs_and_cache() {
+    let sandbox = Sandbox::empty();
+    let mut source = String::from(
+        "module Counter {\n\
+           const LIMIT: int\n\
+           var x: int\n\
+           action init = x' = 0\n\
+           action step = all { x < LIMIT, x' = x + 1 }\n\
+           val inRange = x >= 0 and x <= LIMIT\n\
+         }\n",
+    );
+    for limit in 1..=9 {
+        use std::fmt::Write;
+        let _ = write!(
+            source,
+            "\n/// @check inRange\n\
+             module Setup{limit} {{\n\
+               import Counter(LIMIT = {limit}).* from \"./Counters\"\n\
+             }}\n"
+        );
+    }
+    sandbox.write("specs/Counters.qnt", &source);
+
+    let one_job = sandbox.earnest(&["verify", "specs", "--no-cache", "--jobs", "1", "--json"]);
+    one_job.exits(0);
+    let four_jobs = sandbox.earnest(&["verify", "specs", "--no-cache", "--jobs", "4", "--json"]);
+    four_jobs.exits(0);
+    let first = one_job.json();
+    let second = four_jobs.json();
+    assert_eq!(models(&first).len(), 9, "{one_job}");
+    assert_eq!(
+        models(&first)
+            .iter()
+            .map(|entry| (&entry["name"], &entry["states"], &entry["status"]))
+            .collect::<Vec<_>>(),
+        models(&second)
+            .iter()
+            .map(|entry| (&entry["name"], &entry["states"], &entry["status"]))
+            .collect::<Vec<_>>(),
+        "1 job and 4 jobs check the same setups in the same order"
+    );
+
+    let cached = sandbox.earnest(&["verify", "specs", "--json"]);
+    cached.exits(0);
+    let report = cached.json();
+    assert!(
+        models(&report)
+            .iter()
+            .all(|entry| entry["cached"] == serde_json::json!(true)),
+        "every setup is served from cache on the second run\n{cached}"
+    );
+}
+
+const DOMAINS_QUINT: &str = "/// @check ok\n\
+module DifferCounter {\n\
+  var x: int\n\
+  action init = x' = 0\n\
+  action step = all { x != 100, x' = x + 1 }\n\
+  val ok = x <= 100\n\
+}\n\n\
+/// @check ok\n\
+module FixedLengthFold {\n\
+  var xs: List[int]\n\
+  var count: int\n\
+  action init = all { xs' = [0, 1, 2, 3], count' = 0 }\n\
+  action step = all {\n\
+    xs' = xs.foldl([], (acc, v) => acc.append(v)),\n\
+    count' = xs.foldl(0, (acc, v) => acc + 1),\n\
+  }\n\
+  val ok = count <= 4\n\
+}\n\n\
+/// @check ok\n\
+module UnboundedStepTwo {\n\
+  var x: int\n\
+  action init = x' = 0\n\
+  action step = all { x != 99, x' = x + 2 }\n\
+  val ok = x >= 0\n\
+}\n";
+
+#[test]
+fn differ_guard_and_foldl_infer_packed_domains_and_report_with_domains_flag() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/Domains.qnt", DOMAINS_QUINT);
+
+    let plain = sandbox.earnest(&["verify", "specs", "--model", "DifferCounter", "--json"]);
+    plain.exits(0);
+    assert!(
+        model(&plain.json(), "DifferCounter")
+            .get("domains")
+            .is_none(),
+        "default JSON omits domains unless --domains is passed\n{plain}"
+    );
+
+    let with_domains = sandbox.earnest(&[
+        "verify",
+        "specs",
+        "--domains",
+        "--max-states",
+        "200",
+        "--json",
+    ]);
+    with_domains.exits(1);
+    let report = with_domains.json();
+
+    let differ = model(&report, "DifferCounter");
+    assert_eq!(differ["status"], "pass", "{with_domains}");
+    assert_eq!(differ["states"], 101, "{with_domains}");
+    assert_eq!(differ["domains"]["packedStorage"], true, "{differ}");
+    assert_eq!(differ["domains"]["packedActions"], true, "{differ}");
+    assert_eq!(
+        differ["domains"]["fields"][0]["domain"], "int(0..=100)",
+        "{differ}"
+    );
+    assert_eq!(
+        differ["domains"]["fields"][0]["storage"], "packed-int",
+        "{differ}"
+    );
+    assert!(
+        differ["domains"]["fields"][0].get("reason").is_none(),
+        "{differ}"
+    );
+
+    let fold = model(&report, "FixedLengthFold");
+    assert_eq!(fold["status"], "pass", "{with_domains}");
+    assert_eq!(fold["domains"]["packedStorage"], true, "{fold}");
+    assert_eq!(
+        fold["domains"]["fields"][0]["domain"], "list(int(0..=3), len <= 4)",
+        "{fold}"
+    );
+    assert_eq!(
+        fold["domains"]["fields"][1]["domain"], "int(0..=4)",
+        "{fold}"
+    );
+    assert!(
+        fold["domains"]["fields"][0].get("reason").is_none(),
+        "{fold}"
+    );
+
+    let unbounded = model(&report, "UnboundedStepTwo");
+    assert_eq!(unbounded["status"], "unfinished", "{with_domains}");
+    assert_eq!(unbounded["domains"]["packedStorage"], false, "{unbounded}");
+    assert_eq!(unbounded["domains"]["packedActions"], false, "{unbounded}");
+    assert_eq!(
+        unbounded["domains"]["fields"][0]["domain"], "any",
+        "{unbounded}"
+    );
+    assert_eq!(
+        unbounded["domains"]["fields"][0]["storage"], "grown",
+        "{unbounded}"
+    );
+    assert!(
+        unbounded["domains"]["fields"][0]["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "{unbounded}"
+    );
+
+    let text = sandbox.earnest(&["verify", "specs", "--domains", "--max-states", "200"]);
+    text.exits(1);
+    assert!(
+        text.stdout.contains("storage: packed")
+            && text.stdout.contains("int(0..=100)")
+            && text.stdout.contains("list(int(0..=3), len <= 4)")
+            && text.stdout.contains("storage: general"),
+        "text output prints domain and packing details\n{text}"
     );
 }

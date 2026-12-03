@@ -671,3 +671,59 @@ fn the_version_line_names_the_sources_the_build_was_made_from() {
         );
     }
 }
+
+#[test]
+fn checking_zero_models_exits_one_unless_allow_empty_is_passed() {
+    let empty = Sandbox::empty();
+    let run = empty.earnest(&["verify", "--no-cache"]);
+    run.exits(1);
+    assert_eq!(
+        run.stdout.trim(),
+        "0 models: 0 pass, 0 fail, 0 unfinished",
+        "{run}"
+    );
+    assert!(run.stderr.contains("--allow-empty"), "{run}");
+    let allowed = empty.earnest(&["verify", "--no-cache", "--allow-empty"]);
+    allowed.exits(0);
+    assert_eq!(allowed.stderr, "", "{allowed}");
+
+    let unmarked = Sandbox::empty();
+    unmarked.write(
+        "Broken.qnt",
+        "module Broken {\n  var x: int\n  action init = x' = 0\n  action step = x' = x + 1\n  \
+         val neverTwo = x != 2\n}\n",
+    );
+    let text = unmarked.earnest(&["verify", ".", "--no-cache"]);
+    text.exits(1);
+    assert!(
+        text.stdout
+            .contains("0 models: 0 pass, 0 fail, 0 unfinished"),
+        "{text}"
+    );
+    assert!(text.stderr.contains("--allow-empty"), "{text}");
+
+    let as_json = unmarked.earnest(&["verify", ".", "--no-cache", "--json"]);
+    as_json.exits(1);
+    assert_eq!(as_json.json()["summary"]["models"], 0, "{as_json}");
+    assert!(as_json.stderr.contains("--allow-empty"), "{as_json}");
+
+    let json_allowed = unmarked.earnest(&["verify", ".", "--no-cache", "--json", "--allow-empty"]);
+    json_allowed.exits(0);
+    assert_eq!(json_allowed.stderr, "", "{json_allowed}");
+    assert_eq!(
+        json_allowed.json()["summary"]["models"],
+        0,
+        "{json_allowed}"
+    );
+
+    let unreadable = Sandbox::with(&["unreadable/clock.model.ts"]);
+    let bad = unreadable.earnest(&["verify", "--no-cache"]);
+    bad.exits(1);
+    assert!(
+        !bad.stderr.contains("no model was checked"),
+        "an unreadable file already fails without the empty-run message\n{bad}"
+    );
+    unreadable
+        .earnest(&["verify", "--no-cache", "--allow-empty"])
+        .exits(1);
+}

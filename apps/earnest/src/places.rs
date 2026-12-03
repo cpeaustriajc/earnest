@@ -405,14 +405,15 @@ impl Places {
     }
 
     fn tested_by(owner: &Names, link: &Link, found: Vec<Visible>) -> Vec<Visible> {
-        let prefix = match (link.kind.as_str(), &link.alias) {
-            ("instance", alias) => format!(
+        let prefix = match (link.kind.as_str(), &link.alias, link.only.as_deref()) {
+            ("instance", alias, _) => format!(
                 "{}{QUALIFIED}{}{QUALIFIED}",
                 owner.name,
                 alias.as_deref().unwrap_or(&link.proto)
             ),
-            (_, Some(alias)) => format!("{alias}{QUALIFIED}"),
-            (_, None) => String::new(),
+            (_, Some(alias), _) => format!("{alias}{QUALIFIED}"),
+            ("import" | "export", None, None) => format!("{}{QUALIFIED}", link.proto),
+            (_, None, _) => String::new(),
         };
         found
             .into_iter()

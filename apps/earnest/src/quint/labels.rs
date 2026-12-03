@@ -69,6 +69,7 @@ fn unlabelled(job: &Job) -> Job {
         name: job.name.clone(),
         shown: job.shown.clone(),
         real: job.real.clone(),
+        position: job.position,
         check: job.check.clone(),
         expected: job.expected.clone(),
         reachable: job.reachable.clone(),
@@ -98,6 +99,25 @@ fn in_label(job: &Job, problem: Problem) -> Problem {
     }
 }
 
+pub(super) fn blamed_one(job: &Job, compiled: Result<String, Problem>) -> Result<String, Problem> {
+    match compiled {
+        Err(problem) if job.labels.names().next().is_some() => match compile(&unlabelled(job)) {
+            Ok(_) => Err(at_label(
+                job,
+                &format!(
+                    "the check `{}` compiles without the chart label {} but not with \
+                     it, written `name == name` after the invariants: {}",
+                    job.check.main,
+                    names(job),
+                    problem.message
+                ),
+            )),
+            Err(_) => Err(in_label(job, problem)),
+        },
+        other => other,
+    }
+}
+
 pub(super) fn blamed(
     checks: &[Job],
     compiled: Vec<Result<String, Problem>>,
@@ -105,24 +125,7 @@ pub(super) fn blamed(
     checks
         .iter()
         .zip(compiled)
-        .map(|(job, compiled)| match compiled {
-            Err(problem) if job.labels.names().next().is_some() => {
-                match compile(&unlabelled(job)) {
-                    Ok(_) => Err(at_label(
-                        job,
-                        &format!(
-                            "the check `{}` compiles without the chart label {} but not with \
-                             it, written `name == name` after the invariants: {}",
-                            job.check.main,
-                            names(job),
-                            problem.message
-                        ),
-                    )),
-                    Err(_) => Err(in_label(job, problem)),
-                }
-            }
-            other => other,
-        })
+        .map(|(job, compiled)| blamed_one(job, compiled))
         .collect()
 }
 
