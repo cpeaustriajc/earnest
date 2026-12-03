@@ -5,6 +5,10 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: less memory to prepare a Quint check of many instances
+
+A Quint check built from the typecheck no longer copies every id's type for each instance it reaches, and copies no module of a setup it does not reach. A check of runs only that reaches five instances of a spec whose `match`es cover 200 variants now peaks at 92 MiB, where it took 1,671 MiB, and a setup checked beside its sibling setups takes what it takes alone (91 MiB, where it took 1,333 MiB). The checks built are the same.
+
 ## December 2026: 0.3.2 hotfix
 
 - **Plain imported Quint test modules:** a check module that only imports plain test modules (which import a spec with variables and no constants) now builds and plays every `run` with `quintName`, matching `quint test`.

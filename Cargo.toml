@@ -39,7 +39,7 @@ proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
 rustc-hash = "2.1.3"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["unbounded_depth"] }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 syn = { version = "3.0.10", features = ["full", "extra-traits"] }
 vstd = "=0.0.0-2026-11-29-0413"
 
