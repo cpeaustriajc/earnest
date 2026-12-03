@@ -81,6 +81,7 @@ To pin a build in a hook or in CI, compare this line.
 - Results stopped by `--max-states` are cached. Results stopped by `--time-limit` are not.
 - Running on a subset of models, with or without `--no-cache`, leaves cached results for other models untouched.
 - Each [setup](/reference/typescript/#setups) of a model is cached as a result of its own.
+- A Quint file is served from cache without being parsed when its own text, and the text of every file it imports directly or through another file, is the same as when its results were cached, with the same `--max-states`, `--time-limit` and `--domains`. A change to any of those files checks its models again, and only theirs. A run with `--rule`, or of a folder that still holds an `earnest.quint.json`, parses every Quint file and reuses results model by model.
 
 ## Exit codes
 

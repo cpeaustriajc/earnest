@@ -6,6 +6,7 @@ use earnest_diagnostics::{Place, Problem};
 use earnest_ir::Model;
 use earnest_quint_syntax::on_large_stack;
 use earnest_semantic::lower;
+use serde::{Deserialize, Serialize};
 use syn::{Attribute, ImplItem, Item, Type};
 
 const REPORTED_BY_ID: [&str; 3] = ["rule", "eventually", "witness"];
@@ -40,7 +41,7 @@ pub(crate) enum Content {
     Unreadable(Vec<Problem>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Declared {
     pub(crate) name: String,
     pub(crate) rules: Vec<String>,

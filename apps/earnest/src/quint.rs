@@ -8,6 +8,7 @@ use crate::plan::{Labels, Plan, Planned, Spot, Viewing, planned};
 use crate::reading::{Content, Declared, ModelFile, Readable};
 use crate::run::whole_of;
 use crate::typecheck::typechecked;
+use crate::unchanged::{Found, Fresh, Kept, Outcome, ReadFile, Unchanged};
 use crate::workers::{run_each, stack_of_this_worker};
 use earnest_check::Helpers;
 use earnest_diagnostics::{Place, Problem};
@@ -251,7 +252,22 @@ pub(crate) fn with_front_end<T>(work: impl FnOnce() -> T) -> T {
 }
 
 pub(crate) fn front_end(shown: &str) -> Result<Parsed, earnest_quint_syntax::Problem> {
+    #[cfg(test)]
+    tests::record_front_end(shown);
     read(&normalized(Path::new(shown)), |path| quint_text(path).ok())
+}
+
+fn front_end_reading(
+    shown: &str,
+    reads: &mut Vec<ReadFile>,
+) -> Result<Parsed, earnest_quint_syntax::Problem> {
+    #[cfg(test)]
+    tests::record_front_end(shown);
+    read(&normalized(Path::new(shown)), |path| {
+        let bytes = fs::read(path).ok();
+        reads.push(ReadFile::of(path, bytes.as_deref()));
+        bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    })
 }
 
 fn placed(
@@ -537,10 +553,15 @@ fn filled(
 }
 
 pub(crate) fn parsed(real_file: &Path, shown: &str) -> Result<Places, Problem> {
-    places_of(real_file, shown, Meanings::Kept)
+    places_of(real_file, shown, Meanings::Kept, &mut Vec::new())
 }
 
-fn places_of(real_file: &Path, shown: &str, meanings: Meanings) -> Result<Places, Problem> {
+fn places_of(
+    real_file: &Path,
+    shown: &str,
+    meanings: Meanings,
+    reads: &mut Vec<ReadFile>,
+) -> Result<Places, Problem> {
     if let Err(error) = fs::read(real_file) {
         return Err(Problem::new(
             shown,
@@ -556,8 +577,8 @@ fn places_of(real_file: &Path, shown: &str, meanings: Meanings) -> Result<Places
     #[cfg(test)]
     tests::record_parse(shown);
     on_large_stack(stack_of_this_worker().unwrap_or(0), || {
-        let parsed =
-            front_end(shown).map_err(|problem| parse_failed(shown, real_file, &problem))?;
+        let parsed = front_end_reading(shown, reads)
+            .map_err(|problem| parse_failed(shown, real_file, &problem))?;
         Ok(Places::from_parsed(&parsed, meanings))
     })
     .unwrap_or_else(|problem| Err(parse_failed(shown, real_file, &problem)))
@@ -568,22 +589,27 @@ struct Read {
     places: Option<Places>,
 }
 
-fn read_to_plan(real_file: &Path, shown: &str, reading: Reading) -> Option<Result<Read, Problem>> {
+type ReadWith = (Result<Read, Problem>, Vec<ReadFile>);
+
+fn read_to_plan(real_file: &Path, shown: &str, reading: Reading) -> Option<ReadWith> {
     if reading == Reading::WhenMarked
         && fs::read(real_file).is_ok_and(|bytes| !may_hold_a_mark(&String::from_utf8_lossy(&bytes)))
     {
         return None;
     }
-    Some(
-        places_of(real_file, shown, Meanings::Skipped).map(|places| {
-            let planned = planned(&places, real_file, shown);
-            let kept = !planned.plans.is_empty() || reading == Reading::Kept;
-            Read {
-                planned,
-                places: kept.then_some(places),
-            }
-        }),
-    )
+    let mut reads = vec![
+        ReadFile::now(real_file),
+        ReadFile::now(Path::new(&normalized(Path::new(shown)))),
+    ];
+    let read = places_of(real_file, shown, Meanings::Skipped, &mut reads).map(|places| {
+        let planned = planned(&places, real_file, shown);
+        let kept = !planned.plans.is_empty() || reading == Reading::Kept;
+        Read {
+            planned,
+            places: kept.then_some(places),
+        }
+    });
+    Some((read, reads))
 }
 
 pub(crate) fn segments_end_alike(first: &str, second: &str) -> bool {
@@ -688,9 +714,11 @@ fn unreadable_of(shown: &str, module: Option<String>, problems: Vec<Problem>) ->
     unreadable(shown, declared, problems)
 }
 
+type PlannedFiles = HashMap<PathBuf, Result<Planned, Problem>>;
+
 fn marked_checks(
     candidates: &[Candidate],
-    mut read: HashMap<PathBuf, Result<Planned, Problem>>,
+    (mut read, kept): (PlannedFiles, &HashMap<PathBuf, usize>),
     files: &mut Vec<ModelFile>,
 ) -> Vec<Job> {
     let mut jobs = Vec::new();
@@ -722,7 +750,10 @@ fn marked_checks(
                 None => by_module.push((module, vec![problem])),
             }
         }
-        let checks = found.plans.len();
+        let checks = found
+            .plans
+            .len()
+            .saturating_add(kept.get(&candidate.real).copied().unwrap_or(0));
         let refused = by_module
             .iter()
             .filter(|(module, _)| module.is_some())
@@ -951,10 +982,10 @@ fn compiled_all(
 }
 
 fn parsed_all(
-    candidates: &[Candidate],
+    candidates: &[&Candidate],
     jobs: usize,
     needed: &BTreeSet<PathBuf>,
-) -> HashMap<PathBuf, Result<Read, Problem>> {
+) -> HashMap<PathBuf, ReadWith> {
     let to_parse: Vec<(PathBuf, String, Reading)> = candidates
         .iter()
         .map(|each| {
@@ -978,15 +1009,56 @@ fn parsed_all(
         .collect()
 }
 
+struct FoundChecks {
+    checks: Vec<Job>,
+    places: HashMap<PathBuf, Places>,
+    kept: Vec<(String, Outcome)>,
+    fresh: Vec<(PathBuf, Fresh)>,
+}
+
+fn kept_all(candidates: &[Candidate], unchanged: Option<&Unchanged>) -> HashMap<PathBuf, Kept> {
+    let Some(unchanged) = unchanged else {
+        return HashMap::new();
+    };
+    let mut texts = HashMap::new();
+    candidates
+        .iter()
+        .filter_map(|each| {
+            let shown = shown_string(&each.shown);
+            let kept = unchanged.kept((&shown, &each.real, each.named), &mut texts)?;
+            Some((each.real.clone(), kept))
+        })
+        .collect()
+}
+
 fn found_checks(
     candidates: &[Candidate],
     jobs: usize,
-    needed: &BTreeSet<PathBuf>,
+    (needed, unchanged): (&BTreeSet<PathBuf>, Option<&Unchanged>),
     files: &mut Vec<ModelFile>,
-) -> (Vec<Job>, HashMap<PathBuf, Places>) {
+) -> FoundChecks {
+    let mut kept = kept_all(candidates, unchanged);
+    let to_parse: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|each| !kept.contains_key(&each.real))
+        .collect();
     let mut places: HashMap<PathBuf, Places> = HashMap::new();
     let mut planned: HashMap<PathBuf, Result<Planned, Problem>> = HashMap::new();
-    for (file, read) in parsed_all(candidates, jobs, needed) {
+    let mut fresh: Vec<(PathBuf, Fresh)> = Vec::new();
+    for (file, (read, reads)) in parsed_all(&to_parse, jobs, needed) {
+        if let Some(unchanged) = unchanged
+            && let Some(candidate) = to_parse.iter().find(|each| each.real == file)
+        {
+            let found = read
+                .as_ref()
+                .map(|read| Found::of(&read.planned))
+                .map_err(Clone::clone);
+            let shown = shown_string(&candidate.shown);
+            fresh.push((
+                file.clone(),
+                unchanged.fresh((&shown, &file, candidate.named), reads, found),
+            ));
+        }
         let found = read.map(|read| {
             if let Some(kept) = read.places {
                 places.insert(file.clone(), kept);
@@ -995,7 +1067,24 @@ fn found_checks(
         });
         planned.insert(file, found);
     }
-    (marked_checks(candidates, planned, files), places)
+    let mut counts: HashMap<PathBuf, usize> = HashMap::new();
+    let mut served: Vec<(String, Outcome)> = Vec::new();
+    for candidate in candidates {
+        let Some(Kept { found, outcomes }) = kept.remove(&candidate.real) else {
+            continue;
+        };
+        counts.insert(candidate.real.clone(), outcomes.len());
+        planned.insert(candidate.real.clone(), found.map(Found::planned));
+        let shown = shown_string(&candidate.shown);
+        served.extend(outcomes.into_iter().map(|outcome| (shown.clone(), outcome)));
+    }
+    fresh.sort_by(|(first, _), (second, _)| first.cmp(second));
+    FoundChecks {
+        checks: marked_checks(candidates, (planned, &counts), files),
+        places,
+        kept: served,
+        fresh,
+    }
 }
 
 fn assign_positions(checks: &mut [Job]) {
@@ -1230,14 +1319,31 @@ pub(crate) struct QuintPlan {
     checks: Vec<Job>,
     places: HashMap<PathBuf, Places>,
     problems: Vec<ModelFile>,
+    kept: Vec<(String, Outcome)>,
+    fresh: Vec<Fresh>,
 }
 
 impl QuintPlan {
     pub(crate) fn plan(listed: &[Listed], jobs: usize, selection: Selection<'_>) -> Self {
+        Self::plan_keeping(listed, jobs, selection, None)
+    }
+
+    pub(crate) fn plan_keeping(
+        listed: &[Listed],
+        jobs: usize,
+        selection: Selection<'_>,
+        unchanged: Option<&Unchanged>,
+    ) -> Self {
         let mut problems = Vec::new();
         let (old, candidates) = found(listed);
         let needed: BTreeSet<PathBuf> = old.iter().flat_map(|each| files_named(each)).collect();
-        let (mut checks, mut places) = found_checks(&candidates, jobs, &needed, &mut problems);
+        let unchanged = unchanged.filter(|_| old.is_empty());
+        let FoundChecks {
+            mut checks,
+            mut places,
+            kept,
+            fresh,
+        } = found_checks(&candidates, jobs, (&needed, unchanged), &mut problems);
         problems.extend(old.iter().map(|checks_file| {
             problem_file(
                 &shown_string(checks_file),
@@ -1249,11 +1355,38 @@ impl QuintPlan {
         let checks = filter_checks(checks, &places, selection);
         let checked: HashSet<&PathBuf> = checks.iter().map(|job| &job.real).collect();
         places.retain(|file, _| checked.contains(file));
+        let whole = selection.model.is_none() && selection.rule.is_none();
+        let fresh = fresh
+            .into_iter()
+            .filter(|_| whole)
+            .map(|(file, fresh)| {
+                let of_file: Vec<(usize, String)> = checks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, job)| job.real == file)
+                    .map(|(at, job)| (at, job.model_name().to_owned()))
+                    .collect();
+                fresh.with_checks(of_file)
+            })
+            .collect();
+        let kept = kept
+            .into_iter()
+            .filter(|(_, outcome)| selection.model.is_none_or(|name| outcome.name() == name))
+            .collect();
         Self {
             checks,
             places,
             problems: one_per_file(problems),
+            kept,
+            fresh,
         }
+    }
+
+    pub(crate) fn take_kept(&mut self) -> (Vec<(String, Outcome)>, Vec<Fresh>) {
+        (
+            std::mem::take(&mut self.kept),
+            std::mem::take(&mut self.fresh),
+        )
     }
 
     pub(crate) fn finish_all(self, jobs: usize, source_text: SourceText) -> Vec<ModelFile> {
@@ -1429,8 +1562,11 @@ fn one_per_file(files: Vec<ModelFile>) -> Vec<ModelFile> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compile_said, compiled_all, found, found_checks};
+    use super::{QuintPlan, Selection, compile_said, compiled_all, found, found_checks};
     use crate::discovery::discover;
+    use crate::print::DomainReport;
+    use crate::run::Bounds;
+    use crate::unchanged::{Outcome, Serving, Unchanged};
     use earnest_quint_syntax::{Problem, Target};
     use std::collections::{BTreeSet, HashMap};
     use std::env;
@@ -1443,6 +1579,13 @@ mod tests {
 
     static RECORDED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static PARSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static READ: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub(super) fn record_front_end(shown: &str) {
+        if let Ok(mut read) = READ.lock() {
+            read.push(shown.to_owned());
+        }
+    }
 
     pub(super) fn record_parse(shown: &str) {
         if let Ok(mut parsed) = PARSED.lock() {
@@ -1490,7 +1633,8 @@ mod tests {
             .listed;
         let (_, candidates) = found(&listed);
         let mut files = Vec::new();
-        let (checks, places) = found_checks(&candidates, 1, &BTreeSet::new(), &mut files);
+        let found = found_checks(&candidates, 1, (&BTreeSet::new(), None), &mut files);
+        let (checks, places) = (found.checks, found.places);
         compiled_all(
             &checks,
             &vec![None; checks.len()],
@@ -1660,8 +1804,6 @@ mod tests {
     #[test]
     fn planning_a_folder_parses_each_marked_file_once_and_never_an_unmarked_file_that_imports_them()
     {
-        use super::{QuintPlan, Selection};
-
         let folder = specs_and_an_unmarked_file_importing_them();
         let listed = discover(&[folder.path().to_path_buf()])
             .expect("the folder is discovered")
@@ -1704,8 +1846,6 @@ mod tests {
 
     #[test]
     fn an_unmarked_file_an_old_checks_file_names_is_read_so_its_marks_can_be_written() {
-        use super::{QuintPlan, Selection};
-
         let folder = tempfile::tempdir().expect("a temporary folder");
         fs::write(
             folder.path().join("named.qnt"),
@@ -1736,7 +1876,6 @@ mod tests {
 
     #[test]
     fn selecting_by_model_or_rule_prepares_only_matching_setups_regardless_of_sibling_marks() {
-        use super::{QuintPlan, Selection};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let prepare_count =
@@ -1826,5 +1965,228 @@ mod tests {
             "without a filter every marked setup is prepared"
         );
         assert_eq!(all_names.len(), 13);
+    }
+
+    fn front_ends_in(folder: &Path) -> usize {
+        let prefix = folder.to_string_lossy().into_owned();
+        READ.lock()
+            .expect("the readings can be read")
+            .iter()
+            .filter(|shown| shown.starts_with(&prefix))
+            .count()
+    }
+
+    const BASE: &str = "module Base {\n  pure val LIMIT = 3\n}\n";
+    const COUNTER: &str = "module Counter {\n\
+                           \x20 import Base.* from \"./base\"\n\
+                           \x20 var x: int\n\
+                           \x20 action init = x' = 0\n\
+                           \x20 action step = x' = if (x < LIMIT) x + 1 else 0\n\
+                           \x20 val inRange = x <= LIMIT\n\
+                           }\n";
+    const CHECK: &str =
+        "/// @check inRange\nmodule Check {\n  import Counter.* from \"./counter\"\n}\n";
+    const LONE: &str = "/// @check small\nmodule Lone {\n\
+                        \x20 var y: int\n\
+                        \x20 action init = y' = 0\n\
+                        \x20 action step = y' = if (y < 2) y + 1 else y\n\
+                        \x20 val small = y <= 2\n\
+                        }\n";
+
+    fn checks_importing_through_another_file() -> tempfile::TempDir {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        for (name, text) in [
+            ("base.qnt", BASE),
+            ("counter.qnt", COUNTER),
+            ("check.qnt", CHECK),
+            ("lone.qnt", LONE),
+            ("notes.qnt", "module Notes {\n  pure val unused = 1\n}\n"),
+        ] {
+            fs::write(folder.path().join(name), text).expect("the file can be written");
+        }
+        folder
+    }
+
+    struct Ran {
+        kept: Vec<String>,
+        fresh: usize,
+        front_ends: usize,
+    }
+
+    fn run_keeping(folder: &Path, unchanged: &Unchanged, selection: Selection<'_>) -> Ran {
+        let before = front_ends_in(folder);
+        let listed = discover(&[folder.to_path_buf()])
+            .expect("the folder is discovered")
+            .listed;
+        let mut plan = QuintPlan::plan_keeping(&listed, 1, selection, Some(unchanged));
+        let (kept, fresh) = plan.take_kept();
+        let (_, built) = plan.run_streaming(1, |file, _| file.declared);
+        let fresh_files = fresh.len();
+        for each in fresh {
+            let outcomes = each
+                .checks()
+                .iter()
+                .map(|(at, name)| Outcome::Unreadable {
+                    name: name.clone(),
+                    declared: built.get(*at).cloned().unwrap_or_default(),
+                    problems: Vec::new(),
+                })
+                .collect();
+            unchanged.keep(each, outcomes);
+        }
+        let mut kept: Vec<String> = kept
+            .iter()
+            .map(|(_, outcome)| outcome.name().to_owned())
+            .collect();
+        kept.sort();
+        Ran {
+            kept,
+            fresh: fresh_files,
+            front_ends: front_ends_in(folder).saturating_sub(before),
+        }
+    }
+
+    fn bounds() -> Bounds {
+        Bounds {
+            max_states: 1000,
+            time_limit: None,
+            jobs: 1,
+        }
+    }
+
+    #[test]
+    fn a_check_whose_files_are_all_unchanged_is_given_again_with_no_parse_typecheck_or_compile() {
+        let folder = checks_importing_through_another_file();
+        let store = tempfile::tempdir().expect("a temporary folder");
+        let unchanged = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        let first = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert!(
+            first.kept.is_empty(),
+            "nothing is kept before the first run"
+        );
+        assert_eq!(first.fresh, 2, "the two marked files are planned and kept");
+        assert!(first.front_ends > 0, "the first run reads the files");
+        let parsed = parses_in(folder.path()).len();
+        let again = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert_eq!(again.kept, ["Check", "Lone"], "both checks are given again");
+        assert_eq!(again.fresh, 0, "no file is planned again");
+        assert_eq!(
+            again.front_ends, 0,
+            "no file is parsed, typechecked or compiled"
+        );
+        assert_eq!(parses_in(folder.path()).len(), parsed, "no parse at all");
+    }
+
+    #[test]
+    fn a_change_to_a_checked_file_or_to_any_file_it_imports_plans_it_again() {
+        let folder = checks_importing_through_another_file();
+        let store = tempfile::tempdir().expect("a temporary folder");
+        let unchanged = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        run_keeping(folder.path(), &unchanged, Selection::default());
+        for (file, what) in [
+            ("check.qnt", "the checked file"),
+            ("counter.qnt", "a file it imports"),
+            ("base.qnt", "a file imported through another file"),
+        ] {
+            let path = folder.path().join(file);
+            let text = fs::read_to_string(&path).expect("the file can be read");
+            fs::write(&path, format!("{text}// edited\n")).expect("the file can be written");
+            let changed = run_keeping(folder.path(), &unchanged, Selection::default());
+            assert_eq!(
+                changed.kept,
+                ["Lone"],
+                "a change to {what} plans `Check` again"
+            );
+            assert_eq!(changed.fresh, 1, "a change to {what} plans one file");
+            assert!(changed.front_ends > 0, "a change to {what} reads it");
+            let again = run_keeping(folder.path(), &unchanged, Selection::default());
+            assert_eq!(
+                again.kept,
+                ["Check", "Lone"],
+                "after {what}, both are kept again"
+            );
+        }
+        fs::write(folder.path().join("notes.qnt"), "module Notes {}\n").expect("written");
+        let unrelated = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert_eq!(
+            unrelated.kept,
+            ["Check", "Lone"],
+            "a file no check reads changes nothing"
+        );
+    }
+
+    #[test]
+    fn an_import_that_could_not_be_read_plans_the_file_again_once_it_can() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        fs::write(folder.path().join("check.qnt"), CHECK).expect("written");
+        fs::write(folder.path().join("base.qnt"), BASE).expect("written");
+        let store = tempfile::tempdir().expect("a temporary folder");
+        let unchanged = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        let missing = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert_eq!(
+            missing.fresh, 1,
+            "the file that can't be read whole is kept too"
+        );
+        let again = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert_eq!(
+            again.front_ends, 0,
+            "and given again while the import is missing"
+        );
+        fs::write(folder.path().join("counter.qnt"), COUNTER).expect("written");
+        let found = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert!(
+            found.front_ends > 0,
+            "the import is there now, so the file is read"
+        );
+        assert!(found.kept.is_empty(), "nothing is given from before");
+    }
+
+    #[test]
+    fn a_run_for_one_model_gives_its_outcomes_and_keeps_nothing_new() {
+        let folder = checks_importing_through_another_file();
+        let store = tempfile::tempdir().expect("a temporary folder");
+        let unchanged = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        let one = Selection {
+            model: Some("Lone"),
+            rule: None,
+        };
+        let first = run_keeping(folder.path(), &unchanged, one);
+        assert_eq!(first.fresh, 0, "a run of one model keeps no file");
+        run_keeping(folder.path(), &unchanged, Selection::default());
+        let again = run_keeping(folder.path(), &unchanged, one);
+        assert_eq!(again.kept, ["Lone"], "only the model asked for is given");
+        assert_eq!(again.front_ends, 0, "and nothing is read");
+    }
+
+    #[test]
+    fn without_serving_a_run_keeps_its_outcomes_but_gives_none_back() {
+        let folder = checks_importing_through_another_file();
+        let store = tempfile::tempdir().expect("a temporary folder");
+        let not_serving =
+            Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Withheld);
+        run_keeping(folder.path(), &not_serving, Selection::default());
+        let again = run_keeping(folder.path(), &not_serving, Selection::default());
+        assert!(again.kept.is_empty(), "`--no-cache` gives nothing back");
+        assert!(again.front_ends > 0, "and reads every file");
+        let serving = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        let later = run_keeping(folder.path(), &serving, Selection::default());
+        assert_eq!(
+            later.kept,
+            ["Check", "Lone"],
+            "what it kept serves a later run"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_holds_an_old_checks_file_is_planned_in_full_each_run() {
+        let folder = checks_importing_through_another_file();
+        fs::write(folder.path().join("earnest.quint.json"), "[]\n").expect("written");
+        let store = tempfile::tempdir().expect("a temporary folder");
+        let unchanged = Unchanged::under(store.path(), bounds(), DomainReport::Off, Serving::Given);
+        let first = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert_eq!(first.fresh, 0, "nothing is kept beside an old checks file");
+        let again = run_keeping(folder.path(), &unchanged, Selection::default());
+        assert!(again.kept.is_empty(), "nothing is given");
+        assert!(again.front_ends > 0, "every marked file is read again");
     }
 }

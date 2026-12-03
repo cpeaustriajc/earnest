@@ -22,6 +22,7 @@ mod select;
 #[cfg(test)]
 mod sources;
 mod typecheck;
+mod unchanged;
 mod verify;
 mod view_marks;
 mod workers;
