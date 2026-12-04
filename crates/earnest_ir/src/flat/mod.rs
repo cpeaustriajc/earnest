@@ -165,9 +165,38 @@ impl Flat {
     /// does not hold.
     #[must_use]
     pub fn of(model: &Model, placed: &[Option<Placed<'_>>], wanted_parts: Wanted<'_>) -> Self {
-        let nothing = [wanted_parts.rules, wanted_parts.ends, wanted_parts.actions]
+        let rules: Vec<Option<&Expr>> = model
+            .rules
             .iter()
-            .all(|marks| marks.iter().all(|wanted| !wanted));
+            .enumerate()
+            .map(|(position, rule)| wanted(wanted_parts.rules, position).then(|| rule.holds.expr()))
+            .collect();
+        let ends: Vec<Option<&Expr>> = model
+            .ends
+            .iter()
+            .enumerate()
+            .map(|(position, end)| wanted(wanted_parts.ends, position).then(|| end.when.expr()))
+            .collect();
+        Self::compiled(model, placed, (&rules, &ends), wanted_parts.actions)
+    }
+
+    /// Compiles each of `tests`, a condition over the fields of `model` that gives a boolean,
+    /// to run on rows laid out as [`Flat::of`] takes them. [`Flat::rule`] judges test
+    /// `position` in the state last loaded, as it judges a rule.
+    #[must_use]
+    pub fn tests(model: &Model, placed: &[Option<Placed<'_>>], tests: &[&Expr]) -> Self {
+        let tests: Vec<Option<&Expr>> = tests.iter().copied().map(Some).collect();
+        Self::compiled(model, placed, (&tests, &[]), &[])
+    }
+
+    fn compiled(
+        model: &Model,
+        placed: &[Option<Placed<'_>>],
+        (rule_exprs, end_exprs): (&[Option<&Expr>], &[Option<&Expr>]),
+        wanted_actions: &[bool],
+    ) -> Self {
+        let nothing = rule_exprs.iter().chain(end_exprs).all(Option::is_none)
+            && wanted_actions.iter().all(|wanted| !wanted);
         if nothing {
             return Self {
                 bags: None,
@@ -196,32 +225,20 @@ impl Flat {
             }
         }
         let (fields, spans, bags) = place_fields(model, placed, &mut regs);
-        let rules: Vec<Option<Program>> = model
-            .rules
+        let rules: Vec<Option<Program>> = rule_exprs
             .iter()
-            .enumerate()
-            .map(|(position, rule)| {
-                wanted(wanted_parts.rules, position)
-                    .then(|| test(&mut regs, &spans, rule.holds.expr()))
-                    .flatten()
-            })
+            .map(|expr| expr.and_then(|expr| test(&mut regs, &spans, expr)))
             .collect();
-        let ends: Vec<Option<Program>> = model
-            .ends
+        let ends: Vec<Option<Program>> = end_exprs
             .iter()
-            .enumerate()
-            .map(|(position, end)| {
-                wanted(wanted_parts.ends, position)
-                    .then(|| test(&mut regs, &spans, end.when.expr()))
-                    .flatten()
-            })
+            .map(|expr| expr.and_then(|expr| test(&mut regs, &spans, expr)))
             .collect();
         let actions: Vec<Option<Act>> = model
             .actions
             .iter()
             .enumerate()
             .map(|(position, action)| {
-                wanted(wanted_parts.actions, position)
+                wanted(wanted_actions, position)
                     .then(|| act(&mut regs, &spans, action))
                     .flatten()
             })

@@ -2,8 +2,8 @@ use super::super::{FromRows, Move};
 use super::{Given, Path, Seed, judged, model_of};
 use crate::store::{Lookup, Store};
 use earnest_ir::{
-    Action, Code, End, Expr, Field, Input, MapOp, Math, Model, Op, Order, Rule, SeqOp, SetOp,
-    Shelf, Sweep,
+    Action, Code, End, Expr, Field, Flat, Frame, Input, MapOp, Math, Model, Op, Order, Rule, SeqOp,
+    SetOp, Shelf, Sweep,
 };
 use earnest_value::{Domain, IntType, Sym, Symbols, Value};
 
@@ -678,5 +678,47 @@ fn random_models_of_maps_sets_sequences_and_records_expand_from_rows_as_the_gene
     assert!(
         on_flat > 600,
         "many random parts run on the flat machine: {on_flat}"
+    );
+}
+
+#[test]
+fn conditions_compiled_alone_judge_random_rows_as_the_general_path_does() {
+    let mut on_flat = 0;
+    for seed in 1..=600 {
+        let (model, states) = random_structured_model(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let store = Store::new(&model.fields, 100, Lookup::Presence);
+        let slots = store.slots();
+        let conditions: Vec<&Code> = model
+            .rules
+            .iter()
+            .map(|rule| &rule.holds)
+            .chain(model.ends.iter().map(|end| &end.when))
+            .collect();
+        let exprs: Vec<&Expr> = conditions.iter().map(|code| code.expr()).collect();
+        let flat = Flat::tests(&model, &store.placed(&slots), &exprs);
+        let mut machine = flat.machine();
+        let mut row = Vec::new();
+        for state in &states {
+            if !store.encode(state, &mut row) || !flat.load(&mut machine, &row) {
+                continue;
+            }
+            for (position, code) in conditions.iter().enumerate() {
+                let Some(quick) = flat.rule(position, &mut machine) else {
+                    continue;
+                };
+                on_flat += 1;
+                let mut frame = Frame::new(state, SLOTS);
+                assert_eq!(
+                    code.truth(&mut frame),
+                    Ok(quick),
+                    "model {seed}, condition {position} {:?}, state {state:?}",
+                    code.expr()
+                );
+            }
+        }
+    }
+    assert!(
+        on_flat > 6_000,
+        "many conditions are judged on the flat machine: {on_flat}"
     );
 }

@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::support::{Run, Sandbox, model, path_under, rule};
+use crate::support::{Run, Sandbox, actions, model, path_under, rule, steps};
 
 const STOPS: &str =
     "the run may stop here, because no step it must take can change the state from here";
@@ -98,4 +98,101 @@ fn the_rule_option_checks_one_temporal_property() {
         .unwrap_or_default();
     assert_eq!(rules.len(), 1, "only the property asked for\n{run}");
     assert_eq!(rules[0]["id"], "tickFairOnly", "{run}");
+}
+
+const SHELVES: &str = "/// @check Counted, CountedWhenOnlyTheStepIsFair, EmptiedOnceBothAreIn, CountedOnceOneIsIn
+module Shelves {
+  type Shelf = { count: int, items: Set[int], open: bool }
+  var shelf: Shelf
+  pure val Most = 600
+
+  action init = shelf' = { count: 0, items: Set(), open: false }
+  action add(p: int): bool = all {
+    not(shelf.items.contains(p)),
+    shelf' = { ...shelf, items: shelf.items.union(Set(p)) },
+  }
+  action count = all { shelf.count < Most, shelf' = { ...shelf, count: shelf.count + 1 } }
+  action empty = all {
+    shelf.items.contains(1),
+    shelf.items.contains(2),
+    shelf' = { ...shelf, items: Set(), open: not(shelf.open) },
+  }
+  action step = any {
+    { nondet p = Set(1, 2).oneOf() add(p) },
+    count,
+    empty,
+  }
+
+  temporal stepFair = weakFair(step, shelf)
+  temporal countFair = weakFair(count, shelf)
+
+  temporal Counted = countFair.implies(eventually(shelf.count == Most))
+  temporal CountedWhenOnlyTheStepIsFair = stepFair.implies(eventually(shelf.count == Most))
+  temporal EmptiedOnceBothAreIn = stepFair.implies(
+    leadsTo(shelf.items.contains(1) and shelf.items.contains(2), shelf.items.size() == 0)
+  )
+  temporal CountedOnceOneIsIn = stepFair.implies(leadsTo(shelf.items.contains(1), shelf.count == Most))
+}
+";
+
+#[test]
+fn rules_about_runs_over_a_record_laid_out_field_by_field_give_their_verdicts_and_loops() {
+    let sandbox = Sandbox::empty();
+    sandbox.write("specs/Shelves.qnt", SHELVES);
+    for jobs in ["1", "3"] {
+        let run = sandbox.earnest(&[
+            "verify",
+            "specs",
+            "--no-cache",
+            "--domains",
+            "--json",
+            "--jobs",
+            jobs,
+        ]);
+        run.exits(1);
+        let report = run.json();
+        let shelves = model(&report, "Shelves");
+        assert_eq!(
+            shelves["states"], 4_808,
+            "601 counts, 4 sets of items, open or not\n{run}"
+        );
+        assert_eq!(
+            shelves["domains"]["fields"][0]["storage"], "flat",
+            "the record has too many values to list\n{shelves}"
+        );
+        assert_eq!(rule(shelves, "Counted")["verdict"], "holds", "{run}");
+        assert_eq!(
+            rule(shelves, "EmptiedOnceBothAreIn")["verdict"],
+            "holds",
+            "{run}"
+        );
+        for (id, repeats_from, reason, last) in [
+            (
+                "CountedWhenOnlyTheStepIsFair",
+                0,
+                "steps 1 to 6 can repeat forever",
+                serde_json::json!([]),
+            ),
+            (
+                "CountedOnceOneIsIn",
+                1,
+                "steps 2 to 7 can repeat forever",
+                serde_json::json!([1]),
+            ),
+        ] {
+            let found = rule(shelves, id);
+            assert_eq!(found["verdict"], "broken", "{id}\n{run}");
+            assert_eq!(found["repeatsFrom"], repeats_from, "{id}\n{run}");
+            assert_eq!(found["reason"], reason, "{id}\n{run}");
+            let path = &found["path"];
+            assert_eq!(
+                actions(path)[..6],
+                ["add", "add", "empty", "add", "add", "empty"],
+                "{id} adds both and empties twice, never counting\n{run}"
+            );
+            let end = &steps(path).last().expect("a step")["state"][0]["value"];
+            assert_eq!(end["count"], 0, "{id}\n{run}");
+            assert_eq!(end["items"], last, "{id}\n{run}");
+        }
+    }
 }

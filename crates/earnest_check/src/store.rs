@@ -149,6 +149,20 @@ impl Store {
         self.codecs.iter().map(Codec::laid).collect()
     }
 
+    pub(crate) fn placed<'s>(
+        &'s self,
+        slots: &'s [Option<Slot>],
+    ) -> Vec<Option<earnest_ir::Placed<'s>>> {
+        slots
+            .iter()
+            .zip(self.laid())
+            .map(|(slot, laid)| match slot {
+                Some(slot) => Some(earnest_ir::Placed::Slot(slot)),
+                None => laid,
+            })
+            .collect()
+    }
+
     pub(crate) fn decoder(&self) -> Option<Decoder> {
         self.grown.is_empty().then(|| Decoder {
             codecs: self.codecs.clone(),

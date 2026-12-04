@@ -4,7 +4,9 @@ use crate::fair::{picks_for, same_way};
 use crate::limits::asked;
 use crate::outcome::{Path, RuleKind, RuleOutcome, Step, Verdict};
 use crate::store::Store;
-use earnest_ir::{Action, Alone, Eventually, FairStep, Fairness, Fault, Frame, PackedTest};
+use earnest_ir::{
+    Action, Alone, Code, Eventually, Expr, FairStep, Fairness, Fault, Flat, Frame, PackedTest,
+};
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
@@ -39,6 +41,11 @@ fn read(list: &[u32], state: u32) -> u32 {
         .and_then(|position| list.get(position))
         .copied()
         .unwrap_or(NOWHERE)
+}
+
+enum Quick {
+    Packed(PackedTest),
+    Flat(usize),
 }
 
 struct Judged {
@@ -249,7 +256,9 @@ impl Bits {
     fn of_flags(flags: &[bool]) -> Self {
         let mut bits = Self::new(flags.len());
         for (at, flag) in flags.iter().enumerate() {
-            bits.set(at, *flag);
+            if *flag {
+                bits.set(at);
+            }
         }
         bits
     }
@@ -259,20 +268,16 @@ impl Bits {
     }
 
     fn mark(&mut self, state: u32) {
-        self.set(usize::try_from(state).unwrap_or(usize::MAX), true);
+        self.set(usize::try_from(state).unwrap_or(usize::MAX));
     }
 
-    fn set(&mut self, at: usize, truth: bool) {
+    fn set(&mut self, at: usize) {
         let (word, bit) = (at / BITS_IN_A_WORD, at % BITS_IN_A_WORD);
         let mask = 1_u64
             .checked_shl(u32::try_from(bit).unwrap_or(0))
             .unwrap_or(0);
         if let Some(found) = self.words.get_mut(word) {
-            if truth {
-                *found |= mask;
-            } else {
-                *found &= !mask;
-            }
+            *found |= mask;
         }
     }
 }
@@ -353,14 +358,14 @@ impl Hunt<'_> {
                     .get(number)
                     .is_some_and(|flags| flags.holds(state));
                 if !can && let Some(flags) = put_off.get_mut(number) {
-                    flags.set(index(group), true);
+                    flags.set(index(group));
                 }
                 let inside_the_group = self.edges.indexed(state).any(|(at, edge)| {
                     read(&groups.of, edge.to) == group
                         && part.counts((self.edges, self.store), at, &edge)
                 });
                 if inside_the_group && let Some(flags) = taken.get_mut(number) {
-                    flags.set(index(group), true);
+                    flags.set(index(group));
                 }
             }
         }
@@ -717,21 +722,25 @@ impl Search<'_> {
             .collect()
     }
 
-    fn judge_runs(&self, rules: &[&Eventually]) -> Vec<Judged> {
+    fn judge_runs<'a>(&self, rules: &[&'a Eventually]) -> Vec<Judged> {
         let states = self.store.len();
         let fields = self.model.fields.len();
         let slots = self.store.slots();
-        let tests: Vec<(Option<PackedTest>, Option<PackedTest>)> = rules
+        let mut on_flat: Vec<&Expr> = Vec::new();
+        let mut quick = |code: &'a Code| {
+            if let Some(test) = code.packed_test(&slots, &[]) {
+                Quick::Packed(test)
+            } else {
+                on_flat.push(code.expr());
+                Quick::Flat(on_flat.len().saturating_sub(1))
+            }
+        };
+        let tests: Vec<(Option<Quick>, Quick)> = rules
             .iter()
-            .map(|rule| {
-                (
-                    rule.after
-                        .as_ref()
-                        .and_then(|after| after.packed_test(&slots, &[])),
-                    rule.reaches.packed_test(&slots, &[]),
-                )
-            })
+            .map(|rule| (rule.after.as_ref().map(&mut quick), quick(&rule.reaches)))
             .collect();
+        let flat = Flat::tests(self.model, &self.store.placed(&slots), &on_flat);
+        let mut machine = flat.machine();
         let mut judged: Vec<Judged> = rules
             .iter()
             .map(|_| Judged {
@@ -744,37 +753,54 @@ impl Search<'_> {
         for id in 0..states {
             let is_row = self.store.read_state(id, &mut row, &mut values);
             let is_start = self.store.parent(id).is_none();
+            let mut loaded = None;
             for ((rule, (after_test, reaches_test)), found) in
                 rules.iter().zip(&tests).zip(&mut judged)
             {
                 if found.faulted.is_some() {
                     continue;
                 }
-                let packed = |test: &Option<PackedTest>| {
-                    test.as_ref()
-                        .filter(|_| is_row)
-                        .and_then(|test| test.holds(&row))
+                let mut answer = |test: &Quick| {
+                    if !is_row {
+                        return None;
+                    }
+                    match test {
+                        Quick::Packed(test) => test.holds(&row),
+                        Quick::Flat(position) => {
+                            if *loaded.get_or_insert_with(|| flat.load(&mut machine, &row)) {
+                                flat.rule(*position, &mut machine)
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                };
+                let starts = match after_test {
+                    None => Some(is_start),
+                    Some(test) => answer(test),
                 };
                 let (starts, reaches) =
-                    match (&rule.after, packed(after_test), packed(reaches_test)) {
-                        (None, _, Some(reaches)) => (Ok(is_start), Ok(reaches)),
-                        (Some(_), Some(starts), Some(reaches)) => (Ok(starts), Ok(reaches)),
-                        (after, _, _) => {
-                            if values.len() != fields {
-                                self.store.read_values(id, &mut row, &mut values);
-                            }
-                            let mut frame = Frame::new(&values, rule.slots);
-                            let starts = match after {
-                                Some(after) => after.truth(&mut frame),
-                                None => Ok(is_start),
-                            };
-                            (starts, rule.reaches.truth(&mut frame))
+                    if let (Some(starts), Some(reaches)) = (starts, answer(reaches_test)) {
+                        (Ok(starts), Ok(reaches))
+                    } else {
+                        if values.len() != fields {
+                            self.store.read_values(id, &mut row, &mut values);
                         }
+                        let mut frame = Frame::new(&values, rule.slots);
+                        let starts = match &rule.after {
+                            Some(after) => after.truth(&mut frame),
+                            None => Ok(is_start),
+                        };
+                        (starts, rule.reaches.truth(&mut frame))
                     };
                 match (starts, reaches) {
                     (Ok(starts), Ok(reaches)) => {
-                        found.starts_here.set(id, starts);
-                        found.reached.set(id, reaches);
+                        if starts {
+                            found.starts_here.set(id);
+                        }
+                        if reaches {
+                            found.reached.set(id);
+                        }
                     }
                     (Err(fault), _) | (_, Err(fault)) => found.faulted = Some((id, fault)),
                 }
@@ -945,7 +971,9 @@ impl Search<'_> {
                 || steps
                     .iter()
                     .any(|step| step.action == action && self.takes(step, &edge));
-            flags.set(at, counts);
+            if counts {
+                flags.set(at);
+            }
         }
         flags
     }
@@ -988,7 +1016,9 @@ impl Search<'_> {
                             (&before, &mut after, &edge),
                             action,
                         )?;
-                    flags.set(at, counts);
+                    if counts {
+                        flags.set(at);
+                    }
                 }
             }
         }
