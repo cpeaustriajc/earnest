@@ -1,6 +1,7 @@
 use crate::{Runs, TESTS_END_WITH, typecheck_read};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const SEPARATOR: &str = "::";
 const WILDCARD: &str = "_";
@@ -1953,7 +1954,7 @@ impl<'t> Filler<'t> {
             self.special(("q::temporalProps", "temporal"), &temporal)?;
         }
         let runs = self.reach_runs(check.runs)?;
-        let mut table = Map::new();
+        let mut table: BTreeMap<&str, TableEntry<'_>> = BTreeMap::new();
         for (key, entry) in &self.typechecked.table {
             let target = number(entry, "id")?;
             let constant = self
@@ -1965,24 +1966,51 @@ impl<'t> Filler<'t> {
             } else {
                 text(entry, "kind")?
             };
-            table.insert(key.clone(), json!({ "kind": kind, "id": target }));
+            table.insert(key, TableEntry::Named { id: target, kind });
         }
-        table.extend(std::mem::take(&mut self.entries));
-        let compiled = json!({
-            "stage": "compiling",
-            "warnings": [],
-            "errors": [],
-            "main": check.main,
-            "modules": [{
-                "id": self.main.get("id"),
-                "name": check.main,
-                "declarations": self.pushed,
+        for (key, entry) in &self.entries {
+            table.insert(key, TableEntry::Given(entry));
+        }
+        let compiled = Written {
+            errors: &[],
+            main: check.main,
+            modules: [WrittenModule {
+                declarations: &self.pushed,
+                id: self.main.get("id"),
+                name: check.main,
             }],
-            "table": table,
-            "types": self.types,
-        });
+            stage: "compiling",
+            table,
+            types: &self.types,
+            warnings: &[],
+        };
         Some((serde_json::to_string(&compiled).ok()?, runs))
     }
+}
+
+#[derive(Serialize)]
+struct Written<'a> {
+    errors: &'a [Value],
+    main: &'a str,
+    modules: [WrittenModule<'a>; 1],
+    stage: &'a str,
+    table: BTreeMap<&'a str, TableEntry<'a>>,
+    types: &'a Map<String, Value>,
+    warnings: &'a [Value],
+}
+
+#[derive(Serialize)]
+struct WrittenModule<'a> {
+    declarations: &'a [Value],
+    id: Option<&'a Value>,
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum TableEntry<'a> {
+    Named { id: u64, kind: &'a str },
+    Given(&'a Value),
 }
 
 fn kind_of(declaration: &Value) -> &'static str {

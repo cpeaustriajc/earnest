@@ -17,7 +17,9 @@ fn sample(name: &str) -> Parsed {
 }
 
 fn analyzed(parsed: &Parsed, types: &TypePass) -> Result<crate::json::Json, Problem> {
-    parsed.analyzed(types)
+    parsed
+        .analyzed_with_schemes(types)
+        .map(|(effects, _)| effects)
 }
 
 fn refusal(name: &str, types: &TypePass) -> Problem {
