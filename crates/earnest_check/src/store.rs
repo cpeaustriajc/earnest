@@ -11,6 +11,7 @@ use earnest_value::{Domain, Value};
 use index::{Claim, Index};
 pub(crate) use index::{Found, Lookup, SHARD_COUNT, shard_of};
 pub(crate) use layout::{RangeSlot, RowLayout, hash_words};
+use layout::{WORD_BITS, mask_of};
 use level::Level;
 pub(crate) use level::{Fresh, Spread};
 use rows::{Parents, Rows};
@@ -235,19 +236,21 @@ impl Store {
                 .all(|field| first.get(*field) == second.get(*field));
         }
         fields.iter().all(|field| {
-            let Some(codec) = self.codecs.get(*field) else {
-                return true;
-            };
-            if codec.coded_in_one_word() {
-                let place = codec.place;
-                let code = |id: usize| place.read_word(self.rows.word(id, place.word));
-                return code(first) == code(second);
-            }
-            let (mut first_row, mut second_row) = (Vec::new(), Vec::new());
-            self.rows.unpack(first, &mut first_row, self.layout.words());
-            self.rows
-                .unpack(second, &mut second_row, self.layout.words());
-            codec.get(&first_row) == codec.get(&second_row)
+            self.codecs.get(*field).is_none_or(|codec| {
+                let (mut at, width) = codec.span();
+                let end = at.saturating_add(width);
+                while at < end {
+                    let shift = at % WORD_BITS;
+                    let taken = (WORD_BITS - shift).min(end - at);
+                    let word = usize::try_from(at / WORD_BITS).unwrap_or(usize::MAX);
+                    let differs = self.rows.word(first, word) ^ self.rows.word(second, word);
+                    if differs.checked_shr(shift).unwrap_or(0) & mask_of(taken) != 0 {
+                        return false;
+                    }
+                    at = at.saturating_add(taken);
+                }
+                true
+            })
         })
     }
 
@@ -412,9 +415,11 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lookup, Placed, Store, hash_words};
+    use super::{Codec, Lookup, Placed, Store, hash_words};
+    use crate::packing::FieldStorage;
     use earnest_ir::Field;
     use earnest_value::{Domain, Symbols, Value};
+    use std::collections::BTreeSet;
 
     fn fields(highest: i64) -> Vec<Field> {
         let mut symbols = Symbols::default();
@@ -469,5 +474,86 @@ mod tests {
                 assert_eq!(store.state(0), [Value::Int(1), Value::Int(2)], "{case}");
             }
         }
+    }
+
+    fn numbers(items: &[i64]) -> Value {
+        Value::set(
+            items
+                .iter()
+                .copied()
+                .map(Value::Int)
+                .collect::<BTreeSet<_>>(),
+        )
+    }
+
+    #[test]
+    fn fields_wider_than_a_word_and_sets_kept_by_number_are_the_same_only_when_equal() {
+        let mut symbols = Symbols::default();
+        let (count, items) = (symbols.intern("count"), symbols.intern("items"));
+        let mut field = |name: &str, domain: Domain| Field {
+            name: name.to_owned(),
+            sym: symbols.intern(name),
+            domain,
+            starts: Vec::new(),
+            guess: None,
+        };
+        let numbers_up_to = |hi: i64| Box::new(Domain::Int { lo: 0, hi });
+        let fields = vec![
+            field("small", Domain::Int { lo: 0, hi: 9 }),
+            field(
+                "wide",
+                Domain::Record(vec![
+                    (count, Domain::Int { lo: 0, hi: 999 }),
+                    (items, Domain::Set(numbers_up_to(63))),
+                ]),
+            ),
+            field("bag", Domain::Set(numbers_up_to(99))),
+        ];
+        let mut store = Store::new(&fields, 100, Lookup::Id);
+        let kinds: Vec<_> = store.codecs.iter().map(Codec::storage).collect();
+        assert!(
+            matches!(
+                kinds.as_slice(),
+                [_, (FieldStorage::Flat, 74), (FieldStorage::Bag, _)]
+            ),
+            "{kinds:?}"
+        );
+        let state = |small: i64, wide_count: i64, wide_items: &[i64], bag: &[i64]| {
+            vec![
+                Value::Int(small),
+                Value::record(vec![
+                    (count, Value::Int(wide_count)),
+                    (items, numbers(wide_items)),
+                ]),
+                numbers(bag),
+            ]
+        };
+        let states = [
+            state(1, 5, &[0, 63], &[2, 90]),
+            state(2, 5, &[0, 63], &[2, 90]),
+            state(1, 5, &[0], &[2, 90]),
+            state(1, 6, &[0, 63], &[2, 90]),
+            state(1, 5, &[0, 63], &[2, 91]),
+        ];
+        for values in &states {
+            let mut row = Vec::new();
+            assert!(store.encode(values, &mut row), "in the domains");
+            let hash = hash_words(&row);
+            assert!(matches!(store.place(&row, hash, None, 100), Placed::New(_)));
+        }
+        let (wide, bag) = (1, 2);
+        assert!(
+            store.same_in(0, 1, &[wide, bag]),
+            "only the small field moved"
+        );
+        assert!(!store.same_in(0, 1, &[0]), "the small field moved");
+        assert!(
+            !store.same_in(0, 2, &[wide]),
+            "the last item of the wide field"
+        );
+        assert!(store.same_in(0, 2, &[0, bag]), "all but the wide field");
+        assert!(!store.same_in(0, 3, &[wide]), "the count of the wide field");
+        assert!(!store.same_in(0, 4, &[bag]), "a set kept by its number");
+        assert!(store.same_in(0, 4, &[0, wide]), "all but the bag");
     }
 }

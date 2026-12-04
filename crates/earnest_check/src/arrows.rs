@@ -102,28 +102,19 @@ pub(crate) struct Arrows {
 impl Arrows {
     #[inline]
     pub(crate) fn push(&mut self, from: usize, to: usize, action: usize) {
-        let count = u32::try_from(self.to.len().saturating_add(1));
-        let held = self.ends.len();
-        if let (Ok(to), Ok(action), Ok(count), None) = (
-            u32::try_from(to),
-            u32::try_from(action),
-            count,
-            &self.scattered,
-        ) {
-            if from.checked_add(1) == Some(held)
-                && let Some(end) = self.ends.last_mut()
-            {
-                *end = count;
-                self.to.push(to);
-                self.actions.push(action);
-                return;
-            }
-            if from == held {
-                self.ends.push(count);
-                self.to.push(to);
-                self.actions.push(action);
-                return;
-            }
+        if from.wrapping_add(1) == self.ends.len()
+            && self.scattered.is_none()
+            && let (Some(end), Ok(to), Ok(action)) = (
+                self.ends.last_mut(),
+                u32::try_from(to),
+                u32::try_from(action),
+            )
+            && let Some(next) = end.checked_add(1)
+        {
+            *end = next;
+            self.to.push(to);
+            self.actions.push(action);
+            return;
         }
         self.push_first(from, to, action);
     }

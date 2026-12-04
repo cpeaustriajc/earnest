@@ -153,11 +153,9 @@ impl RowLayout {
 
 impl Place {
     pub(super) fn read(self, row: &[u64]) -> u64 {
-        row.get(self.word).map_or(0, |word| self.read_word(*word))
-    }
-
-    pub(super) fn read_word(self, word: u64) -> u64 {
-        word.checked_shr(self.shift).unwrap_or(0) & self.mask
+        row.get(self.word).map_or(0, |word| {
+            word.checked_shr(self.shift).unwrap_or(0) & self.mask
+        })
     }
 
     pub(super) fn write(self, row: &mut [u64], code: u64) {

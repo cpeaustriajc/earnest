@@ -46,6 +46,7 @@ fn read(list: &[u32], state: u32) -> u32 {
 enum Quick {
     Packed(PackedTest),
     Flat(usize),
+    General,
 }
 
 struct Judged {
@@ -643,20 +644,31 @@ impl Kept {
                 }
             }
         }
-        self.edges.each_taken(|edge| {
-            let parts = usize::try_from(edge.action)
-                .ok()
-                .and_then(|action| direct.get(action));
-            for number in parts.into_iter().flatten() {
-                if let Some(flags) = found.get_mut(*number) {
-                    flags.mark(edge.from);
+        if direct.iter().any(|parts| !parts.is_empty()) {
+            self.edges.each_taken(|edge| {
+                let parts = usize::try_from(edge.action)
+                    .ok()
+                    .and_then(|action| direct.get(action));
+                for number in parts.into_iter().flatten() {
+                    if let Some(flags) = found.get_mut(*number) {
+                        flags.mark(edge.from);
+                    }
                 }
-            }
-        });
-        for (part, flags) in fair.iter().zip(&mut found) {
+            });
+        }
+        for (part, flags) in fair.iter_mut().zip(&mut found) {
             let watched = part.alike.iter().any(|each| !each.over.is_empty());
             if part.arrows.is_none() && !watched {
                 continue;
+            }
+            if part.arrows.is_none() {
+                let mut counted = Bits::new(self.edges.len());
+                for (at, edge) in self.edges.every() {
+                    if part.counts((&self.edges, store), at, &edge) {
+                        counted.set(at);
+                    }
+                }
+                part.arrows = Some(counted);
             }
             for (at, edge) in self.edges.every() {
                 if part.counts((&self.edges, store), at, &edge) {
@@ -722,9 +734,7 @@ impl Search<'_> {
             .collect()
     }
 
-    fn judge_runs<'a>(&self, rules: &[&'a Eventually]) -> Vec<Judged> {
-        let states = self.store.len();
-        let fields = self.model.fields.len();
+    fn quick_tests<'a>(&self, rules: &[&'a Eventually]) -> (Vec<(Option<Quick>, Quick)>, Flat) {
         let slots = self.store.slots();
         let mut on_flat: Vec<&Expr> = Vec::new();
         let mut quick = |code: &'a Code| {
@@ -735,11 +745,28 @@ impl Search<'_> {
                 Quick::Flat(on_flat.len().saturating_sub(1))
             }
         };
-        let tests: Vec<(Option<Quick>, Quick)> = rules
+        let mut tests: Vec<(Option<Quick>, Quick)> = rules
             .iter()
             .map(|rule| (rule.after.as_ref().map(&mut quick), quick(&rule.reaches)))
             .collect();
         let flat = Flat::tests(self.model, &self.store.placed(&slots), &on_flat);
+        for test in tests
+            .iter_mut()
+            .flat_map(|(after, reaches)| after.iter_mut().chain([reaches]))
+        {
+            if let Quick::Flat(position) = test
+                && !flat.rule_compiled(*position)
+            {
+                *test = Quick::General;
+            }
+        }
+        (tests, flat)
+    }
+
+    fn judge_runs(&self, rules: &[&Eventually]) -> Vec<Judged> {
+        let states = self.store.len();
+        let fields = self.model.fields.len();
+        let (tests, flat) = self.quick_tests(rules);
         let mut machine = flat.machine();
         let mut judged: Vec<Judged> = rules
             .iter()
@@ -749,6 +776,7 @@ impl Search<'_> {
                 faulted: None,
             })
             .collect();
+        let decoder = self.store.decoder();
         let (mut row, mut values) = (Vec::new(), Vec::new());
         for id in 0..states {
             let is_row = self.store.read_state(id, &mut row, &mut values);
@@ -773,26 +801,32 @@ impl Search<'_> {
                                 None
                             }
                         }
+                        Quick::General => None,
                     }
                 };
-                let starts = match after_test {
+                let quickly = match after_test {
                     None => Some(is_start),
                     Some(test) => answer(test),
-                };
-                let (starts, reaches) =
-                    if let (Some(starts), Some(reaches)) = (starts, answer(reaches_test)) {
-                        (Ok(starts), Ok(reaches))
-                    } else {
-                        if values.len() != fields {
-                            self.store.read_values(id, &mut row, &mut values);
+                }
+                .and_then(|starts| Some((starts, answer(reaches_test)?)));
+                let (starts, reaches) = if let Some((starts, reaches)) = quickly {
+                    (Ok(starts), Ok(reaches))
+                } else {
+                    if values.len() != fields {
+                        match &decoder {
+                            Some(decoder) if is_row => decoder.decode(&row, &mut values),
+                            _ => {
+                                self.store.read_values(id, &mut row, &mut values);
+                            }
                         }
-                        let mut frame = Frame::new(&values, rule.slots);
-                        let starts = match &rule.after {
-                            Some(after) => after.truth(&mut frame),
-                            None => Ok(is_start),
-                        };
-                        (starts, rule.reaches.truth(&mut frame))
+                    }
+                    let mut frame = Frame::new(&values, rule.slots);
+                    let starts = match &rule.after {
+                        Some(after) => after.truth(&mut frame),
+                        None => Ok(is_start),
                     };
+                    (starts, rule.reaches.truth(&mut frame))
+                };
                 match (starts, reaches) {
                     (Ok(starts), Ok(reaches)) => {
                         if starts {
@@ -1302,4 +1336,45 @@ fn listed(
         )?;
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Depths;
+    use crate::store::{Lookup, Store, hash_words};
+    use earnest_ir::Field;
+    use earnest_value::{Domain, Symbols, Value};
+
+    fn store_with_parents(parents: &[Option<usize>]) -> Store {
+        let mut symbols = Symbols::default();
+        let fields = [Field {
+            name: "n".to_owned(),
+            sym: symbols.intern("n"),
+            domain: Domain::Int { lo: 0, hi: 99 },
+            starts: Vec::new(),
+            guess: None,
+        }];
+        let mut store = Store::new(&fields, 100, Lookup::Id);
+        for (n, parent) in (0_i64..).zip(parents) {
+            let mut row = Vec::new();
+            assert!(store.encode(&[Value::Int(n)], &mut row), "in the domain");
+            store.place(&row, hash_words(&row), *parent, 100);
+        }
+        store
+    }
+
+    fn depths(store: &Store) -> (bool, Vec<u32>) {
+        let depth = Depths::of(store);
+        let states = depth.states();
+        let each = (0..states).map(|state| depth.of_state(state)).collect();
+        (matches!(depth, Depths::Each(_)), each)
+    }
+
+    #[test]
+    fn a_state_found_after_a_deeper_one_still_gets_the_depth_of_its_parent_plus_one() {
+        let in_levels = store_with_parents(&[None, Some(0), Some(0), Some(1), Some(2)]);
+        assert_eq!(depths(&in_levels), (false, vec![0, 1, 1, 2, 2]));
+        let out_of_levels = store_with_parents(&[None, Some(0), Some(1), Some(0), Some(3)]);
+        assert_eq!(depths(&out_of_levels), (true, vec![0, 1, 2, 1, 2]));
+    }
 }

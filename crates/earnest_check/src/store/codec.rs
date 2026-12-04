@@ -256,8 +256,8 @@ impl Codec {
         }
     }
 
-    pub(super) fn coded_in_one_word(&self) -> bool {
-        !matches!(self.kind, Kind::Flat(_) | Kind::Bag { .. })
+    pub(super) fn span(&self) -> (u32, u32) {
+        (self.at(), self.storage().1)
     }
 
     pub(super) fn read(&self, row: &[u64]) -> u64 {
