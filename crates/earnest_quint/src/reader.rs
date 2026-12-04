@@ -260,7 +260,7 @@ pub(crate) struct Reader<'a> {
     declared: Vec<&'a str>,
 }
 
-fn base_name(parameter: &str) -> &str {
+pub(crate) fn base_name(parameter: &str) -> &str {
     match parameter.rsplit_once('_') {
         Some((base, digits))
             if !base.is_empty()
@@ -1003,7 +1003,7 @@ impl<'a> Reader<'a> {
         self.acts(expr, Acting::AllAndAny)
     }
 
-    fn assigns(&self, expr: &Quint) -> bool {
+    pub(crate) fn assigns(&self, expr: &Quint) -> bool {
         self.acts(expr, Acting::Assignments)
     }
 
