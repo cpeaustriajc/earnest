@@ -2,6 +2,14 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.3.5-nightly - 2026-12-04
+
+### Changed
+- Play a run that repeats a chain of steps for each member of a set ([#159](https://github.com/cpeaustriajc/earnest/issues/159))
+- Keep a let's first reading when no other end of its value gives one that can be followed ([#156](https://github.com/cpeaustriajc/earnest/issues/156))
+- Typecheck a Quint check once and copy less of it while it is prepared ([#155](https://github.com/cpeaustriajc/earnest/issues/155))
+- Grow the total of a fold that only adds, pushes or puts into it in place ([#154](https://github.com/cpeaustriajc/earnest/issues/154))
+
 ## v0.1.0-nightly - 2026-11-29
 
 ### Added
