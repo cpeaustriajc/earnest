@@ -9,6 +9,7 @@ const HALF_WORD: u32 = 32;
 #[derive(Debug)]
 pub(crate) struct RowLayout {
     places: Vec<Place>,
+    widths: Vec<u32>,
     numbers: Vec<Option<RangeSlot>>,
     truths: Vec<Option<RangeSlot>>,
     words: usize,
@@ -120,6 +121,7 @@ impl RowLayout {
             word * WORD_BYTES + usize::try_from(used.div_ceil(u8::BITS)).unwrap_or(WORD_BYTES);
         Self {
             places,
+            widths: widths.to_vec(),
             numbers,
             truths,
             words,
@@ -139,7 +141,7 @@ impl RowLayout {
             .word
             .checked_mul(WORD_BYTES * 8)?
             .checked_add(usize::try_from(place.shift).ok()?)?;
-        Some((first, place.mask.count_ones()))
+        Some((first, *self.widths.get(position)?))
     }
 
     #[must_use]

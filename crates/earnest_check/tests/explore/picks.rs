@@ -1,8 +1,10 @@
-use crate::build::{Sketch, apply, below, both, int, is, not, plus, steps, texts, yes};
-use earnest_check::{FindingKind, Limits, Outcome, Status, Verdict, explore};
-use earnest_ir::{Code, Expr, Math, Model, Op, Order, Pick, SetOp};
+use crate::build::{Sketch, apply, below, both, int, is, is_not, not, plus, steps, texts, yes};
+use earnest_check::{
+    FieldStorage, FindingKind, Limits, Outcome, Status, Verdict, explore, packing,
+};
+use earnest_ir::{Code, Expr, MapOp, Math, Model, Op, Order, Pick, SetOp};
 use earnest_value::{Domain, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WHO: usize = 0;
 const BY: usize = 1;
@@ -337,4 +339,171 @@ fn a_large_picked_action_remembered_from_state_to_state_stops_where_it_stops_tri
             assert_eq!(remembered.rules[0].verdict, anew.rules[0].verdict, "{at}");
         }
     }
+}
+
+const WIDE_KEYS: i64 = 10;
+
+const FAR_KEY: i64 = WIDE_KEYS - 1;
+
+const WIDE_BITS: u32 = 90;
+
+#[derive(Clone, Copy, Debug)]
+enum Wide {
+    Read,
+    Written,
+    ReadAndWritten,
+}
+
+fn wide_map(far: i64) -> Value {
+    Value::map(
+        (0..WIDE_KEYS)
+            .map(|key| {
+                let value = match key {
+                    0 => 200,
+                    FAR_KEY => far,
+                    _ => 0,
+                };
+                (Value::Int(key), Value::Int(value))
+            })
+            .collect::<BTreeMap<_, _>>(),
+    )
+}
+
+fn far_of(wide: &Expr) -> Expr {
+    apply(Op::Map(MapOp::Get), wide, int(FAR_KEY))
+}
+
+fn with_far(wide: Expr, value: Expr) -> Expr {
+    Expr::Apply(Op::Map(MapOp::Set), vec![wide, int(FAR_KEY), value])
+}
+
+fn padded_by(padding: usize, read: &Expr) -> Expr {
+    apply(
+        Op::Equal,
+        &Expr::Apply(
+            Op::Set(SetOp::Size),
+            vec![Expr::SetOf(vec![read.clone(); padding])],
+        ),
+        int(1),
+    )
+}
+
+fn over_a_wide_field(wide: Wide, padding: usize) -> Model {
+    let mut sketch = Sketch::new();
+    let count = sketch.number("count", 0, 3, &[0]);
+    let map = sketch.field(
+        "wide",
+        Domain::Map(
+            Box::new(Domain::Int {
+                lo: 0,
+                hi: WIDE_KEYS - 1,
+            }),
+            Box::new(Domain::Int { lo: 0, hi: 255 }),
+        ),
+        vec![wide_map(0)],
+    );
+    let far = far_of(&map);
+    match wide {
+        Wide::Read => {
+            sketch.action_with(
+                "take",
+                &[("who", Vec::new())],
+                both(is(&far, 2), padded_by(padding, &count)),
+                &[(&count, Expr::Local(WHO))],
+            );
+            sketch.action(
+                "bump",
+                below(&far, 3),
+                &[(&map, with_far(map.clone(), plus(&far, 1)))],
+            );
+            sketch.rule("neverTaken", is(&count, 0));
+        }
+        Wide::Written => {
+            let other = sketch.number("other", 0, 1, &[0]);
+            sketch.action_with(
+                "place",
+                &[("who", Vec::new())],
+                both(is(&count, 0), padded_by(padding, &count)),
+                &[
+                    (&map, with_far(Expr::Const(wide_map(0)), Expr::Local(WHO))),
+                    (&count, int(1)),
+                ],
+            );
+            sketch.action("flip", below(&other, 1), &[(&other, plus(&other, 1))]);
+            sketch.rule("placedIsThree", not(&both(is(&count, 1), is_not(&far, 3))));
+        }
+        Wide::ReadAndWritten => {
+            sketch.action_with(
+                "grow",
+                &[("who", Vec::new())],
+                both(below(&far, 3), padded_by(padding, &count)),
+                &[(
+                    &map,
+                    with_far(
+                        map.clone(),
+                        apply(Op::Math(Math::Add), &far, Expr::Local(WHO)),
+                    ),
+                )],
+            );
+            sketch.rule("neverThree", is_not(&far, 3));
+        }
+    }
+    sketch.end("anywhere", yes());
+    let picks = match wide {
+        Wide::Written => Expr::Const(set_of(&[3])),
+        Wide::Read | Wide::ReadAndWritten => Expr::Const(set_of(&[1])),
+    };
+    picked(sketch.model(), &[(0, WHO, picks)])
+}
+
+fn remembered_as_tried_anew(wide: Wide, states: usize, verdict: Verdict) {
+    let remembered = over_a_wide_field(wide, PADDING_THAT_IS_REMEMBERED);
+    let field = &packing(&remembered).fields[1];
+    assert_eq!(
+        (&field.storage, field.bits),
+        (&FieldStorage::Flat, WIDE_BITS),
+        "a flat field wider than a word"
+    );
+    let anew = over_a_wide_field(wide, 1);
+    for jobs in [1, 3] {
+        let limited = |max_states: usize| Limits {
+            jobs,
+            max_states,
+            ..Limits::default()
+        };
+        let tried = explore(&anew, &limited(Limits::default().max_states));
+        assert_eq!(tried.states, states, "{wide:?} with {jobs} workers");
+        assert_eq!(
+            tried.rules[0].verdict, verdict,
+            "{wide:?} with {jobs} workers"
+        );
+        assert_eq!(
+            explore(&remembered, &limited(Limits::default().max_states)),
+            tried,
+            "{wide:?} with {jobs} workers"
+        );
+        for max_states in 1..=states {
+            assert_eq!(
+                explore(&remembered, &limited(max_states)),
+                explore(&anew, &limited(max_states)),
+                "{wide:?}, {max_states} states at most with {jobs} workers"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_large_picked_action_that_reads_a_field_wider_than_a_word_offers_what_it_offers_tried_anew() {
+    remembered_as_tried_anew(Wide::Read, 6, Verdict::Broken);
+}
+
+#[test]
+fn a_large_picked_action_that_writes_a_field_wider_than_a_word_offers_what_it_offers_tried_anew() {
+    remembered_as_tried_anew(Wide::Written, 4, Verdict::Holds);
+}
+
+#[test]
+fn a_large_picked_action_that_reads_and_writes_a_field_wider_than_a_word_offers_what_it_offers_tried_anew()
+ {
+    remembered_as_tried_anew(Wide::ReadAndWritten, 4, Verdict::Broken);
 }
