@@ -1,5 +1,5 @@
 use crate::limits::asked;
-use crate::picks::{Cursor, Next, sets_of};
+use crate::picks::{Cursor, Next, Number, Shared, numbered, sets_of};
 use crate::store::{Decoder, RangeSlot, RowLayout, Store, hash_words};
 use earnest_ir::{
     Action, Code, Expr, Fault, Flat, Frame, Input, Machine, Model, PackedTest, PackedUpdate,
@@ -149,6 +149,7 @@ struct Work {
     known: Known,
     seen: Seen,
     picking: Option<Spare>,
+    sets: Shared,
 }
 
 #[derive(Debug, Default)]
@@ -365,30 +366,37 @@ type Walk =
 #[derive(Debug)]
 struct Picking {
     sets: Box<[Option<Code>]>,
+    numbers: Box<[Option<Number>]>,
     walk: Walk,
 }
 
 impl<'a> Move<'a> {
     pub(crate) fn all(model: &'a Model, layout: &RowLayout, slots: &[Option<Slot>]) -> Vec<Self> {
+        let sets: Vec<_> = (0..model.actions.len())
+            .map(|position| sets_of(model, position))
+            .collect();
+        let mut numbers = numbered(&sets).into_iter();
         model
             .actions
             .iter()
-            .enumerate()
-            .map(|(position, action)| {
+            .zip(sets)
+            .map(|(action, sets)| {
                 let planned = Self::of(action, model.fields.len(), layout, slots);
-                match sets_of(model, position) {
-                    Some(sets) => planned.picking(sets),
+                let numbers = numbers.next().unwrap_or_default();
+                match sets {
+                    Some(sets) => planned.picking(sets, numbers),
                     None => planned,
                 }
             })
             .collect()
     }
 
-    fn picking(self, sets: Box<[Option<Code>]>) -> Self {
+    fn picking(self, sets: Box<[Option<Code>]>, numbers: Box<[Option<Number>]>) -> Self {
         Self {
             from_row: FromRow::Not,
             picked: Some(Box::new(Picking {
                 sets,
+                numbers,
                 walk: every_pick,
             })),
             ..self
@@ -1171,7 +1179,7 @@ fn every_pick(
     let mut frame =
         Frame::reusing(origin.base.values, planned.action.slots, spare).until(tally.timer.deadline);
     let mut trying = Trying::of(planned, origin, &mut frame, work, found, sink, tally);
-    trying.every_pick(&picking.sets);
+    trying.every_pick(picking);
     let tally = trying.tally;
     if frame.computed_beyond_32_bits() {
         found.width = Width::Beyond32Bits;
@@ -1258,11 +1266,16 @@ impl<'t, 'v, S: Successors + ?Sized> Trying<'t, 'v, S> {
         self.work.digits = digits;
     }
 
-    fn every_pick(&mut self, sets: &[Option<Code>]) {
-        let mut cursor = Cursor::new(&self.planned.action.inputs, sets);
+    fn every_pick(&mut self, picking: &Picking) {
+        let mut cursor = Cursor::new(&self.planned.action.inputs, &picking.sets);
         let mut number = 0_usize;
         while self.may_go_on_noting_a_time_stop() {
-            match cursor.next(self.frame) {
+            match cursor.next_sharing(
+                self.frame,
+                &picking.numbers,
+                &mut self.work.sets,
+                self.origin.base.values,
+            ) {
                 Next::Ready => {
                     self.try_pick(number);
                     number = number.saturating_add(1);

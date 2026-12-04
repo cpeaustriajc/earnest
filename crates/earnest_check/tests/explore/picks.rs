@@ -252,3 +252,58 @@ fn a_witness_takes_a_picked_input_only_when_the_set_holds_its_value() {
         Some("step 1, `serve`, can't happen here")
     );
 }
+
+fn served_and_noted(noted_from: impl Fn(&Expr) -> Expr) -> Model {
+    let mut sketch = Sketch::new();
+    let pending = sketch.field("pending", Domain::Any, vec![set_of(&[1, 2, 3])]);
+    let served = sketch.field("served", Domain::Any, vec![Value::Int(0)]);
+    let noted = sketch.field("noted", Domain::Any, vec![set_of(&[])]);
+    sketch.action_with(
+        "serve",
+        &[("who", Vec::new())],
+        yes(),
+        &[
+            (&pending, set_op(SetOp::Delete, &pending, Expr::Local(WHO))),
+            (&served, apply(Op::Math(Math::Add), &served, int(1))),
+        ],
+    );
+    sketch.action_with(
+        "note",
+        &[("who", Vec::new())],
+        yes(),
+        &[(&noted, set_op(SetOp::Add, &noted, Expr::Local(WHO)))],
+    );
+    sketch.rule(
+        "eachServedOnce",
+        apply(
+            Op::Equal,
+            &apply(
+                Op::Math(Math::Add),
+                &served,
+                Expr::Apply(Op::Set(SetOp::Size), vec![pending.clone()]),
+            ),
+            int(3),
+        ),
+    );
+    sketch.end("anywhere", yes());
+    let model = sketch.model();
+    let second = noted_from(&pending);
+    picked(model, &[(0, WHO, pending), (1, WHO, second)])
+}
+
+#[test]
+fn two_actions_that_pick_from_one_set_each_read_the_items_of_the_state_they_leave() {
+    let one_set = explore(&served_and_noted(Expr::clone), &Limits::default());
+    let two_sets = explore(
+        &served_and_noted(|pending| set_op(SetOp::Delete, pending, int(0))),
+        &Limits::default(),
+    );
+    assert_eq!(
+        one_set.states, 64,
+        "each subset still pending, with each subset noted"
+    );
+    assert_eq!(one_set.states, two_sets.states);
+    assert!(one_set.findings.is_empty(), "{:?}", one_set.findings);
+    assert_eq!(one_set.rules[0].verdict, Verdict::Holds);
+    assert_eq!(two_sets.rules[0].verdict, Verdict::Holds);
+}
