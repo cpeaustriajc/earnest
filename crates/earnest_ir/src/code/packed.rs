@@ -3,6 +3,7 @@ use super::num::Bound;
 use crate::eval::{arithmetic, compare};
 use crate::{Expr, Frame, Math, Op, Order};
 use earnest_value::Value;
+use rustc_hash::FxHashMap;
 
 /// Where a packed row keeps the code of one field, and what the code stands for, as the caller
 /// that packs the rows lays them out.
@@ -50,6 +51,35 @@ impl Coding {
                 u64::try_from(values.iter().position(|value| value == found)?).ok()
             }
             _ => None,
+        }
+    }
+}
+
+const MOST_VALUES_SEARCHED_IN_ORDER: usize = 16;
+
+enum Codes<'c> {
+    Searched(&'c Coding),
+    Looked(FxHashMap<&'c Value, u64>),
+}
+
+impl<'c> Codes<'c> {
+    fn of(coding: &'c Coding) -> Self {
+        match coding {
+            Coding::Listed(values) if values.len() > MOST_VALUES_SEARCHED_IN_ORDER => {
+                let mut codes = FxHashMap::default();
+                for (value, code) in values.iter().zip(0_u64..) {
+                    codes.entry(value).or_insert(code);
+                }
+                Self::Looked(codes)
+            }
+            _ => Self::Searched(coding),
+        }
+    }
+
+    fn code(&self, value: &Value) -> Option<u64> {
+        match self {
+            Self::Searched(coding) => coding.code(value),
+            Self::Looked(codes) => codes.get(value).copied(),
         }
     }
 }
@@ -757,8 +787,9 @@ impl Put {
     }
 
     fn tabled(expr: &Expr, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
+        let codes = Codes::of(into);
         let (from, answers) =
-            fields.each_value(expr, |code, frame| into.code(&code.eval(frame).ok()?))?;
+            fields.each_value(expr, |code, frame| codes.code(&code.eval(frame).ok()?))?;
         answers.iter().any(Option::is_some).then_some(())?;
         Some(Self::Table {
             from,
