@@ -5,6 +5,18 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.7
+
+- **A rule about runs is judged from the search's own arrows:** a check with an `eventually` or `leadsTo` rule under `weakFair` no longer runs every action again in every state after its search. The search keeps each arrow with the action that takes it, and the rule is judged from those. A made-up model of 390,625 states with one such rule counts 1.2 billion instructions and peaks at 30 MiB, where it counted 7.2 billion and peaked at 57 MiB.
+- **Many rules that share one fairness:** which arrows count for a `weakFair(A, vars)` is worked out once and read by every rule that names it. A made-up model of 27,000 states with 15 rules counts 1.06 billion instructions, where it counted 2.34 billion.
+- **A variable typed through a named import:** a check whose module imports one module whole, and types a variable through another module imported under a name (`import Plots as P` with `var bed: P::Bed`), is built from one typecheck. Before, it was typechecked a second time and every module it imports was copied.
+- **Fields in Quint's order:** such a check, and a check whose definitions read its variables in another order than it declares them, now lists its fields in the order Quint declares them. This changes the order of the fields in paths and in `--domains` for those checks. Verdicts, state counts and steps stay the same.
+- **Less memory while a check is prepared:** the typecheck of a check is read from values in memory, where it was written as JSON text and parsed back, and its tables are moved where they were copied. Two made-up models are prepared with about 21% fewer instructions.
+
+One cost: a made-up model whose rule conditions run on the general path counts 1.1% more instructions than under 0.3.6, at a peak of 99 MiB, where it peaked at 133 MiB.
+
+Together, a project folder of 51 Quint checks peaks at 143 to 152 MiB for a first run in a Linux container with 2 CPUs, where 0.3.6 peaked at 357 MiB, and counts 26% fewer instructions. The older folder of 53 checks peaks at 150 to 153 MiB, where it peaked at 178 MiB, and counts 14% fewer instructions. Every check of both folders keeps its verdict and state count.
+
 ## December 2026: 0.3.6
 
 - **A run over each member of a set:** a run written as a `forall` over a set with a chain as its body, such as `Set(0, 1).forall(n => initAt(n).then(heat).expect(level == n + 1))`, is played once for each member and gets the verdict that `quint test` gives. Before, the whole check was `unreadable`. A broken run names the member it broke for. The body must start with an action that gives every variable a value without reading one, as `init` does. See [A run over each member of a set](/reference/quint/#a-run-over-each-member-of-a-set).
