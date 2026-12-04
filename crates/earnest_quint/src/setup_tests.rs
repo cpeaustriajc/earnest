@@ -30,7 +30,7 @@ const fn shape(
     }
 }
 
-const BUILT: [Shape; 22] = [
+const BUILT: [Shape; 23] = [
     shape(("ints", "Low", "step"), &["below", "small"], &["reaches"]),
     shape(("ints", "High", "step"), &["below", "small"], &["reaches"]),
     shape(
@@ -73,6 +73,7 @@ const BUILT: [Shape; 22] = [
     shape(("more", "Pair", "step"), &["ok", "apart"], &[]),
     shape(("compiled", "Renamed", "step"), &["ok"], &[]),
     shape(("compiled", "Nested", "step"), &["ok"], &[]),
+    shape(("garden", "Garden", "step"), &["tidy", "watered"], &[]),
 ];
 
 fn fixture(name: &str) -> String {
