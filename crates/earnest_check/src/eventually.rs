@@ -1,71 +1,22 @@
-use crate::explore::{Arrow as Edge, Search};
+use crate::arrows::{Arrow as Edge, Arrows, Edges};
+use crate::explore::Search;
+use crate::fair::{picks_for, same_way};
 use crate::limits::asked;
 use crate::outcome::{Path, RuleKind, RuleOutcome, Step, Verdict};
-use earnest_ir::{Action, Alone, Eventually, FairStep, Fairness, Fault, Frame};
+use crate::store::Store;
+use earnest_ir::{
+    Action, Alone, Code, Eventually, Expr, FairStep, Fairness, Fault, Flat, Frame, PackedTest,
+};
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
+use std::ops::Range;
 
 const NOWHERE: u32 = u32::MAX;
+const BITS_IN_A_WORD: usize = 64;
 const STAYS: &str = "nothing changes the state from here, so the run can stay in it forever";
 const STOPS: &str =
     "the run may stop here, because no step it must take can change the state from here";
-
-struct Edges {
-    first: Vec<usize>,
-    all: Vec<Edge>,
-}
-
-impl Edges {
-    fn of(mut all: Vec<Edge>, states: usize) -> Option<Self> {
-        all.retain(|edge| edge.from != edge.to);
-        all.sort_unstable();
-        all.dedup();
-        let mut first = vec![0_usize; states.saturating_add(1)];
-        for edge in &all {
-            if let Some(count) = first.get_mut(usize::try_from(edge.from).ok()?.saturating_add(1)) {
-                *count = count.saturating_add(1);
-            }
-        }
-        let mut total = 0_usize;
-        for count in &mut first {
-            total = total.saturating_add(*count);
-            *count = total;
-        }
-        Some(Self { first, all })
-    }
-
-    fn out(&self, from: u32) -> &[Edge] {
-        let at = usize::try_from(from).unwrap_or(usize::MAX);
-        let begin = self.first.get(at).copied().unwrap_or(0);
-        let end = self
-            .first
-            .get(at.saturating_add(1))
-            .copied()
-            .unwrap_or(begin);
-        self.all.get(begin..end).unwrap_or_default()
-    }
-
-    fn indexed(&self, from: u32) -> impl Iterator<Item = (usize, &Edge)> {
-        let at = usize::try_from(from).unwrap_or(usize::MAX);
-        let begin = self.first.get(at).copied().unwrap_or(0);
-        self.out(from)
-            .iter()
-            .enumerate()
-            .map(move |(offset, edge)| (begin.saturating_add(offset), edge))
-    }
-
-    fn position(&self, edge: Edge) -> Option<usize> {
-        self.all.binary_search(&edge).ok()
-    }
-
-    fn first_action(&self, from: u32, to: u32) -> Option<u32> {
-        self.out(from)
-            .iter()
-            .find(|edge| edge.to == to)
-            .map(|edge| edge.action)
-    }
-}
 
 fn at(flags: &[bool], state: u32) -> bool {
     usize::try_from(state)
@@ -92,9 +43,15 @@ fn read(list: &[u32], state: u32) -> u32 {
         .unwrap_or(NOWHERE)
 }
 
+enum Quick {
+    Packed(PackedTest),
+    Flat(usize),
+    General,
+}
+
 struct Judged {
-    starts_here: Vec<bool>,
-    reached: Vec<bool>,
+    starts_here: Bits,
+    reached: Bits,
     faulted: Option<(usize, Fault)>,
 }
 
@@ -103,48 +60,68 @@ struct Groups {
     sizes: Vec<u32>,
 }
 
+struct Visits {
+    order: Vec<u32>,
+    low: Vec<u32>,
+    held: Vec<u32>,
+    on_hold: Vec<bool>,
+    walk: Vec<(u32, Range<usize>)>,
+    next_order: u32,
+}
+
+impl Visits {
+    fn visit(&mut self, edges: &Edges, state: u32) {
+        put(&mut self.order, state, self.next_order);
+        put(&mut self.low, state, self.next_order);
+        self.next_order = self.next_order.saturating_add(1);
+        self.held.push(state);
+        put(&mut self.on_hold, state, true);
+        self.walk.push((state, edges.span(state)));
+    }
+
+    fn lower(&mut self, state: u32, to: u32) {
+        let lower = read(&self.low, state).min(to);
+        put(&mut self.low, state, lower);
+    }
+}
+
 fn groups(edges: &Edges, inside: &[bool]) -> Groups {
     let states = inside.len();
     let mut of = vec![NOWHERE; states];
     let mut sizes = Vec::new();
-    let mut order = vec![NOWHERE; states];
-    let mut low = vec![NOWHERE; states];
-    let mut held: Vec<u32> = Vec::new();
-    let mut on_hold = vec![false; states];
-    let mut walk: Vec<(u32, usize)> = Vec::new();
-    let mut next_order = 0_u32;
+    let mut visits = Visits {
+        order: vec![NOWHERE; states],
+        low: vec![NOWHERE; states],
+        held: Vec::new(),
+        on_hold: vec![false; states],
+        walk: Vec::new(),
+        next_order: 0,
+    };
     let all = u32::try_from(states).unwrap_or(NOWHERE);
     for root in 0..all {
-        if !at(inside, root) || read(&order, root) != NOWHERE {
+        if !at(inside, root) || read(&visits.order, root) != NOWHERE {
             continue;
         }
-        walk.push((root, 0));
-        while let Some((state, tried)) = walk.pop() {
-            if tried == 0 {
-                put(&mut order, state, next_order);
-                put(&mut low, state, next_order);
-                next_order = next_order.saturating_add(1);
-                held.push(state);
-                put(&mut on_hold, state, true);
-            }
-            if let Some(edge) = edges.out(state).get(tried) {
-                walk.push((state, tried.saturating_add(1)));
-                if !at(inside, edge.to) {
+        visits.visit(edges, root);
+        while let Some((state, ahead)) = visits.walk.last_mut() {
+            let state = *state;
+            if let Some(to) = ahead.next().and_then(|at| edges.target(at)) {
+                if !at(inside, to) {
                     continue;
                 }
-                if read(&order, edge.to) == NOWHERE {
-                    walk.push((edge.to, 0));
-                } else if at(&on_hold, edge.to) {
-                    let lower = read(&low, state).min(read(&order, edge.to));
-                    put(&mut low, state, lower);
+                if read(&visits.order, to) == NOWHERE {
+                    visits.visit(edges, to);
+                } else if at(&visits.on_hold, to) {
+                    visits.lower(state, read(&visits.order, to));
                 }
                 continue;
             }
-            if read(&low, state) == read(&order, state) {
+            visits.walk.pop();
+            if read(&visits.low, state) == read(&visits.order, state) {
                 let group = u32::try_from(sizes.len()).unwrap_or(NOWHERE);
                 let mut size = 0_u32;
-                while let Some(member) = held.pop() {
-                    put(&mut on_hold, member, false);
+                while let Some(member) = visits.held.pop() {
+                    put(&mut visits.on_hold, member, false);
                     put(&mut of, member, group);
                     size = size.saturating_add(1);
                     if member == state {
@@ -153,13 +130,78 @@ fn groups(edges: &Edges, inside: &[bool]) -> Groups {
                 }
                 sizes.push(size);
             }
-            if let Some((parent, _)) = walk.last() {
-                let lower = read(&low, *parent).min(read(&low, state));
-                put(&mut low, *parent, lower);
+            if let Some(&(parent, _)) = visits.walk.last() {
+                visits.lower(parent, read(&visits.low, state));
             }
         }
     }
     Groups { of, sizes }
+}
+
+enum Depths {
+    Levels { starts: Vec<u32>, states: u32 },
+    Each(Vec<u32>),
+}
+
+impl Depths {
+    fn of(store: &Store) -> Self {
+        let states = store.len();
+        let mut starts: Vec<u32> = Vec::new();
+        for id in 0..states {
+            let level = match store.parent(id) {
+                None => 0,
+                Some(parent) => level_of(&starts, parent).saturating_add(1),
+            };
+            let deepest = starts.len().checked_sub(1);
+            match (deepest, u32::try_from(id)) {
+                (Some(deepest), _) if level == deepest => {}
+                (None, Ok(id)) if level == 0 => starts.push(id),
+                (Some(deepest), Ok(id)) if level == deepest.saturating_add(1) => starts.push(id),
+                _ => return Self::each(store),
+            }
+        }
+        Self::Levels {
+            starts,
+            states: u32::try_from(states).unwrap_or(NOWHERE),
+        }
+    }
+
+    fn each(store: &Store) -> Self {
+        let states = store.len();
+        let mut depth = vec![0_u32; states];
+        for id in 0..states {
+            if let Some(parent) = store.parent(id) {
+                let above = depth.get(parent).copied().unwrap_or(0).saturating_add(1);
+                if let Some(place) = depth.get_mut(id) {
+                    *place = above;
+                }
+            }
+        }
+        Self::Each(depth)
+    }
+
+    fn of_state(&self, state: u32) -> u32 {
+        match self {
+            Self::Levels { starts, .. } => {
+                let level = level_of(starts, usize::try_from(state).unwrap_or(usize::MAX));
+                u32::try_from(level).unwrap_or(NOWHERE)
+            }
+            Self::Each(depth) => read(depth, state),
+        }
+    }
+
+    fn states(&self) -> u32 {
+        match self {
+            Self::Levels { states, .. } => *states,
+            Self::Each(depth) => u32::try_from(depth.len()).unwrap_or(NOWHERE),
+        }
+    }
+}
+
+fn level_of(starts: &[u32], id: usize) -> usize {
+    starts
+        .partition_point(|start| usize::try_from(*start).is_ok_and(|start| start <= id))
+        .saturating_sub(1)
 }
 
 struct Lasso {
@@ -177,11 +219,11 @@ enum Hunted {
 
 struct Hunt<'h> {
     edges: &'h Edges,
+    store: &'h Store,
     fair: &'h [Part],
-    possible: &'h [Vec<bool>],
+    possible: &'h [Bits],
     stops: Stops,
-    depth: &'h [u32],
-    parents: &'h [u32],
+    depth: &'h Depths,
 }
 
 #[derive(Clone, Copy)]
@@ -190,56 +232,141 @@ enum Stops {
     WhereNothingFairChangesTheState,
 }
 
-struct Part {
-    actions: Vec<u32>,
-    arrows: Option<Vec<bool>>,
-    possible: Option<Vec<bool>>,
+struct Bits {
+    words: Vec<u64>,
 }
 
-impl Part {
-    fn counts(&self, at: usize, edge: &Edge) -> bool {
-        match &self.arrows {
-            Some(flags) => flags.get(at).copied().unwrap_or(false),
-            None => self.actions.contains(&edge.action),
+impl Bits {
+    fn new(len: usize) -> Self {
+        Self {
+            words: vec![0; len.div_ceil(BITS_IN_A_WORD)],
+        }
+    }
+
+    fn get(&self, at: usize) -> bool {
+        let (word, bit) = (at / BITS_IN_A_WORD, at % BITS_IN_A_WORD);
+        self.words.get(word).is_some_and(|found| {
+            found
+                .checked_shr(u32::try_from(bit).unwrap_or(0))
+                .unwrap_or(0)
+                & 1
+                == 1
+        })
+    }
+
+    fn of_flags(flags: &[bool]) -> Self {
+        let mut bits = Self::new(flags.len());
+        for (at, flag) in flags.iter().enumerate() {
+            if *flag {
+                bits.set(at);
+            }
+        }
+        bits
+    }
+
+    fn holds(&self, state: u32) -> bool {
+        self.get(usize::try_from(state).unwrap_or(usize::MAX))
+    }
+
+    fn mark(&mut self, state: u32) {
+        self.set(usize::try_from(state).unwrap_or(usize::MAX));
+    }
+
+    fn set(&mut self, at: usize) {
+        let (word, bit) = (at / BITS_IN_A_WORD, at % BITS_IN_A_WORD);
+        let mask = 1_u64
+            .checked_shl(u32::try_from(bit).unwrap_or(0))
+            .unwrap_or(0);
+        if let Some(found) = self.words.get_mut(word) {
+            *found |= mask;
         }
     }
 }
 
+struct Part {
+    actions: Vec<u32>,
+    alike: Vec<Alike>,
+    arrows: Option<Bits>,
+    possible: Option<Bits>,
+}
+
+impl Part {
+    fn counts(&self, (edges, store): (&Edges, &Store), at: usize, edge: &Edge) -> bool {
+        match &self.arrows {
+            Some(flags) => flags.get(at),
+            None => {
+                self.actions.contains(&edge.action)
+                    || self
+                        .alike
+                        .iter()
+                        .any(|each| each.counts((edges, store), edge))
+            }
+        }
+    }
+}
+
+impl Alike {
+    fn counts(&self, (edges, store): (&Edges, &Store), edge: &Edge) -> bool {
+        let reached = self.actions.contains(&edge.action)
+            || (self.any_target
+                && edges
+                    .toward(edge.from, edge.to)
+                    .any(|(_, other)| self.actions.contains(&other.action)));
+        reached && changes(store, edge, &self.over)
+    }
+}
+
+fn changes(store: &Store, edge: &Edge, over: &[usize]) -> bool {
+    over.is_empty()
+        || !store.same_in(
+            usize::try_from(edge.from).unwrap_or(usize::MAX),
+            usize::try_from(edge.to).unwrap_or(usize::MAX),
+            over,
+        )
+}
+
+struct Alike {
+    actions: Vec<u32>,
+    over: Vec<usize>,
+    any_target: bool,
+}
+
 impl Hunt<'_> {
     fn stays(&self, state: u32) -> bool {
-        let nothing_fair_could_happen = !self.possible.iter().any(|flags| at(flags, state));
+        let nothing_fair_could_happen = !self.possible.iter().any(|flags| flags.holds(state));
         match self.stops {
             Stops::WhereNothingFairChangesTheState => nothing_fair_could_happen,
             Stops::WhereNothingChangesTheState => {
-                self.edges.out(state).is_empty() && nothing_fair_could_happen
+                !self.edges.leaves(state) && nothing_fair_could_happen
             }
         }
     }
 
     fn doomed(&self, inside: &[bool], groups: &Groups) -> Vec<bool> {
         let count = groups.sizes.len();
-        let mut put_off = vec![vec![false; count]; self.fair.len()];
-        let mut taken = vec![vec![false; count]; self.fair.len()];
+        let index = |group: u32| usize::try_from(group).unwrap_or(usize::MAX);
+        let mut put_off: Vec<Bits> = self.fair.iter().map(|_| Bits::new(count)).collect();
+        let mut taken: Vec<Bits> = self.fair.iter().map(|_| Bits::new(count)).collect();
         let all = u32::try_from(inside.len()).unwrap_or(NOWHERE);
         for state in 0..all {
             let group = read(&groups.of, state);
-            if group == NOWHERE {
+            if group == NOWHERE || read(&groups.sizes, group) < 2 {
                 continue;
             }
             for (number, part) in self.fair.iter().enumerate() {
                 let can = self
                     .possible
                     .get(number)
-                    .is_some_and(|flags| at(flags, state));
+                    .is_some_and(|flags| flags.holds(state));
                 if !can && let Some(flags) = put_off.get_mut(number) {
-                    put(flags, group, true);
+                    flags.set(index(group));
                 }
-                let inside_the_group = self
-                    .edges
-                    .indexed(state)
-                    .any(|(at, edge)| part.counts(at, edge) && read(&groups.of, edge.to) == group);
+                let inside_the_group = self.edges.indexed(state).any(|(at, edge)| {
+                    read(&groups.of, edge.to) == group
+                        && part.counts((self.edges, self.store), at, &edge)
+                });
                 if inside_the_group && let Some(flags) = taken.get_mut(number) {
-                    put(flags, group, true);
+                    flags.set(index(group));
                 }
             }
         }
@@ -256,27 +383,31 @@ impl Hunt<'_> {
                     return false;
                 }
                 (0..self.fair.len()).all(|number| {
-                    let unfair_to_wait = put_off.get(number).is_some_and(|flags| at(flags, group));
-                    let happens = taken.get(number).is_some_and(|flags| at(flags, group));
+                    let unfair_to_wait = put_off
+                        .get(number)
+                        .is_some_and(|flags| flags.get(index(group)));
+                    let happens = taken
+                        .get(number)
+                        .is_some_and(|flags| flags.get(index(group)));
                     unfair_to_wait || happens
                 })
             })
             .collect()
     }
 
-    fn way_in(&self, inside: &[bool], triggers: &[bool], doomed: &[bool]) -> Option<Vec<u32>> {
+    fn way_in(&self, inside: &[bool], triggers: &Bits, doomed: &[bool]) -> Option<Vec<u32>> {
         let all = u32::try_from(inside.len()).unwrap_or(NOWHERE);
         let mut sources: Vec<u32> = (0..all)
-            .filter(|state| at(triggers, *state) && at(inside, *state))
+            .filter(|state| triggers.holds(*state) && at(inside, *state))
             .collect();
-        sources.sort_unstable_by_key(|state| (read(self.depth, *state), *state));
+        sources.sort_unstable_by_key(|state| (self.depth.of_state(*state), *state));
         let mut sources = sources.into_iter().peekable();
         let mut seen = vec![false; inside.len()];
         let mut via = vec![NOWHERE; inside.len()];
         let mut frontier: Vec<u32> = Vec::new();
-        let mut level = read(self.depth, *sources.peek()?);
+        let mut level = self.depth.of_state(*sources.peek()?);
         loop {
-            while let Some(source) = sources.next_if(|state| read(self.depth, *state) <= level) {
+            while let Some(source) = sources.next_if(|state| self.depth.of_state(*state) <= level) {
                 if !at(&seen, source) {
                     put(&mut seen, source, true);
                     frontier.push(source);
@@ -295,7 +426,8 @@ impl Hunt<'_> {
             }
             let next_level = level.saturating_add(1);
             let mut next = Vec::new();
-            while let Some(source) = sources.next_if(|state| read(self.depth, *state) <= next_level)
+            while let Some(source) =
+                sources.next_if(|state| self.depth.of_state(*state) <= next_level)
             {
                 if !at(&seen, source) {
                     put(&mut seen, source, true);
@@ -303,16 +435,16 @@ impl Hunt<'_> {
                 }
             }
             for state in &frontier {
-                for edge in self.edges.out(*state) {
-                    if at(inside, edge.to) && !at(&seen, edge.to) {
-                        put(&mut seen, edge.to, true);
-                        put(&mut via, edge.to, *state);
-                        next.push(edge.to);
+                for &to in self.edges.targets(*state) {
+                    if at(inside, to) && !at(&seen, to) {
+                        put(&mut seen, to, true);
+                        put(&mut via, to, *state);
+                        next.push(to);
                     }
                 }
             }
             if next.is_empty() {
-                level = read(self.depth, *sources.peek()?);
+                level = self.depth.of_state(*sources.peek()?);
             } else {
                 level = next_level;
             }
@@ -331,17 +463,17 @@ impl Hunt<'_> {
         let mut queue = VecDeque::from([from]);
         let mut found = None;
         'search: while let Some(state) = queue.pop_front() {
-            for edge in self.edges.out(state) {
-                if read(&groups.of, edge.to) != group {
+            for &to in self.edges.targets(state) {
+                if read(&groups.of, to) != group {
                     continue;
                 }
-                if arrived(edge.to) {
-                    found = Some((edge.to, state));
+                if arrived(to) {
+                    found = Some((to, state));
                     break 'search;
                 }
-                if edge.to != from && !via.contains_key(&edge.to) {
-                    via.insert(edge.to, state);
-                    queue.push_back(edge.to);
+                if to != from && !via.contains_key(&to) {
+                    via.insert(to, state);
+                    queue.push_back(to);
                 }
             }
         }
@@ -372,7 +504,7 @@ impl Hunt<'_> {
             let can = |state: u32| {
                 self.possible
                     .get(number)
-                    .is_some_and(|flags| at(flags, state))
+                    .is_some_and(|flags| flags.holds(state))
             };
             let here = *lasso.states.last()?;
             let waited = lasso.states.iter().skip(begin).any(|state| !can(*state));
@@ -392,7 +524,7 @@ impl Hunt<'_> {
                     };
                     self.edges
                         .position(edge)
-                        .is_some_and(|at| part.counts(at, &edge))
+                        .is_some_and(|at| part.counts((self.edges, self.store), at, &edge))
                 });
             if waited || happened {
                 continue;
@@ -408,8 +540,11 @@ impl Hunt<'_> {
             let takes = |state: u32| {
                 self.edges
                     .indexed(state)
-                    .find(|(at, edge)| part.counts(*at, edge) && read(&groups.of, edge.to) == group)
-                    .map(|(_, edge)| *edge)
+                    .find(|(at, edge)| {
+                        part.counts((self.edges, self.store), *at, edge)
+                            && read(&groups.of, edge.to) == group
+                    })
+                    .map(|(_, edge)| edge)
             };
             if takes(here).is_none() {
                 let chain = self.route(here, group, groups, |state| takes(state).is_some())?;
@@ -432,8 +567,11 @@ impl Hunt<'_> {
         let mut before = Vec::new();
         let mut state = *chain.first()?;
         before.push(state);
-        while read(self.parents, state) != NOWHERE {
-            state = read(self.parents, state);
+        while let Some(parent) = usize::try_from(state)
+            .ok()
+            .and_then(|id| self.store.parent(id))
+        {
+            state = u32::try_from(parent).ok()?;
             before.push(state);
         }
         before.reverse();
@@ -448,7 +586,9 @@ impl Hunt<'_> {
     }
 
     fn lasso(&self, judged: &Judged) -> Hunted {
-        let inside: Vec<bool> = judged.reached.iter().map(|reached| !reached).collect();
+        let inside: Vec<bool> = (0..self.depth.states())
+            .map(|state| !judged.reached.holds(state))
+            .collect();
         let groups = groups(self.edges, &inside);
         let doomed = self.doomed(&inside, &groups);
         let Some(chain) = self.way_in(&inside, &judged.starts_here, &doomed) else {
@@ -459,7 +599,7 @@ impl Hunt<'_> {
         };
         let last = lasso.states.last().copied().unwrap_or(NOWHERE);
         if self.stays(last) {
-            lasso.stops_with_ways_out = !self.edges.out(last).is_empty();
+            lasso.stops_with_ways_out = self.edges.leaves(last);
             return Hunted::Run(lasso);
         }
         if self.turn(&mut lasso, &groups).is_none() {
@@ -471,38 +611,88 @@ impl Hunt<'_> {
 
 struct Kept {
     edges: Edges,
-    parents: Vec<u32>,
-    depth: Vec<u32>,
+    depth: Depths,
     fair: Vec<Part>,
-    possible: Vec<Vec<bool>>,
+    possible: Vec<Bits>,
 }
 
 impl Kept {
-    fn possible(&self, fair: &[Part]) -> Vec<Vec<bool>> {
-        fair.iter()
-            .map(|part| {
-                let mut flags = part
-                    .possible
-                    .clone()
-                    .unwrap_or_else(|| vec![false; self.parents.len()]);
-                for (at, edge) in self.edges.all.iter().enumerate() {
-                    if part.counts(at, edge) {
-                        put(&mut flags, edge.from, true);
+    fn possible(&self, (store, actions): (&Store, usize), fair: &mut [Part]) -> Vec<Bits> {
+        let states = usize::try_from(self.depth.states()).unwrap_or(0);
+        let mut found: Vec<Bits> = fair
+            .iter_mut()
+            .map(|part| part.possible.take().unwrap_or_else(|| Bits::new(states)))
+            .collect();
+        let mut direct: Vec<Vec<usize>> = vec![Vec::new(); actions];
+        for (number, part) in fair.iter().enumerate() {
+            if part.arrows.is_some() {
+                continue;
+            }
+            let plain = part.actions.iter();
+            let unwatched = part
+                .alike
+                .iter()
+                .filter(|each| each.over.is_empty())
+                .flat_map(|each| &each.actions);
+            for action in plain.chain(unwatched) {
+                if let Some(parts) = usize::try_from(*action)
+                    .ok()
+                    .and_then(|action| direct.get_mut(action))
+                    && !parts.contains(&number)
+                {
+                    parts.push(number);
+                }
+            }
+        }
+        if direct.iter().any(|parts| !parts.is_empty()) {
+            self.edges.each_taken(|edge| {
+                let parts = usize::try_from(edge.action)
+                    .ok()
+                    .and_then(|action| direct.get(action));
+                for number in parts.into_iter().flatten() {
+                    if let Some(flags) = found.get_mut(*number) {
+                        flags.mark(edge.from);
                     }
                 }
-                flags
-            })
-            .collect()
+            });
+        }
+        for (part, flags) in fair.iter_mut().zip(&mut found) {
+            let watched = part.alike.iter().any(|each| !each.over.is_empty());
+            if part.arrows.is_none() && !watched {
+                continue;
+            }
+            if part.arrows.is_none() {
+                let mut counted = Bits::new(self.edges.len());
+                for (at, edge) in self.edges.every() {
+                    if part.counts((&self.edges, store), at, &edge) {
+                        counted.set(at);
+                    }
+                }
+                part.arrows = Some(counted);
+            }
+            for (at, edge) in self.edges.every() {
+                if part.counts((&self.edges, store), at, &edge) {
+                    flags.mark(edge.from);
+                }
+            }
+        }
+        found
     }
 
-    fn hunt<'k>(&'k self, fair: &'k [Part], possible: &'k [Vec<bool>], stops: Stops) -> Hunt<'k> {
+    fn hunt<'k>(
+        &'k self,
+        store: &'k Store,
+        fair: &'k [Part],
+        possible: &'k [Bits],
+        stops: Stops,
+    ) -> Hunt<'k> {
         Hunt {
             edges: &self.edges,
+            store,
             fair,
             possible,
             stops,
             depth: &self.depth,
-            parents: &self.parents,
         }
     }
 }
@@ -516,7 +706,7 @@ struct Walked<'w> {
 
 struct Fair {
     parts: Vec<Part>,
-    possible: Vec<Vec<bool>>,
+    possible: Vec<Bits>,
 }
 
 pub(crate) struct Eventual {
@@ -525,6 +715,15 @@ pub(crate) struct Eventual {
 }
 
 impl Search<'_> {
+    pub(crate) fn judges_runs(&self) -> bool {
+        let only_rule = self.limits.only_rule.as_deref();
+        self.model
+            .runs
+            .eventually
+            .iter()
+            .any(|rule| asked(only_rule, &rule.id))
+    }
+
     fn asked(&self) -> Vec<&Eventually> {
         let only_rule = self.limits.only_rule.as_deref();
         self.model
@@ -535,37 +734,106 @@ impl Search<'_> {
             .collect()
     }
 
+    fn quick_tests<'a>(&self, rules: &[&'a Eventually]) -> (Vec<(Option<Quick>, Quick)>, Flat) {
+        let slots = self.store.slots();
+        let mut on_flat: Vec<&Expr> = Vec::new();
+        let mut quick = |code: &'a Code| {
+            if let Some(test) = code.packed_test(&slots, &[]) {
+                Quick::Packed(test)
+            } else {
+                on_flat.push(code.expr());
+                Quick::Flat(on_flat.len().saturating_sub(1))
+            }
+        };
+        let mut tests: Vec<(Option<Quick>, Quick)> = rules
+            .iter()
+            .map(|rule| (rule.after.as_ref().map(&mut quick), quick(&rule.reaches)))
+            .collect();
+        let flat = Flat::tests(self.model, &self.store.placed(&slots), &on_flat);
+        for test in tests
+            .iter_mut()
+            .flat_map(|(after, reaches)| after.iter_mut().chain([reaches]))
+        {
+            if let Quick::Flat(position) = test
+                && !flat.rule_compiled(*position)
+            {
+                *test = Quick::General;
+            }
+        }
+        (tests, flat)
+    }
+
     fn judge_runs(&self, rules: &[&Eventually]) -> Vec<Judged> {
         let states = self.store.len();
+        let fields = self.model.fields.len();
+        let (tests, flat) = self.quick_tests(rules);
+        let mut machine = flat.machine();
         let mut judged: Vec<Judged> = rules
             .iter()
             .map(|_| Judged {
-                starts_here: vec![false; states],
-                reached: vec![false; states],
+                starts_here: Bits::new(states),
+                reached: Bits::new(states),
                 faulted: None,
             })
             .collect();
+        let decoder = self.store.decoder();
         let (mut row, mut values) = (Vec::new(), Vec::new());
         for id in 0..states {
-            self.store.read_values(id, &mut row, &mut values);
+            let is_row = self.store.read_state(id, &mut row, &mut values);
             let is_start = self.store.parent(id).is_none();
-            for (rule, found) in rules.iter().zip(&mut judged) {
+            let mut loaded = None;
+            for ((rule, (after_test, reaches_test)), found) in
+                rules.iter().zip(&tests).zip(&mut judged)
+            {
                 if found.faulted.is_some() {
                     continue;
                 }
-                let mut frame = Frame::new(&values, rule.slots);
-                let starts = match &rule.after {
-                    Some(after) => after.truth(&mut frame),
-                    None => Ok(is_start),
+                let mut answer = |test: &Quick| {
+                    if !is_row {
+                        return None;
+                    }
+                    match test {
+                        Quick::Packed(test) => test.holds(&row),
+                        Quick::Flat(position) => {
+                            if *loaded.get_or_insert_with(|| flat.load(&mut machine, &row)) {
+                                flat.rule(*position, &mut machine)
+                            } else {
+                                None
+                            }
+                        }
+                        Quick::General => None,
+                    }
                 };
-                let reaches = rule.reaches.truth(&mut frame);
+                let quickly = match after_test {
+                    None => Some(is_start),
+                    Some(test) => answer(test),
+                }
+                .and_then(|starts| Some((starts, answer(reaches_test)?)));
+                let (starts, reaches) = if let Some((starts, reaches)) = quickly {
+                    (Ok(starts), Ok(reaches))
+                } else {
+                    if values.len() != fields {
+                        match &decoder {
+                            Some(decoder) if is_row => decoder.decode(&row, &mut values),
+                            _ => {
+                                self.store.read_values(id, &mut row, &mut values);
+                            }
+                        }
+                    }
+                    let mut frame = Frame::new(&values, rule.slots);
+                    let starts = match &rule.after {
+                        Some(after) => after.truth(&mut frame),
+                        None => Ok(is_start),
+                    };
+                    (starts, rule.reaches.truth(&mut frame))
+                };
                 match (starts, reaches) {
                     (Ok(starts), Ok(reaches)) => {
-                        if let Some(flag) = found.starts_here.get_mut(id) {
-                            *flag = starts;
+                        if starts {
+                            found.starts_here.set(id);
                         }
-                        if let Some(flag) = found.reached.get_mut(id) {
-                            *flag = reaches;
+                        if reaches {
+                            found.reached.set(id);
                         }
                     }
                     (Err(fault), _) | (_, Err(fault)) => found.faulted = Some((id, fault)),
@@ -609,30 +877,14 @@ impl Search<'_> {
         }
     }
 
-    fn kept(&self, taken: Option<Vec<Edge>>) -> Option<Kept> {
-        if self.arrows.lost {
+    fn kept(&self, taken: Option<Arrows>) -> Option<Kept> {
+        let arrows = taken.unwrap_or_else(|| self.arrows.clone());
+        if arrows.lost {
             return None;
         }
         let states = self.store.len();
-        let edges = Edges::of(taken.unwrap_or_else(|| self.arrows.list.clone()), states)?;
-        let parents: Vec<u32> = (0..states)
-            .map(|id| {
-                self.store
-                    .parent(id)
-                    .and_then(|parent| u32::try_from(parent).ok())
-                    .unwrap_or(NOWHERE)
-            })
-            .collect();
-        let mut depth = vec![0_u32; states];
-        for id in 0..states {
-            let parent = parents.get(id).copied().unwrap_or(NOWHERE);
-            if parent != NOWHERE {
-                let above = read(&depth, parent).saturating_add(1);
-                if let Some(place) = depth.get_mut(id) {
-                    *place = above;
-                }
-            }
-        }
+        let edges = Edges::of(arrows, states)?;
+        let depth = Depths::of(&self.store);
         let fair: Vec<Part> = self
             .model
             .runs
@@ -641,18 +893,20 @@ impl Search<'_> {
             .filter_map(|action| u32::try_from(*action).ok())
             .map(|action| Part {
                 actions: vec![action],
+                alike: Vec::new(),
                 arrows: None,
                 possible: None,
             })
             .collect();
         let mut kept = Kept {
             edges,
-            parents,
             depth,
-            fair,
+            fair: Vec::new(),
             possible: Vec::new(),
         };
-        kept.possible = kept.possible(&kept.fair);
+        let mut fair = fair;
+        kept.possible = kept.possible((&self.store, self.model.actions.len()), &mut fair);
+        kept.fair = fair;
         Some(kept)
     }
 
@@ -663,25 +917,29 @@ impl Search<'_> {
         for (number, part) in fairness.actions.iter().enumerate() {
             let narrowed = part.iter().any(|position| *position >= actions);
             let steps = self.steps_of(part);
-            let arrows = if steps.iter().any(|step| step.alone.is_some()) {
-                walked.push(Walked {
-                    number,
-                    part,
-                    steps,
-                    narrowed,
-                });
-                None
-            } else if narrowed {
-                Some(self.counted(part, &steps, edges)?)
-            } else {
-                None
+            let plain: Vec<u32> = part
+                .iter()
+                .filter(|position| **position < actions)
+                .filter_map(|position| u32::try_from(*position).ok())
+                .collect();
+            let alike: Option<Vec<Alike>> = steps.iter().map(|step| self.alike(step)).collect();
+            let (arrows, alike) = match alike {
+                _ if !narrowed => (None, Vec::new()),
+                Some(alike) => (None, alike),
+                None if steps.iter().any(|step| step.alone.is_some()) => {
+                    walked.push(Walked {
+                        number,
+                        part,
+                        steps,
+                        narrowed,
+                    });
+                    (None, Vec::new())
+                }
+                None => (Some(self.counted(part, &steps, edges)), Vec::new()),
             };
             parts.push(Part {
-                actions: part
-                    .iter()
-                    .filter(|position| **position < actions)
-                    .filter_map(|position| u32::try_from(*position).ok())
-                    .collect(),
+                actions: plain,
+                alike,
                 arrows,
                 possible: None,
             });
@@ -692,6 +950,45 @@ impl Search<'_> {
         Some(parts)
     }
 
+    fn alike(&self, step: &FairStep) -> Option<Alike> {
+        let (actions, any_target) = match &step.alone {
+            None if step.inputs.is_empty() => (vec![u32::try_from(step.action).ok()?], false),
+            None => return None,
+            Some(alone) => (self.matched(alone)?, true),
+        };
+        Some(Alike {
+            actions,
+            over: step.over.clone(),
+            any_target,
+        })
+    }
+
+    fn matched(&self, alone: &Alone) -> Option<Vec<u32>> {
+        if self.trouble.is_some() || self.outside.is_some() {
+            return None;
+        }
+        let model = self.model;
+        alone
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(way, action)| {
+                let way_picks = picks_for(&alone.picks, way);
+                let found = model
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .position(|(position, known)| {
+                        same_way(
+                            (action, &way_picks),
+                            (known, &picks_for(&model.runs.picks, position)),
+                        )
+                    })?;
+                u32::try_from(found).ok()
+            })
+            .collect()
+    }
+
     fn steps_of(&self, part: &[usize]) -> Vec<&FairStep> {
         let actions = self.model.actions.len();
         part.iter()
@@ -700,28 +997,27 @@ impl Search<'_> {
             .collect()
     }
 
-    fn counted(&self, part: &[usize], steps: &[&FairStep], edges: &Edges) -> Option<Vec<bool>> {
-        edges
-            .all
-            .iter()
-            .map(|edge| {
-                let action = usize::try_from(edge.action).unwrap_or(usize::MAX);
-                Some(
-                    part.contains(&action)
-                        || steps
-                            .iter()
-                            .any(|step| step.action == action && self.takes(step, edge)),
-                )
-            })
-            .collect()
+    fn counted(&self, part: &[usize], steps: &[&FairStep], edges: &Edges) -> Bits {
+        let mut flags = Bits::new(edges.len());
+        for (at, edge) in edges.every() {
+            let action = usize::try_from(edge.action).unwrap_or(usize::MAX);
+            let counts = part.contains(&action)
+                || steps
+                    .iter()
+                    .any(|step| step.action == action && self.takes(step, &edge));
+            if counts {
+                flags.set(at);
+            }
+        }
+        flags
     }
 
     fn walk(&self, walked: &[Walked<'_>], edges: &Edges, parts: &mut [Part]) -> Option<()> {
         let states = self.store.len();
         let mut possible = vec![Vec::with_capacity(states); walked.len()];
-        let mut arrows: Vec<Vec<bool>> = walked
+        let mut arrows: Vec<Bits> = walked
             .iter()
-            .map(|each| vec![false; if each.narrowed { edges.all.len() } else { 0 }])
+            .map(|each| Bits::new(if each.narrowed { edges.len() } else { 0 }))
             .collect();
         let mut ways: Vec<Vec<Option<Vec<Way>>>> = Vec::with_capacity(walked.len());
         for from in 0..states {
@@ -751,18 +1047,18 @@ impl Search<'_> {
                         || self.taken_by_some(
                             &each.steps,
                             listed,
-                            (&before, &mut after, edge),
+                            (&before, &mut after, &edge),
                             action,
                         )?;
-                    if let Some(flag) = flags.get_mut(at) {
-                        *flag = counts;
+                    if counts {
+                        flags.set(at);
                     }
                 }
             }
         }
         for ((each, possible), arrows) in walked.iter().zip(possible).zip(arrows) {
             if let Some(part) = parts.get_mut(each.number) {
-                part.possible = Some(possible);
+                part.possible = Some(Bits::of_flags(&possible));
                 part.arrows = each.narrowed.then_some(arrows);
             }
         }
@@ -840,7 +1136,7 @@ impl Search<'_> {
         }
     }
 
-    pub(crate) fn eventually(&self, taken: Option<Vec<Edge>>) -> Eventual {
+    pub(crate) fn eventually(&self, taken: Option<Arrows>) -> Eventual {
         let rules = self.asked();
         let whole = self.reason.is_none() && !self.cut_short && !rules.is_empty();
         let Some(kept) = whole.then(|| self.kept(taken)).flatten() else {
@@ -850,6 +1146,7 @@ impl Search<'_> {
             };
         };
         let hunt = kept.hunt(
+            &self.store,
             &kept.fair,
             &kept.possible,
             Stops::WhereNothingChangesTheState,
@@ -872,8 +1169,9 @@ impl Search<'_> {
                     Some(fairness) => {
                         let known = worked_out.iter().position(|(seen, _)| *seen == fairness);
                         let at = known.unwrap_or_else(|| {
-                            let fair = self.parts(fairness, &kept.edges).map(|parts| Fair {
-                                possible: kept.possible(&parts),
+                            let fair = self.parts(fairness, &kept.edges).map(|mut parts| Fair {
+                                possible: kept
+                                    .possible((&self.store, self.model.actions.len()), &mut parts),
                                 parts,
                             });
                             worked_out.push((fairness, fair));
@@ -904,7 +1202,7 @@ impl Search<'_> {
                         } else {
                             Stops::WhereNothingFairChangesTheState
                         };
-                        kept.hunt(fair, possible, stops).lasso(&judged)
+                        kept.hunt(&self.store, fair, possible, stops).lasso(&judged)
                     }
                 };
                 match hunted {
@@ -1038,4 +1336,45 @@ fn listed(
         )?;
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Depths;
+    use crate::store::{Lookup, Store, hash_words};
+    use earnest_ir::Field;
+    use earnest_value::{Domain, Symbols, Value};
+
+    fn store_with_parents(parents: &[Option<usize>]) -> Store {
+        let mut symbols = Symbols::default();
+        let fields = [Field {
+            name: "n".to_owned(),
+            sym: symbols.intern("n"),
+            domain: Domain::Int { lo: 0, hi: 99 },
+            starts: Vec::new(),
+            guess: None,
+        }];
+        let mut store = Store::new(&fields, 100, Lookup::Id);
+        for (n, parent) in (0_i64..).zip(parents) {
+            let mut row = Vec::new();
+            assert!(store.encode(&[Value::Int(n)], &mut row), "in the domain");
+            store.place(&row, hash_words(&row), *parent, 100);
+        }
+        store
+    }
+
+    fn depths(store: &Store) -> (bool, Vec<u32>) {
+        let depth = Depths::of(store);
+        let states = depth.states();
+        let each = (0..states).map(|state| depth.of_state(state)).collect();
+        (matches!(depth, Depths::Each(_)), each)
+    }
+
+    #[test]
+    fn a_state_found_after_a_deeper_one_still_gets_the_depth_of_its_parent_plus_one() {
+        let in_levels = store_with_parents(&[None, Some(0), Some(0), Some(1), Some(2)]);
+        assert_eq!(depths(&in_levels), (false, vec![0, 1, 1, 2, 2]));
+        let out_of_levels = store_with_parents(&[None, Some(0), Some(1), Some(0), Some(3)]);
+        assert_eq!(depths(&out_of_levels), (true, vec![0, 1, 2, 1, 2]));
+    }
 }

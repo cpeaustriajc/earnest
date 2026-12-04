@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::support::{Run, Sandbox, model, repository, rule};
+use crate::support::{Run, Sandbox, actions, model, repository, rule};
 
 const FIXTURES: &str = "crates/earnest_quint/fixtures";
 
@@ -198,5 +198,44 @@ fn the_owners_fairness_per_buyer_of_an_action_given_the_buyer_holds_and_one_buye
             ("OnlyBuyerOne#2", "broken"),
         ]),
         "TLC: EveryBuyerFinishes holds; fair to `finish(1)` alone, buyer 2 may never finish\n{run}"
+    );
+}
+
+#[test]
+fn fairness_of_an_action_the_step_takes_as_written_is_judged_as_when_the_step_puts_a_condition_around_it()
+ {
+    let sandbox = Sandbox::empty();
+    let path = repository().join(FIXTURES).join("fairmatched.qnt");
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} can't be read: {error}", path.display()));
+    sandbox.write("models/fairmatched.qnt", &text);
+    let run = sandbox.earnest(&["verify", "models/fairmatched.qnt", "--json"]);
+    run.exits(1);
+    let report = run.json();
+    let expected = pairs(&[
+        ("rules", "broken"),
+        ("rules#2", "broken"),
+        ("rules#3", "broken"),
+        ("rules#4", "broken"),
+        ("rules#5", "holds"),
+        ("rules#6", "broken"),
+        ("rules#7", "holds"),
+        ("rules#8", "holds"),
+    ]);
+    assert_eq!(
+        verdicts(&report, "Direct"),
+        expected,
+        "TLC: `warm` and `cool` may take turns for ever; `warm` never changes `lid`, so a run \
+         fair to it over `lid` may stop at once; only `note(1)` is fair in `notedOne`\n{run}"
+    );
+    assert_eq!(
+        actions(&rule(model(&report, "Direct"), "rules#2")["path"]),
+        ["warm", "cool"],
+        "a `warm` step is a step that `boost` alone gives, so the loop is fair to `boost`\n{run}"
+    );
+    assert_eq!(
+        model(&report, "Direct")["rules"],
+        model(&report, "Wrapped")["rules"],
+        "the condition `heat >= 0` holds in every state, so both find the same paths\n{run}"
     );
 }

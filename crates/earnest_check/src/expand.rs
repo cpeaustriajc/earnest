@@ -3,7 +3,7 @@ use crate::picks::{Cursor, Next, sets_of};
 use crate::store::{Decoder, RangeSlot, RowLayout, Store, hash_words};
 use earnest_ir::{
     Action, Code, Expr, Fault, Flat, Frame, Input, Machine, Model, PackedTest, PackedUpdate,
-    Placed, Scalar, Slot, Spare, Wanted,
+    Scalar, Slot, Spare, Wanted,
 };
 use earnest_value::Value;
 use hashbrown::HashTable;

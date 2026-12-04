@@ -172,7 +172,10 @@ impl Code {
         }
     }
 
-    fn is_of_any_size(&self) -> bool {
+    /// Whether its whole numbers have any size, as [`Code::of_any_size`] makes them. Two codes
+    /// of the same expression give the same values only when this is the same for both.
+    #[must_use]
+    pub fn is_of_any_size(&self) -> bool {
         self.any_size
     }
 
