@@ -30,12 +30,8 @@ impl Table {
         self.order.clone()
     }
 
-    pub(crate) fn sorted(&self) -> Vec<(u64, &Value)> {
-        let mut sorted: Vec<(u64, &Value)> = self
-            .entries
-            .iter()
-            .map(|(id, value)| (*id, value))
-            .collect();
+    pub(crate) fn into_sorted(self) -> Vec<(u64, Value)> {
+        let mut sorted: Vec<(u64, Value)> = self.entries.into_iter().collect();
         sorted.sort_by_key(|(id, _)| *id);
         sorted
     }

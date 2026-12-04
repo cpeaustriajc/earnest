@@ -135,6 +135,38 @@ impl Entry {
         }
     }
 
+    pub(crate) fn of_fields(fields: Vec<(String, Json)>) -> Self {
+        Self {
+            fields: fields
+                .into_iter()
+                .map(|(key, value)| {
+                    let kept = (value != Json::Null).then(|| Arc::new(value));
+                    (Arc::from(key.as_str()), kept)
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn into_written(mut self) -> Json {
+        let written = |value: Option<Arc<Json>>| {
+            value.map_or(Json::Null, |value| {
+                Arc::try_unwrap(value).unwrap_or_else(|shared| Json::clone(&shared))
+            })
+        };
+        let fields = match Arc::get_mut(&mut self.fields) {
+            Some(fields) => fields
+                .iter_mut()
+                .map(|(key, value)| ((**key).to_owned(), written(value.take())))
+                .collect(),
+            None => self
+                .fields
+                .iter()
+                .map(|(key, value)| ((**key).to_owned(), written(value.clone())))
+                .collect(),
+        };
+        Json::Object(fields)
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Json> {
         self.fields
             .iter()

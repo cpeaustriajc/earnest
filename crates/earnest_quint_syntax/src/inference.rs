@@ -10,7 +10,7 @@ mod substitution;
 mod tests;
 mod value;
 
-use crate::effects::{Schemes, TypeOf, TypePass};
+use crate::effects::{Schemes, TypePass};
 use crate::files::Parsed;
 use crate::ids::Ids;
 use crate::inference::application::Resolver;
@@ -35,7 +35,25 @@ pub(crate) fn printed_type(written: &Json) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Printed {
     pub(crate) boolean: bool,
-    pub(crate) text: String,
+    pub(crate) scheme: Scheme,
+}
+
+#[cfg(test)]
+impl Printed {
+    pub(crate) fn of_kind(kind: &str) -> Self {
+        Self {
+            boolean: kind == "bool",
+            scheme: Scheme::plain(Value::object(vec![("kind", Value::text(kind))])),
+        }
+    }
+}
+
+impl Printed {
+    /// The scheme as Quint's `typeSchemeToString` prints it, written when asked: few checks
+    /// print a type, and a file's types can be large.
+    pub(crate) fn text(&self) -> String {
+        scheme_text(&self.scheme)
+    }
 }
 
 /// What Quint's type passes leave, module by module in phase 2's order.
@@ -165,16 +183,8 @@ pub(crate) fn analyze_within(
         printed: BTreeMap::new(),
         errors: Vec::new(),
         application_errors: Vec::new(),
-        declarations: modules_resolved
-            .iter()
-            .map(|(declarations, _)| declarations.iter().map(Value::to_json).collect())
-            .collect(),
-        resolved_table: context
-            .table
-            .sorted()
-            .into_iter()
-            .map(|(id, entry)| (id, entry.to_json()))
-            .collect(),
+        declarations: Vec::new(),
+        resolved_table: Vec::new(),
         crash: None,
         rounds: 0,
         depth: 0,
@@ -198,6 +208,8 @@ pub(crate) fn analyze_within(
         results.too_large = Some(node_limit);
         results.crash = Some((format!("more than {node_limit} type nodes"), None));
         results.table = Json::Object(Vec::new());
+        drop(inferrer);
+        written_resolved(&mut results, modules_resolved, context.table);
         return results;
     }
     results.rounds = substitution::most_rounds();
@@ -214,7 +226,7 @@ pub(crate) fn analyze_within(
                 *id,
                 Printed {
                     boolean: scheme.value.kind() == "bool",
-                    text: scheme_text(scheme),
+                    scheme: scheme.clone(),
                 },
             )
         })
@@ -239,7 +251,30 @@ pub(crate) fn analyze_within(
             })
             .collect(),
     );
+    drop(inferrer);
+    written_resolved(&mut results, modules_resolved, context.table);
     results
+}
+
+fn written_resolved(
+    results: &mut TypeResults,
+    modules_resolved: Vec<(Vec<Value>, usize)>,
+    table: Table,
+) {
+    results.declarations = modules_resolved
+        .into_iter()
+        .map(|(declarations, _)| {
+            declarations
+                .into_iter()
+                .map(|declaration| declaration.to_json())
+                .collect()
+        })
+        .collect();
+    results.resolved_table = table
+        .into_sorted()
+        .into_iter()
+        .map(|(id, entry)| (id, entry.to_json()))
+        .collect();
 }
 
 pub(crate) fn types_of_added(
@@ -373,14 +408,14 @@ impl Parsed {
         let modules: Vec<Json> = self
             .modules()
             .iter()
-            .zip(&results.declarations)
-            .map(|(module, declarations)| match module {
+            .zip(results.declarations)
+            .map(|(module, mut declarations)| match module {
                 Json::Object(fields) => Json::Object(
                     fields
                         .iter()
                         .map(|(key, value)| {
                             if key == "declarations" {
-                                (key.clone(), Json::List(declarations.clone()))
+                                (key.clone(), Json::List(std::mem::take(&mut declarations)))
                             } else {
                                 (key.clone(), value.clone())
                             }
@@ -390,32 +425,31 @@ impl Parsed {
                 other => other.clone(),
             })
             .collect();
-        let pass = TypePass {
-            types: results
-                .printed
-                .iter()
-                .map(|(id, printed)| {
-                    (
-                        *id,
-                        TypeOf {
-                            boolean: printed.boolean,
-                            text: printed.text.clone(),
-                        },
-                    )
-                })
-                .collect(),
-            errors: results.errors.clone(),
-            application_errors: results.application_errors.clone(),
-            modules: Some(modules.clone()),
+        let mut aside: BTreeMap<u64, Json> = BTreeMap::new();
+        let mut pass = TypePass {
+            types: results.printed.into_iter().collect(),
+            errors: results.errors,
+            application_errors: results.application_errors,
+            modules: Some(modules),
             table: Some(
                 results
                     .resolved_table
-                    .iter()
-                    .map(|(id, entry)| (*id, Entry::of(entry)))
+                    .into_iter()
+                    .map(|(id, mut entry)| {
+                        if let Json::Object(fields) = &mut entry {
+                            return (id, Entry::of_fields(std::mem::take(fields)));
+                        }
+                        let read = Entry::of(&entry);
+                        aside.insert(id, entry);
+                        (id, read)
+                    })
                     .collect(),
             ),
         };
         let (effects, schemes) = self.analyzed_with_schemes(&pass)?;
+        let modules = pass.modules.take().unwrap_or_default();
+        let table = pass.table.take().unwrap_or_default();
+        drop(pass);
         let output = Json::object(vec![
             ("stage", Json::text("typechecking")),
             ("warnings", Json::List(Vec::new())),
@@ -423,10 +457,12 @@ impl Parsed {
             (
                 "table",
                 Json::Object(
-                    results
-                        .resolved_table
+                    table
                         .into_iter()
-                        .map(|(id, entry)| (id.to_string(), entry))
+                        .map(|(id, entry)| {
+                            let written = aside.remove(&id).unwrap_or_else(|| entry.into_written());
+                            (id.to_string(), written)
+                        })
                         .collect(),
                 ),
             ),

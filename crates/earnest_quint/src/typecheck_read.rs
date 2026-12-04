@@ -8,8 +8,9 @@ use std::marker::PhantomData;
 
 const ID: &str = "id";
 const IMPORTED_FROM: &str = "importedFrom";
-const READ_OF_AN_ENTRY: [&str; 6] = ["kind", ID, "depth", "name", "shadowing", IMPORTED_FROM];
-const READ_OF_AN_IMPORT: [&str; 2] = ["kind", ID];
+pub(crate) const READ_OF_AN_ENTRY: [&str; 6] =
+    ["kind", ID, "depth", "name", "shadowing", IMPORTED_FROM];
+pub(crate) const READ_OF_AN_IMPORT: [&str; 2] = ["kind", ID];
 
 type Fields<'s> = BTreeMap<String, &'s RawValue>;
 

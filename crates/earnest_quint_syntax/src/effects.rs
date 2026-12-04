@@ -958,7 +958,7 @@ pub(crate) fn namespaced(effect: &Effect, namespaces: &[String], origins: &mut u
 
 #[derive(Default)]
 pub(crate) struct TypePass {
-    pub(crate) types: HashMap<u64, TypeOf>,
+    pub(crate) types: HashMap<u64, crate::inference::Printed>,
     pub(crate) errors: Vec<(usize, Raised)>,
     pub(crate) application_errors: Vec<(usize, Raised)>,
     pub(crate) modules: Option<Vec<Json>>,
@@ -1002,7 +1002,7 @@ impl crate::files::Parsed {
         let type_of = |id: u64| {
             types.types.get(&id).map(|found| TypeOf {
                 boolean: found.boolean,
-                text: found.text.clone(),
+                text: found.text(),
             })
         };
         let modules = types.modules.as_deref().unwrap_or_else(|| self.modules());

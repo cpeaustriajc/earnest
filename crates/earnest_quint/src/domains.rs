@@ -1060,7 +1060,33 @@ impl<'e> Env<'e> {
         Abs::Record(pairs)
     }
 
+    fn held(&self, expr: &Expr) -> Option<&Abs> {
+        match expr {
+            Expr::Field(position) => self.fields.get(*position),
+            Expr::Local(slot) => self
+                .locals
+                .iter()
+                .rev()
+                .find(|(bound, _)| bound == slot)
+                .map(|(_, value)| value),
+            Expr::Get(inner, name) => match self.held(inner)? {
+                Abs::Record(fields) => fields
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, value)| value),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn eval_get(&mut self, inner: &'e Expr, name: Sym) -> Abs {
+        if let Some(Abs::Record(fields)) = self.held(inner) {
+            return fields
+                .iter()
+                .find(|(field, _)| *field == name)
+                .map_or(Abs::Bottom, |(_, value)| value.clone());
+        }
         match self.eval(inner) {
             Abs::Bottom => Abs::Bottom,
             Abs::Record(fields) => fields
@@ -1786,7 +1812,7 @@ pub(crate) struct Inferred {
 }
 
 impl Inferred {
-    fn unchanged(initial: &[Domain]) -> Self {
+    pub(crate) fn unchanged(initial: &[Domain]) -> Self {
         Self {
             domains: initial.to_vec(),
             guesses: vec![None; initial.len()],
