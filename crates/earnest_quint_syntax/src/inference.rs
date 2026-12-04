@@ -209,7 +209,7 @@ pub(crate) fn analyze_within(
         results.crash = Some((format!("more than {node_limit} type nodes"), None));
         results.table = Json::Object(Vec::new());
         drop(inferrer);
-        written_resolved(&mut results, modules_resolved, &context);
+        written_resolved(&mut results, modules_resolved, context.table);
         return results;
     }
     results.rounds = substitution::most_rounds();
@@ -252,22 +252,26 @@ pub(crate) fn analyze_within(
             .collect(),
     );
     drop(inferrer);
-    written_resolved(&mut results, modules_resolved, &context);
+    written_resolved(&mut results, modules_resolved, context.table);
     results
 }
 
 fn written_resolved(
     results: &mut TypeResults,
     modules_resolved: Vec<(Vec<Value>, usize)>,
-    context: &Context,
+    table: Table,
 ) {
     results.declarations = modules_resolved
         .into_iter()
-        .map(|(declarations, _)| declarations.iter().map(Value::to_json).collect())
+        .map(|(declarations, _)| {
+            declarations
+                .into_iter()
+                .map(|declaration| declaration.to_json())
+                .collect()
+        })
         .collect();
-    results.resolved_table = context
-        .table
-        .sorted()
+    results.resolved_table = table
+        .into_sorted()
         .into_iter()
         .map(|(id, entry)| (id, entry.to_json()))
         .collect();
@@ -421,6 +425,7 @@ impl Parsed {
                 other => other.clone(),
             })
             .collect();
+        let mut aside: BTreeMap<u64, Json> = BTreeMap::new();
         let mut pass = TypePass {
             types: results.printed.into_iter().collect(),
             errors: results.errors,
@@ -429,13 +434,21 @@ impl Parsed {
             table: Some(
                 results
                     .resolved_table
-                    .iter()
-                    .map(|(id, entry)| (*id, Entry::of(entry)))
+                    .into_iter()
+                    .map(|(id, mut entry)| {
+                        if let Json::Object(fields) = &mut entry {
+                            return (id, Entry::of_fields(std::mem::take(fields)));
+                        }
+                        let read = Entry::of(&entry);
+                        aside.insert(id, entry);
+                        (id, read)
+                    })
                     .collect(),
             ),
         };
         let (effects, schemes) = self.analyzed_with_schemes(&pass)?;
         let modules = pass.modules.take().unwrap_or_default();
+        let table = pass.table.take().unwrap_or_default();
         drop(pass);
         let output = Json::object(vec![
             ("stage", Json::text("typechecking")),
@@ -444,10 +457,12 @@ impl Parsed {
             (
                 "table",
                 Json::Object(
-                    results
-                        .resolved_table
+                    table
                         .into_iter()
-                        .map(|(id, entry)| (id.to_string(), entry))
+                        .map(|(id, entry)| {
+                            let written = aside.remove(&id).unwrap_or_else(|| entry.into_written());
+                            (id.to_string(), written)
+                        })
                         .collect(),
                 ),
             ),
