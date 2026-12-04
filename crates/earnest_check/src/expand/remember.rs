@@ -31,6 +31,7 @@ struct Held {
     words: Vec<u64>,
     lookups: u64,
     hits: u64,
+    judged: bool,
     given_up: bool,
 }
 
@@ -160,14 +161,15 @@ impl Answers {
                 .and_then(|length| held.words.get(start..start.checked_add(length)?))
                 .map_or(Recalled::Off, |offers| Recalled::Found(offers.to_vec()));
         }
-        if held.lookups == LOOKUPS_BEFORE_JUDGING
-            && held.hits.saturating_mul(LOOKUPS_FOR_EACH_HIT_KEPT) < held.lookups
-        {
-            *held = Held {
-                given_up: true,
-                ..Held::default()
-            };
-            return Recalled::Off;
+        if !held.judged && held.lookups >= LOOKUPS_BEFORE_JUDGING {
+            held.judged = true;
+            if held.hits.saturating_mul(LOOKUPS_FOR_EACH_HIT_KEPT) < held.lookups {
+                *held = Held {
+                    given_up: true,
+                    ..Held::default()
+                };
+                return Recalled::Off;
+            }
         }
         Recalled::Missing
     }
@@ -351,5 +353,83 @@ pub(super) fn every_pick_remembering(
             }
             tally
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Answers, Base, Held, LOOKUPS_BEFORE_JUDGING, LOOKUPS_FOR_EACH_HIT_KEPT, MOST_BYTES,
+        Recalled, Recording, Successors, Value,
+    };
+    use rustc_hash::FxBuildHasher;
+    use std::hash::BuildHasher;
+    use std::sync::Mutex;
+
+    struct Nowhere;
+
+    impl Successors for Nowhere {
+        fn offer(&mut self, _: usize, _: usize, _: Base<'_>, _: &[(usize, Value)]) -> bool {
+            false
+        }
+
+        fn offer_row(&mut self, _: usize, _: usize, _: &[u64], _: u64) -> bool {
+            false
+        }
+    }
+
+    const KEPT: u64 = 0;
+
+    fn holding_one_answer() -> Answers {
+        let answers = Answers {
+            reads: Box::new([(0, 1)]),
+            key_words: 1,
+            written: Box::new([0]),
+            most_bytes: MOST_BYTES,
+            held: Mutex::new(Held::default()),
+        };
+        let recording = Recording {
+            sink: &mut Nowhere,
+            written: &[0],
+            row: Vec::new(),
+            offers: Vec::new(),
+            count: 0,
+            rows_only: true,
+        };
+        answers.keep(&[KEPT], FxBuildHasher.hash_one([KEPT]), &recording);
+        answers
+    }
+
+    fn recall(answers: &Answers, key: u64) -> Recalled {
+        answers.recall(&[key], FxBuildHasher.hash_one([key]))
+    }
+
+    #[test]
+    fn a_table_hit_at_the_lookup_that_is_judged_is_judged_at_the_next_miss() {
+        let answers = holding_one_answer();
+        for missing in 1..LOOKUPS_BEFORE_JUDGING {
+            assert!(matches!(recall(&answers, missing), Recalled::Missing));
+        }
+        assert!(matches!(recall(&answers, KEPT), Recalled::Found(_)));
+        assert!(
+            matches!(recall(&answers, LOOKUPS_BEFORE_JUDGING), Recalled::Off),
+            "one hit in more than {LOOKUPS_FOR_EACH_HIT_KEPT} lookups gives the table up"
+        );
+        assert!(matches!(recall(&answers, KEPT), Recalled::Off), "for good");
+    }
+
+    #[test]
+    fn a_table_kept_when_judged_is_not_judged_again() {
+        let answers = holding_one_answer();
+        for _ in 1..LOOKUPS_BEFORE_JUDGING {
+            assert!(matches!(recall(&answers, KEPT), Recalled::Found(_)));
+        }
+        for missing in 1..=LOOKUPS_BEFORE_JUDGING * LOOKUPS_FOR_EACH_HIT_KEPT {
+            assert!(
+                matches!(recall(&answers, missing), Recalled::Missing),
+                "miss {missing}"
+            );
+        }
+        assert!(matches!(recall(&answers, KEPT), Recalled::Found(_)));
     }
 }
