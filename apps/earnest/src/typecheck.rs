@@ -155,3 +155,77 @@ fn most_id(json: &Json) -> u64 {
         _ => 0,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::read_from;
+    use crate::quint::{front_end, with_front_end};
+    use earnest_quint::Typechecked;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    const FOLDERS: [&str; 3] = [
+        "tasks/quint/setups",
+        "tasks/quint/imports",
+        "tasks/quint/views/numbers",
+    ];
+
+    fn specs() -> Vec<PathBuf> {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found: Vec<PathBuf> = FOLDERS
+            .iter()
+            .flat_map(|folder| {
+                fs::read_dir(repository.join(folder))
+                    .unwrap_or_else(|error| panic!("{folder} can't be listed: {error}"))
+                    .map(|entry| entry.expect("an entry of the folder").path())
+            })
+            .filter(|path| path.extension().is_some_and(|extension| extension == "qnt"))
+            .collect();
+        found.sort();
+        found
+    }
+
+    const SHOWN: usize = 80;
+    const NOTHING: &str = "nothing";
+
+    fn written(typechecked: Option<Typechecked>) -> String {
+        typechecked.map_or_else(|| NOTHING.to_owned(), |read| format!("{read:?}"))
+    }
+
+    fn from(text: &str, at: usize) -> String {
+        text.get(at..)
+            .unwrap_or_default()
+            .chars()
+            .take(SHOWN)
+            .collect()
+    }
+
+    #[test]
+    fn a_typecheck_read_from_its_values_is_the_one_read_from_its_text() {
+        let specs = specs();
+        assert!(!specs.is_empty(), "no spec to typecheck in {FOLDERS:?}");
+        for spec in specs {
+            let shown = spec.to_string_lossy().into_owned();
+            let (ours, theirs) = with_front_end(|| {
+                let output = front_end(&shown).ok()?.typecheck().ok()?;
+                Some((
+                    written(read_from(&output)),
+                    written(Typechecked::read(&output.to_string())),
+                ))
+            })
+            .unwrap_or_else(|| panic!("{shown}: the front end typechecks it"));
+            let at = ours
+                .bytes()
+                .zip(theirs.bytes())
+                .take_while(|(left, right)| left == right)
+                .count();
+            assert!(
+                ours == theirs,
+                "{shown}: read from its values as `{}`, from its text as `{}`",
+                from(&ours, at),
+                from(&theirs, at)
+            );
+            assert!(ours != NOTHING, "{shown}: no typecheck was read");
+        }
+    }
+}
