@@ -693,6 +693,7 @@ Earnest reads these run operators as `quint test` judges them:
 | `(nondet n = S.oneOf() A)` written in a chain | Played as a called run with that `nondet`: `n` is tried again while `A` is false, and not for what comes after it |
 | `if (c) A else B` between chains | The branch `c` picks. `c` must be known before the run starts: a constant, or the `nondet`s written above it |
 | `and { A, B }`, `or { A, B }`, `any { A, B }` of chains | As [below](#runs-joined-by-and-or-and-any) |
+| `S.forall(x => A)` as the whole run | `A` is played for each member of `S`, as [below](#a-run-over-each-member-of-a-set) |
 
 A step plays every way its action can happen: each branch of an `any` or a `match` and each value of each `nondet` in it. Where `quint test` samples up to 10,000 random choices, earnest tries every choice, depth first, so it finds every failure sampling finds and those it misses. Whether the step can happen at all is judged as `quint test` judges it, below.
 
@@ -715,6 +716,26 @@ Earnest takes the strict side for what comes after a call: a run false after the
 - **`and { A, B }`:** where `A` is false the run is false; where it is true `B` is played. Quint gives `B`'s first action the state `A` started its last step from, so that action must read no variable, as `init`.
 
 Quint refuses an `and` or an `or` of chains followed by `then` (`QNT000`, its effect checker), so they are the run's last part.
+
+### A run over each member of a set
+
+A run that plays the same chain from several starts is written as a `forall` over a set, with the chain as the body:
+
+```quint
+run heatedTest = Set(0, 1).forall(n => initAt(n).then(heat).expect(level == n + 1))
+```
+
+Earnest plays the chain once for each member, with the member in its arguments and its `expect` conditions. The run holds when the chain holds for every member, and over an empty set. A member whose chain breaks breaks the run, as `quint test` fails it (QNT508, QNT511 or QNT513), and the run names the member, ``with `n` = 2: what the run expects after step 1 is false here``. Members are played in the order of their values, so when several members break, the one named is the first in that order. `quint test` reports no member, and its order differs for some sets, such as strings.
+
+The set may be written out, a `pure val`, a constant of the setup, or any value built from them, such as `0.to(2).map(n => n + 1)`. A `forall` may sit directly inside another, as `Set(0, 1).forall(n => Set(false, true).forall(twice => ...))`, and each pair of members is played. The body may be any chain that earnest plays as a run, a definition that chains steps, a run's name, or one action. A `fail()` at the end of the body applies to each member's chain.
+
+Quint plays each member after the first from the state the member before left, and refuses a `forall` of chains inside `then` (`QNT000`). Earnest plays each member from its own start, so the body must start with an action that gives every variable a value without reading one, as `init` or `initAt(n)` do. These shapes are refused, each with a problem that names it:
+
+- **A body that starts with an action that reads a variable**, or that leaves one without a value.
+- **A set that reads the state.** Quint reads the set before the run's first step, where no variable has a value yet (QNT502).
+- **`S.exists(x => A)`.** Quint plays the members one after another, and a member whose `expect` is false stops the run as an error, so it does not mean that some member passes.
+- **A body that picks with a `nondet` before its steps,** joins chains with `and`, `or` or `any`, calls a run with a `nondet` of its own, or makes a `reps` of 0 rounds. A `nondet` inside a step is played as in any run.
+- **A `forall` under a `nondet` or an `or` at the top of the run,** and a `forall` of chains inside a chain.
 
 ### A `nondet` inside a step
 
