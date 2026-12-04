@@ -15,7 +15,7 @@ Earnest ships as a nightly build of `main`. This page lists what changed, newest
 
 One cost: a made-up model whose rule conditions run on the general path counts 1.1% more instructions than under 0.3.6, at a peak of 99 MiB, where it peaked at 133 MiB.
 
-Together, a project folder of 51 Quint checks peaks at 143 to 152 MiB for a first run in a Linux container with 2 CPUs, where 0.3.6 peaked at 357 MiB, and counts 26% fewer instructions. The older folder of 53 checks peaks at 150 to 153 MiB, where it peaked at 178 MiB, and counts 14% fewer instructions. Every check of both folders keeps its verdict and state count.
+Together, a project folder of 51 Quint checks peaks at 140 to 199 MiB for a first run in a Linux container with 2 CPUs, where 0.3.6 peaked at 357 MiB, and counts 26% fewer instructions. The peak moves from run to run with which two checks run at the same time: 9 of 12 runs peaked at 152 MiB or less. The older folder of 53 checks peaks at 141 to 153 MiB, where it peaked at 178 MiB, and counts 14% fewer instructions. Every check of both folders keeps its verdict and state count.
 
 ## December 2026: 0.3.6
 
