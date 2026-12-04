@@ -109,10 +109,18 @@ impl Code {
     /// each action of one model, each group with the slots of its inputs in order, and gives
     /// each group's codes in the order given.
     ///
-    /// Within a group the codes share parts as [`Code::together`] makes them. Across groups, a
-    /// part that holds a loop and reads only the state, the inputs and other such parts is
-    /// worked out once for each state and each set of values of the inputs it reads, by their
-    /// position in their group: a second group that reads it with the same values in its
+    /// Within a group the codes share parts as [`Code::together`] makes them. Across groups they
+    /// share a part that two or more groups read outside the parts they already share, if it
+    /// holds a loop and either reads each of its inputs through a loop or reads fewer than all
+    /// the inputs of a group that reads it. Other parts the groups have in common are worked out
+    /// in each group, as is a part that reads a slot that is neither an input nor bound. A prefix
+    /// of a guard that the branches of an `if` share is one such part when it reads every input
+    /// of each branch and one of them only outside loops. A part that one group reads twice is
+    /// shared with every group that reads it.
+    ///
+    /// A shared part that holds a loop and reads only the state, the inputs and other such
+    /// parts is worked out once for each state and each set of values of the inputs it reads, by
+    /// their position in their group: a second group that reads it with the same values in its
     /// inputs at the same positions reads that answer back, as long as both run in one frame,
     /// one after the other, over one state. Such a part keeps its answers only when more than
     /// one group reads it, or when it reads fewer than all the inputs of its group. A part that

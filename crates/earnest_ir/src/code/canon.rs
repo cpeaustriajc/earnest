@@ -36,6 +36,10 @@ enum Shape {
 }
 
 impl Shape {
+    fn is_a_loop(&self) -> bool {
+        matches!(self, Self::Sweep(..) | Self::Fold(..))
+    }
+
     fn each_child(&self, visit: &mut impl FnMut(Id)) {
         match self {
             Self::Const(_) | Self::Field(_) | Self::Local(_) => {}
@@ -95,6 +99,25 @@ fn closed_by(reach: Reach, own: Reach) -> Reach {
     } else {
         reach
     }
+}
+
+#[derive(Clone, Copy)]
+struct Reads {
+    inputs: Option<u64>,
+    by_loops: u64,
+    loops: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Reached {
+    times: u32,
+    in_group: u32,
+    most_in_a_group: u32,
+    group: Option<usize>,
+}
+
+pub(super) fn every_input(count: usize) -> u64 {
+    (0..count.min(INPUT_TOKENS)).fold(0_u64, |all, token| all | (1_u64 << token))
 }
 
 struct Node {
@@ -172,23 +195,16 @@ pub(super) fn across(groups: &[(&[Expr], &[usize])]) -> Vec<Vec<Expr>> {
             exprs.iter().map(|expr| canon.visit(expr)).collect()
         })
         .collect();
-    let mut counts = vec![0_u32; canon.nodes.len()];
-    for root in roots.iter().flatten() {
-        canon.count(*root, &mut counts);
-    }
-    for (id, count) in counts.iter().enumerate() {
-        if *count >= 2 && canon.memoable(id) {
+    let inputs: Vec<usize> = groups.iter().map(|(_, inputs)| inputs.len()).collect();
+    let held = canon.held_parts(&roots, &inputs);
+    for (id, holds) in held.iter().enumerate() {
+        if *holds {
             canon.held_slot(id);
         }
     }
     roots
         .iter()
-        .map(|group| {
-            group
-                .iter()
-                .map(|root| canon.build(*root, &counts))
-                .collect()
-        })
+        .map(|group| group.iter().map(|root| canon.build(*root, &held)).collect())
         .collect()
 }
 
@@ -662,44 +678,141 @@ impl Canon {
         })
     }
 
-    fn count(&self, id: Id, counts: &mut [u32]) {
-        let Some(count) = counts.get_mut(id) else {
+    fn held_parts(&self, roots: &[Vec<Id>], inputs: &[usize]) -> Vec<bool> {
+        let across = self.held_across(roots, inputs);
+        let mut reached = vec![Reached::default(); self.nodes.len()];
+        for (group, group_roots) in roots.iter().enumerate() {
+            for root in group_roots {
+                self.count(*root, group, &across, &mut reached);
+            }
+        }
+        reached
+            .iter()
+            .zip(&across)
+            .enumerate()
+            .map(|(id, (reached, across))| {
+                self.memoable(id)
+                    && (reached.most_in_a_group >= 2 || (*across && reached.times >= 2))
+            })
+            .collect()
+    }
+
+    fn held_across(&self, roots: &[Vec<Id>], inputs: &[usize]) -> Vec<bool> {
+        let reads = self.reads_of_each();
+        let mut fewer = vec![false; self.nodes.len()];
+        let mut seen_in: Vec<Option<usize>> = vec![None; self.nodes.len()];
+        let mut open = Vec::new();
+        for (group, (group_roots, inputs)) in roots.iter().zip(inputs).enumerate() {
+            let all = every_input(*inputs);
+            open.extend(group_roots.iter().copied());
+            while let Some(id) = open.pop() {
+                let Some(seen) = seen_in.get_mut(id) else {
+                    continue;
+                };
+                if *seen == Some(group) {
+                    continue;
+                }
+                *seen = Some(group);
+                if let (Some(fewer), Some(read)) = (fewer.get_mut(id), reads.get(id)) {
+                    *fewer |= read.inputs != Some(all);
+                }
+                if let Some(node) = self.nodes.get(id) {
+                    node.shape.each_child(&mut |child| open.push(child));
+                }
+            }
+        }
+        reads
+            .iter()
+            .zip(&fewer)
+            .map(|(read, fewer)| {
+                read.loops
+                    && read
+                        .inputs
+                        .is_some_and(|inputs| inputs & !read.by_loops == 0 || *fewer)
+            })
+            .collect()
+    }
+
+    fn reads_of_each(&self) -> Vec<Reads> {
+        let bound: FxHashMap<usize, Id> = self.held.iter().map(|(id, slot)| (*slot, *id)).collect();
+        let mut reads: Vec<Reads> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let mut own = Reads {
+                inputs: Some(0),
+                by_loops: 0,
+                loops: false,
+            };
+            if let Shape::Local(slot) = node.shape {
+                let token = slot.wrapping_sub(INPUT_TOKEN);
+                if token < INPUT_TOKENS {
+                    own.inputs = Some(1_u64 << token);
+                } else if let Some(value) = bound.get(&slot).and_then(|id| reads.get(*id)) {
+                    own.inputs = value.inputs;
+                    own.by_loops = value.by_loops;
+                } else if !self.reaches.contains_key(&slot) {
+                    own.inputs = None;
+                }
+            }
+            node.shape.each_child(&mut |child| {
+                if let Some(part) = reads.get(child) {
+                    own.inputs = own.inputs.zip(part.inputs).map(|(one, other)| one | other);
+                    own.by_loops |= part.by_loops;
+                    own.loops |= part.loops;
+                }
+            });
+            if node.shape.is_a_loop() {
+                own.loops = true;
+                own.by_loops = own.inputs.unwrap_or(0);
+            }
+            reads.push(own);
+        }
+        reads
+    }
+
+    fn count(&self, id: Id, group: usize, across: &[bool], reached: &mut [Reached]) {
+        let Some(this) = reached.get_mut(id) else {
             return;
         };
-        *count = count.saturating_add(1);
-        let first = *count == 1;
-        if (first || !self.memoable(id))
-            && let Some(node) = self.nodes.get(id)
-        {
+        if this.group != Some(group) {
+            this.group = Some(group);
+            this.in_group = 0;
+        }
+        this.times = this.times.saturating_add(1);
+        this.in_group = this.in_group.saturating_add(1);
+        this.most_in_a_group = this.most_in_a_group.max(this.in_group);
+        let opened = this.times == 1
+            || !self.memoable(id)
+            || (this.in_group == 1 && !across.get(id).copied().unwrap_or(false));
+        if opened && let Some(node) = self.nodes.get(id) {
             node.shape
-                .each_child(&mut |child| self.count(child, counts));
+                .each_child(&mut |child| self.count(child, group, across, reached));
         }
     }
 
-    fn build(&self, id: Id, counts: &[u32]) -> Expr {
-        let repeated = counts.get(id).is_some_and(|count| *count >= 2);
+    fn build(&self, id: Id, held: &[bool]) -> Expr {
+        let holds = held.get(id).copied().unwrap_or(false);
         match self.held.get(&id) {
-            Some(slot) if repeated && self.memoable(id) => Expr::Bind {
+            Some(slot) if holds => Expr::Bind {
                 slot: *slot,
-                value: Box::new(self.inner(id, counts)),
+                value: Box::new(self.inner(id, held)),
                 body: Box::new(Expr::Local(*slot)),
             },
-            _ => self.inner(id, counts),
+            _ => self.inner(id, held),
         }
     }
 
-    fn inner(&self, id: Id, counts: &[u32]) -> Expr {
+    fn inner(&self, id: Id, held: &[bool]) -> Expr {
         let Some(node) = self.nodes.get(id) else {
             return Expr::Const(Value::Null);
         };
-        let build = |child: &Id| Box::new(self.build(*child, counts));
+        let build = |child: &Id| Box::new(self.build(*child, held));
         let all = |items: &[Id]| -> Vec<Expr> {
-            items.iter().map(|item| self.build(*item, counts)).collect()
+            items.iter().map(|item| self.build(*item, held)).collect()
         };
         let all_named = |fields: &[(Sym, Id)]| -> Vec<(Sym, Expr)> {
             fields
                 .iter()
-                .map(|(name, inner)| (*name, self.build(*inner, counts)))
+                .map(|(name, inner)| (*name, self.build(*inner, held)))
                 .collect()
         };
         match &node.shape {
@@ -712,7 +825,7 @@ impl Canon {
             Shape::Choose(test, yes, no) => Expr::Choose(build(test), build(yes), build(no)),
             Shape::Bind(slot, value, body) => Expr::Bind {
                 slot: *slot,
-                value: Box::new(self.inner(*value, counts)),
+                value: Box::new(self.inner(*value, held)),
                 body: build(body),
             },
             Shape::Record(fields) => Expr::Record(all_named(fields)),
@@ -723,7 +836,7 @@ impl Canon {
             Shape::MapOf(entries) => Expr::MapOf(
                 entries
                     .iter()
-                    .map(|(key, value)| (self.build(*key, counts), self.build(*value, counts)))
+                    .map(|(key, value)| (self.build(*key, held), self.build(*value, held)))
                     .collect(),
             ),
             Shape::Sweep(sweep, kind, slot, source, body) => Expr::Sweep {
@@ -741,6 +854,136 @@ impl Canon {
                 item: *item,
                 body: build(body),
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::across;
+    use crate::{Expr, Math, Op, Order, Shelf};
+    use earnest_value::Value;
+
+    const FIRST_INPUT: usize = 0;
+    const SECOND_INPUT: usize = 1;
+    const TOTAL: usize = 2;
+    const STEP: usize = 3;
+
+    fn int(number: i64) -> Expr {
+        Expr::Const(Value::Int(number))
+    }
+
+    fn math(math: Math, left: Expr, right: Expr) -> Expr {
+        Expr::Apply(Op::Math(math), vec![left, right])
+    }
+
+    fn total_scaled_by(input: usize) -> Expr {
+        Expr::Fold {
+            shelf: Shelf::Seq,
+            source: Box::new(Expr::Field(0)),
+            start: Box::new(int(0)),
+            total: TOTAL,
+            item: STEP,
+            body: Box::new(math(
+                Math::Add,
+                Expr::Local(TOTAL),
+                math(Math::Multiply, Expr::Local(STEP), Expr::Local(input)),
+            )),
+        }
+    }
+
+    fn guard_prefix() -> Expr {
+        Expr::And(
+            Box::new(Expr::Apply(
+                Op::Order(Order::GreaterOrEqual),
+                vec![Expr::Local(SECOND_INPUT), int(0)],
+            )),
+            Box::new(Expr::Apply(
+                Op::Order(Order::Greater),
+                vec![total_scaled_by(FIRST_INPUT), int(0)],
+            )),
+        )
+    }
+
+    fn branch(own_test: Op) -> Expr {
+        Expr::And(
+            Box::new(guard_prefix()),
+            Box::new(Expr::Apply(
+                own_test,
+                vec![Expr::Local(FIRST_INPUT), int(2)],
+            )),
+        )
+    }
+
+    fn held_in(exprs: &[Expr]) -> Vec<Expr> {
+        fn gather(expr: &Expr, found: &mut Vec<Expr>) {
+            if let Expr::Bind { slot, value, body } = expr
+                && **body == Expr::Local(*slot)
+            {
+                found.push((**value).clone());
+            }
+            expr.each_part(&mut |part| gather(part, found));
+        }
+        let mut found = Vec::new();
+        for expr in exprs {
+            gather(expr, &mut found);
+        }
+        found
+    }
+
+    fn holds_a_fold(expr: &Expr) -> bool {
+        let mut found = matches!(expr, Expr::Fold { .. });
+        expr.each_part(&mut |part| found |= holds_a_fold(part));
+        found
+    }
+
+    const BOTH_INPUTS: [usize; 2] = [FIRST_INPUT, SECOND_INPUT];
+
+    #[test]
+    fn a_guard_prefix_that_reads_an_input_its_fold_does_not_is_held_in_no_branch() {
+        let first = [branch(Op::Equal)];
+        let second = [branch(Op::Differ)];
+        let built = across(&[(&first, &BOTH_INPUTS), (&second, &BOTH_INPUTS)]);
+        for group in &built {
+            let held = held_in(group);
+            assert!(
+                !held.iter().any(|value| matches!(value, Expr::And(..))),
+                "the prefix is worked out in each branch: {held:?}"
+            );
+            assert!(
+                held.iter().any(holds_a_fold),
+                "a part with the fold in the prefix is held: {held:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sum_of_folds_that_several_actions_read_with_every_input_is_held() {
+        let sum = |input: usize| math(Math::Add, total_scaled_by(input), total_scaled_by(input));
+        let first = [math(Math::Multiply, sum(FIRST_INPUT), int(2))];
+        let second = [sum(SECOND_INPUT)];
+        let built = across(&[(&first, &[FIRST_INPUT]), (&second, &[SECOND_INPUT])]);
+        for group in &built {
+            let held = held_in(group);
+            assert!(
+                held.iter()
+                    .any(|value| matches!(value, Expr::Apply(Op::Math(Math::Add), _))),
+                "the sum is held: {held:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_part_that_one_group_repeats_is_held_in_every_group_that_reads_it() {
+        let first = [branch(Op::Equal), guard_prefix()];
+        let second = [branch(Op::Differ)];
+        let built = across(&[(&first, &BOTH_INPUTS), (&second, &BOTH_INPUTS)]);
+        for group in &built {
+            let held = held_in(group);
+            assert!(
+                held.iter().any(|value| matches!(value, Expr::And(..))),
+                "the prefix is held: {held:?}"
+            );
         }
     }
 }

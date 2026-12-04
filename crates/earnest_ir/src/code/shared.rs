@@ -1,4 +1,4 @@
-use super::canon::{INPUT_TOKEN, INPUT_TOKENS};
+use super::canon::{INPUT_TOKEN, INPUT_TOKENS, every_input};
 use crate::Expr;
 use crate::eval::NO_UNIT;
 use crate::parts::{Binder, Binders, Scope};
@@ -102,12 +102,11 @@ impl Shared {
     pub(super) fn for_inputs(&self, inputs: &[usize]) -> Self {
         let mut shared = self.clone();
         shared.unit = NEXT_UNIT.fetch_add(1, Ordering::Relaxed);
-        let every_input =
-            (0..inputs.len().min(INPUT_TOKENS)).fold(0_u64, |all, token| all | (1_u64 << token));
+        let all = every_input(inputs.len());
         shared.recalled = self
             .inputs_read
             .iter()
-            .filter(|(_, read)| read.by_several || read.tokens != every_input)
+            .filter(|(_, read)| read.by_several || read.tokens != all)
             .filter_map(|(slot, read)| {
                 let slots: Option<Box<[usize]>> = (0..INPUT_TOKENS)
                     .filter(|token| read.tokens & (1_u64 << token) != 0)

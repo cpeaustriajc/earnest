@@ -3,7 +3,7 @@
 //! state and each value of the inputs it reads, and every action that reads it with that value
 //! reads the answer back. Each answer is the one the reference walk gives.
 
-use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, Shelf, eval};
+use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, Order, Shelf, eval};
 use earnest_value::Value;
 use std::time::Instant;
 
@@ -413,4 +413,137 @@ fn a_part_that_reads_every_input_of_its_only_action_gives_the_walk_s_answer_for_
             );
         }
     }
+}
+
+fn guard_prefix() -> Expr {
+    Expr::And(
+        Box::new(apply(
+            Op::Order(Order::GreaterOrEqual),
+            vec![Expr::Local(SECOND_INPUT), int(0)],
+        )),
+        Box::new(apply(
+            Op::Order(Order::Greater),
+            vec![scaled_total(FIRST_INPUT), int(0)],
+        )),
+    )
+}
+
+fn branch(own_test: Op) -> Expr {
+    Expr::And(
+        Box::new(guard_prefix()),
+        Box::new(apply(own_test, vec![Expr::Local(FIRST_INPUT), int(2)])),
+    )
+}
+
+const BRANCH_INPUTS: [usize; 2] = [FIRST_INPUT, SECOND_INPUT];
+const VALUES_OF_THE_INPUT_THE_FOLD_DOES_NOT_READ: i64 = 3;
+
+fn each_value_of_the_input_the_fold_does_not_read(
+    groups: &[(Vec<Expr>, Vec<usize>)],
+    deadline: Option<Instant>,
+) -> Vec<Result<Value, Fault>> {
+    let codes = Code::across(groups.to_vec());
+    let state = [list(LONG_LIST)];
+    let mut frame = Frame::new(&state, SLOTS).until(deadline);
+    frame.put(FIRST_INPUT, Value::Int(2));
+    (0..VALUES_OF_THE_INPUT_THE_FOLD_DOES_NOT_READ)
+        .flat_map(|second| {
+            frame.put(SECOND_INPUT, Value::Int(second));
+            codes
+                .iter()
+                .flatten()
+                .map(|code| code.eval(&mut frame))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn walked(groups: &[(Vec<Expr>, Vec<usize>)]) -> Vec<Result<Value, Fault>> {
+    let state = [list(LONG_LIST)];
+    let mut frame = Frame::new(&state, SLOTS);
+    frame.put(FIRST_INPUT, Value::Int(2));
+    (0..VALUES_OF_THE_INPUT_THE_FOLD_DOES_NOT_READ)
+        .flat_map(|second| {
+            frame.put(SECOND_INPUT, Value::Int(second));
+            groups
+                .iter()
+                .flat_map(|(exprs, _)| exprs.iter())
+                .map(|expr| eval(expr, &mut frame))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_guard_prefix_two_branches_share_folds_once_for_every_value_of_an_input_its_fold_does_not_read()
+{
+    let groups = vec![
+        (vec![branch(Op::Equal)], BRANCH_INPUTS.to_vec()),
+        (vec![branch(Op::Differ)], BRANCH_INPUTS.to_vec()),
+    ];
+    let free = each_value_of_the_input_the_fold_does_not_read(&groups, None);
+    assert_eq!(free, walked(&groups));
+    let () = ONE_FOLD_OF_EACH_KIND_FITS_AND_FOUR_DO_NOT;
+    assert_eq!(
+        each_value_of_the_input_the_fold_does_not_read(&groups, Some(Instant::now())),
+        free,
+        "the prefix, which reads both inputs, is not held: the fold in it is held alone and \
+         read back for each value of the second input"
+    );
+}
+
+#[test]
+fn a_part_one_branch_reads_twice_folds_once_for_every_value_of_an_input_its_fold_does_not_read() {
+    let groups = vec![
+        (
+            vec![branch(Op::Equal), guard_prefix()],
+            BRANCH_INPUTS.to_vec(),
+        ),
+        (vec![branch(Op::Differ)], BRANCH_INPUTS.to_vec()),
+    ];
+    let free = each_value_of_the_input_the_fold_does_not_read(&groups, None);
+    assert_eq!(free, walked(&groups));
+    let () = ONE_FOLD_OF_EACH_KIND_FITS_AND_FOUR_DO_NOT;
+    assert_eq!(
+        each_value_of_the_input_the_fold_does_not_read(&groups, Some(Instant::now())),
+        free,
+        "the prefix is held in both branches, and the fold in it is still held on its own"
+    );
+}
+
+fn sum_of_folds(input: usize) -> Expr {
+    math(Math::Add, scaled_total(input), squared_total())
+}
+
+#[test]
+fn a_sum_of_folds_that_several_actions_read_with_every_input_folds_each_list_once_for_each_value() {
+    let actions = Actions {
+        groups: vec![
+            (
+                vec![math(Math::Add, sum_of_folds(FIRST_INPUT), int(1))],
+                vec![FIRST_INPUT],
+            ),
+            (
+                vec![math(Math::Multiply, sum_of_folds(SECOND_INPUT), int(2))],
+                vec![SECOND_INPUT],
+            ),
+            (vec![sum_of_folds(THIRD_INPUT)], vec![THIRD_INPUT]),
+        ],
+    };
+    let codes = Code::across(actions.groups.clone());
+    let inputs = [(FIRST_INPUT, 2), (SECOND_INPUT, 2), (THIRD_INPUT, 2)];
+    let small = [list(5)];
+    assert_eq!(
+        prepared(&codes, &mut Frame::new(&small, SLOTS), &inputs),
+        reference(&actions, &small, &inputs)
+    );
+    let state = [list(LONG_LIST)];
+    let free = prepared(&codes, &mut Frame::new(&state, SLOTS), &inputs);
+    let () = ONE_FOLD_OF_EACH_KIND_FITS_AND_FOUR_DO_NOT;
+    let mut late = Frame::new(&state, SLOTS).until(Some(Instant::now()));
+    assert_eq!(
+        prepared(&codes, &mut late, &inputs),
+        free,
+        "the sum is worked out once for the three actions"
+    );
 }
