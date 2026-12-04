@@ -190,3 +190,140 @@ fn the_original_runs_sample_with_a_filtered_set_gets_the_same_verdicts() {
         );
     }
 }
+
+const OVER_A_SET_AS_QUINT_TEST_JUDGES: [(&str, &str); 23] = [
+    ("literalPassesTest", "holds"),
+    ("literalFailsTest", "broken"),
+    ("namedPassesTest", "holds"),
+    ("namedFailsTest", "broken"),
+    ("builtPassesTest", "holds"),
+    ("builtFailsTest", "broken"),
+    ("nestedPassesTest", "holds"),
+    ("nestedFailsTest", "broken"),
+    ("emptyPassesTest", "holds"),
+    ("guardFailsTest", "broken"),
+    ("oneActionPassesTest", "holds"),
+    ("oneActionFailsTest", "broken"),
+    ("failPassesTest", "holds"),
+    ("failFailsTest", "broken"),
+    ("repsPassesTest", "holds"),
+    ("repsFailsTest", "broken"),
+    ("splashPassesTest", "holds"),
+    ("splashFailsTest", "broken"),
+    ("calledPassesTest", "holds"),
+    ("pairsPassesTest", "holds"),
+    ("pairsFailsTest", "broken"),
+    ("conditionPassesTest", "holds"),
+    ("someConditionPassesTest", "holds"),
+];
+
+const OVER_A_SET_UNREAD: [(&str, &str); 6] = [
+    (
+        "someSizeTest",
+        "an `exists` over a set around a chain of steps",
+    ),
+    (
+        "fromStateTest",
+        "a `forall` around a chain of steps over a set that reads the state",
+    ),
+    (
+        "carriedTest",
+        "the chain of each member of the set starts with an action written in place, which \
+         reads this variable",
+    ),
+    (
+        "pickedFirstTest",
+        "a `forall` around a chain of steps that picks with a `nondet` before its steps",
+    ),
+    (
+        "zeroRoundsTest",
+        "a `forall` around a chain of steps that picks with a `nondet` before its steps",
+    ),
+    (
+        "underPickTest",
+        "a `forall` over a set around a chain of steps, under a `nondet` or an `or` at the top \
+         of the run",
+    ),
+];
+
+#[test]
+fn a_run_over_each_member_of_a_set_gets_the_verdict_quint_test_gives() {
+    let sandbox = with_compiled(&["tasks/quint/models/members.json"]);
+    let run = verify(&sandbox, "members.json", &["--json"]);
+    run.exits(1);
+    let report = run.json();
+    let members = model(&report, "members");
+    let listed: Vec<(String, String)> = members["rules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|each| {
+            (
+                each["id"].as_str().unwrap_or_default().to_owned(),
+                each["verdict"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, String)> = OVER_A_SET_AS_QUINT_TEST_JUDGES
+        .iter()
+        .map(|(id, verdict)| ((*id).to_owned(), (*verdict).to_owned()))
+        .collect();
+    assert_eq!(
+        listed, expected,
+        "every run of members.qnt, as quint test 0.33.1 judges it\n{run}"
+    );
+}
+
+#[test]
+fn a_broken_run_over_a_set_names_the_members_it_broke_for() {
+    let sandbox = with_compiled(&["tasks/quint/models/members.json"]);
+    let run = verify(&sandbox, "members.json", &[]);
+    run.exits(1);
+    let detail = run.detail("members");
+    for (id, why) in [
+        (
+            "literalFailsTest",
+            "with `n` = 2: what the run expects after step 1 is false here",
+        ),
+        (
+            "nestedFailsTest",
+            "with `n` = 2, `twice` = true: step 2, `boil`, can't happen here",
+        ),
+        (
+            "pairsFailsTest",
+            "with `member` = (1, 3): what the run expects after step 1 is false here",
+        ),
+        (
+            "guardFailsTest",
+            "with `n` = 5: the run's first action can't happen: it gives no state to start from",
+        ),
+    ] {
+        path_under(&detail, &["broken", id]);
+        assert!(
+            detail
+                .iter()
+                .any(|line| line.trim() == format!("why    {why}")),
+            "{id} names the first member it broke for, in the order of values\n{run}"
+        );
+    }
+}
+
+#[test]
+fn a_run_over_a_set_that_earnest_can_not_follow_is_refused_with_its_shape() {
+    let sandbox = with_compiled(&["tasks/quint/models/members_unread.json"]);
+    let run = verify(&sandbox, "members_unread.json", &[]);
+    run.exits(1);
+    assert!(
+        run.stdout.starts_with("unreadable"),
+        "a run is never skipped\n{run}"
+    );
+    for (id, why) in OVER_A_SET_UNREAD {
+        assert!(
+            run.stdout
+                .lines()
+                .any(|line| line.contains(why) && line.ends_with(&format!("in the run `{id}`"))),
+            "{id} is refused as {why:?}\n{run}"
+        );
+    }
+}

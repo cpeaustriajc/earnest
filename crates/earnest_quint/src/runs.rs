@@ -4,7 +4,7 @@ use crate::json::{Declaration, Def, Expr as Quint, Param};
 use crate::model::{action, ids, picks};
 use crate::names::Short;
 use crate::reader::{
-    Path, Picked, READ_BEFORE_SET, Read, Reader, Refusal, Settled, all_of, constant,
+    Path, Picked, READ_BEFORE_SET, Read, Reader, Refusal, Settled, all_of, base_name, constant,
     constant_of_a_run, refusal,
 };
 use crate::starts::{Asserts, start_states};
@@ -34,6 +34,12 @@ const AFTER_NO_REPS: &str = "a `reps` of 0 rounds or fewer makes no step, so Qui
      (QNT502, \"not set\")";
 const CHAIN_IN_A_STEP: &str = "a chain of steps where one step is wanted";
 const JOINS: [&str; 3] = ["actionAny", "and", "or"];
+const OVER_A_SET: [&str; 2] = ["forall", "exists"];
+const TUPLE_PARAMETER: &str = "quintTupledLambdaParam";
+const UNNAMED_MEMBER: &str = "member";
+const EACH_MEMBER_STARTS: &str = "Quint plays the chain of each member after the first from the \
+     state the member before left, in an order of its own, so earnest plays it only where it \
+     starts with an action that gives each variable a value without reading one, such as `init`";
 
 type Helper<'a> = (&'a Def, &'a [Param], &'a Quint, &'a [Quint]);
 type FirstStates = (Option<Vec<Vec<Value>>>, Vec<(String, Value)>);
@@ -119,6 +125,7 @@ struct Run<'r, 'a> {
     scope: Option<usize>,
     pending: Pending,
     called: Option<&'a str>,
+    members: bool,
 }
 
 fn chain_in<'q>(
@@ -134,6 +141,13 @@ fn chain_in<'q>(
         Quint::Lambda { expr: body, .. } => chain_in(body, holder),
         Quint::Name { .. } | Quint::Int { .. } | Quint::Bool { .. } | Quint::Str { .. } => None,
     }
+}
+
+fn member_name(parameter: &str) -> &str {
+    if parameter.starts_with(TUPLE_PARAMETER) {
+        return UNNAMED_MEMBER;
+    }
+    base_name(parameter)
 }
 
 fn unset_read(drawn: &mut [Drawn]) {
@@ -217,6 +231,17 @@ impl<'a> Run<'_, 'a> {
             Quint::Let { expr, .. } => self.chains(expr, depth),
             _ => depth < MOST_ALIASES && self.helper(expr, depth.saturating_add(1)).is_some(),
         }
+    }
+
+    fn over_chains(&self, expr: &'a Quint) -> bool {
+        let Quint::App { opcode, args, .. } = expr else {
+            return false;
+        };
+        let [_, Quint::Lambda { expr: body, .. }] = args.as_slice() else {
+            return false;
+        };
+        OVER_A_SET.contains(&opcode.as_str())
+            && (self.chains(body, 0) || self.reader.assigns(body) || self.over_chains(body))
     }
 
     fn walk_helper(
@@ -361,6 +386,9 @@ impl<'a> Run<'_, 'a> {
             {
                 self.plan(expr, chosen)
             }
+            Quint::App { opcode, args, .. } if self.over_chains(expr) => {
+                self.members(expr, (opcode, args), chosen)
+            }
             Quint::App { opcode, .. }
                 if matches!(opcode.as_str(), "then" | "reps" | "expect" | "fail") =>
             {
@@ -391,6 +419,105 @@ impl<'a> Run<'_, 'a> {
                 }
             }
         }
+    }
+
+    fn members(
+        &mut self,
+        expr: &'a Quint,
+        (opcode, args): (&str, &'a [Quint]),
+        chosen: &mut Vec<(String, Value)>,
+    ) -> Read<()> {
+        let feature = format!("`{opcode}`");
+        if opcode != "forall" {
+            return self.refuse_at(
+                expr,
+                &feature,
+                "an `exists` over a set around a chain of steps: Quint plays the members one \
+                 after another, and a member whose chain fails an `expect` or can't go on stops \
+                 the run as an error, so it does not mean that some member passes; write a \
+                 `forall`, or a run of its own for the member that should pass",
+            );
+        }
+        if self.nondets {
+            return self.refuse_at(
+                expr,
+                &feature,
+                "a `forall` over a set around a chain of steps, under a `nondet` or an `or` at \
+                 the top of the run: earnest plays such a `forall` only as the whole run, under \
+                 `let`s and `if`s, or directly inside another such `forall`",
+            );
+        }
+        let [set, Quint::Lambda { params, expr: body }] = args else {
+            return self.refuse_at(expr, &feature, "a `forall` without a set and an operator");
+        };
+        let [member] = params.as_slice() else {
+            return self.refuse_at(
+                expr,
+                &feature,
+                "a `forall` whose operator does not take one member",
+            );
+        };
+        let read = self.reader.pure(set)?;
+        let Some(Settled::Value(Value::Set(values))) = constant_of_a_run(&read, self.reader.slots)?
+        else {
+            return self.refuse_at(
+                expr,
+                &feature,
+                "a `forall` around a chain of steps over a set that reads the state: Quint reads \
+                 the set before the run's first step, where no variable has a value yet; give \
+                 it a set known before the run starts, such as a constant or a set built from \
+                 constants",
+            );
+        };
+        if values.is_empty() {
+            return self.push(Plan {
+                starts: Some(vec![Vec::new()]),
+                ..self.without_steps(chosen)
+            });
+        }
+        let first = self.plans.len();
+        let outer = std::mem::replace(&mut self.members, true);
+        let mut played = Ok(());
+        for value in values.iter() {
+            if self.plans.len() >= MOST_PLANS {
+                played = self.refuse_at(
+                    expr,
+                    &feature,
+                    &format!(
+                        "a `forall` around a chain of steps whose members, with those of the \
+                         `forall`s around it, are more than {MOST_PLANS}, and each one is played \
+                         as a run of its own: play it over a smaller set"
+                    ),
+                );
+                break;
+            }
+            self.pending = Pending::default();
+            let was = self.reader.hold(member.id, Expr::Const(value.clone()));
+            chosen.push((member_name(&member.name).to_owned(), value.clone()));
+            played = self.plans(body, chosen);
+            chosen.pop();
+            self.reader.release(member.id, was);
+            if played.is_err() {
+                break;
+            }
+        }
+        self.members = outer;
+        played?;
+        let retried = self
+            .plans
+            .get(first..)
+            .is_some_and(|plans| plans.iter().any(|plan| plan.falls != Falls::Breaks));
+        if retried {
+            return self.refuse_at(
+                expr,
+                &feature,
+                "a `forall` around a chain of steps that picks with a `nondet` before its steps, \
+                 joins chains with `and`, `or` or `any`, calls a run with a `nondet` of its own, \
+                 or makes a `reps` of 0 rounds: Quint tries such a chain again, or stops it, in \
+                 ways that earnest follows only in a whole run, not for each member of a set",
+            );
+        }
+        Ok(())
     }
 
     fn or_of_chains(&mut self, args: &'a [Quint], chosen: &mut Vec<(String, Value)>) -> Read<()> {
@@ -526,6 +653,15 @@ impl<'a> Run<'_, 'a> {
                 expr,
                 &format!("`{opcode}`"),
                 &format!("it is given {} arguments", args.len()),
+            ),
+            _ if self.over_chains(expr) => self.refuse_at(
+                expr,
+                &format!("`{opcode}`"),
+                &format!(
+                    "a `{opcode}` over a set around a chain of steps, inside a chain: earnest \
+                     reads a `forall` of chains only as the whole run, or directly inside \
+                     another such `forall`"
+                ),
             ),
             _ if UNMAPPED.contains(&opcode.as_str()) => self.refuse_at(
                 expr,
@@ -900,13 +1036,21 @@ impl<'a> Run<'_, 'a> {
         self.reader.in_init = false;
         let paths = paths.map_err(|mut refused| {
             if refused.why.starts_with(READ_BEFORE_SET) {
-                refused.why = format!(
-                    "the run starts with {first}, which reads this variable before anything gives \
-                     it a value, and Quint stops the run there (\"not set\"): start the run with \
-                     an action that gives each variable a value without reading one, in the run \
-                     `{}`",
-                    self.name
-                );
+                refused.why = if self.members {
+                    format!(
+                        "the chain of each member of the set starts with {first}, which reads \
+                         this variable: {EACH_MEMBER_STARTS}, in the run `{}`",
+                        self.name
+                    )
+                } else {
+                    format!(
+                        "the run starts with {first}, which reads this variable before anything \
+                         gives it a value, and Quint stops the run there (\"not set\"): start the \
+                         run with an action that gives each variable a value without reading \
+                         one, in the run `{}`",
+                        self.name
+                    )
+                };
                 refused.within = Some(self.name.to_owned());
                 refused.id = refused.id.or(match expr {
                     Quint::App { id, .. } | Quint::Name { id, .. } => Some(*id),
@@ -923,15 +1067,19 @@ impl<'a> Run<'_, 'a> {
                 .enumerate()
                 .find(|(position, _)| !path.assigns.iter().any(|(at, _)| at == position));
             if let Some((_, field)) = unset {
-                return self.refuse_at(
-                    expr,
-                    &format!("`{field}`"),
-                    &format!(
+                let why = if self.members {
+                    format!(
+                        "the chain of each member of the set reads this variable, and it starts \
+                         with {first}, which gives it no value: {EACH_MEMBER_STARTS}"
+                    )
+                } else {
+                    format!(
                         "the run reads this variable, and it starts with {first}, which gives it \
                          no value, so Quint stops the run where it is read (\"not set\"): start \
                          the run with an action that assigns it too"
-                    ),
-                );
+                    )
+                };
+                return self.refuse_at(expr, &format!("`{field}`"), &why);
             }
         }
         let starts = start_states(
@@ -1301,6 +1449,7 @@ fn script<'a>(
         scope: None,
         pending: Pending::default(),
         called: None,
+        members: false,
     };
     let played = run.plans(&def.expr, &mut Vec::new());
     if let Some(outer) = outer {

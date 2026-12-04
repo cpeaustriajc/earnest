@@ -1,12 +1,13 @@
 use crate::{Runs, read, read_located};
 use earnest_diagnostics::Problem;
-use earnest_ir::{Model, Plan, Script};
+use earnest_ir::{Falls, Model, Plan, Script};
 use earnest_value::Value;
 
 const RUNS: &str = include_str!("../../../tasks/quint/models/runs_ints.json");
 const STUCK: &str = include_str!("../../../tasks/quint/models/stuck.json");
 const PLAYED: &str = include_str!("../fixtures/played.json");
 const UNSTARTED: &str = include_str!("../fixtures/unstarted.json");
+const MEMBERS: &str = include_str!("../../../tasks/quint/models/members.json");
 
 fn model(source: &str) -> Model {
     read("model.json", source).unwrap_or_else(|problems| panic!("unreadable: {problems:?}"))
@@ -308,5 +309,37 @@ fn a_listed_run_the_module_lacks_makes_the_file_unreadable_and_is_named() {
     assert!(
         problems[0].message.contains("has no run of this name"),
         "{problems:?}"
+    );
+}
+
+#[test]
+fn a_forall_over_a_set_of_chains_plays_each_member_as_a_plan_of_its_own() {
+    let members = model(MEMBERS);
+    let literal = script(&members, "literalPassesTest");
+    let chosen: Vec<&[(String, Value)]> = literal
+        .plans
+        .iter()
+        .map(|plan| plan.chosen.as_slice())
+        .collect();
+    let named = |value| vec![("n".to_owned(), Value::Int(value))];
+    assert_eq!(
+        chosen,
+        [named(0), named(1), named(2)],
+        "one plan for each member, named as written, in the order of values"
+    );
+    assert!(
+        literal.plans.iter().all(|plan| plan.falls == Falls::Breaks),
+        "a member whose chain is false breaks the run"
+    );
+    let nested = script(&members, "nestedPassesTest");
+    assert_eq!(
+        nested.plans.len(),
+        4,
+        "a forall inside a forall plays each pair of members"
+    );
+    let empty = only_plan(&members, "emptyPassesTest");
+    assert!(
+        empty.steps.is_empty() && !empty.must_not_finish,
+        "a forall over the empty set holds, as in quint test"
     );
 }
