@@ -213,6 +213,33 @@ impl Store {
         true
     }
 
+    /// Whether the states `first` and `second` hold the same value in each of `fields`, the
+    /// positions of fields. A field coded in one word is compared by its code, which only one
+    /// value has; any other is decoded.
+    pub(crate) fn same_in(&self, first: usize, second: usize, fields: &[usize]) -> bool {
+        if self.wide_state(first).is_some() || self.wide_state(second).is_some() {
+            let (first, second) = (self.state(first), self.state(second));
+            return fields
+                .iter()
+                .all(|field| first.get(*field) == second.get(*field));
+        }
+        fields.iter().all(|field| {
+            let Some(codec) = self.codecs.get(*field) else {
+                return true;
+            };
+            if codec.coded_in_one_word() {
+                let place = codec.place;
+                let code = |id: usize| place.read_word(self.rows.word(id, place.word));
+                return code(first) == code(second);
+            }
+            let (mut first_row, mut second_row) = (Vec::new(), Vec::new());
+            self.rows.unpack(first, &mut first_row, self.layout.words());
+            self.rows
+                .unpack(second, &mut second_row, self.layout.words());
+            codec.get(&first_row) == codec.get(&second_row)
+        })
+    }
+
     pub(crate) fn outside(&self, id: usize, row: &[u64], fields: &[Field]) -> Option<usize> {
         if let Some(full) = self.wide_state(id) {
             return fields
@@ -349,6 +376,11 @@ impl Store {
         self.wide_ids.insert(values, id);
         self.count += 1;
         Placed::New(id)
+    }
+
+    /// Frees the index of the rows once the search is over: no row is found or placed after.
+    pub(crate) fn close(&mut self) {
+        self.index = Index::new(self.layout.stride(), 0, Lookup::Presence);
     }
 
     pub(crate) fn truncate(&mut self, kept: usize) {

@@ -182,6 +182,14 @@ impl Code {
         &self.expr
     }
 
+    /// Whether `other` gives what this code gives in every frame: the same expression with
+    /// numbers of the same size. However each was prepared, both give what [`crate::eval`]
+    /// gives for that expression.
+    #[must_use]
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.any_size == other.any_size && self.expr == other.expr
+    }
+
     /// The local slots the expression reads, when it binds no slot and tests no items of a
     /// collection; `None` when it does.
     ///

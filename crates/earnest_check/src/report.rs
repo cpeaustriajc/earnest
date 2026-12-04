@@ -193,7 +193,10 @@ impl Search<'_> {
     }
 
     pub(crate) fn outcome(&mut self) -> Outcome {
-        let taken = (!self.gives_graph).then(|| std::mem::take(&mut self.arrows.list));
+        let taken = (!self.gives_graph).then(|| std::mem::take(&mut self.arrows));
+        if self.judges_runs() {
+            self.finish_search();
+        }
         let only_rule = self.limits.only_rule.as_deref();
         let judged_everywhere =
             |unjudged: bool| self.reason.is_none() && !self.cut_short && !unjudged;

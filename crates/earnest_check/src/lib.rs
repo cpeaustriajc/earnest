@@ -5,6 +5,7 @@
 //! findings for a stuck state, a value out of range and a fault, and a [`Graph`] for a chart
 //! when asked.
 
+mod arrows;
 mod cut;
 mod eventually;
 mod expand;

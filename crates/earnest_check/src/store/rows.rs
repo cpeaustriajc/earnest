@@ -101,6 +101,13 @@ impl Rows {
         row.resize(words, 0);
     }
 
+    pub(super) fn word(&self, id: usize, at: usize) -> u64 {
+        self.bytes_of(id)
+            .chunks(WORD_BYTES)
+            .nth(at)
+            .map_or(0, word_of)
+    }
+
     pub(super) fn holds(&self, id: usize, row: &[u64]) -> bool {
         let mut words = self.bytes_of(id).chunks(WORD_BYTES).map(word_of);
         row.iter().all(|word| words.next().unwrap_or(0) == *word) && words.all(|word| word == 0)
