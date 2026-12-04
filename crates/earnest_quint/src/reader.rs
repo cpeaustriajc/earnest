@@ -1003,7 +1003,7 @@ impl<'a> Reader<'a> {
         self.acts(expr, Acting::AllAndAny)
     }
 
-    fn assigns(&self, expr: &Quint) -> bool {
+    pub(crate) fn assigns(&self, expr: &Quint) -> bool {
         self.acts(expr, Acting::Assignments)
     }
 

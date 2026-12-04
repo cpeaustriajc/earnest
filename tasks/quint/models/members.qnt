@@ -41,6 +41,9 @@ module members {
   run splashFailsTest = Set(0, 1).forall(n => fill(n).then(splash).expect(water == n + 1))
   run calledPassesTest = eachSize
   run pairsPassesTest = Set((0, 1), (1, 2)).forall(((n, after)) => fill(n).then(boil).expect(water == after))
+  run pairsFailsTest = Set((0, 1), (1, 3)).forall(((n, after)) => fill(n).then(boil).expect(water == after))
+  run conditionPassesTest = Set(1, 2).forall(n => all { n > 0, n < 3 })
+  run someConditionPassesTest = Set(0, 1).exists(n => all { n > 0, n < 3 })
 
 }
 

@@ -35,6 +35,8 @@ const AFTER_NO_REPS: &str = "a `reps` of 0 rounds or fewer makes no step, so Qui
 const CHAIN_IN_A_STEP: &str = "a chain of steps where one step is wanted";
 const JOINS: [&str; 3] = ["actionAny", "and", "or"];
 const OVER_A_SET: [&str; 2] = ["forall", "exists"];
+const TUPLE_PARAMETER: &str = "quintTupledLambdaParam";
+const UNNAMED_MEMBER: &str = "member";
 const EACH_MEMBER_STARTS: &str = "Quint plays the chain of each member after the first from the \
      state the member before left, in an order of its own, so earnest plays it only where it \
      starts with an action that gives each variable a value without reading one, such as `init`";
@@ -141,6 +143,13 @@ fn chain_in<'q>(
     }
 }
 
+fn member_name(parameter: &str) -> &str {
+    if parameter.starts_with(TUPLE_PARAMETER) {
+        return UNNAMED_MEMBER;
+    }
+    base_name(parameter)
+}
+
 fn unset_read(drawn: &mut [Drawn]) {
     for each in live(drawn) {
         each.calls.push(Call {
@@ -232,7 +241,7 @@ impl<'a> Run<'_, 'a> {
             return false;
         };
         OVER_A_SET.contains(&opcode.as_str())
-            && (self.chains(body, 0) || self.reader.is_action(body) || self.over_chains(body))
+            && (self.chains(body, 0) || self.reader.assigns(body) || self.over_chains(body))
     }
 
     fn walk_helper(
@@ -484,7 +493,7 @@ impl<'a> Run<'_, 'a> {
             }
             self.pending = Pending::default();
             let was = self.reader.hold(member.id, Expr::Const(value.clone()));
-            chosen.push((base_name(&member.name).to_owned(), value.clone()));
+            chosen.push((member_name(&member.name).to_owned(), value.clone()));
             played = self.plans(body, chosen);
             chosen.pop();
             self.reader.release(member.id, was);
@@ -1057,28 +1066,20 @@ impl<'a> Run<'_, 'a> {
                 .iter()
                 .enumerate()
                 .find(|(position, _)| !path.assigns.iter().any(|(at, _)| at == position));
-            if let Some((_, field)) = unset
-                && self.members
-            {
-                return self.refuse_at(
-                    expr,
-                    &format!("`{field}`"),
-                    &format!(
+            if let Some((_, field)) = unset {
+                let why = if self.members {
+                    format!(
                         "the chain of each member of the set reads this variable, and it starts \
                          with {first}, which gives it no value: {EACH_MEMBER_STARTS}"
-                    ),
-                );
-            }
-            if let Some((_, field)) = unset {
-                return self.refuse_at(
-                    expr,
-                    &format!("`{field}`"),
-                    &format!(
+                    )
+                } else {
+                    format!(
                         "the run reads this variable, and it starts with {first}, which gives it \
                          no value, so Quint stops the run where it is read (\"not set\"): start \
                          the run with an action that assigns it too"
-                    ),
-                );
+                    )
+                };
+                return self.refuse_at(expr, &format!("`{field}`"), &why);
             }
         }
         let starts = start_states(

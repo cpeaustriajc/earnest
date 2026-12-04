@@ -191,7 +191,7 @@ fn the_original_runs_sample_with_a_filtered_set_gets_the_same_verdicts() {
     }
 }
 
-const OVER_A_SET_AS_QUINT_TEST_JUDGES: [(&str, &str); 20] = [
+const OVER_A_SET_AS_QUINT_TEST_JUDGES: [(&str, &str); 23] = [
     ("literalPassesTest", "holds"),
     ("literalFailsTest", "broken"),
     ("namedPassesTest", "holds"),
@@ -212,6 +212,9 @@ const OVER_A_SET_AS_QUINT_TEST_JUDGES: [(&str, &str); 20] = [
     ("splashFailsTest", "broken"),
     ("calledPassesTest", "holds"),
     ("pairsPassesTest", "holds"),
+    ("pairsFailsTest", "broken"),
+    ("conditionPassesTest", "holds"),
+    ("someConditionPassesTest", "holds"),
 ];
 
 const OVER_A_SET_UNREAD: [(&str, &str); 6] = [
@@ -286,6 +289,10 @@ fn a_broken_run_over_a_set_names_the_members_it_broke_for() {
         (
             "nestedFailsTest",
             "with `n` = 2, `twice` = true: step 2, `boil`, can't happen here",
+        ),
+        (
+            "pairsFailsTest",
+            "with `member` = (1, 3): what the run expects after step 1 is false here",
         ),
         (
             "guardFailsTest",
