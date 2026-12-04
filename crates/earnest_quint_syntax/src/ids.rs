@@ -61,6 +61,15 @@ impl Ids {
         self.places.truncate(places);
     }
 
+    pub(crate) fn since(&self, (_, places): (u64, usize)) -> (u64, Vec<(u64, Place)>) {
+        (self.last, self.places[places..].to_vec())
+    }
+
+    pub(crate) fn restore(&mut self, (last, places): (u64, Vec<(u64, Place)>)) {
+        self.last = last;
+        self.places.extend(places);
+    }
+
     pub(crate) fn unplaced(&mut self) -> u64 {
         self.last += 1;
         self.last
