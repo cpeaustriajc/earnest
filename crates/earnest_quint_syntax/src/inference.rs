@@ -10,7 +10,7 @@ mod substitution;
 mod tests;
 mod value;
 
-use crate::effects::{Schemes, TypeOf, TypePass};
+use crate::effects::{Schemes, TypePass};
 use crate::files::Parsed;
 use crate::ids::Ids;
 use crate::inference::application::Resolver;
@@ -35,7 +35,25 @@ pub(crate) fn printed_type(written: &Json) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Printed {
     pub(crate) boolean: bool,
-    pub(crate) text: String,
+    pub(crate) scheme: Scheme,
+}
+
+#[cfg(test)]
+impl Printed {
+    pub(crate) fn of_kind(kind: &str) -> Self {
+        Self {
+            boolean: kind == "bool",
+            scheme: Scheme::plain(Value::object(vec![("kind", Value::text(kind))])),
+        }
+    }
+}
+
+impl Printed {
+    /// The scheme as Quint's `typeSchemeToString` prints it, written when asked: few checks
+    /// print a type, and a file's types can be large.
+    pub(crate) fn text(&self) -> String {
+        scheme_text(&self.scheme)
+    }
 }
 
 /// What Quint's type passes leave, module by module in phase 2's order.
@@ -214,7 +232,7 @@ pub(crate) fn analyze_within(
                 *id,
                 Printed {
                     boolean: scheme.value.kind() == "bool",
-                    text: scheme_text(scheme),
+                    scheme: scheme.clone(),
                 },
             )
         })
@@ -394,15 +412,7 @@ impl Parsed {
             types: results
                 .printed
                 .iter()
-                .map(|(id, printed)| {
-                    (
-                        *id,
-                        TypeOf {
-                            boolean: printed.boolean,
-                            text: printed.text.clone(),
-                        },
-                    )
-                })
+                .map(|(id, printed)| (*id, printed.clone()))
                 .collect(),
             errors: results.errors.clone(),
             application_errors: results.application_errors.clone(),

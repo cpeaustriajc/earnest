@@ -1,6 +1,6 @@
 use super::TypePass;
-use super::checks::TypeOf;
 use crate::files::{Parsed, read};
+use crate::inference::Printed;
 use crate::names::Raised;
 use crate::problem::Problem;
 use std::fs;
@@ -65,13 +65,7 @@ fn a_type_error_is_reported_before_a_mode_error_of_an_earlier_definition() {
 #[test]
 fn a_nondet_whose_body_is_not_boolean_is_refused_with_its_type() {
     let mut types = TypePass::default();
-    types.types.insert(
-        7,
-        TypeOf {
-            boolean: false,
-            text: "int".to_owned(),
-        },
-    );
+    types.types.insert(7, Printed::of_kind("int"));
     let problem = refusal("effects_nondet_not_boolean", &types);
     assert_eq!(
         format!("{problem}"),
@@ -83,13 +77,7 @@ fn a_nondet_whose_body_is_not_boolean_is_refused_with_its_type() {
 #[test]
 fn a_nondet_whose_body_is_boolean_or_has_no_type_is_not_refused() {
     let mut types = TypePass::default();
-    types.types.insert(
-        7,
-        TypeOf {
-            boolean: true,
-            text: "bool".to_owned(),
-        },
-    );
+    types.types.insert(7, Printed::of_kind("bool"));
     assert!(
         analyzed(&sample("effects_nondet_not_boolean"), &types).is_ok(),
         "a boolean body"

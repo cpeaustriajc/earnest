@@ -167,6 +167,20 @@ fn typed_ids(value: &Value, wanted: &mut HashSet<String>) {
     }
 }
 
+/// The parts of what `quint typecheck --out` writes that [`Typechecked::of_parts`] reads, for a
+/// caller that holds the output as values rather than as JSON text.
+pub trait TypecheckParts {
+    /// The `modules`, whole.
+    fn modules(&self) -> Vec<Value>;
+    /// The `table`, by key. Of an entry that is an object, only the keys in `kept` are given,
+    /// and of its `importedFrom`, when that is an object, only the keys in `kept_in_import`.
+    fn table(&self, kept: &[&str], kept_in_import: &[&str]) -> Map<String, Value>;
+    /// The entry of `types` for `id`, when there is one.
+    fn scheme(&self, id: &str) -> Option<Value>;
+    /// The largest whole number under an `id` key anywhere in the output, 0 when there is none.
+    fn most_id(&self) -> u64;
+}
+
 /// What `quint typecheck --out` wrote for a `.qnt` file: every module of it, unflattened.
 ///
 /// [`Typechecked::setup`] builds from it the module `quint compile --main <setup>` would give
@@ -347,6 +361,33 @@ impl Typechecked {
         let types = fields.get("types").map_or_else(Map::new, |raw| {
             typecheck_read::types_read(raw.get(), &wanted)
         });
+        Some(Self {
+            modules,
+            table,
+            types,
+            next,
+        })
+    }
+
+    /// Reads a typecheck as [`Typechecked::read`] reads its text, from a caller that holds it
+    /// as values. The caller checks first that the output holds no errors and is at the stage
+    /// `typechecking`.
+    #[must_use]
+    pub fn of_parts(parts: &dyn TypecheckParts) -> Option<Self> {
+        let next = parts.most_id().checked_add(1)?;
+        let modules = parts.modules();
+        let table = parts.table(
+            &typecheck_read::READ_OF_AN_ENTRY,
+            &typecheck_read::READ_OF_AN_IMPORT,
+        );
+        let mut wanted = HashSet::new();
+        for module in &modules {
+            typed_ids(module, &mut wanted);
+        }
+        let types = wanted
+            .into_iter()
+            .filter_map(|id| Some((id.clone(), parts.scheme(&id)?)))
+            .collect();
         Some(Self {
             modules,
             table,
