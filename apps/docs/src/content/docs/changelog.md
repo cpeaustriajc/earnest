@@ -5,6 +5,16 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.6
+
+- **A run over each member of a set:** a run written as a `forall` over a set with a chain as its body, such as `Set(0, 1).forall(n => initAt(n).then(heat).expect(level == n + 1))`, is played once for each member and gets the verdict that `quint test` gives. Before, the whole check was `unreadable`. A broken run names the member it broke for. The body must start with an action that gives every variable a value without reading one, as `init` does. See [A run over each member of a set](/reference/quint/#a-run-over-each-member-of-a-set).
+- **A check is prepared with less work:** a Quint check typechecks once before its search, where it typechecked twice. A made-up module of 121 actions and 20 runs is prepared with 7.8 billion instructions, where it took 14.5 billion.
+- **A long block of `val` lines is read once:** a block of `val` lines that ends in an infix value was read again for each way to end the earlier lines. A made-up action with 20 lines of the form `val v = a + n` is read in 0.01 s, where it took 11.2 s.
+- **A fold that adds to its total grows it in place:** `map`, `mapBy` and a `foldl` with `append` no longer copy the whole set, list or map at each item. A made-up model of 262,982 states counts 20% fewer instructions with 1 worker.
+- **A long list of values is searched through a hash map:** a field that holds one of more than 16 listed values gets the code of a new value from a hash map while a check is prepared, where each value was compared in turn.
+
+Together, the project folder of 53 Quint checks takes about a fifth less time for a first run: 31 to 32 s, where 0.3.5 took 40 to 42 s. Both were run in turn in a Linux container with 2 CPUs, on a machine that was busier than for the 0.3.5 figures below. The peak stays at 179 MiB. The 7 checks of the folder that were `unreadable` for a run over a set now pass, and every other check keeps its verdict and state count.
+
 ## December 2026: 0.3.5
 
 - **A cached Quint file is not parsed:** a Quint file whose own text, and the text of every file it imports directly or through another file, is unchanged is reported `(cached)` with no parse of it. Before, earnest parsed, typechecked and read every model before it looked in the cache. A project folder of 53 Quint checks with every result cached takes under 10 ms and 5 MiB, where it took 2.5 s and 274 MiB (macOS, 2 workers). After an edit to its most imported file, 46 of the 53 checks stay cached and 7 are checked again. A made-up module of 121 actions and 20 runs is reported from the cache in 5 ms and 3 MiB, where it took 0.79 s and 229 MiB.
