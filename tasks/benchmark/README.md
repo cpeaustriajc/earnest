@@ -78,6 +78,7 @@ the model and the contract in the root `README.md`, never from the checker.
 | `NarrowLevels` | `narrow_levels` | 1,020,300 | Time `t` 0 to 1,999 and a walker `y` 0 to 599. Each step raises `t` by one and may also raise `y` by one, so after `t` steps `y` is any of 0 to the smaller of `t` and 599: the first 600 levels hold 1 + 2 + ... + 600 = 180,300 states and the other 1,400 hold 600 each, 840,000. 180,300 + 840,000 = 1,020,300, in 2,000 levels of at most 600 states. A state with `t` at 1,999 has no step and is a marked end |
 | `Dials` | `quint/dials` | 100,000 | Quint only, a case of `just counts`. A list of five dials, each 0 to 9, starting at all 0. One action takes an input `i` of 0 to 4 and turns dial `i` up by one, from 9 back to 0, through a `val` that folds the list and is read by the guard and by the update. Each dial turns on its own and comes back round, so every combination is reachable: 10^5 = 100,000. Every state has five steps, so nothing is stuck |
 | `Meters` | `quint/meters` | 390,625 | Quint only, a case of `just counts`. Four meters `a` to `d`, each 0 to 24, starting at all 0, each turned up one at a time by its own action and never down: 25^4 = 390,625. Its temporal property `fills`, that a run fair to each action reaches all four at 24, holds, so `just counts` also counts the search of runs over every state. Every state but the last has a step, and the last is where the property is met |
+| `Tides` | `quint/tides` | 27,000 | Quint only, a case of `just counts`. A record `harbor` of a `tide` and a `wave`, each 0 to 14, and the set `shells` of `wave mod 9` for each wave that has passed; a `moon` of 0 to 14 and `storms` of 0 to 4. The tide, the wave and the moon each turn up by one and from 14 back to 0, and the storms only rise, to 4. Until the wave first passes 8 the shells are the waves before it, and after that all nine, so the wave and its shells take 9 + 15 = 24 values: 15 × 24 × 15 × 5 = 27,000. Its temporal property `turns` asks, for each of the 15 values `i` of the moon, that a run fair to each action leads from `moon == i` to `tide == i`; `rise` and `roll` are fair over `harbor` only, a part of the state. It holds. Every state has a step |
 
 The 12 mixed models that stand in for the app's 12 are the next ten (in `models/mixed/`) and
 `Ledger` and `Wide` above. All are TypeScript.
@@ -143,11 +144,14 @@ once more and judged by the smaller count. The `check` workflow runs it after `j
 | `quint/grid_1m` | 1 | 1% | 299 instructions over two runs |
 | `quint/grid_1m` | 4 | 1% | 0.08% over two runs |
 | `quint/dials` | 1 | 1% | 1,060 instructions over two runs |
-| `quint/meters` | 1 | 1% | 210 instructions over two runs |
+| `quint/meters` | 1 | 1% | 2,636 instructions over two runs |
+| `quint/tides` | 1 | 1% | 1,414 instructions over two runs |
 
 `quint/meters` is there because no other case judges a temporal property, so none saw what one
-cost: until issue 163 the property `fills` cost `Meters` 11 times its search. It is the one case
-that keeps the graph of the search and judges runs over it.
+cost: until issue 163 the property `fills` cost `Meters` 11 times its search. `quint/tides` is
+there because `Meters` asks one rule and is fair over every field: a draft of issue 163 worked out
+again, for each rule, whether each arrow changes the fields a fairness watches, and decoded both
+states to do it, which cost `Tides` 4 times what it costs now and `Meters` only 2.5% more.
 
 `quint/dials` is there because 1b408d9 made a model slower that no other case saw: it remembered,
 for each value of its input, a fold that only one action reads and no answer of which is read
