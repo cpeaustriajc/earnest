@@ -215,7 +215,10 @@ const OVER_A_SET_AS_QUINT_TEST_JUDGES: [(&str, &str); 20] = [
 ];
 
 const OVER_A_SET_UNREAD: [(&str, &str); 6] = [
-    ("someSizeTest", "an `exists` over a set around a chain of steps"),
+    (
+        "someSizeTest",
+        "an `exists` over a set around a chain of steps",
+    ),
     (
         "fromStateTest",
         "a `forall` around a chain of steps over a set that reads the state",
