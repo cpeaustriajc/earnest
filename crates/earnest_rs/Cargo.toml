@@ -15,7 +15,7 @@ proc-macro2.workspace = true
 syn.workspace = true
 
 [dev-dependencies]
-earnest = { path = "../earnest", version = "0.3.5" }
+earnest = { path = "../earnest", version = "0.3.6" }
 earnest_check.workspace = true
 earnest_semantic.workspace = true
 
