@@ -1178,6 +1178,22 @@ fn an_update_that_reads_one_field_of_few_values_is_written_from_a_table_of_its_c
 }
 
 #[test]
+fn a_value_listed_twice_in_a_long_list_is_written_with_its_first_code() {
+    let twice = Value::Int(4);
+    let mut values: Vec<Value> = (0..=16).map(Value::Int).collect();
+    values.push(twice.clone());
+    let fields = vec![listed(values), whole(0, 16)];
+    let slots = laid_out(&fields, 0);
+    let update = Code::new(Expr::Field(1))
+        .packed_update(&slots, 0, &[])
+        .expect("a packed update");
+    let row = packed(&slots, &[Value::Int(0), twice.clone()], 0);
+    let mut next = row.clone();
+    assert!(update.write(&row, &mut next), "the row takes the answer");
+    assert_eq!(next, packed(&slots, &[twice.clone(), twice], 0));
+}
+
+#[test]
 fn an_expression_of_no_field_of_two_fields_or_of_a_constant_sweep_is_not_tabled() {
     let mut symbols = Symbols::default();
     let letters = lights(&mut symbols);
