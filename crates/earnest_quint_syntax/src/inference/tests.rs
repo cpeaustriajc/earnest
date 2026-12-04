@@ -75,7 +75,7 @@ fn every_type_is_printed_as_quint_prints_its_scheme() {
                 .get(&id)
                 .expect("a type for every id Quint types");
             assert_eq!(
-                &Json::Text(found.text.clone()),
+                &Json::Text(found.text()),
                 theirs,
                 "{sample}: id {id} is printed as Quint prints it"
             );

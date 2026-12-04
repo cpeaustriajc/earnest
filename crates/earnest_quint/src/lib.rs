@@ -37,7 +37,7 @@ use earnest_ir::{Code, Expr, Frame, Model};
 use earnest_value::{Notation, Quint, Value};
 use serde::Deserialize;
 
-pub use setup::{Setup, Typechecked};
+pub use setup::{Setup, TypecheckParts, Typechecked};
 pub use view::{Labelled, Views, split_views};
 
 const TOP_OF_FILE: Place = Place { line: 1, column: 1 };

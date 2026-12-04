@@ -670,7 +670,7 @@ pub(crate) fn model(
         let more = match built(
             path,
             compiled,
-            Symbols::default(),
+            (Symbols::default(), Domains::Declared),
             (runs, searched, views),
             (&left, &mut unread),
         ) {
@@ -691,7 +691,7 @@ pub(crate) fn model(
     let (mut read, not_judged) = match built(
         path,
         compiled,
-        symbols,
+        (symbols, Domains::Inferred),
         (runs, wanted, views),
         (&left, &mut again),
     ) {
@@ -887,7 +887,7 @@ fn main_module(compiled: &Compiled) -> Result<&Module, Vec<Refusal>> {
 }
 
 fn build_fields(
-    variables: Vec<(Variable<'_>, String)>,
+    (variables, domains): (Vec<(Variable<'_>, String)>, Domains),
     starts: &[Vec<Value>],
     actions: &[Action],
     picks: &[Pick],
@@ -898,7 +898,10 @@ fn build_fields(
         .iter()
         .map(|(variable, _)| variable.domain.clone())
         .collect();
-    let inferred = crate::domains::infer(&initial_domains, starts, actions, picks);
+    let inferred = match domains {
+        Domains::Inferred => crate::domains::infer(&initial_domains, starts, actions, picks),
+        Domains::Declared => crate::domains::Inferred::unchanged(&initial_domains),
+    };
     let tightened = inferred.domains != initial_domains;
     let fields: Vec<Field> = variables
         .into_iter()
@@ -938,10 +941,16 @@ fn build_fields(
     fields
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Domains {
+    Declared,
+    Inferred,
+}
+
 fn built(
     path: &str,
     compiled: &Compiled,
-    symbols: Symbols,
+    (symbols, domains): (Symbols, Domains),
     (runs, wanted, views): (&Chosen, Wanted, &Views),
     (left, unread): (&Pieces, &mut Pieces),
 ) -> Result<(Model, Vec<String>), Vec<Refusal>> {
@@ -1000,7 +1009,7 @@ fn built(
     let view = labels(&mut reader, labelled)?;
     let mut symbols = std::mem::take(&mut reader.symbols);
     let fields = build_fields(
-        variables,
+        (variables, domains),
         &starts,
         &actions,
         &picks,
