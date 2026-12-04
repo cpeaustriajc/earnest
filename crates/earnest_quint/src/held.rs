@@ -44,7 +44,7 @@ pub(crate) fn copied_while_read(value: &Expr) -> bool {
 }
 
 pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usize]) -> Expr {
-    let reads = reads(&body, slot);
+    let reads = reads(&body, slot, MOST_NODES_COPIED + 2);
     if reads == 0 {
         return body;
     }
@@ -60,7 +60,7 @@ pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usiz
 }
 
 fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: &[usize]) -> Expr {
-    match reads(&expr, slot) {
+    match reads(&expr, slot, 2) {
         0 => return expr,
         1 => {
             substitute(&mut expr, slot, value);
@@ -68,12 +68,10 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: 
         }
         _ => {}
     }
-    let mut bound = Vec::new();
-    bound_within(&expr, &mut bound);
-    if !bound.iter().any(|slot| free.contains(slot)) {
+    if !binds_any(&expr, free) {
         let held = match reached(&expr, slot, faulting) {
             Reached::First => Some(value.clone()),
-            Reached::When(condition) if holds_at_entry(&condition, &bound) => Some(Expr::Choose(
+            Reached::When(condition) if holds_at_entry(&condition, &expr) => Some(Expr::Choose(
                 Box::new(condition),
                 Box::new(value.clone()),
                 Box::new(Expr::SetOf(Vec::new())),
@@ -95,26 +93,27 @@ fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: 
     expr
 }
 
-fn holds_at_entry(condition: &Expr, bound: &[usize]) -> bool {
+fn holds_at_entry(condition: &Expr, within: &Expr) -> bool {
     if nodes(condition, MOST_NODES_IN_A_CONDITION) > MOST_NODES_IN_A_CONDITION {
         return false;
     }
     let mut read = Vec::new();
     free_slots(condition, &mut Vec::new(), &mut read);
-    !read.iter().any(|slot| bound.contains(slot))
+    !binds_any(within, &read)
 }
 
-fn bound_within(expr: &Expr, bound: &mut Vec<usize>) {
-    bound.extend(binders(expr));
-    expr.each_part(&mut |part| bound_within(part, bound));
-}
-
-fn binders(expr: &Expr) -> Vec<usize> {
-    match expr {
-        Expr::Bind { slot, .. } | Expr::Sweep { slot, .. } => vec![*slot],
-        Expr::Fold { total, item, .. } => vec![*total, *item],
-        _ => Vec::new(),
+fn binds_any(expr: &Expr, slots: &[usize]) -> bool {
+    let binds = match expr {
+        Expr::Bind { slot, .. } | Expr::Sweep { slot, .. } => slots.contains(slot),
+        Expr::Fold { total, item, .. } => slots.contains(total) || slots.contains(item),
+        _ => false,
+    };
+    if binds || slots.is_empty() {
+        return binds;
     }
+    let mut found = false;
+    expr.each_part(&mut |part| found = found || binds_any(part, slots));
+    found
 }
 
 const ALWAYS: Expr = Expr::Const(Value::Bool(true));
@@ -286,12 +285,16 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
     }
 }
 
-fn reads(expr: &Expr, slot: usize) -> usize {
+fn reads(expr: &Expr, slot: usize, most: usize) -> usize {
     if let Expr::Local(read) = expr {
         return usize::from(*read == slot);
     }
     let mut count = 0_usize;
-    expr.each_part(&mut |part| count = count.saturating_add(reads(part, slot)));
+    expr.each_part(&mut |part| {
+        if count < most {
+            count = count.saturating_add(reads(part, slot, most - count));
+        }
+    });
     count
 }
 

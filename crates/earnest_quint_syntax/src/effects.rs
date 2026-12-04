@@ -7,9 +7,12 @@ use crate::names::Entry;
 use crate::names::Raised;
 pub(crate) use checks::TypeOf;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::{self, Write};
 use std::rc::Rc;
 
 pub(crate) use inference::{analyze, analyze_added};
+
+pub(crate) type Schemes = inference::Ordered<Scheme>;
 
 #[derive(Clone, Debug)]
 pub(crate) struct StateVariable {
@@ -246,47 +249,83 @@ impl ErrorTree {
 }
 
 fn entity_text(entity: &Entity) -> String {
+    let mut text = String::new();
+    write_entity(entity, &mut text).unwrap_or_default();
+    text
+}
+
+fn write_entity(entity: &Entity, out: &mut impl Write) -> fmt::Result {
     match entity {
-        Entity::Concrete(variables) => variables
-            .iter()
-            .map(|variable| format!("'{}'", variable.name))
-            .collect::<Vec<_>>()
-            .join(", "),
-        Entity::Variable(name) => name.to_string(),
-        Entity::Union(entities) => entities
-            .iter()
-            .map(entity_text)
-            .collect::<Vec<_>>()
-            .join(", "),
+        Entity::Concrete(variables) => {
+            for (index, variable) in variables.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write!(out, "'{}'", variable.name)?;
+            }
+            Ok(())
+        }
+        Entity::Variable(name) => out.write_str(name),
+        Entity::Union(entities) => {
+            for (index, inner) in entities.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write_entity(inner, out)?;
+            }
+            Ok(())
+        }
     }
 }
 
-fn component_text(component: &Component) -> String {
-    format!(
-        "{}[{}]",
-        component.kind.title(),
-        entity_text(&component.entity)
-    )
+pub(crate) fn effect_text(effect: &Effect) -> String {
+    let mut text = String::new();
+    write_effect(effect, &mut text).unwrap_or_default();
+    text
 }
 
-pub(crate) fn effect_text(effect: &Effect) -> String {
+fn write_effect(effect: &Effect, out: &mut impl Write) -> fmt::Result {
     match effect {
-        Effect::Concrete(components) if components.is_empty() => "Pure".to_owned(),
-        Effect::Concrete(components) => components
-            .iter()
-            .map(component_text)
-            .collect::<Vec<_>>()
-            .join(" & "),
-        Effect::Variable(name) => name.to_string(),
-        Effect::Arrow(params, result) => format!(
-            "({}) => {}",
-            params
-                .iter()
-                .map(effect_text)
-                .collect::<Vec<_>>()
-                .join(", "),
-            effect_text(result)
-        ),
+        Effect::Concrete(components) if components.is_empty() => out.write_str("Pure"),
+        Effect::Concrete(components) => {
+            for (index, component) in components.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(" & ")?;
+                }
+                out.write_str(component.kind.title())?;
+                out.write_char('[')?;
+                write_entity(&component.entity, out)?;
+                out.write_char(']')?;
+            }
+            Ok(())
+        }
+        Effect::Variable(name) => out.write_str(name),
+        Effect::Arrow(params, result) => {
+            out.write_char('(')?;
+            for (index, param) in params.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write_effect(param, out)?;
+            }
+            out.write_str(") => ")?;
+            write_effect(result, out)
+        }
+    }
+}
+
+fn same_text(one: &Effect, other: &Effect) -> bool {
+    let written = effect_text(one);
+    let mut rest = Rest(&written);
+    write_effect(other, &mut rest).is_ok() && rest.0.is_empty()
+}
+
+struct Rest<'a>(&'a str);
+
+impl Write for Rest<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0 = self.0.strip_prefix(text).ok_or(fmt::Error)?;
+        Ok(())
     }
 }
 
@@ -565,13 +604,15 @@ fn bind_entity(name: &Rc<str>, entity: &Entity) -> Substitutions {
 }
 
 pub(crate) fn unify(first: &Effect, second: &Effect) -> Result<Substitutions, ErrorTree> {
-    let location = format!(
-        "Trying to unify {} and {}",
-        effect_text(first),
-        effect_text(second)
-    );
+    let location = || {
+        format!(
+            "Trying to unify {} and {}",
+            effect_text(first),
+            effect_text(second)
+        )
+    };
     let (one, other) = (simplify(first), simplify(second));
-    if effect_text(&one) == effect_text(&other) {
+    if same_text(&one, &other) {
         return Ok(Vec::new());
     }
     match (&one, &other) {
@@ -580,29 +621,29 @@ pub(crate) fn unify(first: &Effect, second: &Effect) -> Result<Substitutions, Er
         }
         (Effect::Concrete(components), Effect::Concrete(other_components)) => {
             unify_concrete(components, other_components)
-                .map_err(|tree| ErrorTree::wrapped(&location, tree))
+                .map_err(|tree| ErrorTree::wrapped(&location(), tree))
         }
         (Effect::Variable(name), _) => {
-            bind_effect(name, &other).map_err(|message| ErrorTree::leaf(location, message))
+            bind_effect(name, &other).map_err(|message| ErrorTree::leaf(location(), message))
         }
         (_, Effect::Variable(name)) => {
-            bind_effect(name, &one).map_err(|message| ErrorTree::leaf(location, message))
+            bind_effect(name, &one).map_err(|message| ErrorTree::leaf(location(), message))
         }
         _ => Err(ErrorTree::leaf(
-            location,
+            location(),
             "Can't unify different types of effects".to_owned(),
         )),
     }
 }
 
 fn unify_arrows(
-    location: &str,
+    location: &dyn Fn() -> String,
     (params, result): (&[Effect], &Effect),
     (other_params, other_result): (&[Effect], &Effect),
 ) -> Result<Substitutions, ErrorTree> {
     if params.len() != other_params.len() {
         return Err(ErrorTree::leaf(
-            location.to_owned(),
+            location(),
             format!(
                 "Expected {} arguments, got {}",
                 params.len(),
@@ -623,7 +664,7 @@ fn unify_arrows(
         }
         applied_and_unified(&substitutions, &arrow.1, &other_arrow.1)
     })();
-    unified.map_err(|tree| ErrorTree::wrapped(location, tree))
+    unified.map_err(|tree| ErrorTree::wrapped(&location(), tree))
 }
 
 fn applied_and_unified(
@@ -637,7 +678,7 @@ fn applied_and_unified(
 
 fn simplify_arrow(params: &[Effect], result: Effect) -> ((Vec<Effect>, Effect), Substitutions) {
     if let [Effect::Concrete(components)] = params
-        && effect_text(&params[0]) == effect_text(&result)
+        && same_text(&params[0], &result)
     {
         let hashed = components
             .iter()
@@ -954,7 +995,10 @@ impl crate::files::Parsed {
         Ok(output.get("effects").cloned().unwrap_or(Json::Null))
     }
 
-    pub(crate) fn analyzed(&self, types: &TypePass) -> Result<Json, crate::Problem> {
+    pub(crate) fn analyzed_with_schemes(
+        &self,
+        types: &TypePass,
+    ) -> Result<(Json, Schemes), crate::Problem> {
         let type_of = |id: u64| {
             types.types.get(&id).map(|found| TypeOf {
                 boolean: found.boolean,
@@ -986,7 +1030,7 @@ impl crate::files::Parsed {
                 return Err(self.problem(&errors, first));
             }
         }
-        Ok(analysis.effects)
+        Ok((analysis.effects, analysis.schemes))
     }
 
     /// Runs Quint's effect passes on definitions `quint compile` adds to the main module, such as
@@ -1003,6 +1047,16 @@ impl crate::files::Parsed {
     }
 
     fn analyze_added_here(&self, table: &Json, definitions: &[Json]) -> Result<(), crate::Problem> {
+        let (_, schemes) = self.typecheck_with_schemes()?;
+        self.added_analyzed(&schemes, table, definitions)
+    }
+
+    pub(crate) fn added_analyzed(
+        &self,
+        schemes: &Schemes,
+        table: &Json,
+        definitions: &[Json],
+    ) -> Result<(), crate::Problem> {
         let crashed = |inference::Crash(why)| crate::Problem {
             code: "unreadable".to_owned(),
             message: format!(
@@ -1019,13 +1073,7 @@ impl crate::files::Parsed {
                 .collect(),
             _ => BTreeMap::new(),
         };
-        let output = self.typecheck()?;
-        let modules = match output.get("modules") {
-            Some(Json::List(modules)) => modules.clone(),
-            _ => Vec::new(),
-        };
-        let analysis = analyze(&modules, self.entries(), &|_| None).map_err(crashed)?;
-        analyze_added(&analysis.schemes, &entries, definitions, &|_| None).map_err(crashed)
+        analyze_added(schemes, &entries, definitions, &|_| None).map_err(crashed)
     }
 }
 
