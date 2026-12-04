@@ -1455,10 +1455,25 @@ impl<'t> Filler<'t> {
             let name = text(&annotation, "name")?;
             let alias = typedefs
                 .get(&format!("{prefix}{name}"))
-                .or_else(|| typedefs.get(name))?;
+                .or_else(|| typedefs.get(name))
+                .copied()
+                .or_else(|| self.typedef_named_by(&annotation, typedefs))?;
             annotation = alias.get("type")?.clone();
         }
         None
+    }
+
+    fn typedef_named_by(
+        &self,
+        annotation: &Value,
+        typedefs: &HashMap<String, &'t Value>,
+    ) -> Option<&'t Value> {
+        let entry = self.entry(number(annotation, "id")?)?;
+        let id = number(entry, "id").filter(|_| text(entry, "kind") == Some("typedef"))?;
+        typedefs
+            .values()
+            .find(|typedef| number(typedef, "id") == Some(id))
+            .copied()
     }
 
     fn keep_type(&mut self, within: Option<usize>, id: u64) -> Fill<()> {
@@ -1857,7 +1872,7 @@ impl<'t> Filler<'t> {
                         self.expr(expr, None)?;
                     }
                 }
-                Some("def") => self.reach(number(declaration, "id")?, None)?,
+                Some("def" | "var") => self.reach(number(declaration, "id")?, None)?,
                 _ => {}
             }
         }

@@ -27,6 +27,7 @@ compile	--target	json	--main	Exporter	--init	init	--step	step	tasks/break_it/mod
 compile	--target	json	--main	FirstSteps	--init	init	--step	step	--invariant	bounded	tasks/quint/first/FirstSteps.qnt
 compile	--target	json	--main	Four	--init	init	--step	step	--invariant	inside,notAll	tasks/quint/setups/pure.qnt
 compile	--target	json	--main	FromFile	--init	F::init	--step	F::step	tasks/quint/first/Shapes.qnt
+compile	--target	json	--main	Garden	--init	init	--step	step	--invariant	tidy,watered	tasks/quint/setups/garden.qnt
 compile	--target	json	--main	Good	--init	init	--step	step	--invariant	ok	tasks/quint/imports/assume.qnt
 compile	--target	json	--main	H1002	--init	init	--step	step	--invariant	inv0,inv1,inv2	--temporal	t0,t1,t2,t3,t4	tasks/break_it/models/quint_second/random/H1002.qnt
 compile	--target	json	--main	H1006	--init	init	--step	step	--invariant	inv0,inv1,inv2	--temporal	t0,t1,t2,t3,t4	tasks/break_it/models/quint_second/random/H1006.qnt
