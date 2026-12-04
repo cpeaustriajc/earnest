@@ -260,7 +260,7 @@ pub(crate) struct Reader<'a> {
     declared: Vec<&'a str>,
 }
 
-fn base_name(parameter: &str) -> &str {
+pub(crate) fn base_name(parameter: &str) -> &str {
     match parameter.rsplit_once('_') {
         Some((base, digits))
             if !base.is_empty()
