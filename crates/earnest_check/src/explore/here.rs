@@ -82,6 +82,14 @@ impl Successors for HereSink<'_> {
     fn offer_row(&mut self, action: usize, _: usize, row: &[u64], hash: u64) -> bool {
         self.place_row(action, row, hash)
     }
+
+    fn takes_rows(&self) -> bool {
+        true
+    }
+
+    fn encode(&self, base: Base<'_>, updates: &[(usize, Value)], row: &mut Vec<u64>) -> bool {
+        base.row.is_some() && encode_next(self.store, base.row, row, base.values, updates)
+    }
 }
 
 struct Here {

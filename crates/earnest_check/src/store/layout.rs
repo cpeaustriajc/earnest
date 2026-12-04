@@ -133,6 +133,16 @@ impl RowLayout {
     }
 
     #[must_use]
+    pub(crate) fn bits_of(&self, position: usize) -> Option<(usize, u32)> {
+        let place = self.places.get(position)?;
+        let first = place
+            .word
+            .checked_mul(WORD_BYTES * 8)?
+            .checked_add(usize::try_from(place.shift).ok()?)?;
+        Some((first, place.mask.count_ones()))
+    }
+
+    #[must_use]
     pub(crate) fn number(&self, position: usize) -> Option<RangeSlot> {
         self.numbers.get(position).copied().flatten()
     }

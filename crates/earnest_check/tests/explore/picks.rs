@@ -1,4 +1,4 @@
-use crate::build::{Sketch, apply, int, steps, texts, yes};
+use crate::build::{Sketch, apply, below, both, int, is, not, plus, steps, texts, yes};
 use earnest_check::{FindingKind, Limits, Outcome, Status, Verdict, explore};
 use earnest_ir::{Code, Expr, Math, Model, Op, Order, Pick, SetOp};
 use earnest_value::{Domain, Value};
@@ -251,4 +251,90 @@ fn a_witness_takes_a_picked_input_only_when_the_set_holds_its_value() {
         broken.reason.as_deref(),
         Some("step 1, `serve`, can't happen here")
     );
+}
+
+const PADDING_THAT_IS_REMEMBERED: usize = 5_000;
+
+const STATES_TAKEN: usize = 96;
+
+fn taking(padding: usize, jobs: usize, max_states: usize) -> Outcome {
+    let mut sketch = Sketch::new();
+    let pending = sketch.field("pending", Domain::Any, vec![set_of(&[1, 2, 3])]);
+    let cap = sketch.field("cap", Domain::Any, vec![Value::Int(0)]);
+    let clock = sketch.field("clock", Domain::Any, vec![Value::Int(0)]);
+    let padded = Expr::Apply(
+        Op::Set(SetOp::Size),
+        vec![Expr::SetOf(vec![pending.clone(); padding])],
+    );
+    sketch.action_with(
+        "take",
+        &[("who", Vec::new())],
+        Expr::And(
+            Box::new(apply(Op::Differ, &Expr::Local(WHO), cap.clone())),
+            Box::new(apply(Op::Equal, &padded, int(1))),
+        ),
+        &[(&pending, set_op(SetOp::Delete, &pending, Expr::Local(WHO)))],
+    );
+    sketch.action("raise", below(&cap, 2), &[(&cap, plus(&cap, 1))]);
+    let untouched = apply(Op::Equal, &pending, Expr::Const(set_of(&[1, 2, 3])));
+    sketch.action(
+        "tick",
+        both(below(&clock, 3), untouched),
+        &[(&clock, plus(&clock, 1))],
+    );
+    sketch.rule(
+        "somethingIsLeftOnceTheCapIsTwo",
+        not(&both(
+            apply(Op::Equal, &pending, Expr::Const(set_of(&[]))),
+            is(&cap, 2),
+        )),
+    );
+    sketch.end("anywhere", yes());
+    let model = picked(sketch.model(), &[(0, WHO, pending)]);
+    explore(
+        &model,
+        &Limits {
+            jobs,
+            max_states,
+            ..Limits::default()
+        },
+    )
+}
+
+#[test]
+fn a_large_picked_action_remembered_from_state_to_state_offers_what_it_offers_tried_anew() {
+    for jobs in [1, 3] {
+        let anew = taking(1, jobs, Limits::default().max_states);
+        let remembered = taking(
+            PADDING_THAT_IS_REMEMBERED,
+            jobs,
+            Limits::default().max_states,
+        );
+        assert_eq!(
+            anew.states, STATES_TAKEN,
+            "each clock from 0 to 3 before the first take, then every subset at each cap from 0 to 2"
+        );
+        assert_eq!(remembered.states, anew.states, "with {jobs} workers");
+        assert_eq!(remembered.rules[0].verdict, Verdict::Broken);
+        assert_eq!(
+            remembered.rules[0].path.as_ref().map(steps),
+            anew.rules[0].path.as_ref().map(steps),
+            "the same path with {jobs} workers"
+        );
+    }
+}
+
+#[test]
+fn a_large_picked_action_remembered_from_state_to_state_stops_where_it_stops_tried_anew() {
+    for jobs in [1, 3] {
+        for max_states in 1..=STATES_TAKEN {
+            let anew = taking(1, jobs, max_states);
+            let remembered = taking(PADDING_THAT_IS_REMEMBERED, jobs, max_states);
+            let at = format!("{max_states} states at most with {jobs} workers");
+            assert_eq!(remembered.states, anew.states, "{at}");
+            assert_eq!(remembered.status, anew.status, "{at}");
+            assert_eq!(remembered.reason, anew.reason, "{at}");
+            assert_eq!(remembered.rules[0].verdict, anew.rules[0].verdict, "{at}");
+        }
+    }
 }
