@@ -213,9 +213,6 @@ impl Store {
         true
     }
 
-    /// Whether the states `first` and `second` hold the same value in each of `fields`, the
-    /// positions of fields. A field coded in one word is compared by its code, which only one
-    /// value has; any other is decoded.
     pub(crate) fn same_in(&self, first: usize, second: usize, fields: &[usize]) -> bool {
         if self.wide_state(first).is_some() || self.wide_state(second).is_some() {
             let (first, second) = (self.state(first), self.state(second));
@@ -378,7 +375,6 @@ impl Store {
         Placed::New(id)
     }
 
-    /// Frees the index of the rows once the search is over: no row is found or placed after.
     pub(crate) fn close(&mut self) {
         self.index = Index::new(self.layout.stride(), 0, Lookup::Presence);
     }

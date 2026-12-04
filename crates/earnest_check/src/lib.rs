@@ -10,6 +10,7 @@ mod cut;
 mod eventually;
 mod expand;
 mod explore;
+mod fair;
 mod graph;
 mod helpers;
 mod limits;

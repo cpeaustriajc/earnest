@@ -1,11 +1,10 @@
 use crate::arrows::{Arrow as Edge, Arrows, Edges};
 use crate::explore::Search;
+use crate::fair::{picks_for, same_way};
 use crate::limits::asked;
 use crate::outcome::{Path, RuleKind, RuleOutcome, Step, Verdict};
 use crate::store::Store;
-use earnest_ir::{
-    Action, Alone, Eventually, Expr, FairStep, Fairness, Fault, Frame, PackedTest, Pick,
-};
+use earnest_ir::{Action, Alone, Eventually, FairStep, Fairness, Fault, Frame, PackedTest};
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
@@ -1273,37 +1272,4 @@ fn listed(
         )?;
     }
     Some(())
-}
-
-fn picks_for(picks: &[Pick], action: usize) -> Vec<&Pick> {
-    picks
-        .iter()
-        .filter(|pick| pick.script.is_none() && pick.action == action)
-        .collect()
-}
-
-fn same_way(
-    (way, way_picks): (&Action, &[&Pick]),
-    (known, known_picks): (&Action, &[&Pick]),
-) -> bool {
-    let same_inputs = way.inputs.len() == known.inputs.len()
-        && way.inputs.iter().zip(&known.inputs).all(|(mine, theirs)| {
-            mine.slot == theirs.slot && mine.domain == theirs.domain && mine.values == theirs.values
-        });
-    let same_picks = way_picks.len() == known_picks.len()
-        && way_picks
-            .iter()
-            .zip(known_picks)
-            .all(|(mine, theirs)| mine.input == theirs.input && mine.from.same_as(&theirs.from));
-    let fields = way.updates.len().max(known.updates.len());
-    let same_updates = (0..fields).all(|field| {
-        let mine = way.updates.get(field).and_then(Option::as_ref);
-        let theirs = known.updates.get(field).and_then(Option::as_ref);
-        match (mine, theirs) {
-            (Some(mine), Some(theirs)) => mine.same_as(theirs),
-            (Some(mine), None) => *mine.expr() == Expr::Field(field),
-            (None, _) => false,
-        }
-    });
-    same_inputs && same_picks && same_updates && way.guard.same_as(&known.guard)
 }

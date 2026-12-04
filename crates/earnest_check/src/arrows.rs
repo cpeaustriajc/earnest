@@ -90,11 +90,6 @@ fn index(number: u32) -> usize {
     usize::try_from(number).unwrap_or(usize::MAX)
 }
 
-/// The arrows a search took, each a state, the state an action led to from it and the action.
-///
-/// They come in the order the search took them, which leaves the states in the order of their
-/// ids; while they do, each arrow costs its target and its action, and the state it leaves is
-/// kept once for all its arrows.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Arrows {
     ends: Vec<u32>,
@@ -189,7 +184,6 @@ impl Arrows {
         start..end
     }
 
-    /// Every arrow, in the order the search took them.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Arrow> + '_ {
         let listed = self.scattered.iter().flatten().copied();
         let held = (0..self.ends.len()).flat_map(move |from| {
@@ -246,8 +240,6 @@ impl Arrows {
     }
 }
 
-/// The arrows between distinct states, each once, by the state they leave and then by their
-/// target and action, as the search of runs walks them.
 pub(crate) struct Edges {
     first: Vec<u32>,
     to: Vec<u32>,
@@ -329,7 +321,6 @@ impl Edges {
         !self.span(from).is_empty()
     }
 
-    /// Calls `found` with every edge, as [`Edges::every`] gives them, in one tight loop.
     pub(crate) fn each_taken(&self, mut found: impl FnMut(Arrow)) {
         match &self.actions {
             Actions::Narrow(narrow) => self.each_in(narrow, &mut found),
