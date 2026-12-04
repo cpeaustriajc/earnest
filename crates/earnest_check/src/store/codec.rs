@@ -256,6 +256,10 @@ impl Codec {
         }
     }
 
+    pub(super) fn span(&self) -> (u32, u32) {
+        (self.at(), self.storage().1)
+    }
+
     pub(super) fn read(&self, row: &[u64]) -> u64 {
         self.place.read(row)
     }

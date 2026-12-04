@@ -217,7 +217,7 @@ impl Search<'_> {
             }
         }
         let mut edge_at: HashTable<usize> = HashTable::new();
-        for arrow in &self.arrows.list {
+        for arrow in self.arrows.iter() {
             let (Some(&source), Some(&target)) =
                 (node_of.get(arrow.from()), node_of.get(arrow.to()))
             else {

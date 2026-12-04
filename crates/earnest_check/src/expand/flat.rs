@@ -1,8 +1,8 @@
 use super::{
     Action, Asked, Base, Clock, Enabling, Expand, Expansion, Expr, Flat, FromRow, FromRows,
-    Machine, Mark, Model, Move, Origin, Placed, RowLayout, Scratch, Slot, Store, Successors, Tally,
-    Timer, Values, Wanted, Whence, asked, digits_of, every_input_told_apart, hash_words,
-    input_count, released, set_inputs, told_apart_at,
+    Machine, Mark, Model, Move, Origin, RowLayout, Scratch, Slot, Store, Successors, Tally, Timer,
+    Values, Wanted, Whence, asked, digits_of, every_input_told_apart, hash_words, input_count,
+    released, set_inputs, told_apart_at,
 };
 
 #[derive(Debug)]
@@ -34,15 +34,7 @@ impl OnFlat {
         (slots, moves): (&[Option<Slot>], &[Move<'_>]),
         packed: &FromRows,
     ) -> Self {
-        let laid = store.laid();
-        let placed: Vec<Option<Placed<'_>>> = slots
-            .iter()
-            .zip(&laid)
-            .map(|(slot, laid)| match (slot, laid) {
-                (Some(slot), _) => Some(Placed::Slot(slot)),
-                (None, laid) => *laid,
-            })
-            .collect();
+        let placed = store.placed(slots);
         let layout = store.layout();
         let mut rules: Box<[bool]> = model
             .rules

@@ -6,6 +6,7 @@ mod part;
 mod starts;
 mod workers;
 
+pub(crate) use crate::arrows::Arrows;
 use crate::expand::{Asked, Budget, Expand, FromRows, Mark, Move, Whence, Width};
 use crate::helpers::Helpers;
 use crate::limits::{EVERY_EXPECTED_FOUND, Limits, TIME_LIMIT_REASON, asked};
@@ -26,50 +27,6 @@ pub(crate) struct Note {
     pub(crate) stuck: bool,
     pub(crate) outside: Option<usize>,
     pub(crate) broken: Vec<usize>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Arrow {
-    pub(crate) from: u32,
-    pub(crate) to: u32,
-    pub(crate) action: u32,
-}
-
-impl Arrow {
-    pub(crate) fn from(&self) -> usize {
-        usize::try_from(self.from).unwrap_or(usize::MAX)
-    }
-
-    pub(crate) fn to(&self) -> usize {
-        usize::try_from(self.to).unwrap_or(usize::MAX)
-    }
-
-    pub(crate) fn action(&self) -> usize {
-        usize::try_from(self.action).unwrap_or(usize::MAX)
-    }
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct Arrows {
-    pub(crate) list: Vec<Arrow>,
-    pub(crate) lost: bool,
-}
-
-impl Arrows {
-    pub(crate) fn push(&mut self, from: usize, to: usize, action: usize) {
-        match (
-            u32::try_from(from),
-            u32::try_from(to),
-            u32::try_from(action),
-        ) {
-            (Ok(from), Ok(to), Ok(action)) => self.list.push(Arrow { from, to, action }),
-            _ => self.lost = true,
-        }
-    }
-
-    fn keep_only(&mut self, kept: impl Fn(&Arrow) -> bool) {
-        self.list.retain(kept);
-    }
 }
 
 pub(crate) struct Search<'a> {
@@ -230,6 +187,11 @@ impl Search<'_> {
                 .stop_once_broken
                 .iter()
                 .all(|rule| self.first_broken.get(*rule).is_some_and(Option::is_some))
+    }
+
+    pub(crate) fn finish_search(&mut self) {
+        self.store.close();
+        self.spares = Spares::default();
     }
 
     fn run(&mut self) {
