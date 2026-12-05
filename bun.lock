@@ -21,7 +21,7 @@
     },
     "packages/cli": {
       "name": "@earnestjs/cli",
-      "version": "0.3.9",
+      "version": "0.4.0",
       "bin": {
         "earnest": "dist/earnest.js",
       },
@@ -32,36 +32,36 @@
         "vitest": "^5.1.2",
       },
       "optionalDependencies": {
-        "@earnestjs/cli-darwin-arm64": "workspace:0.3.9",
-        "@earnestjs/cli-darwin-x64": "workspace:0.3.9",
-        "@earnestjs/cli-linux-arm64-gnu": "workspace:0.3.9",
-        "@earnestjs/cli-linux-x64-gnu": "workspace:0.3.9",
-        "@earnestjs/cli-win32-x64-msvc": "workspace:0.3.9",
+        "@earnestjs/cli-darwin-arm64": "workspace:0.4.0",
+        "@earnestjs/cli-darwin-x64": "workspace:0.4.0",
+        "@earnestjs/cli-linux-arm64-gnu": "workspace:0.4.0",
+        "@earnestjs/cli-linux-x64-gnu": "workspace:0.4.0",
+        "@earnestjs/cli-win32-x64-msvc": "workspace:0.4.0",
       },
     },
     "packages/cli/platforms/darwin-arm64": {
       "name": "@earnestjs/cli-darwin-arm64",
-      "version": "0.3.9",
+      "version": "0.4.0",
     },
     "packages/cli/platforms/darwin-x64": {
       "name": "@earnestjs/cli-darwin-x64",
-      "version": "0.3.9",
+      "version": "0.4.0",
     },
     "packages/cli/platforms/linux-arm64-gnu": {
       "name": "@earnestjs/cli-linux-arm64-gnu",
-      "version": "0.3.9",
+      "version": "0.4.0",
     },
     "packages/cli/platforms/linux-x64-gnu": {
       "name": "@earnestjs/cli-linux-x64-gnu",
-      "version": "0.3.9",
+      "version": "0.4.0",
     },
     "packages/cli/platforms/win32-x64-msvc": {
       "name": "@earnestjs/cli-win32-x64-msvc",
-      "version": "0.3.9",
+      "version": "0.4.0",
     },
     "packages/model": {
       "name": "@earnestjs/model",
-      "version": "0.3.9",
+      "version": "0.4.0",
       "devDependencies": {
         "@types/node": "^26.6.11",
         "oxfmt": "^0.80.0",
@@ -71,9 +71,9 @@
     },
     "packages/xstate": {
       "name": "@earnestjs/xstate",
-      "version": "0.3.9",
+      "version": "0.4.0",
       "dependencies": {
-        "@earnestjs/model": "workspace:0.3.9",
+        "@earnestjs/model": "workspace:0.4.0",
       },
       "devDependencies": {
         "@types/node": "^26.6.11",

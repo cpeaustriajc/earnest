@@ -1,9 +1,9 @@
-use earnest_ir::{Math, Op, Order};
+use earnest_ir::{Math, Operator, Order};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Builtin {
-    Unary(Op),
-    Binary(Op),
+    Unary(Operator),
+    Binary(Operator),
     And,
     Or,
     Implies,
@@ -18,20 +18,20 @@ pub(crate) enum Builtin {
 
 pub(crate) fn builtin(opcode: &str) -> Option<Builtin> {
     let found = match opcode {
-        "not" => Builtin::Unary(Op::Not),
-        "assert" => Builtin::Unary(Op::Assert),
-        "iuminus" => Builtin::Unary(Op::Negate),
-        "iadd" => Builtin::Binary(Op::Math(Math::Add)),
-        "isub" => Builtin::Binary(Op::Math(Math::Subtract)),
-        "imul" => Builtin::Binary(Op::Math(Math::Multiply)),
-        "idiv" => Builtin::Binary(Op::Math(Math::Divide)),
-        "imod" => Builtin::Binary(Op::Math(Math::Remainder)),
-        "ilt" => Builtin::Binary(Op::Order(Order::Less)),
-        "ilte" => Builtin::Binary(Op::Order(Order::LessOrEqual)),
-        "igt" => Builtin::Binary(Op::Order(Order::Greater)),
-        "igte" => Builtin::Binary(Op::Order(Order::GreaterOrEqual)),
-        "eq" => Builtin::Binary(Op::Equal),
-        "neq" => Builtin::Binary(Op::Differ),
+        "not" => Builtin::Unary(Operator::Not),
+        "assert" => Builtin::Unary(Operator::Assert),
+        "iuminus" => Builtin::Unary(Operator::Negate),
+        "iadd" => Builtin::Binary(Operator::Math(Math::Add)),
+        "isub" => Builtin::Binary(Operator::Math(Math::Subtract)),
+        "imul" => Builtin::Binary(Operator::Math(Math::Multiply)),
+        "idiv" => Builtin::Binary(Operator::Math(Math::Divide)),
+        "imod" => Builtin::Binary(Operator::Math(Math::Remainder)),
+        "ilt" => Builtin::Binary(Operator::Order(Order::Less)),
+        "ilte" => Builtin::Binary(Operator::Order(Order::LessOrEqual)),
+        "igt" => Builtin::Binary(Operator::Order(Order::Greater)),
+        "igte" => Builtin::Binary(Operator::Order(Order::GreaterOrEqual)),
+        "eq" => Builtin::Binary(Operator::Equal),
+        "neq" => Builtin::Binary(Operator::Differ),
         "and" => Builtin::And,
         "or" => Builtin::Or,
         "implies" => Builtin::Implies,

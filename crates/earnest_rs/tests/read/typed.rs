@@ -433,8 +433,8 @@ fn a_range_must_lie_inside_the_integer_type_of_its_number() {
     assert_eq!(
         draft.fields[0].shape.kind,
         ShapeKind::Int {
-            lo: -128,
-            hi: 127,
+            low: -128,
+            high: 127,
             ty: Some(IntType::I8),
         },
         "the whole of an `i8`"

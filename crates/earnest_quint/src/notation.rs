@@ -1,4 +1,4 @@
-use crate::json::{Compiled, Declaration, Expr as Quint};
+use crate::json::{Compiled, Declaration, Expression as Quint};
 use earnest_value::{Notation, Quint as Shapes};
 
 const RECORD: &str = "Rec";
@@ -16,8 +16,8 @@ fn is_tuple_item(name: &str) -> bool {
     })
 }
 
-fn look(expr: &Quint, written: &mut Written) {
-    match expr {
+fn look(expression: &Quint, written: &mut Written) {
+    match expression {
         Quint::App { opcode, args, .. } => {
             if opcode == RECORD {
                 let names: Vec<&str> = args
@@ -37,10 +37,10 @@ fn look(expr: &Quint, written: &mut Written) {
                 look(each, written);
             }
         }
-        Quint::Lambda { expr, .. } => look(expr, written),
-        Quint::Let { opdef, expr } => {
-            look(&opdef.expr, written);
-            look(expr, written);
+        Quint::Lambda { expression, .. } => look(expression, written),
+        Quint::Let { opdef, expression } => {
+            look(&opdef.expression, written);
+            look(expression, written);
         }
         Quint::Int { .. } | Quint::Bool { .. } | Quint::Str { .. } | Quint::Name { .. } => {}
     }
@@ -51,7 +51,7 @@ pub(crate) fn notation(compiled: &Compiled) -> Notation {
     for module in &compiled.modules {
         for declaration in &module.declarations {
             if let Declaration::Def(def) = declaration {
-                look(&def.expr, &mut written);
+                look(&def.expression, &mut written);
             }
         }
     }

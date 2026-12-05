@@ -1,4 +1,4 @@
-use earnest_value::{Domain, Sym, Value};
+use earnest_value::{Domain, Symbol, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -7,7 +7,7 @@ pub(crate) enum Kind {
     Int,
     Text,
     Optional(Box<Kind>),
-    Record(Vec<(Sym, Kind)>),
+    Record(Vec<(Symbol, Kind)>),
     Set(Box<Kind>),
     Map(Box<Kind>, Box<Kind>),
     Seq(Box<Kind>),
@@ -134,7 +134,7 @@ impl Kind {
         }
     }
 
-    pub(crate) fn field(&self, name: Sym) -> Self {
+    pub(crate) fn field(&self, name: Symbol) -> Self {
         match self {
             Self::Record(fields) => fields
                 .iter()
@@ -145,8 +145,8 @@ impl Kind {
     }
 }
 
-fn joined_fields(left: &[(Sym, Kind)], right: &[(Sym, Kind)]) -> Vec<(Sym, Kind)> {
-    let mut fields: Vec<(Sym, Kind)> = left
+fn joined_fields(left: &[(Symbol, Kind)], right: &[(Symbol, Kind)]) -> Vec<(Symbol, Kind)> {
+    let mut fields: Vec<(Symbol, Kind)> = left
         .iter()
         .map(|(name, kind)| {
             let other = right.iter().find(|(known, _)| known == name);
@@ -252,12 +252,12 @@ mod tests {
         let name = symbols.intern("qty");
         let choices = Domain::OneOf(vec![Value::Str(symbols.intern("x"))]);
         assert_eq!(Kind::of_domain(&Domain::Bool), Kind::Bool);
-        assert_eq!(Kind::of_domain(&Domain::Int { lo: 0, hi: 3 }), Kind::Int);
+        assert_eq!(Kind::of_domain(&Domain::Int { low: 0, high: 3 }), Kind::Int);
         assert_eq!(Kind::of_domain(&choices), Kind::Text);
         assert_eq!(
             Kind::of_domain(&Domain::Optional(Box::new(Domain::Record(vec![(
                 name,
-                Domain::Int { lo: 1, hi: 2 }
+                Domain::Int { low: 1, high: 2 }
             )])))),
             Kind::optional(Kind::Record(vec![(name, Kind::Int)]))
         );

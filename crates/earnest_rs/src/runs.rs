@@ -111,12 +111,12 @@ fn mentions_the_state(stream: TokenStream) -> bool {
     })
 }
 
-fn is_the_state(expr: &Expr) -> bool {
-    matches!(unwrapped(expr), Expr::Path(name) if name.path.is_ident(STATE))
+fn is_the_state(expression: &Expr) -> bool {
+    matches!(unwrapped(expression), Expr::Path(name) if name.path.is_ident(STATE))
 }
 
-fn is_a_clone_of_the_state(expr: &Expr) -> bool {
-    matches!(unwrapped(expr), Expr::MethodCall(call)
+fn is_a_clone_of_the_state(expression: &Expr) -> bool {
+    matches!(unwrapped(expression), Expr::MethodCall(call)
         if call.method == "clone" && call.args.is_empty() && is_the_state(&call.receiver))
 }
 
@@ -473,11 +473,11 @@ impl Reader<'_> {
 
     fn chain(
         &mut self,
-        expr: &Expr,
+        expression: &Expr,
         known: &Known,
         tried: &mut Vec<Span>,
     ) -> Option<Vec<StepDraft>> {
-        match unwrapped(expr) {
+        match unwrapped(expression) {
             found if is_the_state(found) => Some(Vec::new()),
             Expr::Try(question) => match unwrapped(&question.expr) {
                 Expr::MethodCall(call) => {

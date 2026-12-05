@@ -1,8 +1,10 @@
 use crate::helper::Helper;
 use crate::kind::Kind;
 use crate::names::Names;
-use earnest_ir::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
-use earnest_value::{Domain, IntType, Notation, Sym, Symbols, Value};
+use earnest_ir::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
+use earnest_value::{Domain, IntType, Notation, Symbol, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const NULL: &str = "<<>>";
@@ -143,10 +145,10 @@ fn record_text(fields: &[(String, String)]) -> String {
 pub(crate) struct Scribe<'a> {
     symbols: &'a Symbols,
     variables: Vec<Variable>,
-    labels: BTreeMap<Sym, String>,
+    labels: BTreeMap<Symbol, String>,
     label_names: Names,
     in_tlc_order: bool,
-    tuple_items: Vec<Sym>,
+    tuple_items: Vec<Symbol>,
 }
 
 impl<'a> Scribe<'a> {
@@ -170,7 +172,7 @@ impl<'a> Scribe<'a> {
         self.labels.get(&name).cloned()
     }
 
-    fn label(&mut self, name: Sym) -> String {
+    fn label(&mut self, name: Symbol) -> String {
         if let Some(known) = self.labels.get(&name) {
             return known.clone();
         }
@@ -226,7 +228,9 @@ impl<'a> Scribe<'a> {
     pub(crate) fn within(&mut self, subject: &str, domain: &Domain, scope: &mut Scope) -> String {
         match domain {
             Domain::Bool => format!("({subject} \\in BOOLEAN)"),
-            Domain::Int { lo, hi } => format!("({subject} \\in {}..{})", number(*lo), number(*hi)),
+            Domain::Int { low, high } => {
+                format!("({subject} \\in {}..{})", number(*low), number(*high))
+            }
             Domain::OneOf(values) => {
                 let kind = Kind::of_values(values.iter());
                 let all = self.values(values.iter(), &kind);
@@ -267,27 +271,27 @@ impl<'a> Scribe<'a> {
         }
     }
 
-    pub(crate) fn expr(&mut self, expr: &Expr, scope: &mut Scope) -> Written {
-        match expr {
-            Expr::Const(value) => {
+    pub(crate) fn expression(&mut self, expression: &Expression, scope: &mut Scope) -> Written {
+        match expression {
+            Expression::Const(value) => {
                 let kind = Kind::of_value(value);
                 Written::new(self.value(value, &kind), kind)
             }
-            Expr::Field(position) => match self.variables.get(*position) {
+            Expression::Field(position) => match self.variables.get(*position) {
                 Some(variable) => Written::new(variable.name.clone(), variable.kind.clone()),
                 None => unknown("a state field the model does not have"),
             },
-            Expr::Local(slot) => match scope.find(*slot) {
+            Expression::Local(slot) => match scope.find(*slot) {
                 Some(local) => Written::new(local.name.clone(), local.kind.clone()),
                 None => unknown("a local value that nothing binds"),
             },
-            Expr::Apply(op, arguments) => self.apply(*op, arguments, scope),
-            Expr::And(left, right) => self.both(left, AND, right, scope),
-            Expr::Or(left, right) => self.both(left, OR, right, scope),
-            Expr::Choose(test, yes, no) => {
-                let tested = self.expr(test, scope);
-                let first = self.expr(yes, scope);
-                let second = self.expr(no, scope);
+            Expression::Apply(operator, arguments) => self.apply(*operator, arguments, scope),
+            Expression::And(left, right) => self.both(left, AND, right, scope),
+            Expression::Or(left, right) => self.both(left, OR, right, scope),
+            Expression::Choose(test, yes, no) => {
+                let tested = self.expression(test, scope);
+                let first = self.expression(yes, scope);
+                let second = self.expression(no, scope);
                 let branches = (first.sound.is_some() || second.sound.is_some()).then(|| {
                     format!(
                         "(IF {} THEN {} ELSE {})",
@@ -305,10 +309,10 @@ impl<'a> Scribe<'a> {
                 )
                 .needing([tested.sound, branches])
             }
-            Expr::Bind { slot, value, body } => {
-                let bound = self.expr(value, scope);
+            Expression::Bind { slot, value, body } => {
+                let bound = self.expression(value, scope);
                 let name = scope.bind(*slot, "local", bound.kind.clone());
-                let inner = self.expr(body, scope);
+                let inner = self.expression(body, scope);
                 scope.release();
                 let later = inner
                     .sound
@@ -320,8 +324,8 @@ impl<'a> Scribe<'a> {
                 )
                 .needing([bound.sound, later])
             }
-            Expr::Get(inner, name) => {
-                let record = self.expr(inner, scope);
+            Expression::Get(inner, name) => {
+                let record = self.expression(inner, scope);
                 let label = self.label(*name);
                 Written::new(format!("{}.{label}", record.text), record.kind.field(*name))
                     .needing([record.sound])
@@ -330,32 +334,32 @@ impl<'a> Scribe<'a> {
         }
     }
 
-    fn built(&mut self, expr: &Expr, scope: &mut Scope) -> Written {
-        match expr {
-            Expr::Record(fields) => {
+    fn built(&mut self, expression: &Expression, scope: &mut Scope) -> Written {
+        match expression {
+            Expression::Record(fields) => {
                 let written = self.named(fields, scope);
                 let kind = Kind::Record(kinds_of(&written));
                 let needed: Vec<Option<String>> =
                     written.iter().map(|(_, each)| each.sound.clone()).collect();
                 Written::new(record_text(&self.labelled(&written)), kind).needing(needed)
             }
-            Expr::With(base, changes) => self.with(base, changes, scope),
-            Expr::SetOf(items) => {
+            Expression::With(base, changes) => self.with(base, changes, scope),
+            Expression::SetOf(items) => {
                 let all = self.each(items, scope);
                 Written::new(listed("{", &texts_of(&all), "}"), Kind::set(joined(&all)))
                     .needing(needs_of(&all))
             }
-            Expr::SeqOf(items) => {
+            Expression::SeqOf(items) => {
                 let all = self.each(items, scope);
                 Written::new(tuple_of(&texts_of(&all)), Kind::seq(joined(&all)))
                     .needing(needs_of(&all))
             }
-            Expr::MapOf(entries) => {
+            Expression::MapOf(entries) => {
                 let mut keys = Vec::with_capacity(entries.len());
                 let mut values = Vec::with_capacity(entries.len());
                 for (key, value) in entries {
-                    keys.push(self.expr(key, scope));
-                    values.push(self.expr(value, scope));
+                    keys.push(self.expression(key, scope));
+                    values.push(self.expression(value, scope));
                 }
                 let kind = Kind::map(joined(&keys), joined(&values));
                 let all: Vec<(String, String)> =
@@ -366,14 +370,14 @@ impl<'a> Scribe<'a> {
                     .collect();
                 Written::new(map_text(&all), kind).needing(needed)
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 sweep,
                 shelf,
                 slot,
                 source,
                 body,
             } => self.sweep((*sweep, *shelf), *slot, source, body, scope),
-            Expr::Fold {
+            Expression::Fold {
                 shelf,
                 source,
                 start,
@@ -385,9 +389,15 @@ impl<'a> Scribe<'a> {
         }
     }
 
-    fn both(&mut self, left: &Expr, sign: &str, right: &Expr, scope: &mut Scope) -> Written {
-        let first = self.expr(left, scope);
-        let second = self.expr(right, scope);
+    fn both(
+        &mut self,
+        left: &Expression,
+        sign: &str,
+        right: &Expression,
+        scope: &mut Scope,
+    ) -> Written {
+        let first = self.expression(left, scope);
+        let second = self.expression(right, scope);
         let later = second.sound.as_ref().map(|needed| {
             if sign == AND {
                 format!("((~{}) {OR} {needed})", first.text)
@@ -399,26 +409,38 @@ impl<'a> Scribe<'a> {
             .needing([first.sound, later])
     }
 
-    fn each(&mut self, items: &[Expr], scope: &mut Scope) -> Vec<Written> {
-        items.iter().map(|item| self.expr(item, scope)).collect()
-    }
-
-    fn named(&mut self, fields: &[(Sym, Expr)], scope: &mut Scope) -> Vec<(Sym, Written)> {
-        fields
+    fn each(&mut self, items: &[Expression], scope: &mut Scope) -> Vec<Written> {
+        items
             .iter()
-            .map(|(name, inner)| (*name, self.expr(inner, scope)))
+            .map(|item| self.expression(item, scope))
             .collect()
     }
 
-    fn labelled(&mut self, fields: &[(Sym, Written)]) -> Vec<(String, String)> {
+    fn named(
+        &mut self,
+        fields: &[(Symbol, Expression)],
+        scope: &mut Scope,
+    ) -> Vec<(Symbol, Written)> {
+        fields
+            .iter()
+            .map(|(name, inner)| (*name, self.expression(inner, scope)))
+            .collect()
+    }
+
+    fn labelled(&mut self, fields: &[(Symbol, Written)]) -> Vec<(String, String)> {
         fields
             .iter()
             .map(|(name, written)| (self.label(*name), written.text.clone()))
             .collect()
     }
 
-    fn with(&mut self, base: &Expr, changes: &[(Sym, Expr)], scope: &mut Scope) -> Written {
-        let on = self.expr(base, scope);
+    fn with(
+        &mut self,
+        base: &Expression,
+        changes: &[(Symbol, Expression)],
+        scope: &mut Scope,
+    ) -> Written {
+        let on = self.expression(base, scope);
         let replaced = self.named(changes, scope);
         if replaced.is_empty() {
             return on;
@@ -450,7 +472,7 @@ impl<'a> Scribe<'a> {
                 .needing(needed);
         }
         let old = scope.claim("local");
-        let mut fields: Vec<(Sym, Written)> = Vec::new();
+        let mut fields: Vec<(Symbol, Written)> = Vec::new();
         for (name, _) in known.iter().flatten() {
             let label = self.label(*name);
             let kept = Written::new(format!("{old}.{label}"), Kind::Unknown);
@@ -470,19 +492,19 @@ impl<'a> Scribe<'a> {
         &mut self,
         how: (Sweep, Shelf),
         slot: usize,
-        source: &Expr,
-        body: &Expr,
+        source: &Expression,
+        body: &Expression,
         scope: &mut Scope,
     ) -> Written {
         let (reach, gives) = how;
-        let over = self.expr(source, scope);
+        let over = self.expression(source, scope);
         let from_a_seq = match (&over.kind, gives) {
             (Kind::Seq(_), _) => true,
             (Kind::Set(_), _) => false,
             (_, found) => found == Shelf::Seq,
         };
         let item = scope.bind(slot, "item", over.kind.item());
-        let tested = self.expr(body, scope);
+        let tested = self.expression(body, scope);
         let test = &tested.text;
         scope.release();
         let selects = matches!((reach, gives), (Sweep::Filter, Shelf::Seq));
@@ -495,7 +517,7 @@ impl<'a> Scribe<'a> {
         let each = match (&tested.sound, stops) {
             (Some(needed), true) => {
                 let earlier = scope.bind(slot, "item", over.kind.item());
-                let again = self.expr(body, scope);
+                let again = self.expression(body, scope);
                 scope.release();
                 let stopping_value = match reach {
                     Sweep::Every => format!("(~{})", again.text),
@@ -559,17 +581,17 @@ impl<'a> Scribe<'a> {
 
     fn fold(
         &mut self,
-        (declared, source): (Shelf, &Expr),
-        start: &Expr,
+        (declared, source): (Shelf, &Expression),
+        start: &Expression,
         (total, item): (usize, usize),
-        body: &Expr,
+        body: &Expression,
         scope: &mut Scope,
     ) -> Written {
         let (declared, source, in_tlc_order, tuple_items) = match source {
-            Expr::Apply(Op::InTlcOrder, inner) if declared == Shelf::Seq => {
+            Expression::Apply(Operator::InTlcOrder, inner) if declared == Shelf::Seq => {
                 match inner.as_slice() {
                     [set] => (Shelf::Set, set, true, Vec::new()),
-                    [set, Expr::Const(Value::Seq(items))] => (
+                    [set, Expression::Const(Value::Seq(items))] => (
                         Shelf::Set,
                         set,
                         true,
@@ -586,13 +608,13 @@ impl<'a> Scribe<'a> {
             }
             _ => (declared, source, false, Vec::new()),
         };
-        let over = self.expr(source, scope);
-        let first = self.expr(start, scope);
+        let over = self.expression(source, scope);
+        let first = self.expression(start, scope);
         let operator = scope.claim("Fold");
         let rest = scope.claim("rest");
         let so_far = scope.bind(total, "total", first.kind.clone());
         let each = scope.bind(item, "item", over.kind.item());
-        let step = self.expr(body, scope);
+        let step = self.expression(body, scope);
         scope.release();
         scope.release();
         let kind = match (&over.kind, declared) {
@@ -635,17 +657,22 @@ impl<'a> Scribe<'a> {
         Written::new(text, first.kind.join(&step.kind)).needing([over.sound, first.sound])
     }
 
-    fn apply(&mut self, op: Op, arguments: &[Expr], scope: &mut Scope) -> Written {
+    fn apply(
+        &mut self,
+        operator: Operator,
+        arguments: &[Expression],
+        scope: &mut Scope,
+    ) -> Written {
         let given = self.each(arguments, scope);
         let mut needed = needs_of(&given);
         if matches!(self.symbols.notation(), Notation::Quint(_))
-            && let Some((written, divisor)) = floored(op, &given)
+            && let Some((written, divisor)) = floored(operator, &given)
         {
             needed.push(Some(format!("({divisor} # 0)")));
             return written.needing(needed);
         }
-        needed.push(has_a_value(op, &given));
-        applied(op, &given).needing(needed)
+        needed.push(has_a_value(operator, &given));
+        applied(operator, &given).needing(needed)
     }
 
     fn before(
@@ -729,19 +756,19 @@ impl<'a> Scribe<'a> {
 
     fn before_fields(
         &mut self,
-        fields: &[(Sym, Kind)],
+        fields: &[(Symbol, Kind)],
         left: &str,
         right: &str,
         scope: &mut Scope,
     ) -> Option<String> {
-        let mut named: Vec<&(Sym, Kind)> = fields.iter().collect();
+        let mut named: Vec<&(Symbol, Kind)> = fields.iter().collect();
         named.sort_by(|first, second| self.symbols.name(first.0).cmp(self.symbols.name(second.0)));
         let positions: Option<Vec<usize>> = named
             .iter()
             .map(|(name, _)| self.tuple_items.iter().position(|item| item == name))
             .collect();
         if let Some(positions) = positions {
-            let mut by_position: Vec<(usize, &(Sym, Kind))> =
+            let mut by_position: Vec<(usize, &(Symbol, Kind))> =
                 positions.into_iter().zip(named).collect();
             by_position.sort_by_key(|(position, _)| *position);
             named = by_position.into_iter().map(|(_, field)| field).collect();
@@ -859,61 +886,65 @@ fn short_circuit(
     format!("({definitions} {body})")
 }
 
-fn applied(op: Op, given: &[Written]) -> Written {
+fn applied(operator: Operator, given: &[Written]) -> Written {
     let Some(first) = given.first() else {
         return unknown("an operation without an argument");
     };
-    if let Some(done) = alone(op, first) {
+    if let Some(done) = alone(operator, first) {
         return done;
     }
     let Some(second) = given.get(1) else {
         return unknown("an operation that lacks its second argument");
     };
-    pair(op, first, second, given.get(2))
+    pair(operator, first, second, given.get(2))
 }
 
-fn alone(op: Op, on: &Written) -> Option<Written> {
+fn alone(operator: Operator, on: &Written) -> Option<Written> {
     let text = &on.text;
-    Some(match op {
-        Op::Not => Written::truth(format!("(~{text})")),
-        Op::Negate => Written::new(format!("(-{text})"), Kind::Int),
-        Op::SomeOf => Written::new(
+    Some(match operator {
+        Operator::Not => Written::truth(format!("(~{text})")),
+        Operator::Negate => Written::new(format!("(-{text})"), Kind::Int),
+        Operator::SomeOf => Written::new(
             tuple_of(std::slice::from_ref(text)),
             Kind::optional(on.kind.clone()),
         ),
-        Op::Unwrap => Written::new(format!("{text}[1]"), on.kind.present()),
-        Op::Fit(_) | Op::Safe => Written::new(text.clone(), Kind::Int),
-        Op::Assert => Written::truth("TRUE".to_owned()),
-        Op::Set(SetOp::Size) => Written::new(format!("Cardinality({text})"), Kind::Int),
-        Op::Map(MapOp::Size) => Written::new(format!("Cardinality(DOMAIN {text})"), Kind::Int),
-        Op::Map(MapOp::Keys) => Written::new(format!("(DOMAIN {text})"), Kind::set(on.kind.key())),
-        Op::Seq(SeqOp::Size) => Written::new(format!("Len({text})"), Kind::Int),
-        Op::Seq(SeqOp::First) => found(
+        Operator::Unwrap => Written::new(format!("{text}[1]"), on.kind.present()),
+        Operator::Fit(_) | Operator::Safe => Written::new(text.clone(), Kind::Int),
+        Operator::Assert => Written::truth("TRUE".to_owned()),
+        Operator::Set(SetOperator::Size) => Written::new(format!("Cardinality({text})"), Kind::Int),
+        Operator::Map(MapOperator::Size) => {
+            Written::new(format!("Cardinality(DOMAIN {text})"), Kind::Int)
+        }
+        Operator::Map(MapOperator::Keys) => {
+            Written::new(format!("(DOMAIN {text})"), Kind::set(on.kind.key()))
+        }
+        Operator::Seq(SeqOperator::Size) => Written::new(format!("Len({text})"), Kind::Int),
+        Operator::Seq(SeqOperator::First) => found(
             Helper::SeqFirst,
             Helper::SeqFirstOptional,
             on.kind.item(),
             &[text],
         ),
-        Op::Seq(SeqOp::Last) => found(
+        Operator::Seq(SeqOperator::Last) => found(
             Helper::SeqLast,
             Helper::SeqLastOptional,
             on.kind.item(),
             &[text],
         ),
-        Op::Seq(SeqOp::Shift) => call(Helper::SeqShift, &[text], on.kind.clone()),
-        Op::Seq(SeqOp::Pop) => call(Helper::SeqPop, &[text], on.kind.clone()),
-        Op::Seq(SeqOp::Head) => call(Helper::SeqHead, &[text], on.kind.item()),
-        Op::Seq(SeqOp::Tail) => call(Helper::SeqTail, &[text], on.kind.clone()),
+        Operator::Seq(SeqOperator::Shift) => call(Helper::SeqShift, &[text], on.kind.clone()),
+        Operator::Seq(SeqOperator::Pop) => call(Helper::SeqPop, &[text], on.kind.clone()),
+        Operator::Seq(SeqOperator::Head) => call(Helper::SeqHead, &[text], on.kind.item()),
+        Operator::Seq(SeqOperator::Tail) => call(Helper::SeqTail, &[text], on.kind.clone()),
         _ => return None,
     })
 }
 
-fn pair(op: Op, first: &Written, second: &Written, third: Option<&Written>) -> Written {
+fn pair(operator: Operator, first: &Written, second: &Written, third: Option<&Written>) -> Written {
     let (left, right) = (&first.text, &second.text);
-    match op {
-        Op::Equal => Written::truth(format!("({left} = {right})")),
-        Op::Differ => Written::truth(format!("({left} # {right})")),
-        Op::Order(order) => {
+    match operator {
+        Operator::Equal => Written::truth(format!("({left} = {right})")),
+        Operator::Differ => Written::truth(format!("({left} # {right})")),
+        Operator::Order(order) => {
             let sign = match order {
                 Order::Less => "<",
                 Order::LessOrEqual => "<=",
@@ -923,7 +954,7 @@ fn pair(op: Op, first: &Written, second: &Written, third: Option<&Written>) -> W
             };
             Written::truth(format!("({left} {sign} {right})"))
         }
-        Op::Math(math) => {
+        Operator::Math(math) => {
             let sign = match math {
                 Math::Add => "+",
                 Math::Subtract => "-",
@@ -944,46 +975,51 @@ fn pair(op: Op, first: &Written, second: &Written, third: Option<&Written>) -> W
             };
             Written::new(format!("({left} {sign} {right})"), Kind::Int)
         }
-        Op::Set(set_op) => on_set(set_op, first, second),
-        Op::Map(map_op) => on_map(map_op, first, second, third),
-        Op::Seq(seq_op) => on_seq(seq_op, first, second, third),
-        Op::Power => call(Helper::Power, &[left, right], Kind::Int),
-        Op::Interval => Written::new(format!("({left}..{right})"), Kind::set(Kind::Int)),
-        Op::Ascending => call(Helper::Ascending, &[left, right], Kind::seq(Kind::Int)),
+        Operator::Set(set_operator) => on_set(set_operator, first, second),
+        Operator::Map(map_operator) => on_map(map_operator, first, second, third),
+        Operator::Seq(seq_operator) => on_seq(seq_operator, first, second, third),
+        Operator::Power => call(Helper::Power, &[left, right], Kind::Int),
+        Operator::Interval => Written::new(format!("({left}..{right})"), Kind::set(Kind::Int)),
+        Operator::Ascending => call(Helper::Ascending, &[left, right], Kind::seq(Kind::Int)),
         _ => unknown("an operation added after it was written"),
     }
 }
 
-fn on_set(op: SetOp, first: &Written, second: &Written) -> Written {
+fn on_set(operator: SetOperator, first: &Written, second: &Written) -> Written {
     let (left, right) = (&first.text, &second.text);
     let both = first.kind.join(&second.kind);
-    match op {
-        SetOp::Has => Written::truth(format!("({right} \\in {left})")),
-        SetOp::Add => Written::new(
+    match operator {
+        SetOperator::Has => Written::truth(format!("({right} \\in {left})")),
+        SetOperator::Add => Written::new(
             format!("({left} \\cup {{{right}}})"),
             first.kind.join(&Kind::set(second.kind.clone())),
         ),
-        SetOp::Delete => Written::new(format!("({left} \\ {{{right}}})"), first.kind.clone()),
-        SetOp::Union => Written::new(format!("({left} \\cup {right})"), both),
-        SetOp::Intersect => Written::new(format!("({left} \\cap {right})"), both),
-        SetOp::Subtract => Written::new(format!("({left} \\ {right})"), both),
-        SetOp::IsSubset => Written::truth(format!("({left} \\subseteq {right})")),
+        SetOperator::Delete => Written::new(format!("({left} \\ {{{right}}})"), first.kind.clone()),
+        SetOperator::Union => Written::new(format!("({left} \\cup {right})"), both),
+        SetOperator::Intersect => Written::new(format!("({left} \\cap {right})"), both),
+        SetOperator::Subtract => Written::new(format!("({left} \\ {right})"), both),
+        SetOperator::IsSubset => Written::truth(format!("({left} \\subseteq {right})")),
         _ => unknown("a set primitive added after it was written"),
     }
 }
 
-fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>) -> Written {
+fn on_map(
+    operator: MapOperator,
+    first: &Written,
+    second: &Written,
+    third: Option<&Written>,
+) -> Written {
     let (map, key) = (&first.text, &second.text);
-    match (op, third) {
-        (MapOp::Has, _) => Written::truth(format!("({key} \\in DOMAIN {map})")),
-        (MapOp::Get, _) => found(
+    match (operator, third) {
+        (MapOperator::Has, _) => Written::truth(format!("({key} \\in DOMAIN {map})")),
+        (MapOperator::Get, _) => found(
             Helper::MapGet,
             Helper::MapGetOptional,
             first.kind.value(),
             &[map, key],
         ),
-        (MapOp::Delete, _) => call(Helper::MapDelete, &[map, key], first.kind.clone()),
-        (MapOp::Set, Some(value)) => {
+        (MapOperator::Delete, _) => call(Helper::MapDelete, &[map, key], first.kind.clone()),
+        (MapOperator::Set, Some(value)) => {
             let set = Kind::map(second.kind.clone(), value.kind.clone());
             call(
                 Helper::MapSet,
@@ -991,8 +1027,8 @@ fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>)
                 first.kind.join(&set),
             )
         }
-        (MapOp::Set, None) => unknown("a map set without a value"),
-        (MapOp::Once, Some(value)) => {
+        (MapOperator::Set, None) => unknown("a map set without a value"),
+        (MapOperator::Once, Some(value)) => {
             let set = Kind::map(second.kind.clone(), value.kind.clone());
             let written = call(
                 Helper::MapSet,
@@ -1011,8 +1047,8 @@ fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>)
                 written.kind,
             )
         }
-        (MapOp::MustGet, _) => call(Helper::MapMustGet, &[map, key], first.kind.value()),
-        (MapOp::Replace, Some(value)) => call(
+        (MapOperator::MustGet, _) => call(Helper::MapMustGet, &[map, key], first.kind.value()),
+        (MapOperator::Replace, Some(value)) => call(
             Helper::MapReplace,
             &[map, key, &value.text],
             first
@@ -1023,27 +1059,32 @@ fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>)
     }
 }
 
-fn on_seq(op: SeqOp, first: &Written, second: &Written, third: Option<&Written>) -> Written {
+fn on_seq(
+    operator: SeqOperator,
+    first: &Written,
+    second: &Written,
+    third: Option<&Written>,
+) -> Written {
     let (seq, other) = (&first.text, &second.text);
-    match op {
-        SeqOp::Get => found(
+    match operator {
+        SeqOperator::Get => found(
             Helper::SeqGet,
             Helper::SeqGetOptional,
             first.kind.item(),
             &[seq, other],
         ),
-        SeqOp::Push => Written::new(
+        SeqOperator::Push => Written::new(
             format!("Append({seq}, {other})"),
             first.kind.join(&Kind::seq(second.kind.clone())),
         ),
-        SeqOp::Includes => call(Helper::SeqIncludes, &[seq, other], Kind::Bool),
-        SeqOp::Nth => call(Helper::SeqNth, &[seq, other], first.kind.item()),
-        SeqOp::Concat => Written::new(
+        SeqOperator::Includes => call(Helper::SeqIncludes, &[seq, other], Kind::Bool),
+        SeqOperator::Nth => call(Helper::SeqNth, &[seq, other], first.kind.item()),
+        SeqOperator::Concat => Written::new(
             format!("({seq} \\o {other})"),
             first.kind.join(&second.kind),
         ),
-        SeqOp::Slice | SeqOp::ReplaceAt => match third {
-            Some(last) if op == SeqOp::Slice => call(
+        SeqOperator::Slice | SeqOperator::ReplaceAt => match third {
+            Some(last) if operator == SeqOperator::Slice => call(
                 Helper::SeqSlice,
                 &[seq, other, &last.text],
                 first.kind.clone(),
@@ -1059,10 +1100,10 @@ fn on_seq(op: SeqOp, first: &Written, second: &Written, third: Option<&Written>)
     }
 }
 
-fn floored(op: Op, given: &[Written]) -> Option<(Written, String)> {
-    let helper = match op {
-        Op::Math(Math::Divide) => Helper::FlooredDivision,
-        Op::Math(Math::Remainder) => Helper::FlooredRemainder,
+fn floored(operator: Operator, given: &[Written]) -> Option<(Written, String)> {
+    let helper = match operator {
+        Operator::Math(Math::Divide) => Helper::FlooredDivision,
+        Operator::Math(Math::Remainder) => Helper::FlooredRemainder,
         _ => return None,
     };
     let [left, right, ..] = given else {
@@ -1074,17 +1115,19 @@ fn floored(op: Op, given: &[Written]) -> Option<(Written, String)> {
     ))
 }
 
-fn has_a_value(op: Op, given: &[Written]) -> Option<String> {
-    match (op, given) {
-        (Op::Unwrap, [on, ..]) => Some(format!("({} # {NULL})", on.text)),
-        (Op::Fit(ty), [on, ..]) => inside(ty, &on.text),
-        (Op::Assert, [on, ..]) => Some(on.text.clone()),
-        (Op::Math(Math::Remainder | Math::Divide), [left, right, ..]) => Some(format!(
+fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
+    match (operator, given) {
+        (Operator::Unwrap, [on, ..]) => Some(format!("({} # {NULL})", on.text)),
+        (Operator::Fit(ty), [on, ..]) => inside(ty, &on.text),
+        (Operator::Assert, [on, ..]) => Some(on.text.clone()),
+        (Operator::Math(Math::Remainder | Math::Divide), [left, right, ..]) => Some(format!(
             "(({} >= 0) {AND} ({} >= 1))",
             left.text, right.text
         )),
-        (Op::Math(Math::TruncatedDivide), [_, right, ..]) => Some(format!("({} # 0)", right.text)),
-        (Op::Math(Math::TruncatedRemainder(ty)), [left, right, ..]) => {
+        (Operator::Math(Math::TruncatedDivide), [_, right, ..]) => {
+            Some(format!("({} # 0)", right.text))
+        }
+        (Operator::Math(Math::TruncatedRemainder(ty)), [left, right, ..]) => {
             let lowest = ty
                 .map(IntType::lowest)
                 .filter(|lowest| *lowest < 0 && *lowest > i64::from(i32::MIN));
@@ -1107,9 +1150,9 @@ fn inside(ty: IntType, text: &str) -> Option<String> {
     let lowest = Some(ty.lowest()).filter(|bound| *bound > i64::from(i32::MIN));
     let highest = Some(ty.highest()).filter(|bound| *bound < i64::from(i32::MAX));
     match (lowest, highest) {
-        (Some(lo), Some(hi)) => Some(format!("({text} \\in {}..{})", number(lo), number(hi))),
-        (Some(lo), None) => Some(format!("({text} >= {})", number(lo))),
-        (None, Some(hi)) => Some(format!("({text} <= {})", number(hi))),
+        (Some(low), Some(high)) => Some(format!("({text} \\in {}..{})", number(low), number(high))),
+        (Some(low), None) => Some(format!("({text} >= {})", number(low))),
+        (None, Some(high)) => Some(format!("({text} <= {})", number(high))),
         (None, None) => None,
     }
 }
@@ -1134,7 +1177,7 @@ fn texts_of(written: &[Written]) -> Vec<String> {
     written.iter().map(|each| each.text.clone()).collect()
 }
 
-fn kinds_of(fields: &[(Sym, Written)]) -> Vec<(Sym, Kind)> {
+fn kinds_of(fields: &[(Symbol, Written)]) -> Vec<(Symbol, Kind)> {
     fields
         .iter()
         .map(|(name, written)| (*name, written.kind.clone()))

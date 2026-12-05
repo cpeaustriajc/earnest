@@ -152,9 +152,9 @@ afterAll(() => {
 test("the two tarballs hold the launcher, the binary and no install script", () => {
   const key = platformKey(currentMachine());
   const tarballs = readdirSync(packed).sort();
-  expect(tarballs).toEqual([`earnestjs-cli-${key}-0.3.9.tgz`, "earnestjs-cli-0.3.9.tgz"].sort());
-  const launcher = manifestInside(join(packed, "earnestjs-cli-0.3.9.tgz"));
-  const platform = manifestInside(join(packed, `earnestjs-cli-${key}-0.3.9.tgz`));
+  expect(tarballs).toEqual([`earnestjs-cli-${key}-0.4.0.tgz`, "earnestjs-cli-0.4.0.tgz"].sort());
+  const launcher = manifestInside(join(packed, "earnestjs-cli-0.4.0.tgz"));
+  const platform = manifestInside(join(packed, `earnestjs-cli-${key}-0.4.0.tgz`));
   expect(platform.name).toBe(packageName(key));
   const dependencies = launcher.optionalDependencies as Record<string, string>;
   expect(Object.values(dependencies).every((range) => range === launcher.version)).toBe(true);
@@ -166,10 +166,10 @@ test("the two tarballs hold the launcher, the binary and no install script", () 
     execFileSync("tar", ["--list", "--file", join(packed, tarball)], { encoding: "utf8" })
       .split("\n")
       .filter((line) => line !== "");
-  expect(files(`earnestjs-cli-${key}-0.3.9.tgz`)).toContain(
+  expect(files(`earnestjs-cli-${key}-0.4.0.tgz`)).toContain(
     `package/bin/${binaryFile(currentMachine().platform)}`,
   );
-  expect(files("earnestjs-cli-0.3.9.tgz")).toContain("package/dist/earnest.js");
+  expect(files("earnestjs-cli-0.4.0.tgz")).toContain("package/dist/earnest.js");
 });
 
 test("verify passes a passing model and exits 0", () => {
@@ -202,7 +202,7 @@ test("a project that holds only the launcher gets one sentence naming the platfo
   const bare = join(scratch, "bare");
   mkdirSync(bare);
   writeFileSync(join(bare, "package.json"), JSON.stringify({ name: "bare", private: true }));
-  const launcher = join(packed, "earnestjs-cli-0.3.9.tgz");
+  const launcher = join(packed, "earnestjs-cli-0.4.0.tgz");
   bunAdd(bare, [launcher]);
   const result = spawnSync(join(bare, "node_modules", ".bin", "earnest"), ["verify"], {
     cwd: bare,

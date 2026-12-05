@@ -1,4 +1,4 @@
-use crate::json::{Def, Entry, Expr as Quint};
+use crate::json::{Def, Entry, Expression as Quint};
 use std::collections::{BTreeSet, HashMap};
 
 struct Walk<'w, 'a> {
@@ -18,23 +18,23 @@ impl Walk<'_, '_> {
         } else if let Some(def) = self.defs.get(&entry.id)
             && self.entered.insert(def.id)
         {
-            self.expr(&def.expr);
+            self.expression(&def.expression);
         }
     }
 
-    fn expr(&mut self, expr: &Quint) {
-        match expr {
+    fn expression(&mut self, expression: &Quint) {
+        match expression {
             Quint::Name { id, .. } => self.named(*id),
             Quint::App { id, args, .. } => {
                 self.named(*id);
                 for arg in args {
-                    self.expr(arg);
+                    self.expression(arg);
                 }
             }
-            Quint::Lambda { expr, .. } => self.expr(expr),
-            Quint::Let { opdef, expr } => {
-                self.expr(&opdef.expr);
-                self.expr(expr);
+            Quint::Lambda { expression, .. } => self.expression(expression),
+            Quint::Let { opdef, expression } => {
+                self.expression(&opdef.expression);
+                self.expression(expression);
             }
             Quint::Int { .. } | Quint::Bool { .. } | Quint::Str { .. } => {}
         }
@@ -53,7 +53,7 @@ pub(crate) fn variables_reached<'a>(
         variables: BTreeSet::new(),
     };
     for root in roots {
-        walk.expr(root);
+        walk.expression(root);
     }
     walk.variables
 }
@@ -70,7 +70,7 @@ pub(crate) fn defs_reached<'a>(
         variables: BTreeSet::new(),
     };
     for root in roots {
-        walk.expr(root);
+        walk.expression(root);
     }
     walk.entered
 }

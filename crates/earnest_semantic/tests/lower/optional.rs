@@ -201,9 +201,9 @@ fn two_optional_values_have_no_order() {
     assert_eq!(refused_order(wrap(int(1)), field("maybe")), feature);
     assert_eq!(refused_order(field("maybe"), field("none")), feature);
     assert_eq!(refused_order(field("maybe"), null()), feature);
-    for op in [Binary::LessOrEqual, Binary::Greater, Binary::GreaterOrEqual] {
-        let problem = refusal(fields(), binary(op, field("maybe"), wrap(int(5))));
-        assert_eq!(problem.feature, feature, "{op:?}");
+    for operator in [Binary::LessOrEqual, Binary::Greater, Binary::GreaterOrEqual] {
+        let problem = refusal(fields(), binary(operator, field("maybe"), wrap(int(5))));
+        assert_eq!(problem.feature, feature, "{operator:?}");
     }
 }
 

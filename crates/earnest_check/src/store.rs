@@ -427,8 +427,11 @@ mod tests {
             .iter()
             .map(|name| Field {
                 name: (*name).to_owned(),
-                sym: symbols.intern(name),
-                domain: Domain::Int { lo: 0, hi: highest },
+                symbol: symbols.intern(name),
+                domain: Domain::Int {
+                    low: 0,
+                    high: highest,
+                },
                 starts: vec![Value::Int(0)],
                 guess: None,
             })
@@ -492,18 +495,18 @@ mod tests {
         let (count, items) = (symbols.intern("count"), symbols.intern("items"));
         let mut field = |name: &str, domain: Domain| Field {
             name: name.to_owned(),
-            sym: symbols.intern(name),
+            symbol: symbols.intern(name),
             domain,
             starts: Vec::new(),
             guess: None,
         };
-        let numbers_up_to = |hi: i64| Box::new(Domain::Int { lo: 0, hi });
+        let numbers_up_to = |high: i64| Box::new(Domain::Int { low: 0, high });
         let fields = vec![
-            field("small", Domain::Int { lo: 0, hi: 9 }),
+            field("small", Domain::Int { low: 0, high: 9 }),
             field(
                 "wide",
                 Domain::Record(vec![
-                    (count, Domain::Int { lo: 0, hi: 999 }),
+                    (count, Domain::Int { low: 0, high: 999 }),
                     (items, Domain::Set(numbers_up_to(63))),
                 ]),
             ),

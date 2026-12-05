@@ -8,7 +8,7 @@ pub use bags::{BagLayout, Bags};
 
 use crate::code::canon::canonical;
 use crate::layout::{read_bits, write_bits};
-use crate::{Coding, Expr, Layout, Model, Slot};
+use crate::{Coding, Expression, Layout, Model, Slot};
 use compile::{Compiler, Registers, Span};
 use lane::Lane;
 use run::{Arena, Inst, run};
@@ -165,17 +165,21 @@ impl Flat {
     /// does not hold.
     #[must_use]
     pub fn of(model: &Model, placed: &[Option<Placed<'_>>], wanted_parts: Wanted<'_>) -> Self {
-        let rules: Vec<Option<&Expr>> = model
+        let rules: Vec<Option<&Expression>> = model
             .rules
             .iter()
             .enumerate()
-            .map(|(position, rule)| wanted(wanted_parts.rules, position).then(|| rule.holds.expr()))
+            .map(|(position, rule)| {
+                wanted(wanted_parts.rules, position).then(|| rule.holds.expression())
+            })
             .collect();
-        let ends: Vec<Option<&Expr>> = model
+        let ends: Vec<Option<&Expression>> = model
             .ends
             .iter()
             .enumerate()
-            .map(|(position, end)| wanted(wanted_parts.ends, position).then(|| end.when.expr()))
+            .map(|(position, end)| {
+                wanted(wanted_parts.ends, position).then(|| end.when.expression())
+            })
             .collect();
         Self::compiled(model, placed, (&rules, &ends), wanted_parts.actions)
     }
@@ -184,18 +188,21 @@ impl Flat {
     /// to run on rows laid out as [`Flat::of`] takes them. [`Flat::rule`] judges test
     /// `position` in the state last loaded, as it judges a rule.
     #[must_use]
-    pub fn tests(model: &Model, placed: &[Option<Placed<'_>>], tests: &[&Expr]) -> Self {
-        let tests: Vec<Option<&Expr>> = tests.iter().copied().map(Some).collect();
+    pub fn tests(model: &Model, placed: &[Option<Placed<'_>>], tests: &[&Expression]) -> Self {
+        let tests: Vec<Option<&Expression>> = tests.iter().copied().map(Some).collect();
         Self::compiled(model, placed, (&tests, &[]), &[])
     }
 
     fn compiled(
         model: &Model,
         placed: &[Option<Placed<'_>>],
-        (rule_exprs, end_exprs): (&[Option<&Expr>], &[Option<&Expr>]),
+        (rule_expressions, end_expressions): (&[Option<&Expression>], &[Option<&Expression>]),
         wanted_actions: &[bool],
     ) -> Self {
-        let nothing = rule_exprs.iter().chain(end_exprs).all(Option::is_none)
+        let nothing = rule_expressions
+            .iter()
+            .chain(end_expressions)
+            .all(Option::is_none)
             && wanted_actions.iter().all(|wanted| !wanted);
         if nothing {
             return Self {
@@ -225,13 +232,13 @@ impl Flat {
             }
         }
         let (fields, spans, bags) = place_fields(model, placed, &mut regs);
-        let rules: Vec<Option<Program>> = rule_exprs
+        let rules: Vec<Option<Program>> = rule_expressions
             .iter()
-            .map(|expr| expr.and_then(|expr| test(&mut regs, &spans, expr)))
+            .map(|expression| expression.and_then(|expression| test(&mut regs, &spans, expression)))
             .collect();
-        let ends: Vec<Option<Program>> = end_exprs
+        let ends: Vec<Option<Program>> = end_expressions
             .iter()
-            .map(|expr| expr.and_then(|expr| test(&mut regs, &spans, expr)))
+            .map(|expression| expression.and_then(|expression| test(&mut regs, &spans, expression)))
             .collect();
         let actions: Vec<Option<Act>> = model
             .actions
@@ -442,8 +449,8 @@ fn judge(program: &Program, machine: &mut Machine) -> Option<bool> {
     Some(*machine.regs.get(program.out)? != 0)
 }
 
-fn test(regs: &mut Registers, spans: &[Option<Span>], expr: &Expr) -> Option<Program> {
-    let canon = canonical(std::slice::from_ref(expr));
+fn test(regs: &mut Registers, spans: &[Option<Span>], expression: &Expression) -> Option<Program> {
+    let canon = canonical(std::slice::from_ref(expression));
     let mut compiler = Compiler::new(regs, spans);
     let out = compiler.truth(canon.first()?)?.at;
     Some(Program {
@@ -463,15 +470,15 @@ fn act(regs: &mut Registers, spans: &[Option<Span>], action: &crate::Action) -> 
     if combinations > MOST_COMBINATIONS {
         return None;
     }
-    let mut exprs = vec![action.guard.expr().clone()];
+    let mut expressions = vec![action.guard.expression().clone()];
     let mut fields = Vec::new();
     for (field, update) in action.updates.iter().enumerate().take(spans.len()) {
         if let Some(code) = update {
-            exprs.push(code.expr().clone());
+            expressions.push(code.expression().clone());
             fields.push(field);
         }
     }
-    let canon = canonical(&exprs);
+    let canon = canonical(&expressions);
     let mut inputs = Vec::with_capacity(action.inputs.len());
     let mut bound = Vec::with_capacity(action.inputs.len());
     for input in &action.inputs {
@@ -498,7 +505,7 @@ fn act(regs: &mut Registers, spans: &[Option<Span>], action: &crate::Action) -> 
     let mut updates = Vec::with_capacity(changes.len());
     for (change, field) in changes.iter().zip(fields) {
         let ty = spans.get(field)?.as_ref()?.ty.clone();
-        let span = compiler.expr(change, Some(&ty))?;
+        let span = compiler.expression(change, Some(&ty))?;
         let span = compiler.coerce(span, &ty)?;
         updates.push(Update {
             insts: std::mem::take(&mut compiler.insts),

@@ -281,7 +281,7 @@ impl Reader<'_> {
 
     fn size(&mut self, span: Span, argument: &GenericArgument) -> Option<usize> {
         let number = match argument {
-            GenericArgument::Const(expr) => self.whole_number(expr),
+            GenericArgument::Const(expression) => self.whole_number(expression),
             GenericArgument::Type(Type::Path(name)) => name
                 .path
                 .get_ident()
@@ -374,8 +374,8 @@ impl Reader<'_> {
             let shape = Shape {
                 place: place_of(choice.span()),
                 kind: ShapeKind::Int {
-                    lo: ty.lowest(),
-                    hi: ty.highest(),
+                    low: ty.lowest(),
+                    high: ty.highest(),
                     ty: Some(ty),
                 },
                 initial: None,
@@ -403,8 +403,8 @@ impl Reader<'_> {
         let Some(range) = attribute(declares.attributes(), "range") else {
             if matches!(declares, Declares::Type) {
                 return Some(ShapeKind::Int {
-                    lo: ty.lowest(),
-                    hi: ty.highest(),
+                    low: ty.lowest(),
+                    high: ty.highest(),
                     ty: Some(ty),
                 });
             }
@@ -424,7 +424,7 @@ impl Reader<'_> {
                     .map(|bound| self.whole_number(bound))
                     .collect::<Vec<_>>()
             });
-        let Some([Some(lo), Some(hi)]) = bounds.as_deref() else {
+        let Some([Some(low), Some(high)]) = bounds.as_deref() else {
             let feature = self.short_text(range.span());
             self.refuse(
                 range.span(),
@@ -434,7 +434,7 @@ impl Reader<'_> {
             );
             return None;
         };
-        if !ty.holds(*lo) || !ty.holds(*hi) {
+        if !ty.holds(*low) || !ty.holds(*high) {
             let feature = self.short_text(range.span());
             self.refuse(
                 range.span(),
@@ -449,8 +449,8 @@ impl Reader<'_> {
             return None;
         }
         Some(ShapeKind::Int {
-            lo: *lo,
-            hi: *hi,
+            low: *low,
+            high: *high,
             ty: Some(ty),
         })
     }

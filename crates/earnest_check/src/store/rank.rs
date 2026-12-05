@@ -1,4 +1,4 @@
-use earnest_value::{Domain, Sym, Value};
+use earnest_value::{Domain, Symbol, Value};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ enum Shape {
         codes: FxHashMap<Value, u64>,
     },
     Optional(Box<Ranks>),
-    Record(Vec<(Sym, Ranks)>),
+    Record(Vec<(Symbol, Ranks)>),
     Set(Box<Ranks>),
     Map {
         key: Box<Ranks>,
@@ -41,7 +41,7 @@ impl Ranks {
             .filter(|count| *count > 0)?;
         let shape = match domain {
             Domain::Bool => Shape::Truth,
-            Domain::Int { lo, .. } => Shape::Whole { lowest: *lo },
+            Domain::Int { low, .. } => Shape::Whole { lowest: *low },
             Domain::OneOf(values) => {
                 let mut codes = FxHashMap::default();
                 for (code, value) in (0_u64..).zip(values) {
@@ -134,7 +134,7 @@ impl Ranks {
     }
 }
 
-fn rank_record(fields: &[(Sym, Ranks)], found: &[(Sym, Value)]) -> Option<u64> {
+fn rank_record(fields: &[(Symbol, Ranks)], found: &[(Symbol, Value)]) -> Option<u64> {
     if fields.len() != found.len() {
         return None;
     }
@@ -145,7 +145,7 @@ fn rank_record(fields: &[(Sym, Ranks)], found: &[(Sym, Value)]) -> Option<u64> {
     })
 }
 
-fn unrank_record(fields: &[(Sym, Ranks)], code: u64) -> Option<Value> {
+fn unrank_record(fields: &[(Symbol, Ranks)], code: u64) -> Option<Value> {
     let mut left = code;
     let mut built = Vec::with_capacity(fields.len());
     for (name, inner) in fields.iter().rev() {
@@ -237,8 +237,8 @@ mod tests {
             .collect();
         let pick = Domain::OneOf(names);
         let proc = Domain::Record(vec![
-            (symbols.intern("pc"), Domain::Int { lo: 0, hi: 3 }),
-            (symbols.intern("ticket"), Domain::Int { lo: -2, hi: 4 }),
+            (symbols.intern("pc"), Domain::Int { low: 0, high: 3 }),
+            (symbols.intern("ticket"), Domain::Int { low: -2, high: 4 }),
             (
                 symbols.intern("unread"),
                 Domain::Set(Box::new(pick.clone())),
@@ -257,7 +257,7 @@ mod tests {
             },
             Domain::Set(Box::new(Domain::Optional(Box::new(pick)))),
             Domain::Map(
-                Box::new(Domain::Int { lo: 0, hi: 2 }),
+                Box::new(Domain::Int { low: 0, high: 2 }),
                 Box::new(Domain::Seq {
                     item: Box::new(Domain::Bool),
                     max: 2,
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn a_value_outside_the_domain_has_no_code() {
         let ranks = Ranks::of(&Domain::Seq {
-            item: Box::new(Domain::Int { lo: 0, hi: 2 }),
+            item: Box::new(Domain::Int { low: 0, high: 2 }),
             max: 2,
         })
         .expect("fits");
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_domain_with_more_values_than_a_word_holds_has_no_ranks() {
-        let wide = Domain::Set(Box::new(Domain::Int { lo: 0, hi: 63 }));
+        let wide = Domain::Set(Box::new(Domain::Int { low: 0, high: 63 }));
         assert!(Ranks::of(&wide).is_none(), "2^64 sets");
         assert!(Ranks::of(&Domain::Any).is_none(), "every value");
     }

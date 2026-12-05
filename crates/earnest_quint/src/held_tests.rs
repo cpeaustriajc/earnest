@@ -1,6 +1,6 @@
 use crate::held::placed;
 use crate::read;
-use earnest_ir::{Action, Code, Expr, Fault, Math, Model, Op, Rule};
+use earnest_ir::{Action, Code, Expression, Fault, Math, Model, Operator, Rule};
 use earnest_value::{Symbols, Value};
 
 const HELD: &str = include_str!("../fixtures/held.json");
@@ -83,30 +83,30 @@ fn of_two_values_that_fault_the_one_quint_reads_first_gives_the_fault() {
     assert_eq!(rule(&held, "earlierArgument"), Err(Fault::Missing));
 }
 
-fn added(parts: impl Iterator<Item = Expr>) -> Expr {
+fn added(parts: impl Iterator<Item = Expression>) -> Expression {
     parts
-        .reduce(|sum, part| Expr::Apply(Op::Math(Math::Add), vec![sum, part]))
-        .unwrap_or(Expr::Const(Value::Int(0)))
+        .reduce(|sum, part| Expression::Apply(Operator::Math(Math::Add), vec![sum, part]))
+        .unwrap_or(Expression::Const(Value::Int(0)))
 }
 
 #[test]
 fn a_held_value_is_bound_inside_the_binder_of_a_slot_it_reads() {
     let (bound, held) = (0, 1);
     let value = added((2..8).map(|by| {
-        Expr::Apply(
-            Op::Math(Math::Multiply),
-            vec![Expr::Local(bound), Expr::Const(Value::Int(by))],
+        Expression::Apply(
+            Operator::Math(Math::Multiply),
+            vec![Expression::Local(bound), Expression::Const(Value::Int(by))],
         )
     }));
-    let read_six_times = added((0..6).map(|_| Expr::Local(held)));
-    let body = Expr::And(
-        Box::new(Expr::Const(Value::Bool(true))),
-        Box::new(Expr::Bind {
+    let read_six_times = added((0..6).map(|_| Expression::Local(held)));
+    let body = Expression::And(
+        Box::new(Expression::Const(Value::Bool(true))),
+        Box::new(Expression::Bind {
             slot: bound,
-            value: Box::new(Expr::Const(Value::Int(5))),
-            body: Box::new(Expr::Apply(
-                Op::Equal,
-                vec![read_six_times, Expr::Const(Value::Int(6 * 5 * 27))],
+            value: Box::new(Expression::Const(Value::Int(5))),
+            body: Box::new(Expression::Apply(
+                Operator::Equal,
+                vec![read_six_times, Expression::Const(Value::Int(6 * 5 * 27))],
             )),
         }),
     );
@@ -118,16 +118,19 @@ fn a_held_value_is_bound_inside_the_binder_of_a_slot_it_reads() {
 fn a_held_value_read_in_a_change_faults_after_the_base_of_the_change() {
     let held = 0;
     let by_zero = added((1..8).map(|number| {
-        Expr::Apply(
-            Op::Math(Math::Divide),
-            vec![Expr::Const(Value::Int(number)), Expr::Const(Value::Int(0))],
+        Expression::Apply(
+            Operator::Math(Math::Divide),
+            vec![
+                Expression::Const(Value::Int(number)),
+                Expression::Const(Value::Int(0)),
+            ],
         )
     }));
-    let changed = Expr::With(
-        Box::new(Expr::Const(Value::Null)),
+    let changed = Expression::With(
+        Box::new(Expression::Const(Value::Null)),
         vec![(
             Symbols::default().intern("total"),
-            added((0..6).map(|_| Expr::Local(held))),
+            added((0..6).map(|_| Expression::Local(held))),
         )],
     );
     let code = Code::new(placed(changed, held, &by_zero, &[]));
@@ -147,12 +150,12 @@ fn a_value_that_faults_is_not_evaluated_by_a_guard_that_fails_or_does_not_read_i
 fn printed_size_and_answers(name: &str, source: &str) -> (usize, Vec<Result<Value, Fault>>) {
     let chain = model(name, source);
     let step = action(&chain, "step");
-    let printed = format!("{:?}", step.guard.expr()).len()
+    let printed = format!("{:?}", step.guard.expression()).len()
         + step
             .updates
             .iter()
             .flatten()
-            .map(|code| format!("{:?}", code.expr()).len())
+            .map(|code| format!("{:?}", code.expression()).len())
             .sum::<usize>();
     (printed, (0..3).map(|at| update(step, at)).collect())
 }

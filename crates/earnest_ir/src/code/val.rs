@@ -1,12 +1,14 @@
 use super::cond::Cond;
-use super::num::{Num, Stop};
+use super::number::{Number, Stop};
 use super::shared::{Recall, Shared};
 use crate::eval::{
     Folding, OWN_SLOT, Test, applied, changed, each, field_of, fields_of, mapped, named,
     wrong_or_null,
 };
-use crate::{Expr, Fault, Frame, MapOp, Op, SeqOp, SetOp, Shelf, Sweep};
-use earnest_value::{Sym, Value};
+use crate::{
+    Expression, Fault, Frame, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep,
+};
+use earnest_value::{Symbol, Value};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -14,7 +16,7 @@ pub(super) enum Place {
     Field(usize),
     Local(usize),
     Own(usize),
-    Get(Box<Self>, Sym),
+    Get(Box<Self>, Symbol),
 }
 
 impl Place {
@@ -26,11 +28,11 @@ impl Place {
         }
     }
 
-    pub(super) fn of(expr: &Expr) -> Option<Self> {
-        match expr.plain() {
-            Expr::Field(index) => Some(Self::Field(*index)),
-            Expr::Local(slot) => Some(Self::local(*slot)),
-            Expr::Get(inner, name) => Some(Self::Get(Box::new(Self::of(inner)?), *name)),
+    pub(super) fn of(expression: &Expression) -> Option<Self> {
+        match expression.plain() {
+            Expression::Field(index) => Some(Self::Field(*index)),
+            Expression::Local(slot) => Some(Self::local(*slot)),
+            Expression::Get(inner, name) => Some(Self::Get(Box::new(Self::of(inner)?), *name)),
             _ => None,
         }
     }
@@ -59,7 +61,7 @@ pub(super) struct Binding<T> {
 }
 
 impl<T> Binding<T> {
-    pub(super) fn of(slot: usize, value: &Expr, body: T, shared: &Shared) -> Self {
+    pub(super) fn of(slot: usize, value: &Expression, body: T, shared: &Shared) -> Self {
         Self {
             slot,
             unit: shared.unit(),
@@ -143,14 +145,14 @@ enum Step {
 pub(super) enum Val {
     Const(Value),
     Read(Place),
-    Num(Num),
+    Number(Number),
     Cond(Cond),
     Choose(Box<(Cond, Self, Self)>),
     Bind(Box<Binding<Self>>),
-    Get(Box<Self>, Sym),
-    Record(Box<[(Sym, Self)]>),
-    With(Box<Self>, Box<[(Sym, Self)]>),
-    Apply(Op, Box<[Self]>),
+    Get(Box<Self>, Symbol),
+    Record(Box<[(Symbol, Self)]>),
+    With(Box<Self>, Box<[(Symbol, Self)]>),
+    Apply(Operator, Box<[Self]>),
     SetOf(Box<[Self]>),
     SeqOf(Box<[Self]>),
     MapOf(Box<[(Self, Self)]>),
@@ -159,7 +161,7 @@ pub(super) enum Val {
     Grow(Box<Growing>),
 }
 
-fn all_of(items: &[Expr], shared: &Shared) -> Box<[Val]> {
+fn all_of(items: &[Expression], shared: &Shared) -> Box<[Val]> {
     items.iter().map(|item| Val::of(item, shared)).collect()
 }
 
@@ -167,7 +169,7 @@ fn constants(items: &[Val]) -> Option<Vec<Value>> {
     items.iter().map(Val::constant).collect()
 }
 
-fn all_named(fields: &[(Sym, Expr)], shared: &Shared) -> Box<[(Sym, Val)]> {
+fn all_named(fields: &[(Symbol, Expression)], shared: &Shared) -> Box<[(Symbol, Val)]> {
     fields
         .iter()
         .map(|(name, inner)| (*name, Val::of(inner, shared)))
@@ -175,27 +177,27 @@ fn all_named(fields: &[(Sym, Expr)], shared: &Shared) -> Box<[(Sym, Val)]> {
 }
 
 impl Val {
-    pub(super) fn of(expr: &Expr, shared: &Shared) -> Self {
-        let expr = expr.plain();
-        match expr {
-            Expr::Const(Value::Bool(flag)) => Self::Cond(Cond::Const(*flag)),
-            Expr::Const(value) => Self::Const(value.clone()),
-            Expr::Field(index) => Self::Read(Place::Field(*index)),
-            Expr::Local(slot) => Self::Read(Place::local(*slot)),
-            Expr::Get(inner, name) => match Place::of(inner) {
+    pub(super) fn of(expression: &Expression, shared: &Shared) -> Self {
+        let expression = expression.plain();
+        match expression {
+            Expression::Const(Value::Bool(flag)) => Self::Cond(Cond::Const(*flag)),
+            Expression::Const(value) => Self::Const(value.clone()),
+            Expression::Field(index) => Self::Read(Place::Field(*index)),
+            Expression::Local(slot) => Self::Read(Place::local(*slot)),
+            Expression::Get(inner, name) => match Place::of(inner) {
                 Some(place) => Self::Read(Place::Get(Box::new(place), *name)),
                 None => Self::Get(Box::new(Self::of(inner, shared)), *name),
             },
-            Expr::Choose(test, yes, no) => Self::Choose(Box::new((
+            Expression::Choose(test, yes, no) => Self::Choose(Box::new((
                 Cond::of(test, shared),
                 Self::of(yes, shared),
                 Self::of(no, shared),
             ))),
-            Expr::Bind { slot, value, body } => {
+            Expression::Bind { slot, value, body } => {
                 let binding = Binding::of(*slot, value, Self::of(body, shared), shared);
                 Self::Bind(Box::new(binding))
             }
-            Expr::Record(fields) => {
+            Expression::Record(fields) => {
                 let fields = all_named(fields, shared);
                 fields
                     .iter()
@@ -205,20 +207,20 @@ impl Val {
                         Self::Const(Value::record(built))
                     })
             }
-            Expr::With(base, changes) => {
+            Expression::With(base, changes) => {
                 Self::With(Box::new(Self::of(base, shared)), all_named(changes, shared))
             }
-            Expr::SetOf(items) => {
+            Expression::SetOf(items) => {
                 let items = all_of(items, shared);
                 constants(&items).map_or(Self::SetOf(items), |built| {
                     Self::Const(Value::set(built.into_iter().collect()))
                 })
             }
-            Expr::SeqOf(items) => {
+            Expression::SeqOf(items) => {
                 let items = all_of(items, shared);
                 constants(&items).map_or(Self::SeqOf(items), |built| Self::Const(Value::seq(built)))
             }
-            Expr::MapOf(entries) => {
+            Expression::MapOf(entries) => {
                 let entries: Box<[(Self, Self)]> = entries
                     .iter()
                     .map(|(key, value)| (Self::of(key, shared), Self::of(value, shared)))
@@ -229,7 +231,7 @@ impl Val {
                     .collect::<Option<_>>()
                     .map_or(Self::MapOf(entries), |built| Self::Const(Value::map(built)))
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 sweep,
                 shelf,
                 slot,
@@ -243,7 +245,7 @@ impl Val {
                 source: Self::of(source, shared),
                 body: Cond::of(body, shared),
             })),
-            Expr::Fold {
+            Expression::Fold {
                 shelf,
                 source,
                 start,
@@ -251,20 +253,25 @@ impl Val {
                 item,
                 body,
             } => Self::folded(*shelf, [source, start, body], [*total, *item], shared),
-            Expr::And(..) | Expr::Or(..) => Self::Cond(Cond::of(expr, shared)),
-            Expr::Apply(op, arguments) => {
-                if let Some(num) = Num::shaped(expr, shared) {
-                    Self::Num(num)
-                } else if let Some(cond) = Cond::shaped(expr, shared) {
+            Expression::And(..) | Expression::Or(..) => Self::Cond(Cond::of(expression, shared)),
+            Expression::Apply(operator, arguments) => {
+                if let Some(number) = Number::shaped(expression, shared) {
+                    Self::Number(number)
+                } else if let Some(cond) = Cond::shaped(expression, shared) {
                     Self::Cond(cond)
                 } else {
-                    Self::Apply(*op, all_of(arguments, shared))
+                    Self::Apply(*operator, all_of(arguments, shared))
                 }
             }
         }
     }
 
-    fn folded(shelf: Shelf, parts: [&Expr; 3], [total, item]: [usize; 2], shared: &Shared) -> Self {
+    fn folded(
+        shelf: Shelf,
+        parts: [&Expression; 3],
+        [total, item]: [usize; 2],
+        shared: &Shared,
+    ) -> Self {
         let [source, start, body] = parts;
         let source = Self::of(source, shared);
         let start = Self::of(start, shared);
@@ -301,7 +308,7 @@ impl Val {
         match self {
             Self::Const(value) => Ok(value.clone()),
             Self::Read(place) => place.find(frame).cloned(),
-            Self::Num(num) => num.eval(frame).map(Value::Int).map_err(Stop::fault),
+            Self::Number(number) => number.eval(frame).map(Value::Int).map_err(Stop::fault),
             Self::Cond(cond) => cond.eval(frame).map(Value::Bool),
             Self::Choose(branches) => {
                 if branches.0.eval(frame)? {
@@ -320,7 +327,7 @@ impl Val {
                 let fields = fields_of(base.eval(frame)?)?;
                 Ok(changed(fields, named(changes, frame, Self::eval)?))
             }
-            Self::Apply(op, arguments) => applied(*op, arguments, frame, Self::eval),
+            Self::Apply(operator, arguments) => applied(*operator, arguments, frame, Self::eval),
             Self::SetOf(items) => Ok(Value::set(
                 each(items, frame, Self::eval)?.into_iter().collect(),
             )),
@@ -354,20 +361,22 @@ impl Val {
 }
 
 impl Step {
-    fn of(body: &Expr, total: usize, shared: &Shared) -> Option<Self> {
-        let Expr::Apply(op, arguments) = body else {
+    fn of(body: &Expression, total: usize, shared: &Shared) -> Option<Self> {
+        let Expression::Apply(operator, arguments) = body else {
             return None;
         };
-        let (Some(Expr::Local(read)), rest) = (arguments.first(), arguments.get(1..)?) else {
+        let (Some(Expression::Local(read)), rest) = (arguments.first(), arguments.get(1..)?) else {
             return None;
         };
         if *read != total || rest.iter().any(|part| reads(part, total)) {
             return None;
         }
-        match (op, rest) {
-            (Op::Set(SetOp::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
-            (Op::Seq(SeqOp::Push), [pushed]) => Some(Self::Push(Val::of(pushed, shared))),
-            (Op::Map(MapOp::Set), [key, value]) => {
+        match (operator, rest) {
+            (Operator::Set(SetOperator::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
+            (Operator::Seq(SeqOperator::Push), [pushed]) => {
+                Some(Self::Push(Val::of(pushed, shared)))
+            }
+            (Operator::Map(MapOperator::Set), [key, value]) => {
                 Some(Self::Put(Val::of(key, shared), Val::of(value, shared)))
             }
             _ => None,
@@ -433,11 +442,11 @@ impl Growing {
     }
 }
 
-fn reads(expr: &Expr, slot: usize) -> bool {
-    if let Expr::Local(read) = expr {
+fn reads(expression: &Expression, slot: usize) -> bool {
+    if let Expression::Local(read) = expression {
         return *read == slot;
     }
     let mut found = false;
-    expr.each_part(&mut |part| found |= reads(part, slot));
+    expression.each_part(&mut |part| found |= reads(part, slot));
     found
 }

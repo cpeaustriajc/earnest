@@ -118,9 +118,9 @@ impl Crate {
     pub(crate) fn make(name: &str, modules: &[(String, String)]) -> Self {
         let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rust-agreement");
         let root = base.join(name);
-        let src = root.join("src");
-        let _ = fs::remove_dir_all(&src);
-        fs::create_dir_all(&src).expect("the crate's source folder can be made");
+        let source = root.join("src");
+        let _ = fs::remove_dir_all(&source);
+        fs::create_dir_all(&source).expect("the crate's source folder can be made");
         let write = |path: PathBuf, text: &str| {
             fs::write(&path, text)
                 .unwrap_or_else(|error| panic!("{} can't be written: {error}", path.display()));
@@ -143,10 +143,10 @@ impl Crate {
         );
         let mut library = String::from("//! Model files compared with the checker.\n\n");
         for (module, text) in modules {
-            write(src.join(format!("{module}.rs")), text);
+            write(source.join(format!("{module}.rs")), text);
             let _ = writeln!(library, "mod {module};");
         }
-        write(src.join("lib.rs"), &library);
+        write(source.join("lib.rs"), &library);
         Self {
             root,
             target: base.join("target"),

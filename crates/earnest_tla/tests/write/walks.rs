@@ -1,5 +1,5 @@
 use crate::build::{Sketch, body_of, int, two};
-use earnest_ir::{Expr, Math, Op, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 use std::collections::BTreeSet;
 
@@ -7,13 +7,13 @@ fn sweeping_in(mut sketch: Sketch, items: Domain, start: Value, reach: Sweep) ->
     let number = sketch.number("n", 0, 1, 0);
     let seen = sketch.field("seen", Domain::Set(Box::new(items)), vec![start]);
     let divides = two(
-        Op::Equal,
-        &two(Op::Math(Math::Remainder), &int(6), number),
+        Operator::Equal,
+        &two(Operator::Math(Math::Remainder), &int(6), number),
         int(0),
     );
     sketch.rule(
         "every",
-        Expr::Sweep {
+        Expression::Sweep {
             sweep: reach,
             shelf: Shelf::Set,
             slot: 0,
@@ -63,7 +63,7 @@ fn the_rank_of_a_text_is_its_place_among_every_text_of_the_model_by_code_point()
 #[test]
 fn a_set_of_numbers_needs_no_rank_and_a_set_of_texts_asks_for_one() {
     let numbers = sweeping(
-        Domain::Int { lo: 0, hi: 3 },
+        Domain::Int { low: 0, high: 3 },
         Value::set(BTreeSet::from([Value::Int(1), Value::Int(2)])),
         Sweep::Some,
     );
@@ -74,7 +74,7 @@ fn a_set_of_numbers_needs_no_rank_and_a_set_of_texts_asks_for_one() {
 #[test]
 fn a_set_of_optional_numbers_is_walked_with_none_first() {
     let module = sweeping(
-        Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 3 })),
+        Domain::Optional(Box::new(Domain::Int { low: 0, high: 3 })),
         Value::set(BTreeSet::from([Value::Null, Value::Int(2)])),
         Sweep::Every,
     );

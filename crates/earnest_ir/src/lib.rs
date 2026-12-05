@@ -1,7 +1,7 @@
 //! The typed expression language, its evaluator and the checked model.
 //!
 //! A [`Model`] is what `earnest_semantic` makes of a draft: fields with finite domains, and
-//! actions, rules and ends whose conditions are [`Expr`]s. An expression reads state fields by
+//! actions, rules and ends whose conditions are [`Expression`]s. An expression reads state fields by
 //! position and local values by slot, and [`eval`] gives its value in one state. The model
 //! keeps each expression the search evaluates as a [`Code`], which gives the same answers faster.
 
@@ -18,7 +18,7 @@ pub use eval::{Fault, Frame, MOST_RANGE_VALUES, Spare, eval, truth};
 pub use flat::{BagLayout, Bags, Flat, Machine, Placed, Wanted};
 pub use layout::Layout;
 
-use earnest_value::{Domain, IntType, Sym, Symbols, Value};
+use earnest_value::{Domain, IntType, Symbol, Symbols, Value};
 
 /// A comparison of two numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,7 +35,7 @@ pub enum Order {
 }
 
 /// Arithmetic on two numbers. A result that does not fit in 64 bits is [`Fault::Overflow`], and
-/// so is one past the safe integers when it is wrapped in [`Op::Safe`].
+/// so is one past the safe integers when it is wrapped in [`Operator::Safe`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Math {
@@ -58,7 +58,7 @@ pub enum Math {
     /// Rust's `/` on integers and TypeScript's `Math.trunc(a / b)`: the exact quotient with its
     /// fraction dropped, so `-7 / 2` is -3. A second number of zero is [`Fault::ByZero`], and a
     /// quotient that does not fit in 64 bits, the smallest `i64` over -1, is
-    /// [`Fault::Overflow`]. A smaller type's bound is the [`Op::Fit`] around it.
+    /// [`Fault::Overflow`]. A smaller type's bound is the [`Operator::Fit`] around it.
     TruncatedDivide,
     /// Rust's `%` on integers and JavaScript's `%`: the remainder that goes with
     /// [`Math::TruncatedDivide`], with the sign of the first number, so `-7 % 2` is -1 and
@@ -71,7 +71,7 @@ pub enum Math {
 /// A primitive on a set. The set is the first argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum SetOp {
+pub enum SetOperator {
     /// Whether the second argument is an item.
     Has,
     /// The set with the second argument as an item.
@@ -93,7 +93,7 @@ pub enum SetOp {
 /// A primitive on a map. The map is the first argument and the key the second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum MapOp {
+pub enum MapOperator {
     /// Whether the key has a value.
     Has,
     /// The key's value, or `null` without one.
@@ -119,7 +119,7 @@ pub enum MapOp {
 /// A primitive on a sequence or a queue. The sequence is the first argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum SeqOp {
+pub enum SeqOperator {
     /// How many items it holds.
     Size,
     /// The item at the position in the second argument, counted from 0, or `null` when there
@@ -155,10 +155,10 @@ pub enum SeqOp {
     ReplaceAt,
 }
 
-/// An operation on evaluated arguments, used in [`Expr::Apply`].
+/// An operation on evaluated arguments, used in [`Expression::Apply`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Op {
+pub enum Operator {
     /// The opposite of a boolean.
     Not,
     /// A number with its sign flipped.
@@ -184,11 +184,11 @@ pub enum Op {
     /// Arithmetic on two numbers.
     Math(Math),
     /// A primitive on a set.
-    Set(SetOp),
+    Set(SetOperator),
     /// A primitive on a map.
-    Map(MapOp),
+    Map(MapOperator),
     /// A primitive on a sequence or a queue.
-    Seq(SeqOp),
+    Seq(SeqOperator),
     /// The first number to the power of the second. A negative power and zero to the power
     /// zero are [`Fault::Undefined`].
     Power,
@@ -214,7 +214,7 @@ pub enum Op {
     Assert,
 }
 
-/// What an [`Expr::Sweep`] does with the test's answers.
+/// What an [`Expression::Sweep`] does with the test's answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Sweep {
@@ -243,7 +243,7 @@ pub enum Shelf {
 /// [`Code`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Expr {
+pub enum Expression {
     /// A fixed value.
     Const(Value),
     /// The state field at this position in [`Model::fields`].
@@ -251,7 +251,7 @@ pub enum Expr {
     /// The local value in this slot: an input, a binding or a test's item.
     Local(usize),
     /// An operation on the values of the arguments, all evaluated first, in order.
-    Apply(Op, Vec<Self>),
+    Apply(Operator, Vec<Self>),
     /// True when both are true. The second is not evaluated when the first is false.
     And(Box<Self>, Box<Self>),
     /// True when either is true. The second is not evaluated when the first is true.
@@ -269,11 +269,11 @@ pub enum Expr {
         body: Box<Self>,
     },
     /// A record of these fields.
-    Record(Vec<(Sym, Self)>),
+    Record(Vec<(Symbol, Self)>),
     /// The named field of a record.
-    Get(Box<Self>, Sym),
+    Get(Box<Self>, Symbol),
     /// A record with some fields replaced or added.
-    With(Box<Self>, Vec<(Sym, Self)>),
+    With(Box<Self>, Vec<(Symbol, Self)>),
     /// A set of these items.
     SetOf(Vec<Self>),
     /// A sequence of these items, in order.
@@ -318,7 +318,7 @@ pub struct Field {
     /// The name printed in paths and charts.
     pub name: String,
     /// The same name, interned in the model's [`Symbols`].
-    pub sym: Sym,
+    pub symbol: Symbol,
     /// Every value the field declares. A state that holds another value is out of range.
     pub domain: Domain,
     /// The values the field can start at. The start states are every combination across the
@@ -759,7 +759,7 @@ pub struct Model {
     pub file: String,
     /// The line it is declared on, counted from 1.
     pub line: u32,
-    /// The names behind every [`Sym`] in the model. Print the model's values with it.
+    /// The names behind every [`Symbol`] in the model. Print the model's values with it.
     pub symbols: Symbols,
     /// The state fields. A state is one value per field, in this order.
     pub fields: Vec<Field>,

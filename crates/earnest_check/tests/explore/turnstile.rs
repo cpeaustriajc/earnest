@@ -21,8 +21,8 @@ fn field(name: &str) -> Term {
     term(TermKind::Member(Box::new(state), name.to_owned()))
 }
 
-fn binary(op: Binary, left: Term, right: Term) -> Term {
-    term(TermKind::Binary(op, Box::new(left), Box::new(right)))
+fn binary(operator: Binary, left: Term, right: Term) -> Term {
+    term(TermKind::Binary(operator, Box::new(left), Box::new(right)))
 }
 
 fn not(inner: Term) -> Term {

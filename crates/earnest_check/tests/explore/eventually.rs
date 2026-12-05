@@ -5,17 +5,17 @@ use crate::build::{
 use earnest_check::{
     FindingKind, Limits, Outcome, RuleKind, RuleOutcome, Status, Verdict, explore,
 };
-use earnest_ir::{Code, Eventually, Expr, Math, Model, Op};
+use earnest_ir::{Code, Eventually, Expression, Math, Model, Operator};
 use earnest_value::Value;
 use std::time::Duration;
 
 const STAYS: &str = "nothing changes the state from here, so the run can stay in it forever";
 
-fn no() -> Expr {
-    Expr::Const(Value::Bool(false))
+fn no() -> Expression {
+    Expression::Const(Value::Bool(false))
 }
 
-fn rule(id: &str, after: Option<Expr>, reaches: Expr) -> Eventually {
+fn rule(id: &str, after: Option<Expression>, reaches: Expression) -> Eventually {
     Eventually {
         id: id.to_owned(),
         says: format!("{id} comes"),
@@ -88,7 +88,7 @@ fn owned(lines: &[&str]) -> Vec<String> {
     lines.iter().map(|line| (*line).to_owned()).collect()
 }
 
-fn ring() -> (Sketch, Expr) {
+fn ring() -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 3, &[0]);
     sketch.action("step", below(&number, 2), &[(&number, plus(&number, 1))]);
@@ -100,7 +100,7 @@ fn ring() -> (Sketch, Expr) {
 
 struct Worker {
     sketch: Sketch,
-    done: Expr,
+    done: Expression,
 }
 
 const FINISH: usize = 1;
@@ -118,7 +118,7 @@ fn worker(finish: Finish) -> Worker {
     let working = not(&done);
     sketch.action("fidget", working.clone(), &[(&busy, not(&busy))]);
     let can_finish = if matches!(finish, Finish::WhenBusy) {
-        Expr::And(Box::new(busy.clone()), Box::new(working))
+        Expression::And(Box::new(busy.clone()), Box::new(working))
     } else {
         working
     };
@@ -127,8 +127,8 @@ fn worker(finish: Finish) -> Worker {
     Worker { sketch, done }
 }
 
-fn divided(left: &Expr, right: &Expr) -> Expr {
-    apply(Op::Math(Math::Divide), left, right.clone())
+fn divided(left: &Expression, right: &Expression) -> Expression {
+    apply(Operator::Math(Math::Divide), left, right.clone())
 }
 
 #[test]
@@ -366,23 +366,23 @@ fn a_fair_action_with_inputs_is_fair_as_a_whole() {
     let mut sketch = Sketch::new();
     let front = sketch.text("front");
     let back = sketch.text("back");
-    let nowhere = Expr::Const(Value::Null);
+    let nowhere = Expression::Const(Value::Null);
     let desk = sketch.field(
         "desk",
         earnest_value::Domain::OneOf(vec![Value::Null, front.clone(), back.clone()]),
         vec![Value::Null],
     );
     let tick = sketch.boolean("tick", &[false]);
-    let waiting = Expr::Apply(Op::Equal, vec![desk.clone(), nowhere]);
+    let waiting = Expression::Apply(Operator::Equal, vec![desk.clone(), nowhere]);
     sketch.action("idle", waiting.clone(), &[(&tick, not(&tick))]);
     sketch.action_with(
         "route",
         &[("to", vec![front, back.clone()])],
         waiting.clone(),
-        &[(&desk, Expr::Local(0))],
+        &[(&desk, Expression::Local(0))],
     );
     sketch.end("sent", not(&waiting));
-    let at_back = Expr::Apply(Op::Equal, vec![desk, Expr::Const(back)]);
+    let at_back = Expression::Apply(Operator::Equal, vec![desk, Expression::Const(back)]);
     let outcome = searched(
         sketch,
         &[1],

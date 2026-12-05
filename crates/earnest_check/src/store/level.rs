@@ -415,14 +415,14 @@ mod tests {
         ]
     }
 
-    fn fields_of(names: &[&str], hi: i64) -> Vec<Field> {
+    fn fields_of(names: &[&str], high: i64) -> Vec<Field> {
         let mut symbols = Symbols::default();
         names
             .iter()
             .map(|name| Field {
                 name: (*name).to_owned(),
-                sym: symbols.intern(name),
-                domain: Domain::Int { lo: 0, hi },
+                symbol: symbols.intern(name),
+                domain: Domain::Int { low: 0, high },
                 starts: vec![Value::Int(0)],
                 guess: None,
             })
@@ -534,11 +534,11 @@ mod tests {
 
     fn any_assignment_of_shards_to_threads_is_the_level_row_by_row(
         names: &[&str],
-        hi: i64,
+        high: i64,
         spread: i64,
         lookup: Lookup,
     ) {
-        let fields = fields_of(names, hi);
+        let fields = fields_of(names, high);
         let arity = names.len();
         let mut by_rows = store_with_known_rows(&fields, lookup, arity);
         let words = by_rows.layout().words();

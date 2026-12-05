@@ -1,4 +1,4 @@
-use earnest_ir::{Expr, Model};
+use earnest_ir::{Expression, Model};
 use earnest_value::{BigInt, Domain, Symbols, Value};
 
 #[derive(Default)]
@@ -24,8 +24,8 @@ impl Found {
         }
     }
 
-    fn name(&mut self, symbols: &Symbols, sym: earnest_value::Sym) {
-        let text = symbols.name(sym);
+    fn name(&mut self, symbols: &Symbols, symbol: earnest_value::Symbol) {
+        let text = symbols.name(symbol);
         if !text.is_ascii() && self.text.is_none() {
             self.text = Some(text.to_owned());
         }
@@ -35,7 +35,7 @@ impl Found {
         match value {
             Value::Int(number) => self.number(*number),
             Value::Big(big) => self.wide(big.number()),
-            Value::Str(sym) => self.name(symbols, *sym),
+            Value::Str(symbol) => self.name(symbols, *symbol),
             Value::Record(fields) => {
                 for (name, inner) in fields.iter() {
                     self.name(symbols, *name);
@@ -64,9 +64,9 @@ impl Found {
 
     fn domain(&mut self, symbols: &Symbols, domain: &Domain) {
         match domain {
-            Domain::Int { lo, hi } => {
-                self.number(*lo);
-                self.number(*hi);
+            Domain::Int { low, high } => {
+                self.number(*low);
+                self.number(*high);
             }
             Domain::OneOf(values) => {
                 for value in values {
@@ -89,58 +89,58 @@ impl Found {
         }
     }
 
-    fn expr(&mut self, symbols: &Symbols, expr: &Expr) {
-        match expr {
-            Expr::Const(value) => self.value(symbols, value),
-            Expr::Apply(_, arguments) => {
+    fn expression(&mut self, symbols: &Symbols, expression: &Expression) {
+        match expression {
+            Expression::Const(value) => self.value(symbols, value),
+            Expression::Apply(_, arguments) => {
                 for each in arguments {
-                    self.expr(symbols, each);
+                    self.expression(symbols, each);
                 }
             }
-            Expr::And(left, right) | Expr::Or(left, right) => {
-                self.expr(symbols, left);
-                self.expr(symbols, right);
+            Expression::And(left, right) | Expression::Or(left, right) => {
+                self.expression(symbols, left);
+                self.expression(symbols, right);
             }
-            Expr::Choose(test, yes, no) => {
+            Expression::Choose(test, yes, no) => {
                 for part in [test, yes, no] {
-                    self.expr(symbols, part);
+                    self.expression(symbols, part);
                 }
             }
-            Expr::Bind { value, body, .. } => {
-                self.expr(symbols, value);
-                self.expr(symbols, body);
+            Expression::Bind { value, body, .. } => {
+                self.expression(symbols, value);
+                self.expression(symbols, body);
             }
-            Expr::Record(fields) => {
+            Expression::Record(fields) => {
                 for (name, inner) in fields {
                     self.name(symbols, *name);
-                    self.expr(symbols, inner);
+                    self.expression(symbols, inner);
                 }
             }
-            Expr::Get(inner, name) => {
+            Expression::Get(inner, name) => {
                 self.name(symbols, *name);
-                self.expr(symbols, inner);
+                self.expression(symbols, inner);
             }
-            Expr::With(base, changes) => {
-                self.expr(symbols, base);
+            Expression::With(base, changes) => {
+                self.expression(symbols, base);
                 for (name, inner) in changes {
                     self.name(symbols, *name);
-                    self.expr(symbols, inner);
+                    self.expression(symbols, inner);
                 }
             }
-            Expr::SetOf(items) | Expr::SeqOf(items) => {
+            Expression::SetOf(items) | Expression::SeqOf(items) => {
                 for item in items {
-                    self.expr(symbols, item);
+                    self.expression(symbols, item);
                 }
             }
-            Expr::MapOf(entries) => {
+            Expression::MapOf(entries) => {
                 for (key, inner) in entries {
-                    self.expr(symbols, key);
-                    self.expr(symbols, inner);
+                    self.expression(symbols, key);
+                    self.expression(symbols, inner);
                 }
             }
-            Expr::Sweep { source, body, .. } => {
-                self.expr(symbols, source);
-                self.expr(symbols, body);
+            Expression::Sweep { source, body, .. } => {
+                self.expression(symbols, source);
+                self.expression(symbols, body);
             }
             _ => {}
         }
@@ -167,16 +167,16 @@ pub(crate) fn declared(model: &Model) -> Vec<String> {
                 found.value(symbols, value);
             }
         }
-        found.expr(symbols, action.guard.expr());
+        found.expression(symbols, action.guard.expression());
         for update in action.updates.iter().flatten() {
-            found.expr(symbols, update.expr());
+            found.expression(symbols, update.expression());
         }
     }
     for rule in &model.rules {
-        found.expr(symbols, rule.holds.expr());
+        found.expression(symbols, rule.holds.expression());
     }
     for end in &model.ends {
-        found.expr(symbols, end.when.expr());
+        found.expression(symbols, end.when.expression());
     }
     let mut reasons = Vec::new();
     if let Some(number) = found.widest {

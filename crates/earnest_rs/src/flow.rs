@@ -83,7 +83,7 @@ impl Reader<'_> {
             returns: Ty::Bool,
         };
         walk.bind(state, given);
-        let found = walk.expr(value, How::Move);
+        let found = walk.expression(value, How::Move);
         walk.expect(
             value.span(),
             &found,
@@ -101,7 +101,7 @@ impl Reader<'_> {
             next: 0,
             returns: returns.clone(),
         };
-        let found = walk.expr(value, How::Move);
+        let found = walk.expression(value, How::Move);
         walk.expect(value.span(), &found, &returns, what);
     }
 }
@@ -155,8 +155,8 @@ impl Walk<'_, '_> {
         self.refuse(span, &message);
     }
 
-    fn place(&self, expr: &Expr) -> Option<Place> {
-        match unwrapped(expr) {
+    fn place(&self, expression: &Expr) -> Option<Place> {
+        match unwrapped(expression) {
             Expr::Path(name) if name.qself.is_none() => {
                 let ident = name.path.get_ident().map(name_of)?;
                 let var = self.vars.iter().rev().find(|var| var.name == ident)?;
@@ -196,8 +196,8 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn touch(&mut self, expr: &Expr, place: &Place, how: How) -> Ty {
-        let span = expr.span();
+    fn touch(&mut self, expression: &Expr, place: &Place, how: How) -> Ty {
+        let span = expression.span();
         let moved_before = self.moved.iter().any(|gone| {
             gone == &place.path
                 || place.path.starts_with(&format!("{gone}."))
@@ -232,38 +232,40 @@ impl Walk<'_, '_> {
         place.ty.clone()
     }
 
-    fn expr(&mut self, expr: &Expr, how: How) -> Ty {
-        if let Some(place) = self.place(expr) {
-            return self.touch(expr, &place, how);
+    fn expression(&mut self, expression: &Expr, how: How) -> Ty {
+        if let Some(place) = self.place(expression) {
+            return self.touch(expression, &place, how);
         }
-        match expr {
-            Expr::Paren(inner) => self.expr(&inner.expr, how),
-            Expr::Group(inner) => self.expr(&inner.expr, how),
+        match expression {
+            Expr::Paren(inner) => self.expression(&inner.expr, how),
+            Expr::Group(inner) => self.expression(&inner.expr, how),
             Expr::Lit(literal) => Self::literal(literal),
             Expr::Path(name) => self.path(name),
             Expr::Field(read) => {
-                let base = self.expr(&read.base, How::Look);
+                let base = self.expression(&read.base, How::Look);
                 self.field_of(&base, &read.member)
             }
             Expr::MethodCall(call) => self.method(call),
             Expr::Call(call) => self.call(call),
             Expr::Unary(unary) => {
-                let inner = self.expr(&unary.expr, How::Move);
+                let inner = self.expression(&unary.expr, How::Move);
                 match unary.op {
                     UnOp::Not(_) => Ty::Bool,
                     _ => inner,
                 }
             }
             Expr::Binary(binary) => self.binary(binary),
-            Expr::Reference(reference) => Ty::Ref(Box::new(self.expr(&reference.expr, How::Look))),
+            Expr::Reference(reference) => {
+                Ty::Ref(Box::new(self.expression(&reference.expr, How::Look)))
+            }
             Expr::If(branch) => self.branching(branch),
             Expr::Match(found) => self.matching_arms(found),
             Expr::Block(inner) if inner.label.is_none() => self.block(&inner.block),
             Expr::Struct(literal) => self.record(literal),
-            Expr::Try(tried) => self.expr(&tried.expr, How::Move).inside(),
+            Expr::Try(tried) => self.expression(&tried.expr, How::Move).inside(),
             Expr::Return(returned) => {
                 if let Some(given) = &returned.expr {
-                    let found = self.expr(given, How::Move);
+                    let found = self.expression(given, How::Move);
                     let wanted = self.returns.clone();
                     self.expect(given.span(), &found, &wanted, "the value this gives back");
                 }
@@ -330,8 +332,8 @@ impl Walk<'_, '_> {
         } else {
             How::Look
         };
-        let left = self.expr(&binary.left, operands);
-        let right = self.expr(&binary.right, operands);
+        let left = self.expression(&binary.left, operands);
+        let right = self.expression(&binary.right, operands);
         match binary.op {
             BinOp::And(_) | BinOp::Or(_) => Ty::Bool,
             BinOp::Eq(_)
@@ -364,7 +366,7 @@ impl Walk<'_, '_> {
                 found.push(Ty::Unknown);
                 continue;
             }
-            let have = self.expr(argument, How::Move);
+            let have = self.expression(argument, How::Move);
             if let Some(want) = wanted.get(index) {
                 self.expect(argument.span(), &have, want, "this argument");
             }
@@ -385,9 +387,9 @@ impl Walk<'_, '_> {
             .collect();
         let arguments: Vec<&Expr> = call.args.iter().collect();
         match (names.as_slice(), arguments.as_slice()) {
-            ([some], [inner]) if some == "Some" => Ty::option_of(self.expr(inner, How::Move)),
+            ([some], [inner]) if some == "Some" => Ty::option_of(self.expression(inner, How::Move)),
             ([owner, from], [value]) if from == "from" && IntType::named(owner).is_some() => {
-                self.expr(value, How::Move);
+                self.expression(value, How::Move);
                 Ty::Int(IntType::named(owner))
             }
             ([owner, of], _) if of == "of" && ["Set", "Seq", "Map"].contains(&owner.as_str()) => {
@@ -425,12 +427,12 @@ impl Walk<'_, '_> {
                 if let Expr::Tuple(pair) = unwrapped(element) {
                     let mut sides = pair.elems.iter();
                     if let (Some(key), Some(entry)) = (sides.next(), sides.next()) {
-                        item = item.joined(&self.expr(key, How::Move));
-                        value = value.joined(&self.expr(entry, How::Move));
+                        item = item.joined(&self.expression(key, How::Move));
+                        value = value.joined(&self.expression(entry, How::Move));
                     }
                 }
             } else {
-                let found = self.expr(element, How::Move);
+                let found = self.expression(element, How::Move);
                 self.expect(element.span(), &found, &item, "this item");
                 item = item.joined(&found);
             }
@@ -502,7 +504,7 @@ impl Walk<'_, '_> {
                 self.bind(&name_of(&named.ident), ty);
             }
         }
-        let body = self.expr(&closure.body, How::Move);
+        let body = self.expression(&closure.body, How::Move);
         self.vars.truncate(kept);
         if calls == Calls::Often {
             let outside: Vec<String> = self.moved.difference(&before).cloned().collect();
@@ -529,7 +531,7 @@ impl Walk<'_, '_> {
         } else {
             How::Look
         };
-        let on = self.expr(&call.receiver, receiver_how);
+        let on = self.expression(&call.receiver, receiver_how);
         let arguments: Vec<&Expr> = call.args.iter().collect();
         let wanted = self.wanted_by(&name, &on, &arguments);
         let found = self.arguments(&arguments, &wanted);
@@ -651,7 +653,7 @@ impl Walk<'_, '_> {
             .unwrap_or_default();
         let mut listed = BTreeSet::new();
         for field in &literal.fields {
-            let found = self.expr(&field.expr, How::Move);
+            let found = self.expression(&field.expr, How::Move);
             let Member::Named(name) = &field.member else {
                 continue;
             };
@@ -674,7 +676,7 @@ impl Walk<'_, '_> {
 
     fn spread(&mut self, rest: &Expr, fields: &[(String, Type)], listed: &BTreeSet<String>) {
         let Some(base) = self.place(rest) else {
-            self.expr(rest, How::Look);
+            self.expression(rest, How::Look);
             return;
         };
         let untouched: Vec<&(String, Type)> = fields
@@ -698,12 +700,12 @@ impl Walk<'_, '_> {
             let (names, moves) = self.scrutinee(binding);
             (names, moves, Some(binding))
         } else {
-            self.expr(&branch.cond, How::Move);
+            self.expression(&branch.cond, How::Move);
             (Vec::new(), false, None)
         };
         let start = self.moved.clone();
         if let (true, Some(binding)) = (moves, matched) {
-            self.expr(&binding.expr, How::Move);
+            self.expression(&binding.expr, How::Move);
         }
         for (name, ty) in present {
             self.bind(&name, ty);
@@ -712,7 +714,7 @@ impl Walk<'_, '_> {
         self.vars.truncate(kept);
         let after_yes = std::mem::replace(&mut self.moved, start.clone());
         let no = match &branch.else_branch {
-            Some((_, otherwise)) => self.expr(otherwise, How::Move),
+            Some((_, otherwise)) => self.expression(otherwise, How::Move),
             None => Ty::Unknown,
         };
         let after_no = std::mem::take(&mut self.moved);
@@ -730,7 +732,7 @@ impl Walk<'_, '_> {
     }
 
     fn scrutinee(&mut self, binding: &syn::ExprLet) -> (Vec<(String, Ty)>, bool) {
-        let found = self.expr(&binding.expr, How::Look);
+        let found = self.expression(&binding.expr, How::Look);
         let inside = found.inside();
         let names = self.pattern_names(&binding.pat, &inside);
         let moves = names.iter().any(|(_, ty)| !self.reader.is_copy_ty(ty));
@@ -753,13 +755,13 @@ impl Walk<'_, '_> {
     }
 
     fn matching_arms(&mut self, found: &syn::ExprMatch) -> Ty {
-        self.expr(&found.expr, How::Look);
+        self.expression(&found.expr, How::Look);
         let start = self.moved.clone();
         let mut joined = start.clone();
         let mut result = Ty::Never;
         for arm in &found.arms {
             self.moved.clone_from(&start);
-            let body = self.expr(&arm.body, How::Move);
+            let body = self.expression(&arm.body, How::Move);
             if body != Ty::Never {
                 joined.extend(self.moved.iter().cloned());
             }
@@ -777,7 +779,7 @@ impl Walk<'_, '_> {
             Ok((value, rest))
         });
         if let Ok((value, _)) = parsed {
-            self.expr(&value, How::Look);
+            self.expression(&value, How::Look);
         }
         Ty::Bool
     }
@@ -801,8 +803,8 @@ impl Walk<'_, '_> {
                 self.local(local);
                 Ty::Unknown
             }
-            Stmt::Expr(expr, semicolon) => {
-                let found = self.expr(expr, How::Move);
+            Stmt::Expr(expression, semicolon) => {
+                let found = self.expression(expression, How::Move);
                 if semicolon.is_some() && found != Ty::Never {
                     Ty::Unknown
                 } else {
@@ -813,7 +815,7 @@ impl Walk<'_, '_> {
                 if called.mac.path.is_ident("require")
                     && let Ok(condition) = called.mac.parse_body::<Expr>()
                 {
-                    self.expr(&condition, How::Move);
+                    self.expression(&condition, How::Move);
                 }
                 Ty::Unknown
             }
@@ -839,11 +841,11 @@ impl Walk<'_, '_> {
             };
             let (names, moves) = self.scrutinee(&binding);
             if moves {
-                self.expr(&binding.expr, How::Move);
+                self.expression(&binding.expr, How::Move);
             }
             (names, Ty::Unknown)
         } else {
-            let found = self.expr(&init.expr, How::Move);
+            let found = self.expression(&init.expr, How::Move);
             if let Some(want) = &annotated {
                 self.expect(init.expr.span(), &found, want, "this value");
             }
@@ -862,7 +864,7 @@ impl Walk<'_, '_> {
         let _ = found;
         if let Some((_, otherwise)) = &init.diverge {
             let kept = self.moved.clone();
-            self.expr(otherwise, How::Move);
+            self.expression(otherwise, How::Move);
             self.moved = kept;
         }
         for (name, ty) in names {

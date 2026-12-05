@@ -116,7 +116,7 @@ impl Lane {
                 inner_bits: inner.bits(),
                 inner_regs: inner_ty.width(),
             },
-            (Shape::Record(fields), Ty::Rec(_)) => {
+            (Shape::Record(fields), Ty::Record(_)) => {
                 let mut lanes = Vec::with_capacity(fields.len());
                 let mut bit = 0_u32;
                 for (name, inner) in fields {

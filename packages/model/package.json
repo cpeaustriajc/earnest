@@ -1,6 +1,6 @@
 {
   "name": "@earnestjs/model",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "description": "The TypeScript library that earnest models are written with",
   "homepage": "https://earnest.cpeaustriajc.dev",
   "license": "LGPL-3.0-or-later",

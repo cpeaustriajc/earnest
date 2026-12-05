@@ -1,6 +1,6 @@
 use crate::read;
 use earnest_diagnostics::Problem;
-use earnest_ir::{Eventually, Expr, Fairness, Model};
+use earnest_ir::{Eventually, Expression, Fairness, Model};
 use earnest_value::Value;
 use serde_json::Value as Json;
 
@@ -137,10 +137,10 @@ fn leads_to_is_read_however_it_is_spelled() {
         "a leads-to starts from where its left side holds"
     );
     assert_eq!(
-        leads.after.as_ref().map(earnest_ir::Code::expr),
-        spelled.after.as_ref().map(earnest_ir::Code::expr)
+        leads.after.as_ref().map(earnest_ir::Code::expression),
+        spelled.after.as_ref().map(earnest_ir::Code::expression)
     );
-    assert_eq!(leads.reaches.expr(), spelled.reaches.expr());
+    assert_eq!(leads.reaches.expression(), spelled.reaches.expression());
 }
 
 #[test]
@@ -152,8 +152,8 @@ fn always_eventually_starts_everywhere_and_keeps_both_fairness() {
         Some(with_the_step(&[&[alone_at(&model, "flip()")]]))
     );
     assert_eq!(
-        rule.after.as_ref().map(earnest_ir::Code::expr),
-        Some(&Expr::Const(Value::Bool(true)))
+        rule.after.as_ref().map(earnest_ir::Code::expression),
+        Some(&Expression::Const(Value::Bool(true)))
     );
 }
 

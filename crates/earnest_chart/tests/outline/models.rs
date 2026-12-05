@@ -1,5 +1,5 @@
 use earnest_ir::{
-    Action, Code, End, Expr, Field, Label, Math, Model, Op, Order, Piece, Rule, View,
+    Action, Code, End, Expression, Field, Label, Math, Model, Operator, Order, Piece, Rule, View,
 };
 use earnest_value::{Domain, Symbols, Value};
 
@@ -29,12 +29,12 @@ impl Dice {
     }
 }
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, left: Expr, right: Expr) -> Expr {
-    Expr::Apply(op, vec![left, right])
+fn apply(operator: Operator, left: Expression, right: Expression) -> Expression {
+    Expression::Apply(operator, vec![left, right])
 }
 
 fn number(value: usize) -> i64 {
@@ -44,7 +44,7 @@ fn number(value: usize) -> i64 {
 fn shown(fields: &[usize], text: &str) -> Label {
     let mut pieces = vec![Piece::Text(text.to_owned())];
     for field in fields {
-        pieces.push(Piece::Shown(Expr::Field(*field).into()));
+        pieces.push(Piece::Shown(Expression::Field(*field).into()));
         pieces.push(Piece::Text(",".to_owned()));
     }
     Label { pieces, slots: 0 }
@@ -52,23 +52,23 @@ fn shown(fields: &[usize], text: &str) -> Label {
 
 fn action(dice: &mut Dice, id: usize, tops: &[usize]) -> Action {
     let field = dice.below(tops.len());
-    let here = Expr::Field(field);
+    let here = Expression::Field(field);
     let top = number(tops[field]);
     let (guard, update) = match dice.below(4) {
         0 => (
-            apply(Op::Order(Order::Less), here.clone(), int(top)),
-            apply(Op::Math(Math::Add), here, int(1)),
+            apply(Operator::Order(Order::Less), here.clone(), int(top)),
+            apply(Operator::Math(Math::Add), here, int(1)),
         ),
         1 => (
-            apply(Op::Differ, here.clone(), int(0)),
-            apply(Op::Math(Math::Add), here, int(-1)),
+            apply(Operator::Differ, here.clone(), int(0)),
+            apply(Operator::Math(Math::Add), here, int(-1)),
         ),
         2 => (
-            Expr::Const(Value::Bool(true)),
-            apply(Op::Math(Math::Add), here, int(1)),
+            Expression::Const(Value::Bool(true)),
+            apply(Operator::Math(Math::Add), here, int(1)),
         ),
         _ => (
-            Expr::Const(Value::Bool(true)),
+            Expression::Const(Value::Bool(true)),
             int(number(dice.below(tops[field].saturating_add(1)))),
         ),
     };
@@ -129,11 +129,11 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
                 starts.push(Value::Int(1));
             }
             Field {
-                sym: symbols.intern(&name),
+                symbol: symbols.intern(&name),
                 name,
                 domain: Domain::Int {
-                    lo: 0,
-                    hi: number(*top),
+                    low: 0,
+                    high: number(*top),
                 },
                 starts,
                 guess: None,
@@ -152,7 +152,7 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
                 says: "a rule".to_owned(),
                 line: 1,
                 text: String::new(),
-                holds: apply(Op::Differ, Expr::Field(field), int(value)).into(),
+                holds: apply(Operator::Differ, Expression::Field(field), int(value)).into(),
                 slots: 0,
             }
         })
@@ -163,7 +163,12 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
             End {
                 id: format!("e{id}"),
                 says: "an end".to_owned(),
-                when: apply(Op::Equal, Expr::Field(field), int(number(tops[field]))).into(),
+                when: apply(
+                    Operator::Equal,
+                    Expression::Field(field),
+                    int(number(tops[field])),
+                )
+                .into(),
                 slots: 0,
             }
         })

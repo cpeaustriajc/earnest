@@ -1,13 +1,13 @@
 use crate::build::{Sketch, apply, below, both, counter, is, not, plus, yes};
 use earnest_check::{Outcome, Status, Verdict};
-use earnest_ir::{Expr, Op, Order, SeqOp};
+use earnest_ir::{Expression, Operator, Order, SeqOperator};
 use earnest_value::{Domain, Value};
 
-fn size_of(queue: &Expr) -> Expr {
-    Expr::Apply(Op::Seq(SeqOp::Size), vec![queue.clone()])
+fn size_of(queue: &Expression) -> Expression {
+    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![queue.clone()])
 }
 
-fn queue_of_two_messages() -> (Sketch, Expr) {
+fn queue_of_two_messages() -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let messages = vec![sketch.text("a"), sketch.text("b")];
     let domain = Domain::Seq {
@@ -16,11 +16,15 @@ fn queue_of_two_messages() -> (Sketch, Expr) {
     };
     let queue = sketch.field("queue", domain, vec![Value::seq(Vec::new())]);
     let has_room = apply(
-        Op::Order(Order::Less),
+        Operator::Order(Order::Less),
         &size_of(&queue),
-        Expr::Const(Value::Int(2)),
+        Expression::Const(Value::Int(2)),
     );
-    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expr::Local(0));
+    let sent = apply(
+        Operator::Seq(SeqOperator::Push),
+        &queue,
+        Expression::Local(0),
+    );
     sketch.action_with(
         "send",
         &[("message", messages)],
@@ -76,7 +80,11 @@ fn a_queue_of_capacity_two_over_two_messages_has_seven_contents() {
     let (mut sketch, queue) = queue_of_two_messages();
     sketch.end(
         "full",
-        apply(Op::Equal, &size_of(&queue), Expr::Const(Value::Int(2))),
+        apply(
+            Operator::Equal,
+            &size_of(&queue),
+            Expression::Const(Value::Int(2)),
+        ),
     );
     passes_with(&sketch.explored(), 7);
 }
@@ -85,11 +93,11 @@ fn a_queue_of_capacity_two_over_two_messages_has_seven_contents() {
 fn receiving_from_the_queue_reaches_no_new_contents() {
     let (mut sketch, queue) = queue_of_two_messages();
     let not_empty = apply(
-        Op::Order(Order::Greater),
+        Operator::Order(Order::Greater),
         &size_of(&queue),
-        Expr::Const(Value::Int(0)),
+        Expression::Const(Value::Int(0)),
     );
-    let received = Expr::Apply(Op::Seq(SeqOp::Shift), vec![queue.clone()]);
+    let received = Expression::Apply(Operator::Seq(SeqOperator::Shift), vec![queue.clone()]);
     sketch.action("receive", not_empty, &[(&queue, received)]);
     passes_with(&sketch.explored(), 7);
 }

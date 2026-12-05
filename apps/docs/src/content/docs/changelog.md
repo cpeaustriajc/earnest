@@ -5,6 +5,12 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.4.0
+
+- **Readable names in the Rust API:** names that were abbreviated are now spelled out. A program that builds models through these crates must use the new names: `earnest_ir::Expr` is `Expression`, `Op` is `Operator` (and `SetOp`, `MapOp` and `SeqOp` are `SetOperator`, `MapOperator` and `SeqOperator`), `Code::expr()` is `Code::expression()`, `earnest_value::Sym` is `Symbol`, and the `lo` and `hi` fields of `Domain::Int` are `low` and `high`.
+
+Models, the CLI and its output, and the TypeScript packages work as they did under 0.3.9.
+
 ## December 2026: 0.3.9
 
 - **A value that a check binds at many places is prepared once:** when a check hands one worked-out value to a definition at many places, as in an action that passes the same list to a helper nine times, earnest prepared that value again at each place and kept every copy. It now prepares the value once for the actions that are prepared together. A project folder of 53 Quint checks peaks at 107 to 116 MiB for a first run in a Linux container with 2 CPUs, where the code of 0.3.8 peaked at 151 MiB. A newer folder of 51 checks stays at 137 to 144 MiB, because its peak is reached while its files are typechecked. A made-up model of 768 states whose 48 actions each hand one list to a helper at nine places counts 1.12 billion instructions, where it counted 1.16 billion (macOS, 1 worker). A model that binds several values inside a loop can count 0.3% more.

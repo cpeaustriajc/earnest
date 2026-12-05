@@ -72,7 +72,7 @@ const optionalOf = <Value, In>(
 
 /**
  * The finite set of values a field, an input or a collection member can take. Build one with
- * `m.boolean()`, `m.int(lo, hi)` and the other builders; it is a plain value, so one declaration
+ * `m.boolean()`, `m.int(low, high)` and the other builders; it is a plain value, so one declaration
  * can be shared by several fields and models. `.optional()` and `.initial(value)` give back a
  * new declaration and leave this one as it was.
  */
@@ -279,23 +279,23 @@ export const booleanOf = (): Declaration<boolean> =>
   });
 
 /**
- * Declares a whole number from `lo` to `hi`, both included. Arithmetic that leaves the range is
+ * Declares a whole number from `low` to `high`, both included. Arithmetic that leaves the range is
  * not an error in the action: the checker reports the state as out of range. Throws when a bound
- * is not a whole number or `lo` is above `hi`.
+ * is not a whole number or `low` is above `high`.
  */
-export const int = (lo: number, hi: number): Declaration<number> => {
-  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo > hi) {
-    throw new Error(`m.int(${lo}, ${hi}) needs two whole numbers, the lower one first`);
+export const int = (low: number, high: number): Declaration<number> => {
+  if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low > high) {
+    throw new Error(`m.int(${low}, ${high}) needs two whole numbers, the lower one first`);
   }
   return new Declaration({
     kind: "number",
-    source: `m.int(${lo}, ${hi})`,
+    source: `m.int(${low}, ${high})`,
     libraryKind: null,
-    count: hi - lo + 1,
+    count: high - low + 1,
     rest: null,
-    values: () => Array.from({ length: hi - lo + 1 }, (_, position) => lo + position),
+    values: () => Array.from({ length: high - low + 1 }, (_, position) => low + position),
     has: (value): value is number =>
-      typeof value === "number" && Number.isInteger(value) && lo <= value && value <= hi,
+      typeof value === "number" && Number.isInteger(value) && low <= value && value <= high,
     adopt: same,
     decode: (json) => plain("number", json),
   });

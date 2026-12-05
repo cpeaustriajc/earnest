@@ -1,7 +1,7 @@
 use crate::eval::OWN_SLOT;
 use crate::parts::Binders;
-use crate::{Expr, Op, Shelf, Sweep};
-use earnest_value::{Sym, Value};
+use crate::{Expression, Operator, Shelf, Sweep};
+use earnest_value::{Symbol, Value};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 
@@ -20,14 +20,14 @@ enum Shape {
     Const(Value),
     Field(usize),
     Local(usize),
-    Apply(Op, Vec<Id>),
+    Apply(Operator, Vec<Id>),
     And(Id, Id),
     Or(Id, Id),
     Choose(Id, Id, Id),
     Bind(usize, Id, Id),
-    Record(Vec<(Sym, Id)>),
-    Get(Id, Sym),
-    With(Id, Vec<(Sym, Id)>),
+    Record(Vec<(Symbol, Id)>),
+    Get(Id, Symbol),
+    With(Id, Vec<(Symbol, Id)>),
     SetOf(Vec<Id>),
     SeqOf(Vec<Id>),
     MapOf(Vec<(Id, Id)>),
@@ -104,15 +104,15 @@ struct Node {
     weight: u32,
 }
 
-fn step_of(op: Op) -> u32 {
-    match op {
-        Op::Set(_)
-        | Op::Map(_)
-        | Op::Seq(_)
-        | Op::Power
-        | Op::Interval
-        | Op::Ascending
-        | Op::InTlcOrder => LOOKUP_STEP,
+fn step_of(operator: Operator) -> u32 {
+    match operator {
+        Operator::Set(_)
+        | Operator::Map(_)
+        | Operator::Seq(_)
+        | Operator::Power
+        | Operator::Interval
+        | Operator::Ascending
+        | Operator::InTlcOrder => LOOKUP_STEP,
         _ => PLAIN_STEP,
     }
 }
@@ -130,23 +130,32 @@ struct Canon {
     inputs: Vec<Option<usize>>,
 }
 
-pub(super) fn prepared(exprs: &[Expr]) -> Option<Vec<Expr>> {
+pub(super) fn prepared(expressions: &[Expression]) -> Option<Vec<Expression>> {
     let mut sketch = Sketch::default();
-    if !exprs.iter().any(|expr| sketch.repeats(expr)) {
+    if !expressions
+        .iter()
+        .any(|expression| sketch.repeats(expression))
+    {
         return None;
     }
-    Some(canonical(exprs))
+    Some(canonical(expressions))
 }
 
-pub(crate) fn canonical(exprs: &[Expr]) -> Vec<Expr> {
-    across(&[(exprs, &[])]).into_iter().flatten().collect()
+pub(crate) fn canonical(expressions: &[Expression]) -> Vec<Expression> {
+    across(&[(expressions, &[])])
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
-pub(super) fn across(groups: &[(&[Expr], &[usize])]) -> Vec<Vec<Expr>> {
+pub(super) fn across(groups: &[(&[Expression], &[usize])]) -> Vec<Vec<Expression>> {
     let mut free = FxHashSet::default();
     let mut open = Vec::new();
-    for expr in groups.iter().flat_map(|(exprs, _)| exprs.iter()) {
-        gather_free(expr, &mut open, &mut free);
+    for expression in groups
+        .iter()
+        .flat_map(|(expressions, _)| expressions.iter())
+    {
+        gather_free(expression, &mut open, &mut free);
     }
     let mut canon = Canon {
         nodes: Vec::new(),
@@ -160,16 +169,23 @@ pub(super) fn across(groups: &[(&[Expr], &[usize])]) -> Vec<Vec<Expr>> {
         reaches: FxHashMap::default(),
         inputs: Vec::new(),
     };
-    let binders = Binders::of(groups.iter().flat_map(|(exprs, _)| exprs.iter()));
+    let binders = Binders::of(
+        groups
+            .iter()
+            .flat_map(|(expressions, _)| expressions.iter()),
+    );
     let roots: Vec<Vec<Id>> = groups
         .iter()
-        .map(|(exprs, inputs)| {
+        .map(|(expressions, inputs)| {
             canon.inputs = inputs
                 .iter()
                 .take(INPUT_TOKENS)
                 .map(|slot| (!binders.bound(*slot)).then_some(*slot))
                 .collect();
-            exprs.iter().map(|expr| canon.visit(expr)).collect()
+            expressions
+                .iter()
+                .map(|expression| canon.visit(expression))
+                .collect()
         })
         .collect();
     let mut counts = vec![0_u32; canon.nodes.len()];
@@ -214,8 +230,8 @@ fn hash_of(parts: impl Hash) -> u64 {
 }
 
 impl Sketch {
-    fn repeats(&mut self, expr: &Expr) -> bool {
-        self.of(expr);
+    fn repeats(&mut self, expression: &Expression) -> bool {
+        self.of(expression);
         self.repeated
     }
 
@@ -236,7 +252,12 @@ impl Sketch {
         }
     }
 
-    fn each<'e>(&mut self, tag: u8, parts: impl Iterator<Item = &'e Expr>, step: u32) -> Sketched {
+    fn each<'e>(
+        &mut self,
+        tag: u8,
+        parts: impl Iterator<Item = &'e Expression>,
+        step: u32,
+    ) -> Sketched {
         let mut hasher = FxHasher::default();
         tag.hash(&mut hasher);
         let mut weight = step;
@@ -254,14 +275,14 @@ impl Sketch {
         }
     }
 
-    fn named(mut sketched: Sketched, names: impl Iterator<Item = Sym>) -> Sketched {
+    fn named(mut sketched: Sketched, names: impl Iterator<Item = Symbol>) -> Sketched {
         for name in names {
             sketched.hash = hash_of((sketched.hash, name));
         }
         sketched
     }
 
-    fn of(&mut self, expr: &Expr) -> Sketched {
+    fn of(&mut self, expression: &Expression) -> Sketched {
         if self.repeated {
             return Sketched {
                 hash: 0,
@@ -269,36 +290,36 @@ impl Sketch {
                 reach: READS_A_SLOT_KEPT_APART,
             };
         }
-        let sketched = match expr {
-            Expr::Const(value) => Sketched {
+        let sketched = match expression {
+            Expression::Const(value) => Sketched {
                 hash: hash_of((0_u8, value)),
                 weight: 0,
                 reach: READS_NO_LOOP,
             },
-            Expr::Field(index) => Sketched {
+            Expression::Field(index) => Sketched {
                 hash: hash_of((1_u8, index)),
                 weight: 0,
                 reach: READS_NO_LOOP,
             },
-            Expr::Local(slot) => self.local(*slot),
-            Expr::Apply(op, items) => {
-                let mut sketched = self.each(3, items.iter(), step_of(*op));
-                sketched.hash = hash_of((sketched.hash, op));
+            Expression::Local(slot) => self.local(*slot),
+            Expression::Apply(operator, items) => {
+                let mut sketched = self.each(3, items.iter(), step_of(*operator));
+                sketched.hash = hash_of((sketched.hash, operator));
                 sketched
             }
-            Expr::And(left, right) => {
+            Expression::And(left, right) => {
                 let parts = [self.of(left), self.of(right)];
                 Self::combined(4, &parts, PLAIN_STEP)
             }
-            Expr::Or(left, right) => {
+            Expression::Or(left, right) => {
                 let parts = [self.of(left), self.of(right)];
                 Self::combined(5, &parts, PLAIN_STEP)
             }
-            Expr::Choose(test, yes, no) => {
+            Expression::Choose(test, yes, no) => {
                 let parts = [self.of(test), self.of(yes), self.of(no)];
                 Self::combined(6, &parts, PLAIN_STEP)
             }
-            Expr::Bind { slot, value, body } => {
+            Expression::Bind { slot, value, body } => {
                 let value = self.of(value);
                 self.scope
                     .push((*slot, hash_of((7_u8, value.hash)), value.reach));
@@ -306,27 +327,27 @@ impl Sketch {
                 self.scope.pop();
                 Self::combined(8, &[value, body], PLAIN_STEP)
             }
-            Expr::Record(fields) => {
+            Expression::Record(fields) => {
                 let sketched = self.each(9, fields.iter().map(|(_, inner)| inner), COLLECTION_STEP);
                 Self::named(sketched, fields.iter().map(|(name, _)| *name))
             }
-            Expr::Get(inner, name) => {
+            Expression::Get(inner, name) => {
                 let inner = self.of(inner);
                 Self::named(Self::combined(10, &[inner], 0), std::iter::once(*name))
             }
-            Expr::With(base, changes) => {
+            Expression::With(base, changes) => {
                 let parts = std::iter::once(&**base).chain(changes.iter().map(|(_, inner)| inner));
                 let sketched = self.each(11, parts, COLLECTION_STEP);
                 Self::named(sketched, changes.iter().map(|(name, _)| *name))
             }
-            Expr::SetOf(items) => self.each(12, items.iter(), COLLECTION_STEP),
-            Expr::SeqOf(items) => self.each(13, items.iter(), COLLECTION_STEP),
-            Expr::MapOf(entries) => self.each(
+            Expression::SetOf(items) => self.each(12, items.iter(), COLLECTION_STEP),
+            Expression::SeqOf(items) => self.each(13, items.iter(), COLLECTION_STEP),
+            Expression::MapOf(entries) => self.each(
                 14,
                 entries.iter().flat_map(|(key, value)| [key, value]),
                 COLLECTION_STEP,
             ),
-            Expr::Sweep { .. } | Expr::Fold { .. } => self.looping(expr),
+            Expression::Sweep { .. } | Expression::Fold { .. } => self.looping(expression),
         };
         if sketched.reach == READS_NO_LOOP
             && sketched.weight >= WORTH_KEEPING
@@ -350,9 +371,9 @@ impl Sketch {
         }
     }
 
-    fn looping(&mut self, expr: &Expr) -> Sketched {
-        let (mut sketched, kind) = match expr {
-            Expr::Sweep {
+    fn looping(&mut self, expression: &Expression) -> Sketched {
+        let (mut sketched, kind) = match expression {
+            Expression::Sweep {
                 sweep,
                 shelf: kind,
                 slot,
@@ -368,7 +389,7 @@ impl Sketch {
                 sketched.hash = hash_of((sketched.hash, sweep));
                 (sketched, kind)
             }
-            Expr::Fold {
+            Expression::Fold {
                 shelf: kind,
                 source,
                 start,
@@ -389,14 +410,14 @@ impl Sketch {
                     kind,
                 )
             }
-            _ => return self.of(expr),
+            _ => return self.of(expression),
         };
         sketched.hash = hash_of((sketched.hash, kind));
         sketched.reach = closed_by(sketched.reach, loop_reach(self.depth));
         sketched
     }
 
-    fn deeper(&mut self, body: &Expr) -> Sketched {
+    fn deeper(&mut self, body: &Expression) -> Sketched {
         self.depth = self.depth.saturating_add(1);
         let sketched = self.of(body);
         self.depth = self.depth.saturating_sub(1);
@@ -404,20 +425,20 @@ impl Sketch {
     }
 }
 
-fn gather_free(expr: &Expr, open: &mut Vec<usize>, free: &mut FxHashSet<usize>) {
-    match expr {
-        Expr::Local(slot) => {
+fn gather_free(expression: &Expression, open: &mut Vec<usize>, free: &mut FxHashSet<usize>) {
+    match expression {
+        Expression::Local(slot) => {
             if !open.contains(slot) {
                 free.insert(*slot);
             }
         }
-        Expr::Bind { slot, value, body } => {
+        Expression::Bind { slot, value, body } => {
             gather_free(value, open, free);
             open.push(*slot);
             gather_free(body, open, free);
             open.pop();
         }
-        Expr::Sweep {
+        Expression::Sweep {
             slot, source, body, ..
         } => {
             gather_free(source, open, free);
@@ -425,7 +446,7 @@ fn gather_free(expr: &Expr, open: &mut Vec<usize>, free: &mut FxHashSet<usize>) 
             gather_free(body, open, free);
             open.pop();
         }
-        Expr::Fold {
+        Expression::Fold {
             source,
             start,
             total,
@@ -441,23 +462,23 @@ fn gather_free(expr: &Expr, open: &mut Vec<usize>, free: &mut FxHashSet<usize>) 
             open.pop();
             open.pop();
         }
-        _ => expr.each_part(&mut |part| gather_free(part, open, free)),
+        _ => expression.each_part(&mut |part| gather_free(part, open, free)),
     }
 }
 
 impl Canon {
-    fn visit(&mut self, expr: &Expr) -> Id {
-        let shape = match expr {
-            Expr::Const(value) => Shape::Const(value.clone()),
-            Expr::Field(index) => Shape::Field(*index),
-            Expr::Local(slot) => Shape::Local(self.renamed(*slot)),
-            Expr::Apply(op, items) => Shape::Apply(*op, self.all(items)),
-            Expr::And(left, right) => Shape::And(self.visit(left), self.visit(right)),
-            Expr::Or(left, right) => Shape::Or(self.visit(left), self.visit(right)),
-            Expr::Choose(test, yes, no) => {
+    fn visit(&mut self, expression: &Expression) -> Id {
+        let shape = match expression {
+            Expression::Const(value) => Shape::Const(value.clone()),
+            Expression::Field(index) => Shape::Field(*index),
+            Expression::Local(slot) => Shape::Local(self.renamed(*slot)),
+            Expression::Apply(operator, items) => Shape::Apply(*operator, self.all(items)),
+            Expression::And(left, right) => Shape::And(self.visit(left), self.visit(right)),
+            Expression::Or(left, right) => Shape::Or(self.visit(left), self.visit(right)),
+            Expression::Choose(test, yes, no) => {
                 Shape::Choose(self.visit(test), self.visit(yes), self.visit(no))
             }
-            Expr::Bind { slot, value, body } => {
+            Expression::Bind { slot, value, body } => {
                 let value = self.visit(value);
                 let held = if self.kept_apart.contains(slot) {
                     self.reaches.insert(*slot, READS_A_SLOT_KEPT_APART);
@@ -470,18 +491,20 @@ impl Canon {
                 self.scope.pop();
                 Shape::Bind(held, value, body)
             }
-            Expr::Record(fields) => Shape::Record(self.all_named(fields)),
-            Expr::Get(inner, name) => Shape::Get(self.visit(inner), *name),
-            Expr::With(base, changes) => Shape::With(self.visit(base), self.all_named(changes)),
-            Expr::SetOf(items) => Shape::SetOf(self.all(items)),
-            Expr::SeqOf(items) => Shape::SeqOf(self.all(items)),
-            Expr::MapOf(entries) => Shape::MapOf(
+            Expression::Record(fields) => Shape::Record(self.all_named(fields)),
+            Expression::Get(inner, name) => Shape::Get(self.visit(inner), *name),
+            Expression::With(base, changes) => {
+                Shape::With(self.visit(base), self.all_named(changes))
+            }
+            Expression::SetOf(items) => Shape::SetOf(self.all(items)),
+            Expression::SeqOf(items) => Shape::SeqOf(self.all(items)),
+            Expression::MapOf(entries) => Shape::MapOf(
                 entries
                     .iter()
                     .map(|(key, value)| (self.visit(key), self.visit(value)))
                     .collect(),
             ),
-            Expr::Sweep {
+            Expression::Sweep {
                 sweep,
                 shelf,
                 slot,
@@ -498,7 +521,7 @@ impl Canon {
                 self.scope.pop();
                 Shape::Sweep(*sweep, *shelf, item, source, body)
             }
-            Expr::Fold {
+            Expression::Fold {
                 shelf,
                 source,
                 start,
@@ -524,11 +547,11 @@ impl Canon {
         self.intern(shape)
     }
 
-    fn all(&mut self, items: &[Expr]) -> Vec<Id> {
+    fn all(&mut self, items: &[Expression]) -> Vec<Id> {
         items.iter().map(|item| self.visit(item)).collect()
     }
 
-    fn all_named(&mut self, fields: &[(Sym, Expr)]) -> Vec<(Sym, Id)> {
+    fn all_named(&mut self, fields: &[(Symbol, Expression)]) -> Vec<(Symbol, Id)> {
         fields
             .iter()
             .map(|(name, inner)| (*name, self.visit(inner)))
@@ -615,7 +638,7 @@ impl Canon {
         let cheap = match &shape {
             Shape::Const(_) | Shape::Field(_) | Shape::Local(_) => true,
             Shape::Get(inner, _) => self.cheap(*inner),
-            Shape::Apply(Op::SomeOf, items) => items.iter().all(|item| self.cheap(*item)),
+            Shape::Apply(Operator::SomeOf, items) => items.iter().all(|item| self.cheap(*item)),
             Shape::Bind(slot, _, body) => {
                 self.nodes.get(*body).map(|node| &node.shape) == Some(&Shape::Local(*slot))
             }
@@ -636,7 +659,7 @@ impl Canon {
     fn weight_of(&self, shape: &Shape) -> u32 {
         let step = match shape {
             Shape::Const(_) | Shape::Field(_) | Shape::Local(_) | Shape::Get(..) => 0,
-            Shape::Apply(op, _) => step_of(*op),
+            Shape::Apply(operator, _) => step_of(*operator),
             Shape::And(..) | Shape::Or(..) | Shape::Choose(..) | Shape::Bind(..) => PLAIN_STEP,
             Shape::Record(_)
             | Shape::With(..)
@@ -676,64 +699,64 @@ impl Canon {
         }
     }
 
-    fn build(&self, id: Id, counts: &[u32]) -> Expr {
+    fn build(&self, id: Id, counts: &[u32]) -> Expression {
         let repeated = counts.get(id).is_some_and(|count| *count >= 2);
         match self.held.get(&id) {
-            Some(slot) if repeated && self.memoable(id) => Expr::Bind {
+            Some(slot) if repeated && self.memoable(id) => Expression::Bind {
                 slot: *slot,
                 value: Box::new(self.inner(id, counts)),
-                body: Box::new(Expr::Local(*slot)),
+                body: Box::new(Expression::Local(*slot)),
             },
             _ => self.inner(id, counts),
         }
     }
 
-    fn inner(&self, id: Id, counts: &[u32]) -> Expr {
+    fn inner(&self, id: Id, counts: &[u32]) -> Expression {
         let Some(node) = self.nodes.get(id) else {
-            return Expr::Const(Value::Null);
+            return Expression::Const(Value::Null);
         };
         let build = |child: &Id| Box::new(self.build(*child, counts));
-        let all = |items: &[Id]| -> Vec<Expr> {
+        let all = |items: &[Id]| -> Vec<Expression> {
             items.iter().map(|item| self.build(*item, counts)).collect()
         };
-        let all_named = |fields: &[(Sym, Id)]| -> Vec<(Sym, Expr)> {
+        let all_named = |fields: &[(Symbol, Id)]| -> Vec<(Symbol, Expression)> {
             fields
                 .iter()
                 .map(|(name, inner)| (*name, self.build(*inner, counts)))
                 .collect()
         };
         match &node.shape {
-            Shape::Const(value) => Expr::Const(value.clone()),
-            Shape::Field(index) => Expr::Field(*index),
-            Shape::Local(slot) => Expr::Local(*slot),
-            Shape::Apply(op, items) => Expr::Apply(*op, all(items)),
-            Shape::And(left, right) => Expr::And(build(left), build(right)),
-            Shape::Or(left, right) => Expr::Or(build(left), build(right)),
-            Shape::Choose(test, yes, no) => Expr::Choose(build(test), build(yes), build(no)),
-            Shape::Bind(slot, value, body) => Expr::Bind {
+            Shape::Const(value) => Expression::Const(value.clone()),
+            Shape::Field(index) => Expression::Field(*index),
+            Shape::Local(slot) => Expression::Local(*slot),
+            Shape::Apply(operator, items) => Expression::Apply(*operator, all(items)),
+            Shape::And(left, right) => Expression::And(build(left), build(right)),
+            Shape::Or(left, right) => Expression::Or(build(left), build(right)),
+            Shape::Choose(test, yes, no) => Expression::Choose(build(test), build(yes), build(no)),
+            Shape::Bind(slot, value, body) => Expression::Bind {
                 slot: *slot,
                 value: Box::new(self.inner(*value, counts)),
                 body: build(body),
             },
-            Shape::Record(fields) => Expr::Record(all_named(fields)),
-            Shape::Get(inner, name) => Expr::Get(build(inner), *name),
-            Shape::With(base, changes) => Expr::With(build(base), all_named(changes)),
-            Shape::SetOf(items) => Expr::SetOf(all(items)),
-            Shape::SeqOf(items) => Expr::SeqOf(all(items)),
-            Shape::MapOf(entries) => Expr::MapOf(
+            Shape::Record(fields) => Expression::Record(all_named(fields)),
+            Shape::Get(inner, name) => Expression::Get(build(inner), *name),
+            Shape::With(base, changes) => Expression::With(build(base), all_named(changes)),
+            Shape::SetOf(items) => Expression::SetOf(all(items)),
+            Shape::SeqOf(items) => Expression::SeqOf(all(items)),
+            Shape::MapOf(entries) => Expression::MapOf(
                 entries
                     .iter()
                     .map(|(key, value)| (self.build(*key, counts), self.build(*value, counts)))
                     .collect(),
             ),
-            Shape::Sweep(sweep, kind, slot, source, body) => Expr::Sweep {
+            Shape::Sweep(sweep, kind, slot, source, body) => Expression::Sweep {
                 sweep: *sweep,
                 shelf: *kind,
                 slot: *slot,
                 source: build(source),
                 body: build(body),
             },
-            Shape::Fold(kind, source, start, total, item, body) => Expr::Fold {
+            Shape::Fold(kind, source, start, total, item, body) => Expression::Fold {
                 shelf: *kind,
                 source: build(source),
                 start: build(start),

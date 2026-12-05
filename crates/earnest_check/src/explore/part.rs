@@ -654,14 +654,14 @@ mod tests {
         }
     }
 
-    fn fields_of(names: &[&str], hi: i64) -> Vec<Field> {
+    fn fields_of(names: &[&str], high: i64) -> Vec<Field> {
         let mut symbols = Symbols::default();
         names
             .iter()
             .map(|name| Field {
                 name: (*name).to_owned(),
-                sym: symbols.intern(name),
-                domain: Domain::Int { lo: 0, hi },
+                symbol: symbols.intern(name),
+                domain: Domain::Int { low: 0, high },
                 starts: vec![Value::Int(0)],
                 guess: None,
             })
@@ -758,8 +758,8 @@ mod tests {
         }
     }
 
-    fn a_level_in_parts_is_the_level_row_by_row(names: &[&str], hi: i64, spread: i64) {
-        let fields = fields_of(names, hi);
+    fn a_level_in_parts_is_the_level_row_by_row(names: &[&str], high: i64, spread: i64) {
+        let fields = fields_of(names, high);
         let mut store = Store::new(&fields, 10_000, Lookup::Presence);
         let mut by_rows = Store::new(&fields, 10_000, Lookup::Presence);
         let mut reference = Reference {
@@ -992,8 +992,8 @@ mod tests {
         let mut symbols = Symbols::default();
         let fields = [Field {
             name: "a".to_owned(),
-            sym: symbols.intern("a"),
-            domain: Domain::Int { lo: 0, hi: 9 },
+            symbol: symbols.intern("a"),
+            domain: Domain::Int { low: 0, high: 9 },
             starts: vec![Value::Int(0)],
             guess: None,
         }];

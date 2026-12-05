@@ -87,8 +87,8 @@ impl Reader<'_> {
         }
     }
 
-    pub(crate) fn static_type(&self, expr: &Expr) -> Option<Type> {
-        match unwrapped(expr) {
+    pub(crate) fn static_type(&self, expression: &Expr) -> Option<Type> {
+        match unwrapped(expression) {
             Expr::Reference(reference) if reference.mutability.is_none() => Some(borrowed(
                 self.static_type(&reference.expr).unwrap_or_else(infer),
             )),

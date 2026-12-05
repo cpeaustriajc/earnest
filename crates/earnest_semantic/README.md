@@ -31,7 +31,7 @@ differently from the chart, and a label form `rustc` refuses or that prints othe
 chart draws (`{}` and `.to_string()` of an enum variant, `{:?}` of a text, `.to_owned()` of
 anything but a text); and `is_multiple_of` on a type that is not unsigned. A list of choices read from `#[one_of(1, 5)]` is a list of `Declared`
 numbers, and the choices keep the integer type. A draft read from TypeScript has JavaScript's numbers: each sum,
-difference, product and remainder is wrapped in `Op::Safe`, so a result past 2^53 - 1 is the
+difference, product and remainder is wrapped in `Operator::Safe`, so a result past 2^53 - 1 is the
 fault "computes a number too large to hold". An expression nested more than 1000 levels deep is
 refused, counting the helpers and constants it reads, as is a map literal whose entries cannot
 join into one type.

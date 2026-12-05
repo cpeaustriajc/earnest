@@ -1,5 +1,5 @@
 use crate::build::{Sketch, body_of, int, two};
-use earnest_ir::{Math, Op};
+use earnest_ir::{Math, Operator};
 use earnest_value::{Domain, Value};
 
 fn listed() -> Sketch {
@@ -8,8 +8,8 @@ fn listed() -> Sketch {
     let on = sketch.field("on", Domain::Bool, vec![Value::Bool(false)]);
     sketch.action(
         "inc",
-        two(Op::Equal, &on, on.clone()),
-        &[(&count, two(Op::Math(Math::Add), &count, int(1)))],
+        two(Operator::Equal, &on, on.clone()),
+        &[(&count, two(Operator::Math(Math::Add), &count, int(1)))],
     );
     sketch
 }

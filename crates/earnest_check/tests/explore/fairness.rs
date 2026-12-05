@@ -1,6 +1,6 @@
 use crate::build::{Sketch, below, int, is, steps, texts};
 use earnest_check::{Limits, Outcome, RuleKind, RuleOutcome, Verdict, explore};
-use earnest_ir::{Code, Eventually, Expr, Fairness, Model};
+use earnest_ir::{Code, Eventually, Expression, Fairness, Model};
 
 const STAYS: &str = "nothing changes the state from here, so the run can stay in it forever";
 const STOPS: &str =
@@ -27,7 +27,7 @@ fn nothing_fair() -> Fairness {
     only(&[])
 }
 
-fn reaches(id: &str, goal: Expr, fairness: Fairness) -> Eventually {
+fn reaches(id: &str, goal: Expression, fairness: Fairness) -> Eventually {
     Eventually {
         id: id.to_owned(),
         says: format!("{id} comes"),
@@ -99,13 +99,13 @@ fn with(sketch: Sketch, rules: Vec<Eventually>) -> Model {
     model
 }
 
-fn still() -> (Sketch, Expr) {
+fn still() -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 1, &[0]);
     (sketch, number)
 }
 
-fn one_way_out() -> (Sketch, Expr) {
+fn one_way_out() -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 1, &[0]);
     sketch.action("up", below(&number, 1), &[(&number, int(1))]);
@@ -113,7 +113,7 @@ fn one_way_out() -> (Sketch, Expr) {
     (sketch, number)
 }
 
-fn swing(out_from: fn(&Expr) -> Expr) -> (Sketch, Expr) {
+fn swing(out_from: fn(&Expression) -> Expression) -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 2, &[0]);
     let out_from = out_from(&number);

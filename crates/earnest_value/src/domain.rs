@@ -1,4 +1,4 @@
-use crate::value::{Sym, Value};
+use crate::value::{Symbol, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The finite set of values a field or an input declares.
@@ -9,12 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Domain {
     /// True and false.
     Bool,
-    /// The whole numbers from `lo` to `hi`, both included. Empty when `lo` is above `hi`.
+    /// The whole numbers from `low` to `high`, both included. Empty when `low` is above `high`.
     Int {
         /// The smallest number.
-        lo: i64,
+        low: i64,
         /// The largest number.
-        hi: i64,
+        high: i64,
     },
     /// Exactly the listed values. List each value once, or [`Domain::count`] counts it twice.
     OneOf(Vec<Value>),
@@ -22,7 +22,7 @@ pub enum Domain {
     Optional(Box<Self>),
     /// Records with exactly these fields, listed in the order they were declared in. That order
     /// is the order [`Domain::values`] walks them in, the first field changing slowest.
-    Record(Vec<(Sym, Self)>),
+    Record(Vec<(Symbol, Self)>),
     /// Every set of items from the inner domain, the empty set included.
     Set(Box<Self>),
     /// Every map from some keys of the first domain to values of the second, the empty map
@@ -52,8 +52,8 @@ impl Domain {
     pub fn count(&self) -> u128 {
         match self {
             Self::Bool => 2,
-            Self::Int { lo, hi } if lo > hi => 0,
-            Self::Int { lo, hi } => u128::from(hi.abs_diff(*lo)).saturating_add(1),
+            Self::Int { low, high } if low > high => 0,
+            Self::Int { low, high } => u128::from(high.abs_diff(*low)).saturating_add(1),
             Self::OneOf(values) => u128::try_from(values.len()).unwrap_or(u128::MAX),
             Self::Optional(inner) => inner.count().saturating_add(1),
             Self::Record(fields) => fields.iter().fold(1_u128, |total, (_, inner)| {
@@ -74,7 +74,7 @@ impl Domain {
     pub fn values(&self) -> Vec<Value> {
         match self {
             Self::Bool => vec![Value::Bool(false), Value::Bool(true)],
-            Self::Int { lo, hi } => (*lo..=*hi).map(Value::Int).collect(),
+            Self::Int { low, high } => (*low..=*high).map(Value::Int).collect(),
             Self::OneOf(values) => values.clone(),
             Self::Optional(inner) => {
                 let mut all = vec![Value::Null];
@@ -96,7 +96,7 @@ impl Domain {
             (Self::Bool, Value::Bool(_)) | (Self::Optional(_), Value::Null) | (Self::Any, _) => {
                 true
             }
-            (Self::Int { lo, hi }, Value::Int(number)) => lo <= number && number <= hi,
+            (Self::Int { low, high }, Value::Int(number)) => low <= number && number <= high,
             (Self::OneOf(values), found) => values.contains(found),
             (Self::Optional(inner), found) => inner.contains(found),
             (Self::Record(fields), Value::Record(found)) => {
@@ -132,7 +132,7 @@ impl Domain {
     }
 }
 
-fn field_fits((name, inner): &(Sym, Domain), found: &[(Sym, Value)]) -> bool {
+fn field_fits((name, inner): &(Symbol, Domain), found: &[(Symbol, Value)]) -> bool {
     found
         .iter()
         .find(|(found_name, _)| found_name == name)
@@ -190,10 +190,10 @@ fn product<T: Clone>(prefixes: &[Vec<T>], options: &[T]) -> Vec<Vec<T>> {
         .collect()
 }
 
-fn record_values(fields: &[(Sym, Domain)]) -> Vec<Value> {
-    let mut partial: Vec<Vec<(Sym, Value)>> = vec![Vec::new()];
+fn record_values(fields: &[(Symbol, Domain)]) -> Vec<Value> {
+    let mut partial: Vec<Vec<(Symbol, Value)>> = vec![Vec::new()];
     for (name, inner) in fields {
-        let options: Vec<(Sym, Value)> = inner
+        let options: Vec<(Symbol, Value)> = inner
             .values()
             .into_iter()
             .map(|value| (*name, value))

@@ -2,21 +2,21 @@
 //! prepared. Each case is evaluated by the reference walk and by the prepared [`Code`], which
 //! must agree, and against the value worked out by hand.
 
-use earnest_ir::{Code, Expr, Frame, eval};
+use earnest_ir::{Code, Expression, Frame, eval};
 use earnest_value::{Symbols, Value};
 
-fn agreed(expr: &Expr, state: &[Value]) -> Value {
-    let reference = eval(expr, &mut Frame::new(state, 1));
-    let prepared = Code::new(expr.clone()).eval(&mut Frame::new(state, 1));
+fn agreed(expression: &Expression, state: &[Value]) -> Value {
+    let reference = eval(expression, &mut Frame::new(state, 1));
+    let prepared = Code::new(expression.clone()).eval(&mut Frame::new(state, 1));
     assert_eq!(
         reference, prepared,
-        "the walk and the code agree on {expr:?}"
+        "the walk and the code agree on {expression:?}"
     );
     reference.expect("a constant has a value")
 }
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
 #[test]
@@ -32,10 +32,10 @@ fn a_record_of_constants_is_the_record_of_their_values_with_its_fields_sorted() 
         symbols.intern("done"),
     );
     let thinking = Value::Str(symbols.intern("Thinking"));
-    let built = Expr::Record(vec![
-        (phase, Expr::Const(thinking.clone())),
+    let built = Expression::Record(vec![
+        (phase, Expression::Const(thinking.clone())),
         (meals, int(0)),
-        (done, Expr::Const(Value::Bool(false))),
+        (done, Expression::Const(Value::Bool(false))),
     ]);
     assert_eq!(
         agreed(&built, &[]),
@@ -50,20 +50,23 @@ fn a_record_of_constants_is_the_record_of_their_values_with_its_fields_sorted() 
 #[test]
 fn a_set_sequence_and_map_of_constants_keep_what_building_them_each_time_keeps() {
     assert_eq!(
-        agreed(&Expr::SetOf(vec![int(2), int(1), int(2)]), &[]),
+        agreed(&Expression::SetOf(vec![int(2), int(1), int(2)]), &[]),
         Value::set([Value::Int(1), Value::Int(2)].into_iter().collect())
     );
     assert_eq!(
-        agreed(&Expr::SeqOf(vec![int(2), int(1), int(2)]), &[]),
+        agreed(&Expression::SeqOf(vec![int(2), int(1), int(2)]), &[]),
         Value::seq(vec![Value::Int(2), Value::Int(1), Value::Int(2)])
     );
     assert_eq!(
-        agreed(&Expr::MapOf(vec![(int(1), int(5)), (int(1), int(6))]), &[]),
+        agreed(
+            &Expression::MapOf(vec![(int(1), int(5)), (int(1), int(6))]),
+            &[]
+        ),
         Value::map([(Value::Int(1), Value::Int(6))].into_iter().collect())
     );
     assert_eq!(
         agreed(
-            &Expr::SetOf(vec![Expr::SeqOf(vec![]), Expr::SeqOf(vec![])]),
+            &Expression::SetOf(vec![Expression::SeqOf(vec![]), Expression::SeqOf(vec![])]),
             &[]
         ),
         Value::set([Value::seq(vec![])].into_iter().collect())
@@ -72,7 +75,7 @@ fn a_set_sequence_and_map_of_constants_keep_what_building_them_each_time_keeps()
 
 #[test]
 fn a_part_that_reads_the_state_is_read_in_each_state() {
-    let built = Expr::SeqOf(vec![int(1), Expr::Field(0)]);
+    let built = Expression::SeqOf(vec![int(1), Expression::Field(0)]);
     for field in [Value::Int(3), Value::Int(4)] {
         assert_eq!(
             agreed(&built, std::slice::from_ref(&field)),

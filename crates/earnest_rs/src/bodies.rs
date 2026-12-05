@@ -137,8 +137,8 @@ impl Reader<'_> {
                 );
                 self.rest(later, body, close)
             }
-            Stmt::Expr(expr, _) if later.is_empty() => self.last(expr, body),
-            Stmt::Expr(expr, _) => {
+            Stmt::Expr(expression, _) if later.is_empty() => self.last(expression, body),
+            Stmt::Expr(expression, _) => {
                 if let Some(branch) = early_return(first) {
                     let test = self.term(&branch.cond);
                     let yes = self.returning(branch, body);
@@ -148,14 +148,14 @@ impl Reader<'_> {
                         TermKind::Choose(Box::new(test), Box::new(yes), Box::new(no)),
                     );
                 }
-                self.dropped(expr);
+                self.dropped(expression);
                 self.rest(later, body, close)
             }
         }
     }
 
-    fn last(&mut self, expr: &Expr, body: Body) -> Term {
-        let value = match expr {
+    fn last(&mut self, expression: &Expr, body: Body) -> Term {
+        let value = match expression {
             Expr::Return(returned) => match &returned.expr {
                 Some(given) => given.as_ref(),
                 None => {
@@ -221,13 +221,13 @@ impl Reader<'_> {
         self.rest(&block.stmts, body, block.brace_token.span.close())
     }
 
-    fn dropped(&mut self, expr: &Expr) {
+    fn dropped(&mut self, expression: &Expr) {
         let before = self.problems.len();
-        self.term(expr);
+        self.term(expression);
         if self.problems.len() == before {
-            let feature = self.short_text(expr.span());
+            let feature = self.short_text(expression.span());
             self.refuse(
-                expr.span(),
+                expression.span(),
                 &feature,
                 "its value is dropped: every operation gives back a new value, so bind it with \
                  `let` or give it back",
@@ -304,7 +304,7 @@ impl Reader<'_> {
             Stmt::Macro(called) if is_require(called) => {
                 let span = called.mac.span();
                 let condition = match called.mac.parse_body::<Expr>() {
-                    Ok(expr) => self.term(&expr),
+                    Ok(expression) => self.term(&expression),
                     Err(_) => self.nothing(
                         span,
                         "require!",
@@ -346,8 +346,8 @@ impl Reader<'_> {
                 Stmt::Local(local) => {
                     self.binding(local);
                 }
-                Stmt::Expr(expr, _) => {
-                    self.term(expr);
+                Stmt::Expr(expression, _) => {
+                    self.term(expression);
                 }
                 Stmt::Macro(called) if !is_require(called) => {
                     self.refuse_macro(&called.mac);

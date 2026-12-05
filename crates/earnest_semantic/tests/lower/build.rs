@@ -95,8 +95,8 @@ pub(crate) fn negate(inner: Term) -> Term {
     term(TermKind::Unary(Unary::Negate, Box::new(inner)))
 }
 
-pub(crate) fn binary(op: Binary, left: Term, right: Term) -> Term {
-    term(TermKind::Binary(op, Box::new(left), Box::new(right)))
+pub(crate) fn binary(operator: Binary, left: Term, right: Term) -> Term {
+    term(TermKind::Binary(operator, Box::new(left), Box::new(right)))
 }
 
 pub(crate) fn equal(left: Term, right: Term) -> Term {
@@ -186,14 +186,18 @@ pub(crate) fn boolean() -> Shape {
     shape(ShapeKind::Bool)
 }
 
-pub(crate) fn range(lo: i64, hi: i64) -> Shape {
-    shape(ShapeKind::Int { lo, hi, ty: None })
+pub(crate) fn range(low: i64, high: i64) -> Shape {
+    shape(ShapeKind::Int {
+        low,
+        high,
+        ty: None,
+    })
 }
 
-pub(crate) fn typed_range(ty: IntType, lo: i64, hi: i64) -> Shape {
+pub(crate) fn typed_range(ty: IntType, low: i64, high: i64) -> Shape {
     shape(ShapeKind::Int {
-        lo,
-        hi,
+        low,
+        high,
         ty: Some(ty),
     })
 }

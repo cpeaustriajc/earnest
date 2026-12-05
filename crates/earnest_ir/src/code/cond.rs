@@ -1,8 +1,8 @@
-use super::num::{Operand, Stop, int_at, pair};
+use super::number::{Operand, Stop, int_at, pair};
 use super::shared::Shared;
 use super::val::{Binding, Place, Val};
 use crate::eval::{as_bool, compare};
-use crate::{Expr, Fault, Frame, Op, Order};
+use crate::{Expression, Fault, Frame, Operator, Order};
 use earnest_value::Value;
 use std::mem::{Discriminant, discriminant};
 
@@ -67,61 +67,65 @@ pub(super) enum Cond {
 }
 
 impl Cond {
-    pub(super) fn of(expr: &Expr, shared: &Shared) -> Self {
-        if let Some(cond) = Self::shaped(expr, shared) {
+    pub(super) fn of(expression: &Expression, shared: &Shared) -> Self {
+        if let Some(cond) = Self::shaped(expression, shared) {
             return cond;
         }
-        match expr {
-            Expr::Const(Value::Bool(flag)) => Self::Const(*flag),
-            Expr::Choose(test, yes, no) => Self::Choose(Box::new((
+        match expression {
+            Expression::Const(Value::Bool(flag)) => Self::Const(*flag),
+            Expression::Choose(test, yes, no) => Self::Choose(Box::new((
                 Self::of(test, shared),
                 Self::of(yes, shared),
                 Self::of(no, shared),
             ))),
-            _ => match Place::of(expr) {
+            _ => match Place::of(expression) {
                 Some(place) => Self::Read(place),
-                None => Self::Value(Box::new(Val::of(expr, shared))),
+                None => Self::Value(Box::new(Val::of(expression, shared))),
             },
         }
     }
 
-    pub(super) fn shaped(expr: &Expr, shared: &Shared) -> Option<Self> {
-        match expr {
-            Expr::And(..) => Some(Self::All(joined_parts(expr, shared))),
-            Expr::Or(..) => Some(Self::Any(joined_parts(expr, shared))),
-            Expr::Bind { slot, value, body } => {
+    pub(super) fn shaped(expression: &Expression, shared: &Shared) -> Option<Self> {
+        match expression {
+            Expression::And(..) => Some(Self::All(joined_parts(expression, shared))),
+            Expression::Or(..) => Some(Self::Any(joined_parts(expression, shared))),
+            Expression::Bind { slot, value, body } => {
                 let binding = Binding::of(*slot, value, Self::of(body, shared), shared);
                 Some(Self::Bind(Box::new(binding)))
             }
-            Expr::Apply(op, arguments) => match (op, arguments.as_slice()) {
-                (Op::Order(order), [Expr::Field(field), Expr::Const(Value::Int(number))]) => {
-                    Some(Self::FieldOrder {
-                        order: *order,
-                        field: *field,
-                        number: *number,
-                    })
-                }
-                (Op::Order(order), [left, right]) => Some(Self::Order {
+            Expression::Apply(operator, arguments) => match (operator, arguments.as_slice()) {
+                (
+                    Operator::Order(order),
+                    [
+                        Expression::Field(field),
+                        Expression::Const(Value::Int(number)),
+                    ],
+                ) => Some(Self::FieldOrder {
+                    order: *order,
+                    field: *field,
+                    number: *number,
+                }),
+                (Operator::Order(order), [left, right]) => Some(Self::Order {
                     order: *order,
                     left: Operand::of(left, shared),
                     right: Operand::of(right, shared),
                 }),
-                (Op::Equal, [left, right]) => {
+                (Operator::Equal, [left, right]) => {
                     Some(Self::equality(left, right, Wanted::Equal, shared))
                 }
-                (Op::Differ, [left, right]) => {
+                (Operator::Differ, [left, right]) => {
                     Some(Self::equality(left, right, Wanted::Different, shared))
                 }
-                (Op::Not, [inner]) => Some(Self::Not(Box::new(Self::of(inner, shared)))),
+                (Operator::Not, [inner]) => Some(Self::Not(Box::new(Self::of(inner, shared)))),
                 _ => None,
             },
             _ => None,
         }
     }
 
-    fn equality(left: &Expr, right: &Expr, wanted: Wanted, shared: &Shared) -> Self {
-        if let (other, Expr::Const(Value::Int(number))) | (Expr::Const(Value::Int(number)), other) =
-            (left, right)
+    fn equality(left: &Expression, right: &Expression, wanted: Wanted, shared: &Shared) -> Self {
+        if let (other, Expression::Const(Value::Int(number)))
+        | (Expression::Const(Value::Int(number)), other) = (left, right)
         {
             return Self::Is {
                 operand: Operand::of(other, shared),
@@ -135,8 +139,8 @@ impl Cond {
             left.plain(),
             right.plain(),
         ) {
-            (Some(place), None, _, Expr::Const(value))
-            | (None, Some(place), Expr::Const(value), _) => Self::Matches {
+            (Some(place), None, _, Expression::Const(value))
+            | (None, Some(place), Expression::Const(value), _) => Self::Matches {
                 place,
                 value: value.clone(),
                 wanted,
@@ -259,18 +263,25 @@ fn is(found: &Value, constant: &Value) -> bool {
     }
 }
 
-fn joined_parts(expr: &Expr, shared: &Shared) -> Box<[Cond]> {
+fn joined_parts(expression: &Expression, shared: &Shared) -> Box<[Cond]> {
     let mut parts = Vec::new();
-    gather_joined(expr, discriminant(expr), &mut parts, shared);
+    gather_joined(expression, discriminant(expression), &mut parts, shared);
     parts.into_boxed_slice()
 }
 
-fn gather_joined(expr: &Expr, join: Discriminant<Expr>, parts: &mut Vec<Cond>, shared: &Shared) {
-    match expr {
-        Expr::And(left, right) | Expr::Or(left, right) if discriminant(expr) == join => {
+fn gather_joined(
+    expression: &Expression,
+    join: Discriminant<Expression>,
+    parts: &mut Vec<Cond>,
+    shared: &Shared,
+) {
+    match expression {
+        Expression::And(left, right) | Expression::Or(left, right)
+            if discriminant(expression) == join =>
+        {
             gather_joined(left, join, parts, shared);
             gather_joined(right, join, parts, shared);
         }
-        _ => parts.push(Cond::of(expr, shared)),
+        _ => parts.push(Cond::of(expression, shared)),
     }
 }

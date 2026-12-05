@@ -1,6 +1,6 @@
 use crate::build::{Sketch, below, counter, int, is, is_not, plus, yes};
 use earnest_check::{Edge, Graph, Limits, Node, explore};
-use earnest_ir::{Expr, Label, Model, Op, Piece};
+use earnest_ir::{Expression, Label, Model, Operator, Piece};
 use earnest_value::{Domain, Value};
 
 fn graph_of(model: &Model) -> Graph {
@@ -25,13 +25,13 @@ fn arrows(graph: &Graph) -> Vec<String> {
         .collect()
 }
 
-fn low_or_high(sketch: &mut Sketch, number: &Expr) -> Label {
+fn low_or_high(sketch: &mut Sketch, number: &Expression) -> Label {
     let low = sketch.text("low");
     let high = sketch.text("high");
-    let band = Expr::Choose(
+    let band = Expression::Choose(
         Box::new(below(number, 2)),
-        Box::new(Expr::Const(low)),
-        Box::new(Expr::Const(high)),
+        Box::new(Expression::Const(low)),
+        Box::new(Expression::Const(high)),
     );
     Label {
         pieces: vec![Piece::Text("band ".to_owned()), Piece::Shown(band.into())],
@@ -223,7 +223,7 @@ fn two_actions_between_the_same_nodes_share_one_arrow_with_both_labels() {
 fn a_label_that_can_not_be_evaluated_shows_a_question_mark() {
     let (mut sketch, number) = counter(1);
     sketch.end("full", is(&number, 1));
-    let unreadable = Expr::Apply(Op::Unwrap, vec![Expr::Const(Value::Null)]);
+    let unreadable = Expression::Apply(Operator::Unwrap, vec![Expression::Const(Value::Null)]);
     sketch.view.state = Some(Label {
         pieces: vec![
             Piece::Text("n is ".to_owned()),

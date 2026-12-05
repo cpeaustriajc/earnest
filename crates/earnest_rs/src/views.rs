@@ -217,7 +217,7 @@ impl Reader<'_> {
     }
 
     fn label_body(&mut self, block: &Block) -> Option<Term> {
-        let [Stmt::Expr(expr, None)] = block.stmts.as_slice() else {
+        let [Stmt::Expr(expression, None)] = block.stmts.as_slice() else {
             self.refuse(
                 block.brace_token.span.open(),
                 "{",
@@ -225,7 +225,7 @@ impl Reader<'_> {
             );
             return None;
         };
-        match unwrapped(expr) {
+        match unwrapped(expression) {
             Expr::Macro(called) if is_format(&called.mac) => self.format_label(&called.mac),
             Expr::MethodCall(call)
                 if call.args.is_empty() && is_conversion(&name_of(&call.method)) =>

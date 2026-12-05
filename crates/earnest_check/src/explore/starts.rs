@@ -70,8 +70,8 @@ mod tests {
     fn field(symbols: &mut Symbols, name: &str, starts: &[i64]) -> Field {
         Field {
             name: name.to_owned(),
-            sym: symbols.intern(name),
-            domain: Domain::Int { lo: 0, hi: 9 },
+            symbol: symbols.intern(name),
+            domain: Domain::Int { low: 0, high: 9 },
             starts: starts.iter().copied().map(Value::Int).collect(),
             guess: None,
         }

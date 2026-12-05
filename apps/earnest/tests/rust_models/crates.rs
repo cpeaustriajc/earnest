@@ -81,9 +81,9 @@ impl Crate {
     pub(crate) fn make(name: &str, modules: &[(String, String)], tests: Option<&str>) -> Self {
         let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rust-models");
         let root = base.join(name);
-        let src = root.join("src");
-        let _ = fs::remove_dir_all(&src);
-        fs::create_dir_all(&src).expect("the crate's source folder can be made");
+        let source = root.join("src");
+        let _ = fs::remove_dir_all(&source);
+        fs::create_dir_all(&source).expect("the crate's source folder can be made");
         let write = |path: PathBuf, text: &str| {
             fs::write(&path, text)
                 .unwrap_or_else(|error| panic!("{} can't be written: {error}", path.display()));
@@ -111,14 +111,14 @@ impl Crate {
         );
         let mut library = String::from("//! Model files in a crate that depends on `earnest`.\n\n");
         for (module, text) in modules {
-            write(src.join(format!("{module}.rs")), text);
+            write(source.join(format!("{module}.rs")), text);
             let _ = writeln!(library, "mod {module};");
         }
         if let Some(text) = tests {
-            write(src.join("replay.rs"), text);
+            write(source.join("replay.rs"), text);
             library.push_str("\n#[cfg(test)]\nmod replay;\n");
         }
-        write(src.join("lib.rs"), &library);
+        write(source.join("lib.rs"), &library);
         Self {
             root,
             target: base.join("target"),

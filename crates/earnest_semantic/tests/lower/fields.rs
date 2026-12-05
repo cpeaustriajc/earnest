@@ -44,7 +44,7 @@ fn a_model_keeps_its_name_file_line_and_field_order() {
         .collect();
     assert_eq!(names, ["surface", "paid", "visitors"]);
     for field in &model.fields {
-        assert_eq!(model.symbols.name(field.sym), field.name);
+        assert_eq!(model.symbols.name(field.symbol), field.name);
     }
 }
 
@@ -59,7 +59,7 @@ fn a_number_without_a_starting_value_starts_at_every_number_in_its_range() {
     assert_eq!(starts_of(range(0, 3)), ["0", "1", "2", "3"]);
     assert_eq!(
         model_of(range(0, 3)).fields[0].domain,
-        Domain::Int { lo: 0, hi: 3 }
+        Domain::Int { low: 0, high: 3 }
     );
 }
 

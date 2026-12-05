@@ -1,11 +1,14 @@
 use crate::build::{Sketch, int, two};
-use earnest_ir::{Op, Order};
+use earnest_ir::{Operator, Order};
 
 fn two_rules() -> Sketch {
     let mut sketch = Sketch::new("Pair");
     let count = sketch.number("count", 0, 3, 0);
-    sketch.rule("low", two(Op::Order(Order::Less), &count, int(2)));
-    sketch.rule("high", two(Op::Order(Order::LessOrEqual), &count, int(3)));
+    sketch.rule("low", two(Operator::Order(Order::Less), &count, int(2)));
+    sketch.rule(
+        "high",
+        two(Operator::Order(Order::LessOrEqual), &count, int(3)),
+    );
     sketch
 }
 

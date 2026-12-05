@@ -136,10 +136,10 @@ fn read_all(compiled: &Compiled, symbols: Symbols) -> (Vec<Result<Value, Fault>>
             .top(name)
             .unwrap_or_else(|| panic!("the table module defines {name}"));
         (*name).clone_into(&mut reader.within);
-        let expr = reader
-            .pure(&def.expr)
+        let expression = reader
+            .pure(&def.expression)
             .unwrap_or_else(|refusal| panic!("{name} is read: {}", refusal.why));
-        values.push(eval(&expr, &mut crate::frame(&[], reader.slots)));
+        values.push(eval(&expression, &mut crate::frame(&[], reader.slots)));
     }
     (values, std::mem::take(&mut reader.symbols))
 }

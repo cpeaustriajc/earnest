@@ -1,5 +1,5 @@
 use crate::code;
-use crate::json::{Def, Entry, Expr as Quint};
+use crate::json::{Def, Entry, Expression as Quint};
 use crate::reach::variables_reached;
 use crate::reader::{Read, Reader, Refusal, refusal};
 use crate::spans::{Span, items, member, text_of, whole, without};
@@ -64,8 +64,8 @@ fn invariants(source: &str) -> Option<(Vec<Span>, usize, Vec<Span>)> {
         member(source, *each, "name").and_then(|name| text_of(source, name))
             == Some(INVARIANTS.to_owned())
     })?;
-    let expr = member(source, *declarations.get(at)?, "expr")?;
-    let args = items(source, member(source, expr, "args")?)?;
+    let expression = member(source, *declarations.get(at)?, "expr")?;
+    let args = items(source, member(source, expression, "args")?)?;
     Some((declarations, at, args))
 }
 
@@ -158,7 +158,7 @@ pub(crate) fn unheld_variables(
 ) -> Vec<Refusal> {
     let mut refused = Vec::new();
     for view in views {
-        let reached = variables_reached(table, defs, &[&view.expr]);
+        let reached = variables_reached(table, defs, &[&view.expression]);
         if let Some(outside) = reached.iter().find(|id| !searched.contains(id)) {
             let variable = names.get(outside).copied().unwrap_or("a variable");
             refused.push(unheld(view, &reader.short(variable), reader));
@@ -169,9 +169,9 @@ pub(crate) fn unheld_variables(
 
 pub(crate) fn label<'a>(reader: &mut Reader<'a>, view: &'a Def) -> Read<Label> {
     view.name.clone_into(&mut reader.within);
-    let shown = match &view.expr {
+    let shown = match &view.expression {
         Quint::Lambda { .. } => None,
-        expr => Some(reader.pure(expr)),
+        expression => Some(reader.pure(expression)),
     };
     let read = shown.unwrap_or_else(|| {
         Err(refusal(
@@ -179,9 +179,9 @@ pub(crate) fn label<'a>(reader: &mut Reader<'a>, view: &'a Def) -> Read<Label> {
             "a definition with parameters, which gives no value of its own",
         ))
     });
-    let expr = read.map_err(|refused| unread(reader, view, &refused))?;
+    let expression = read.map_err(|refused| unread(reader, view, &refused))?;
     Ok(Label {
-        pieces: vec![Piece::Shown(code(expr))],
+        pieces: vec![Piece::Shown(code(expression))],
         slots: reader.slots,
     })
 }

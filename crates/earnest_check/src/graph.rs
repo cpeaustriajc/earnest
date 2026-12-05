@@ -85,7 +85,7 @@ impl Search<'_> {
             Value::Int(number) => {
                 let _ = write!(text, "{number}");
             }
-            Value::Str(sym) => text.push_str(self.model.symbols.name(*sym)),
+            Value::Str(symbol) => text.push_str(self.model.symbols.name(*symbol)),
             _ => text.push_str(&self.model.symbols.plain(value)),
         }
     }
@@ -95,7 +95,7 @@ impl Search<'_> {
         for piece in &label.pieces {
             match piece {
                 Piece::Text(plain) => text.push_str(plain),
-                Piece::Shown(expr) => match expr.eval(&mut frame) {
+                Piece::Shown(expression) => match expression.eval(&mut frame) {
                     Ok(value) => self.write_value(&value, text),
                     Err(_) => text.push('?'),
                 },

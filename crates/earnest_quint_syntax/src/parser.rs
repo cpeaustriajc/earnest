@@ -465,7 +465,7 @@ fn literal(id_value: u64, kind: &str, value: Json) -> Json {
     ])
 }
 
-fn name_expr(id_value: u64, name: &str) -> Json {
+fn name_expression(id_value: u64, name: &str) -> Json {
     Json::object(vec![
         ("id", id(id_value)),
         ("kind", Json::text("name")),
@@ -784,7 +784,7 @@ impl Parser<'_> {
     fn definition_value(&mut self, within: Within) -> Result<Json, Reported> {
         let start = self.at;
         let recorded = self.doubtful.len();
-        let value = self.followed_expr(within.follow());
+        let value = self.followed_expression(within.follow());
         let end = self.last();
         for doubt in self.doubtful.iter_mut().skip(recorded) {
             doubt.value.get_or_insert((start, end));
@@ -897,24 +897,24 @@ impl Parser<'_> {
     fn plain_name(&mut self, start: usize) -> Result<Json, Reported> {
         let name = self.qualified_name()?;
         let name_id = self.placed(self.span(start));
-        Ok(name_expr(name_id, &self.text(name)))
+        Ok(name_expression(name_id, &self.text(name)))
     }
 
-    fn root_expr(&mut self) -> Result<Json, Reported> {
+    fn root_expression(&mut self) -> Result<Json, Reported> {
         self.root = true;
-        self.expr(0)
+        self.expression(0)
     }
 
     fn enclosed(&mut self, closers: &[Kind]) -> Result<Json, Reported> {
         let edge = std::mem::replace(&mut self.edge, false);
-        let value = self.followed_expr(Follow::Closing(closers.to_vec()));
+        let value = self.followed_expression(Follow::Closing(closers.to_vec()));
         self.edge = edge;
         value
     }
 
-    fn followed_expr(&mut self, follow: Follow) -> Result<Json, Reported> {
+    fn followed_expression(&mut self, follow: Follow) -> Result<Json, Reported> {
         self.follows.push(follow);
-        let value = self.root_expr();
+        let value = self.root_expression();
         self.follows.pop();
         value
     }
@@ -1029,7 +1029,7 @@ impl Parser<'_> {
                 self.advance();
                 let name = self.qualified_name()?;
                 self.expect(Kind::Colon, ":")?;
-                let annotation = self.type_expr(0)?;
+                let annotation = self.type_expression(0)?;
                 let declaration_id = self.placed(self.span(start));
                 self.declarations.push(Json::object(vec![
                     ("kind", Json::text(kind)),
@@ -1042,7 +1042,7 @@ impl Parser<'_> {
                 self.advance();
                 let name = self.ident_or_hole()?;
                 self.expect(Kind::Assign, "=")?;
-                let assumption = self.followed_expr(Follow::Declaration)?;
+                let assumption = self.followed_expression(Follow::Declaration)?;
                 let declaration_id = self.placed(self.span(start));
                 self.declarations.push(Json::object(vec![
                     ("id", id(declaration_id)),
@@ -1192,7 +1192,8 @@ impl Parser<'_> {
         loop {
             let name = self.qualified_name()?;
             self.expect(Kind::Assign, "=")?;
-            let value = self.followed_expr(Follow::Closing(vec![Kind::Comma, Kind::RightParen]))?;
+            let value =
+                self.followed_expression(Follow::Closing(vec![Kind::Comma, Kind::RightParen]))?;
             overrides.push((name, value));
             if self.kind() == Kind::Comma && self.kind_at(self.at + 1) != Kind::RightParen {
                 self.advance();
@@ -1260,7 +1261,7 @@ impl Parser<'_> {
         if self.is_sum_definition() {
             self.sum_definition(start, name, &params)
         } else {
-            let aliased = self.type_expr(0)?;
+            let aliased = self.type_expression(0)?;
             let definition_id = self.placed(self.span(start));
             self.check_type_name(definition_id, name);
             let mut fields = vec![
@@ -1369,7 +1370,7 @@ impl Parser<'_> {
         let mut payload = None;
         if self.eat(Kind::LeftParen) {
             let type_start = self.at;
-            let written = self.type_expr(0)?;
+            let written = self.type_expression(0)?;
             payload = Some((self.span(type_start), written));
             self.expect(Kind::RightParen, ")")?;
         }
@@ -1577,7 +1578,7 @@ impl Parser<'_> {
                 let param_start = self.at;
                 let name = self.ident_or_hole()?;
                 self.expect(Kind::Colon, ":")?;
-                let param_type = self.type_expr(0)?;
+                let param_type = self.type_expression(0)?;
                 let param_id = self.placed(self.span(param_start));
                 argument_types.push(param_type.clone());
                 params.push(Json::object(vec![
@@ -1594,7 +1595,7 @@ impl Parser<'_> {
             self.eat(Kind::Comma);
             self.expect(Kind::RightParen, ")")?;
             self.expect(Kind::Colon, ":")?;
-            let result = self.type_expr(0)?;
+            let result = self.type_expression(0)?;
             annotation = Some(Json::object(vec![
                 ("kind", Json::text("oper")),
                 ("args", Json::List(argument_types)),
@@ -1603,7 +1604,7 @@ impl Parser<'_> {
         } else {
             params = self.unannotated_parameters()?;
             if self.eat(Kind::Colon) {
-                annotation = Some(self.type_expr(0)?);
+                annotation = Some(self.type_expression(0)?);
             }
         }
         let body = if self.eat(Kind::Assign) {
@@ -1711,7 +1712,7 @@ impl Parser<'_> {
                 app_id,
                 "item",
                 vec![
-                    name_expr(name_id, temporary),
+                    name_expression(name_id, temporary),
                     literal(accessor_id, "int", Json::Number((index + 1).to_string())),
                 ],
             ),
@@ -1719,7 +1720,7 @@ impl Parser<'_> {
                 app_id,
                 "field",
                 vec![
-                    name_expr(name_id, temporary),
+                    name_expression(name_id, temporary),
                     literal(accessor_id, "str", Json::text(name)),
                 ],
             ),
@@ -1757,7 +1758,7 @@ impl Parser<'_> {
         parsed
     }
 
-    fn expr(&mut self, precedence: u8) -> Result<Json, Reported> {
+    fn expression(&mut self, precedence: u8) -> Result<Json, Reported> {
         self.nested(|parser| parser.expression_at(precedence))
     }
 
@@ -1833,7 +1834,7 @@ impl Parser<'_> {
                 break;
             }
             self.advance();
-            let right = self.expr(right_level)?;
+            let right = self.expression(right_level)?;
             if kind == Kind::Assign {
                 self.report("QNT006", "unexpected '=', did you mean '=='?".to_owned());
             }
@@ -2023,7 +2024,7 @@ impl Parser<'_> {
         match self.kind() {
             Kind::Minus => {
                 self.advance();
-                let operand = self.expr(NEGATION)?;
+                let operand = self.expression(NEGATION)?;
                 Ok(self.application(self.span(start), "iuminus", vec![operand]))
             }
             Kind::If => {
@@ -2033,7 +2034,7 @@ impl Parser<'_> {
                 self.expect(Kind::RightParen, ")")?;
                 let then = self.enclosed(&[Kind::Else])?;
                 self.expect(Kind::Else, "else")?;
-                let otherwise = self.expr(ELSE_BRANCH)?;
+                let otherwise = self.expression(ELSE_BRANCH)?;
                 Ok(self.application(self.span(start), "ite", vec![condition, then, otherwise]))
             }
             kind if QUALIFIERS.contains(&kind) => self.let_expression(start),
@@ -2182,16 +2183,16 @@ impl Parser<'_> {
                 let name = self.qualified_name()?;
                 self.advance();
                 self.expect(Kind::Assign, "=")?;
-                let value = self.expr(ASSIGNMENT)?;
+                let value = self.expression(ASSIGNMENT)?;
                 let span = self.span(start);
                 let name_id = self.placed(span);
-                let target = name_expr(name_id, &self.text(name));
+                let target = name_expression(name_id, &self.text(name));
                 Ok(self.application(span, "assign", vec![target, value]))
             }
             _ => {
                 let name = self.qualified_name()?;
                 let name_id = self.placed(self.span(start));
-                Ok(name_expr(name_id, &self.text(name)))
+                Ok(name_expression(name_id, &self.text(name)))
             }
         }
     }
@@ -2210,7 +2211,7 @@ impl Parser<'_> {
 
     fn lambda_rest(&mut self, start: usize, params: Vec<Json>) -> Result<Json, Reported> {
         self.expect(Kind::FatArrow, "=>")?;
-        let body = self.expr(0)?;
+        let body = self.expression(0)?;
         let lambda_id = self.placed(self.span(start));
         Ok(lambda(lambda_id, params, "def", body))
     }
@@ -2236,7 +2237,7 @@ impl Parser<'_> {
             self.expect(Kind::RightParen, ")")?;
             self.expect(Kind::RightParen, ")")?;
             self.expect(Kind::FatArrow, "=>")?;
-            let body = self.expr(0)?;
+            let body = self.expression(0)?;
             return Ok(self.tupled_lambda(self.span(start), params, body));
         }
         let reach = self.lambda_reach(start);
@@ -2327,7 +2328,7 @@ impl Parser<'_> {
                 app_id,
                 "item",
                 vec![
-                    name_expr(name_id, &fresh_name),
+                    name_expression(name_id, &fresh_name),
                     literal(index_id, "int", Json::Number((index + 1).to_string())),
                 ],
             );
@@ -2502,7 +2503,7 @@ impl Parser<'_> {
             Ok(definition) => definition,
             Err(failure) => return Err((Box::new(failure), mine)),
         };
-        match self.expr(LET_BODY) {
+        match self.expression(LET_BODY) {
             Ok(body) => {
                 self.candidates.extend(mine);
                 Ok((definition, body))
@@ -2663,7 +2664,7 @@ impl Parser<'_> {
         }
     }
 
-    fn type_expr(&mut self, precedence: u8) -> Result<Json, Reported> {
+    fn type_expression(&mut self, precedence: u8) -> Result<Json, Reported> {
         self.nested(|parser| parser.type_at(precedence))
     }
 
@@ -2674,13 +2675,13 @@ impl Parser<'_> {
             match self.kind() {
                 Kind::Arrow if FUNCTION_TYPE >= precedence => {
                     self.advance();
-                    let result = self.type_expr(FUNCTION_TYPE)?;
+                    let result = self.type_expression(FUNCTION_TYPE)?;
                     let type_id = self.placed(self.span(start));
                     left = type_node(type_id, "fun", vec![("arg", left), ("res", result)]);
                 }
                 Kind::FatArrow if OPERATOR_TYPE >= precedence => {
                     self.advance();
-                    let result = self.type_expr(OPERATOR_TYPE)?;
+                    let result = self.type_expression(OPERATOR_TYPE)?;
                     let type_id = self.placed(self.span(start));
                     left = type_node(
                         type_id,
@@ -2727,7 +2728,7 @@ impl Parser<'_> {
                 };
                 self.advance();
                 self.advance();
-                let element = self.type_expr(0)?;
+                let element = self.type_expression(0)?;
                 self.expect(Kind::RightBracket, "]")?;
                 let type_id = self.placed(self.span(start));
                 Ok(type_node(type_id, kind, vec![("elem", element)]))
@@ -2782,16 +2783,16 @@ impl Parser<'_> {
             self.advance();
             let mut args = Vec::new();
             if !matches!(self.kind(), Kind::RightParen | Kind::Comma) {
-                args.push(self.type_expr(0)?);
+                args.push(self.type_expression(0)?);
                 while self.kind() == Kind::Comma && self.kind_at(self.at + 1) != Kind::RightParen {
                     self.advance();
-                    args.push(self.type_expr(0)?);
+                    args.push(self.type_expression(0)?);
                 }
             }
             self.eat(Kind::Comma);
             self.expect(Kind::RightParen, ")")?;
             self.expect(Kind::FatArrow, "=>")?;
-            let result = self.type_expr(OPERATOR_RESULT)?;
+            let result = self.type_expression(OPERATOR_RESULT)?;
             let type_id = self.placed(self.span(start));
             return Ok(type_node(
                 type_id,
@@ -2804,16 +2805,16 @@ impl Parser<'_> {
             let type_id = self.placed(self.span(start));
             return Ok(type_node(type_id, "tup", vec![("fields", empty_row())]));
         }
-        let first = self.type_expr(0)?;
+        let first = self.type_expression(0)?;
         if self.eat(Kind::RightParen) {
             return Ok(first);
         }
         let mut items = vec![first];
         self.expect(Kind::Comma, ",")?;
-        items.push(self.type_expr(0)?);
+        items.push(self.type_expression(0)?);
         while self.kind() == Kind::Comma && self.kind_at(self.at + 1) != Kind::RightParen {
             self.advance();
-            items.push(self.type_expr(0)?);
+            items.push(self.type_expression(0)?);
         }
         self.eat(Kind::Comma);
         self.expect(Kind::RightParen, ")")?;
@@ -2839,9 +2840,9 @@ impl Parser<'_> {
         let wrong = self.kind_at(after) == Kind::LeftParen;
         let constructor = self.qualified_name()?;
         self.advance();
-        let mut args = vec![self.type_expr(0)?];
+        let mut args = vec![self.type_expression(0)?];
         while self.eat(Kind::Comma) {
-            args.push(self.type_expr(0)?);
+            args.push(self.type_expression(0)?);
         }
         let name = self.text(constructor);
         if wrong {
@@ -2896,7 +2897,7 @@ impl Parser<'_> {
             loop {
                 let label = self.simple_name("record")?;
                 self.expect(Kind::Colon, ":")?;
-                let field_type = self.type_expr(0)?;
+                let field_type = self.type_expression(0)?;
                 fields.push(Json::object(vec![
                     ("fieldName", Json::text(&self.text(label))),
                     ("fieldType", field_type),

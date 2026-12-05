@@ -2,10 +2,10 @@ use super::super::{FromRows, Move};
 use super::{Given, Path, Seed, judged, model_of};
 use crate::store::{Lookup, Store};
 use earnest_ir::{
-    Action, Code, End, Expr, Field, Flat, Frame, Input, MapOp, Math, Model, Op, Order, Rule, SeqOp,
-    SetOp, Shelf, Sweep,
+    Action, Code, End, Expression, Field, Flat, Frame, Input, MapOperator, Math, Model, Operator,
+    Order, Rule, SeqOperator, SetOperator, Shelf, Sweep,
 };
-use earnest_value::{Domain, IntType, Sym, Symbols, Value};
+use earnest_value::{Domain, IntType, Symbol, Symbols, Value};
 
 const SLOTS: usize = 32;
 const COLOUR_INPUT: usize = 0;
@@ -25,7 +25,7 @@ enum Ty {
     Map,
     Set,
     Seq,
-    Rec,
+    Record,
     Bag,
     Item,
 }
@@ -38,7 +38,7 @@ const TYPES: [Ty; 10] = [
     Ty::Map,
     Ty::Set,
     Ty::Seq,
-    Ty::Rec,
+    Ty::Record,
     Ty::Bag,
     Ty::Item,
 ];
@@ -50,16 +50,16 @@ const FIELD_TYPES: [Ty; 8] = [
     Ty::Map,
     Ty::Set,
     Ty::Seq,
-    Ty::Rec,
+    Ty::Record,
     Ty::Bag,
 ];
 
 struct Names {
     colours: Vec<Value>,
-    name_a: Sym,
-    name_b: Sym,
-    name_x: Sym,
-    name_y: Sym,
+    name_a: Symbol,
+    name_b: Symbol,
+    name_x: Symbol,
+    name_y: Symbol,
 }
 
 struct Gen<'n> {
@@ -69,12 +69,12 @@ struct Gen<'n> {
     next: usize,
 }
 
-fn apply(op: Op, items: Vec<Expr>) -> Expr {
-    Expr::Apply(op, items)
+fn apply(operator: Operator, items: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, items)
 }
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
 impl Gen<'_> {
@@ -87,7 +87,7 @@ impl Gen<'_> {
         all[self.seed.below(all.len())].clone()
     }
 
-    fn leaf(&mut self, ty: Ty) -> Expr {
+    fn leaf(&mut self, ty: Ty) -> Expression {
         let locals: Vec<usize> = self
             .locals
             .iter()
@@ -95,37 +95,37 @@ impl Gen<'_> {
             .map(|(slot, _)| *slot)
             .collect();
         if !locals.is_empty() && self.seed.below(2) == 0 {
-            return Expr::Local(locals[self.seed.below(locals.len())]);
+            return Expression::Local(locals[self.seed.below(locals.len())]);
         }
         match ty {
             Ty::Bool => match self.seed.below(3) {
-                0 => Expr::Field(0),
-                choice => Expr::Const(Value::Bool(choice == 1)),
+                0 => Expression::Field(0),
+                choice => Expression::Const(Value::Bool(choice == 1)),
             },
             Ty::Int => match self.seed.below(2) {
-                0 => Expr::Field(1),
+                0 => Expression::Field(1),
                 _ => int(i64::try_from(self.seed.below(6)).expect("small") - 1),
             },
             Ty::Colour => match self.seed.below(2) {
-                0 => Expr::Field(2),
-                _ => Expr::Const(self.colour()),
+                0 => Expression::Field(2),
+                _ => Expression::Const(self.colour()),
             },
             Ty::Maybe => match self.seed.below(3) {
-                0 => Expr::Get(Box::new(Expr::Field(6)), self.names.name_b),
-                1 => Expr::Const(Value::Null),
-                _ => apply(Op::SomeOf, vec![self.leaf(Ty::Colour)]),
+                0 => Expression::Get(Box::new(Expression::Field(6)), self.names.name_b),
+                1 => Expression::Const(Value::Null),
+                _ => apply(Operator::SomeOf, vec![self.leaf(Ty::Colour)]),
             },
-            Ty::Map => Expr::Field(3),
-            Ty::Set => Expr::Field(4),
-            Ty::Seq => Expr::Field(5),
-            Ty::Rec => Expr::Field(6),
-            Ty::Bag => Expr::Field(7),
-            Ty::Item => Expr::Record(vec![
+            Ty::Map => Expression::Field(3),
+            Ty::Set => Expression::Field(4),
+            Ty::Seq => Expression::Field(5),
+            Ty::Record => Expression::Field(6),
+            Ty::Bag => Expression::Field(7),
+            Ty::Item => Expression::Record(vec![
                 (self.names.name_y, self.leaf(Ty::Colour)),
                 (
                     self.names.name_x,
                     apply(
-                        Op::Math(Math::Multiply),
+                        Operator::Math(Math::Multiply),
                         vec![
                             self.leaf(Ty::Int),
                             int(i64::try_from(self.seed.below(11)).expect("small")),
@@ -142,38 +142,41 @@ impl Gen<'_> {
         slot
     }
 
-    fn within(&mut self, slot: usize, ty: Ty, body: Ty, depth: usize) -> Expr {
+    fn within(&mut self, slot: usize, ty: Ty, body: Ty, depth: usize) -> Expression {
         self.locals.push((slot, ty));
-        let made = self.expr(body, depth);
+        let made = self.expression(body, depth);
         self.locals.pop();
         made
     }
 
-    fn sweep(&mut self, sweep: Sweep, depth: usize) -> Expr {
+    fn sweep(&mut self, sweep: Sweep, depth: usize) -> Expression {
         let (source, item, kind) = match self.seed.below(4) {
-            0 => (self.expr(Ty::Set, depth), Ty::Colour, Shelf::Set),
+            0 => (self.expression(Ty::Set, depth), Ty::Colour, Shelf::Set),
             1 => (
-                apply(Op::Map(MapOp::Keys), vec![self.expr(Ty::Map, depth)]),
+                apply(
+                    Operator::Map(MapOperator::Keys),
+                    vec![self.expression(Ty::Map, depth)],
+                ),
                 Ty::Colour,
                 Shelf::Set,
             ),
-            2 => (self.expr(Ty::Seq, depth), Ty::Int, Shelf::Seq),
-            _ => (self.expr(Ty::Bag, depth), Ty::Item, Shelf::Set),
+            2 => (self.expression(Ty::Seq, depth), Ty::Int, Shelf::Seq),
+            _ => (self.expression(Ty::Bag, depth), Ty::Item, Shelf::Set),
         };
         let slot = self.local();
         let body = self.within(slot, item, Ty::Bool, depth);
         let body = if item == Ty::Item && self.seed.below(2) == 0 {
             apply(
-                Op::Order(Order::Less),
+                Operator::Order(Order::Less),
                 vec![
-                    Expr::Get(Box::new(Expr::Local(slot)), self.names.name_x),
+                    Expression::Get(Box::new(Expression::Local(slot)), self.names.name_x),
                     int(9),
                 ],
             )
         } else {
             body
         };
-        Expr::Sweep {
+        Expression::Sweep {
             sweep,
             shelf: kind,
             slot,
@@ -182,23 +185,23 @@ impl Gen<'_> {
         }
     }
 
-    fn expr(&mut self, ty: Ty, depth: usize) -> Expr {
+    fn expression(&mut self, ty: Ty, depth: usize) -> Expression {
         if depth == 0 || self.seed.below(4) == 0 {
             return self.leaf(ty);
         }
         let less = depth - 1;
         if self.seed.below(8) == 0 {
-            let test = self.expr(Ty::Bool, less);
-            let yes = self.expr(ty, less);
-            let no = self.expr(ty, less);
-            return Expr::Choose(Box::new(test), Box::new(yes), Box::new(no));
+            let test = self.expression(Ty::Bool, less);
+            let yes = self.expression(ty, less);
+            let no = self.expression(ty, less);
+            return Expression::Choose(Box::new(test), Box::new(yes), Box::new(no));
         }
         if self.seed.below(8) == 0 {
             let held = self.pick(&TYPES);
-            let value = self.expr(held, less);
+            let value = self.expression(held, less);
             let slot = self.local();
             let body = self.within(slot, held, ty, less);
-            return Expr::Bind {
+            return Expression::Bind {
                 slot,
                 value: Box::new(value),
                 body: Box::new(body),
@@ -208,151 +211,218 @@ impl Gen<'_> {
             Ty::Bool => self.truth(less),
             Ty::Int => self.number(less),
             Ty::Colour => apply(
-                Op::Unwrap,
-                vec![Expr::Get(
-                    Box::new(self.expr(Ty::Rec, less)),
+                Operator::Unwrap,
+                vec![Expression::Get(
+                    Box::new(self.expression(Ty::Record, less)),
                     self.names.name_b,
                 )],
             ),
             Ty::Maybe => match self.seed.below(2) {
-                0 => Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.name_b),
-                _ => apply(Op::SomeOf, vec![self.expr(Ty::Colour, less)]),
+                0 => Expression::Get(
+                    Box::new(self.expression(Ty::Record, less)),
+                    self.names.name_b,
+                ),
+                _ => apply(Operator::SomeOf, vec![self.expression(Ty::Colour, less)]),
             },
             Ty::Map => self.map(less),
             Ty::Set => self.set(less),
             Ty::Seq => self.seq(less),
-            Ty::Rec => self.record(less),
+            Ty::Record => self.record(less),
             Ty::Bag => self.bag(less),
             Ty::Item => self.leaf(Ty::Item),
         }
     }
 
-    fn truth(&mut self, less: usize) -> Expr {
+    fn truth(&mut self, less: usize) -> Expression {
         match self.seed.below(10) {
             0 | 1 => {
                 let compared = self.pick(&TYPES);
-                let op = self.pick(&[Op::Equal, Op::Differ]);
+                let operator = self.pick(&[Operator::Equal, Operator::Differ]);
                 apply(
-                    op,
-                    vec![self.expr(compared, less), self.expr(compared, less)],
+                    operator,
+                    vec![
+                        self.expression(compared, less),
+                        self.expression(compared, less),
+                    ],
                 )
             }
             2 => {
                 let order = self.pick(&[Order::Less, Order::GreaterOrEqual]);
                 apply(
-                    Op::Order(order),
-                    vec![self.expr(Ty::Int, less), self.expr(Ty::Int, less)],
+                    Operator::Order(order),
+                    vec![
+                        self.expression(Ty::Int, less),
+                        self.expression(Ty::Int, less),
+                    ],
                 )
             }
-            3 => Expr::And(
-                Box::new(self.expr(Ty::Bool, less)),
-                Box::new(self.expr(Ty::Bool, less)),
+            3 => Expression::And(
+                Box::new(self.expression(Ty::Bool, less)),
+                Box::new(self.expression(Ty::Bool, less)),
             ),
-            4 => Expr::Or(
-                Box::new(self.expr(Ty::Bool, less)),
-                Box::new(self.expr(Ty::Bool, less)),
+            4 => Expression::Or(
+                Box::new(self.expression(Ty::Bool, less)),
+                Box::new(self.expression(Ty::Bool, less)),
             ),
-            5 => apply(Op::Not, vec![self.expr(Ty::Bool, less)]),
+            5 => apply(Operator::Not, vec![self.expression(Ty::Bool, less)]),
             6 => match self.seed.below(4) {
                 0 => apply(
-                    Op::Set(SetOp::Has),
-                    vec![self.expr(Ty::Set, less), self.expr(Ty::Colour, less)],
+                    Operator::Set(SetOperator::Has),
+                    vec![
+                        self.expression(Ty::Set, less),
+                        self.expression(Ty::Colour, less),
+                    ],
                 ),
                 1 => apply(
-                    Op::Map(MapOp::Has),
-                    vec![self.expr(Ty::Map, less), self.expr(Ty::Colour, less)],
+                    Operator::Map(MapOperator::Has),
+                    vec![
+                        self.expression(Ty::Map, less),
+                        self.expression(Ty::Colour, less),
+                    ],
                 ),
                 2 => apply(
-                    Op::Seq(SeqOp::Includes),
-                    vec![self.expr(Ty::Seq, less), self.expr(Ty::Int, less)],
+                    Operator::Seq(SeqOperator::Includes),
+                    vec![
+                        self.expression(Ty::Seq, less),
+                        self.expression(Ty::Int, less),
+                    ],
                 ),
                 _ => apply(
-                    Op::Set(SetOp::Has),
-                    vec![self.expr(Ty::Bag, less), self.expr(Ty::Item, less)],
+                    Operator::Set(SetOperator::Has),
+                    vec![
+                        self.expression(Ty::Bag, less),
+                        self.expression(Ty::Item, less),
+                    ],
                 ),
             },
             7 => apply(
-                Op::Set(SetOp::IsSubset),
-                vec![self.expr(Ty::Set, less), self.expr(Ty::Set, less)],
+                Operator::Set(SetOperator::IsSubset),
+                vec![
+                    self.expression(Ty::Set, less),
+                    self.expression(Ty::Set, less),
+                ],
             ),
             8 => self.sweep(Sweep::Every, less),
             _ => self.sweep(Sweep::Some, less),
         }
     }
 
-    fn number(&mut self, less: usize) -> Expr {
+    fn number(&mut self, less: usize) -> Expression {
         match self.seed.below(8) {
             0 | 1 => {
                 let math = self.pick(&[Math::Add, Math::Subtract, Math::Multiply]);
                 apply(
-                    Op::Math(math),
-                    vec![self.expr(Ty::Int, less), self.expr(Ty::Int, less)],
+                    Operator::Math(math),
+                    vec![
+                        self.expression(Ty::Int, less),
+                        self.expression(Ty::Int, less),
+                    ],
                 )
             }
-            2 => apply(Op::Fit(IntType::U8), vec![self.expr(Ty::Int, less)]),
+            2 => apply(
+                Operator::Fit(IntType::U8),
+                vec![self.expression(Ty::Int, less)],
+            ),
             3 => apply(
-                Op::Map(MapOp::MustGet),
-                vec![self.expr(Ty::Map, less), self.expr(Ty::Colour, less)],
+                Operator::Map(MapOperator::MustGet),
+                vec![
+                    self.expression(Ty::Map, less),
+                    self.expression(Ty::Colour, less),
+                ],
             ),
             4 => apply(
-                Op::Unwrap,
+                Operator::Unwrap,
                 vec![apply(
-                    Op::Map(MapOp::Get),
-                    vec![self.expr(Ty::Map, less), self.expr(Ty::Colour, less)],
+                    Operator::Map(MapOperator::Get),
+                    vec![
+                        self.expression(Ty::Map, less),
+                        self.expression(Ty::Colour, less),
+                    ],
                 )],
             ),
             5 => match self.seed.below(3) {
-                0 => apply(Op::Seq(SeqOp::Size), vec![self.expr(Ty::Seq, less)]),
-                1 => apply(Op::Set(SetOp::Size), vec![self.expr(Ty::Set, less)]),
-                _ => apply(Op::Set(SetOp::Size), vec![self.expr(Ty::Bag, less)]),
+                0 => apply(
+                    Operator::Seq(SeqOperator::Size),
+                    vec![self.expression(Ty::Seq, less)],
+                ),
+                1 => apply(
+                    Operator::Set(SetOperator::Size),
+                    vec![self.expression(Ty::Set, less)],
+                ),
+                _ => apply(
+                    Operator::Set(SetOperator::Size),
+                    vec![self.expression(Ty::Bag, less)],
+                ),
             },
-            6 => Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.name_a),
+            6 => Expression::Get(
+                Box::new(self.expression(Ty::Record, less)),
+                self.names.name_a,
+            ),
             _ => apply(
-                Op::Seq(SeqOp::Nth),
-                vec![self.expr(Ty::Seq, less), self.expr(Ty::Int, less)],
+                Operator::Seq(SeqOperator::Nth),
+                vec![
+                    self.expression(Ty::Seq, less),
+                    self.expression(Ty::Int, less),
+                ],
             ),
         }
     }
 
-    fn map(&mut self, less: usize) -> Expr {
+    fn map(&mut self, less: usize) -> Expression {
         match self.seed.below(2) {
             0 => apply(
-                Op::Map(MapOp::Set),
+                Operator::Map(MapOperator::Set),
                 vec![
-                    self.expr(Ty::Map, less),
-                    self.expr(Ty::Colour, less),
-                    self.expr(Ty::Int, less),
+                    self.expression(Ty::Map, less),
+                    self.expression(Ty::Colour, less),
+                    self.expression(Ty::Int, less),
                 ],
             ),
             _ => apply(
-                Op::Map(MapOp::Delete),
-                vec![self.expr(Ty::Map, less), self.expr(Ty::Colour, less)],
+                Operator::Map(MapOperator::Delete),
+                vec![
+                    self.expression(Ty::Map, less),
+                    self.expression(Ty::Colour, less),
+                ],
             ),
         }
     }
 
-    fn set(&mut self, less: usize) -> Expr {
+    fn set(&mut self, less: usize) -> Expression {
         match self.seed.below(5) {
             0 => {
-                let op = self.pick(&[SetOp::Add, SetOp::Delete]);
+                let operator = self.pick(&[SetOperator::Add, SetOperator::Delete]);
                 apply(
-                    Op::Set(op),
-                    vec![self.expr(Ty::Set, less), self.expr(Ty::Colour, less)],
+                    Operator::Set(operator),
+                    vec![
+                        self.expression(Ty::Set, less),
+                        self.expression(Ty::Colour, less),
+                    ],
                 )
             }
             1 => {
-                let op = self.pick(&[SetOp::Union, SetOp::Intersect, SetOp::Subtract]);
+                let operator = self.pick(&[
+                    SetOperator::Union,
+                    SetOperator::Intersect,
+                    SetOperator::Subtract,
+                ]);
                 apply(
-                    Op::Set(op),
-                    vec![self.expr(Ty::Set, less), self.expr(Ty::Set, less)],
+                    Operator::Set(operator),
+                    vec![
+                        self.expression(Ty::Set, less),
+                        self.expression(Ty::Set, less),
+                    ],
                 )
             }
-            2 => apply(Op::Map(MapOp::Keys), vec![self.expr(Ty::Map, less)]),
+            2 => apply(
+                Operator::Map(MapOperator::Keys),
+                vec![self.expression(Ty::Map, less)],
+            ),
             3 => {
-                let source = self.expr(Ty::Set, less);
+                let source = self.expression(Ty::Set, less);
                 let slot = self.local();
                 let body = self.within(slot, Ty::Colour, Ty::Bool, less);
-                Expr::Sweep {
+                Expression::Sweep {
                     sweep: Sweep::Filter,
                     shelf: Shelf::Set,
                     slot,
@@ -362,26 +432,36 @@ impl Gen<'_> {
             }
             _ => {
                 let count = self.seed.below(3);
-                Expr::SetOf((0..count).map(|_| self.expr(Ty::Colour, less)).collect())
+                Expression::SetOf(
+                    (0..count)
+                        .map(|_| self.expression(Ty::Colour, less))
+                        .collect(),
+                )
             }
         }
     }
 
-    fn seq(&mut self, less: usize) -> Expr {
+    fn seq(&mut self, less: usize) -> Expression {
         match self.seed.below(5) {
             0 => apply(
-                Op::Seq(SeqOp::Push),
-                vec![self.expr(Ty::Seq, less), self.expr(Ty::Int, less)],
+                Operator::Seq(SeqOperator::Push),
+                vec![
+                    self.expression(Ty::Seq, less),
+                    self.expression(Ty::Int, less),
+                ],
             ),
             1 => {
-                let op = self.pick(&[SeqOp::Shift, SeqOp::Pop]);
-                apply(Op::Seq(op), vec![self.expr(Ty::Seq, less)])
+                let operator = self.pick(&[SeqOperator::Shift, SeqOperator::Pop]);
+                apply(
+                    Operator::Seq(operator),
+                    vec![self.expression(Ty::Seq, less)],
+                )
             }
             2 => {
-                let source = self.expr(Ty::Seq, less);
+                let source = self.expression(Ty::Seq, less);
                 let slot = self.local();
                 let body = self.within(slot, Ty::Int, Ty::Bool, less);
-                Expr::Sweep {
+                Expression::Sweep {
                     sweep: Sweep::Filter,
                     shelf: Shelf::Seq,
                     slot,
@@ -391,42 +471,42 @@ impl Gen<'_> {
             }
             _ => {
                 let count = self.seed.below(3);
-                Expr::SeqOf((0..count).map(|_| self.expr(Ty::Int, less)).collect())
+                Expression::SeqOf((0..count).map(|_| self.expression(Ty::Int, less)).collect())
             }
         }
     }
 
-    fn record(&mut self, less: usize) -> Expr {
+    fn record(&mut self, less: usize) -> Expression {
         match self.seed.below(3) {
-            0 => Expr::With(
-                Box::new(self.expr(Ty::Rec, less)),
-                vec![(self.names.name_a, self.expr(Ty::Int, less))],
+            0 => Expression::With(
+                Box::new(self.expression(Ty::Record, less)),
+                vec![(self.names.name_a, self.expression(Ty::Int, less))],
             ),
-            1 => Expr::With(
-                Box::new(self.expr(Ty::Rec, less)),
-                vec![(self.names.name_b, self.expr(Ty::Maybe, less))],
+            1 => Expression::With(
+                Box::new(self.expression(Ty::Record, less)),
+                vec![(self.names.name_b, self.expression(Ty::Maybe, less))],
             ),
-            _ => Expr::Record(vec![
-                (self.names.name_b, self.expr(Ty::Maybe, less)),
-                (self.names.name_a, self.expr(Ty::Int, less)),
+            _ => Expression::Record(vec![
+                (self.names.name_b, self.expression(Ty::Maybe, less)),
+                (self.names.name_a, self.expression(Ty::Int, less)),
             ]),
         }
     }
 
-    fn bag(&mut self, less: usize) -> Expr {
+    fn bag(&mut self, less: usize) -> Expression {
         match self.seed.below(3) {
             0 => {
-                let op = self.pick(&[SetOp::Add, SetOp::Delete]);
+                let operator = self.pick(&[SetOperator::Add, SetOperator::Delete]);
                 apply(
-                    Op::Set(op),
-                    vec![self.expr(Ty::Bag, less), self.leaf(Ty::Item)],
+                    Operator::Set(operator),
+                    vec![self.expression(Ty::Bag, less), self.leaf(Ty::Item)],
                 )
             }
             1 => {
-                let source = self.expr(Ty::Bag, less);
+                let source = self.expression(Ty::Bag, less);
                 let slot = self.local();
                 let body = self.within(slot, Ty::Item, Ty::Bool, less);
-                Expr::Sweep {
+                Expression::Sweep {
                     sweep: Sweep::Filter,
                     shelf: Shelf::Set,
                     slot,
@@ -434,22 +514,28 @@ impl Gen<'_> {
                     body: Box::new(body),
                 }
             }
-            _ => Expr::SetOf(vec![self.leaf(Ty::Item)]),
+            _ => Expression::SetOf(vec![self.leaf(Ty::Item)]),
         }
     }
 }
 
 fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
     let colour = Domain::OneOf(names.colours.clone());
-    let small = Domain::Int { lo: 0, hi: TOP };
-    let wider = Domain::Int { lo: 0, hi: WIDER };
-    let widest = Domain::Int { lo: 0, hi: WIDEST };
+    let small = Domain::Int { low: 0, high: TOP };
+    let wider = Domain::Int {
+        low: 0,
+        high: WIDER,
+    };
+    let widest = Domain::Int {
+        low: 0,
+        high: WIDEST,
+    };
     let item = Domain::Record(vec![
         (
             names.name_x,
             Domain::Int {
-                lo: 0,
-                hi: WIDEST_X,
+                low: 0,
+                high: WIDEST_X,
             },
         ),
         (names.name_y, colour.clone()),
@@ -476,7 +562,7 @@ fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
         .map(|(at, domain)| {
             let name = format!("f{at}");
             Field {
-                sym: symbols.intern(&name),
+                symbol: symbols.intern(&name),
                 name,
                 starts: Vec::new(),
                 domain,
@@ -511,7 +597,7 @@ fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
                 .collect(),
         ),
         Ty::Seq => Value::seq((0..seed.below(4)).map(|_| small(seed)).collect()),
-        Ty::Rec => {
+        Ty::Record => {
             let maybe = if seed.below(3) == 0 {
                 Value::Null
             } else {
@@ -558,11 +644,11 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
         .map(|at| {
             generator.next = FIRST_LOCAL;
             generator.locals = vec![(COLOUR_INPUT, Ty::Colour), (NUMBER_INPUT, Ty::Int)];
-            let guard = generator.expr(Ty::Bool, 4);
+            let guard = generator.expression(Ty::Bool, 4);
             let mut updates = vec![None; FIELD_TYPES.len()];
             for _ in 0..=generator.seed.below(3) {
                 let field = generator.seed.below(FIELD_TYPES.len());
-                updates[field] = Some(generator.expr(FIELD_TYPES[field], 4));
+                updates[field] = Some(generator.expression(FIELD_TYPES[field], 4));
             }
             let mut codes =
                 Code::together(std::iter::once(guard).chain(updates.iter().flatten().cloned()))
@@ -586,7 +672,7 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
                     Input {
                         name: "number".to_owned(),
                         slot: NUMBER_INPUT,
-                        domain: Domain::Int { lo: 0, hi: 1 },
+                        domain: Domain::Int { low: 0, high: 1 },
                         values: vec![Value::Int(0), Value::Int(1)],
                     },
                 ],
@@ -605,7 +691,7 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
                 says: "holds".to_owned(),
                 line: 1,
                 text: String::new(),
-                holds: Code::new(generator.expr(Ty::Bool, 4)),
+                holds: Code::new(generator.expression(Ty::Bool, 4)),
                 slots: SLOTS,
             }
         })
@@ -614,7 +700,7 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
     let ends = vec![End {
         id: "done".to_owned(),
         says: "done".to_owned(),
-        when: Code::new(generator.expr(Ty::Bool, 2)),
+        when: Code::new(generator.expression(Ty::Bool, 2)),
         slots: SLOTS,
     }];
     let mut seed = generator.seed;
@@ -667,18 +753,18 @@ fn random_models_of_maps_sets_sequences_and_records_expand_from_rows_as_the_gene
                         .actions
                         .iter()
                         .map(|action| (
-                            action.guard.expr(),
+                            action.guard.expression(),
                             action
                                 .updates
                                 .iter()
-                                .map(|update| update.as_ref().map(Code::expr))
+                                .map(|update| update.as_ref().map(Code::expression))
                                 .collect::<Vec<_>>()
                         ))
                         .collect::<Vec<_>>(),
                     model
                         .rules
                         .iter()
-                        .map(|rule| rule.holds.expr())
+                        .map(|rule| rule.holds.expression())
                         .collect::<Vec<_>>()
                 );
             }
@@ -703,8 +789,9 @@ fn conditions_compiled_alone_judge_random_rows_as_the_general_path_does() {
             .map(|rule| &rule.holds)
             .chain(model.ends.iter().map(|end| &end.when))
             .collect();
-        let exprs: Vec<&Expr> = conditions.iter().map(|code| code.expr()).collect();
-        let flat = Flat::tests(&model, &store.placed(&slots), &exprs);
+        let expressions: Vec<&Expression> =
+            conditions.iter().map(|code| code.expression()).collect();
+        let flat = Flat::tests(&model, &store.placed(&slots), &expressions);
         let mut machine = flat.machine();
         let mut row = Vec::new();
         for state in &states {
@@ -721,7 +808,7 @@ fn conditions_compiled_alone_judge_random_rows_as_the_general_path_does() {
                     code.truth(&mut frame),
                     Ok(quick),
                     "model {seed}, condition {position} {:?}, state {state:?}",
-                    code.expr()
+                    code.expression()
                 );
             }
         }
