@@ -12,7 +12,7 @@ fn every_section_reads() {
     assert_eq!(config.check_deadlock, Some(false));
     assert_eq!(config.invariants, ["TypeOK", "Safe"]);
     assert_eq!(config.constants.len(), 5, "five values");
-    assert_eq!(config.constants[0].value, ConfigValue::Int(3));
+    assert_eq!(config.constants[0].value, ConfigValue::Integer(3));
     assert_eq!(
         config.constants[1].value,
         ConfigValue::Set(vec![
@@ -23,7 +23,7 @@ fn every_section_reads() {
     assert_eq!(config.constants[2].value, ConfigValue::Text("a".to_owned()));
     assert_eq!(
         config.constants[3].arguments,
-        [ConfigValue::Int(1), ConfigValue::Bool(true)]
+        [ConfigValue::Integer(1), ConfigValue::Bool(true)]
     );
     assert_eq!(config.constants[4].name, "M!K");
     assert_eq!(config.constants[4].module.as_deref(), Some("Inner"));

@@ -1,9 +1,9 @@
-use super::expr::Sets;
+use super::expression::Sets;
 use super::{Parse, Parser};
 use crate::lexer::Kind;
 use crate::{
-    Assumed, Declared, Expr, ExprKind, Level, Name, Problem, Proof, ProofStep, Segment, Statement,
-    StepBody, Usage,
+    Assumed, Declared, Expression, ExpressionKind, Level, Name, Problem, Proof, ProofStep, Segment,
+    Statement, StepBody, Usage,
 };
 
 const LEVEL_WORDS: &[&str] = &["CONSTANT", "VARIABLE", "STATE", "ACTION", "TEMPORAL"];
@@ -11,18 +11,18 @@ const LEVEL_WORDS: &[&str] = &["CONSTANT", "VARIABLE", "STATE", "ACTION", "TEMPO
 impl Parser {
     pub(crate) fn statement(&mut self) -> Parse<Statement> {
         if !self.is_word("ASSUME") {
-            return Ok(Statement::Formula(self.expr()?));
+            return Ok(Statement::Formula(self.expression()?));
         }
         self.bump();
         let mut assumptions = Vec::new();
         loop {
             assumptions.push(self.assumed()?);
-            if !self.eat_op(",") {
+            if !self.eat_operator(",") {
                 break;
             }
         }
         self.expect_word("PROVE")?;
-        let goal = self.expr()?;
+        let goal = self.expression()?;
         Ok(Statement::AssumeProve {
             assumptions,
             goal: Box::new(goal),
@@ -43,18 +43,18 @@ impl Parser {
             }
             let name = self.identifier()?;
             let mut arity = 0;
-            if self.eat_op("(") {
+            if self.eat_operator("(") {
                 loop {
-                    self.expect_op("_")?;
+                    self.expect_operator("_")?;
                     arity += 1;
-                    if !self.eat_op(",") {
+                    if !self.eat_operator(",") {
                         break;
                     }
                 }
-                self.expect_op(")")?;
+                self.expect_operator(")")?;
             }
-            let set = if self.eat_op("\\in") {
-                Some(self.expr()?)
+            let set = if self.eat_operator("\\in") {
+                Some(self.expression()?)
             } else {
                 None
             };
@@ -69,12 +69,13 @@ impl Parser {
         if self.is_definition_start() {
             return Ok(Assumed::Definition(self.definition()?));
         }
-        if self.is_identifier_at(0) && self.is_op_at(1, "::") && self.is_word_at(2, "ASSUME") {
+        if self.is_identifier_at(0) && self.is_operator_at(1, "::") && self.is_word_at(2, "ASSUME")
+        {
             self.bump();
             self.bump();
             return Ok(Assumed::Statement(self.statement()?));
         }
-        Ok(Assumed::Statement(Statement::Formula(self.expr()?)))
+        Ok(Assumed::Statement(Statement::Formula(self.expression()?)))
     }
 
     pub(crate) fn proof_after(&mut self, parent: usize) -> Parse<Option<Proof>> {
@@ -172,20 +173,20 @@ impl Parser {
             }
             "CASE" => {
                 self.bump();
-                StepBody::Case(self.expr()?)
+                StepBody::Case(self.expression()?)
             }
             "PICK" => {
                 self.bump();
                 let bounds = self.bounds(Sets::Optional)?;
-                self.expect_op(":")?;
+                self.expect_operator(":")?;
                 StepBody::Pick {
                     bounds,
-                    body: self.expr()?,
+                    body: self.expression()?,
                 }
             }
             "HAVE" => {
                 self.bump();
-                StepBody::Have(self.expr()?)
+                StepBody::Have(self.expression()?)
             }
             "TAKE" => {
                 self.bump();
@@ -193,9 +194,9 @@ impl Parser {
             }
             "WITNESS" => {
                 self.bump();
-                let mut witnesses = vec![self.expr()?];
-                while self.eat_op(",") {
-                    witnesses.push(self.expr()?);
+                let mut witnesses = vec![self.expression()?];
+                while self.eat_operator(",") {
+                    witnesses.push(self.expression()?);
                 }
                 StepBody::Witness(witnesses)
             }
@@ -232,13 +233,13 @@ impl Parser {
         let at_definitions = self.is_word("DEF") || self.is_word("DEFS");
         if !at_definitions && self.starts_fact() {
             usage.facts.push(self.fact()?);
-            while self.eat_op(",") {
+            while self.eat_operator(",") {
                 usage.facts.push(self.fact()?);
             }
         }
         if self.eat_word("DEF") || self.eat_word("DEFS") {
             usage.definitions.push(self.definition_name()?);
-            while self.eat_op(",") {
+            while self.eat_operator(",") {
                 usage.definitions.push(self.definition_name()?);
             }
         }
@@ -248,27 +249,27 @@ impl Parser {
     fn starts_fact(&self) -> bool {
         match self.kind() {
             Kind::Word(word) => {
-                let keyword = crate::ops::RESERVED.contains(&word.as_str());
+                let keyword = crate::operators::RESERVED.contains(&word.as_str());
                 word == "MODULE" || !keyword || is_expression_word(word)
             }
             Kind::Number(_) | Kind::Text(_) | Kind::Step(_) => true,
-            Kind::Op(symbol) => !matches!(*symbol, ")" | "]" | "}" | "," | "==" | ">>"),
+            Kind::Operator(symbol) => !matches!(*symbol, ")" | "]" | "}" | "," | "==" | ">>"),
             Kind::Dashes | Kind::ModuleEnd | Kind::Bad(_) | Kind::End => false,
         }
     }
 
-    fn fact(&mut self) -> Parse<Expr> {
+    fn fact(&mut self) -> Parse<Expression> {
         if self.is_word("MODULE") {
             let place = self.bump().place;
-            return Ok(Expr {
-                kind: ExprKind::ModuleName(self.identifier()?),
+            return Ok(Expression {
+                kind: ExpressionKind::ModuleName(self.identifier()?),
                 place,
             });
         }
-        self.expr()
+        self.expression()
     }
 
-    fn definition_name(&mut self) -> Parse<Expr> {
+    fn definition_name(&mut self) -> Parse<Expression> {
         let place = self.place();
         if self.is_word("MODULE") {
             return self.fact();
@@ -277,8 +278,8 @@ impl Parser {
             && !self.is_identifier_at(0)
         {
             self.bump();
-            return Ok(Expr {
-                kind: ExprKind::Name(vec![Segment {
+            return Ok(Expression {
+                kind: ExpressionKind::Name(vec![Segment {
                     name: Name {
                         text: symbol.to_owned(),
                         place,
@@ -288,7 +289,7 @@ impl Parser {
                 place,
             });
         }
-        self.expr()
+        self.expression()
     }
 }
 

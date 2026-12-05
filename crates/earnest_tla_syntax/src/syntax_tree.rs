@@ -80,14 +80,14 @@ pub enum Defined {
         /// Each parameter, in order.
         parameters: Vec<Declared>,
         /// The expression it stands for.
-        body: Expr,
+        body: Expression,
     },
     /// `f[x \in S, y \in T] == e`.
     Function {
         /// The bounds of the arguments.
         bounds: Vec<Bound>,
         /// The value at each argument.
-        body: Expr,
+        body: Expression,
     },
     /// `I(x) == INSTANCE M WITH ...`.
     Instance {
@@ -106,7 +106,7 @@ pub struct Instance {
     /// The module it instantiates.
     pub module: Name,
     /// Each substitution, in order.
-    pub substitutions: Vec<(Name, Expr)>,
+    pub substitutions: Vec<(Name, Expression)>,
 }
 
 /// `ASSUME e`, `ASSUME A == e`, and the same with `ASSUMPTION` or `AXIOM`.
@@ -115,7 +115,7 @@ pub struct Assumption {
     /// The name, when it has one.
     pub name: Option<Name>,
     /// What it assumes.
-    pub body: Expr,
+    pub body: Expression,
 }
 
 /// A theorem and its proof.
@@ -134,13 +134,13 @@ pub struct Theorem {
 #[non_exhaustive]
 pub enum Statement {
     /// A formula.
-    Formula(Expr),
+    Formula(Expression),
     /// `ASSUME ... PROVE ...`.
     AssumeProve {
         /// What is assumed, in order.
         assumptions: Vec<Assumed>,
         /// What follows from them.
-        goal: Box<Expr>,
+        goal: Box<Expression>,
     },
 }
 
@@ -155,7 +155,7 @@ pub enum Assumed {
         /// The name and arity.
         declared: Declared,
         /// The set after `\in`, when there is one.
-        set: Option<Expr>,
+        set: Option<Expression>,
     },
     /// A definition made inside the assumptions.
     Definition(Definition),
@@ -181,9 +181,9 @@ pub struct Usage {
     /// Whether it says `ONLY`.
     pub only: bool,
     /// The facts, in order: expressions, steps and `MODULE M`.
-    pub facts: Vec<Expr>,
+    pub facts: Vec<Expression>,
     /// The definitions named after `DEF` or `DEFS`.
-    pub definitions: Vec<Expr>,
+    pub definitions: Vec<Expression>,
 }
 
 /// The level of a proof step: `<1>`, `<*>` or `<+>`.
@@ -224,20 +224,20 @@ pub enum StepBody {
     /// `SUFFICES` and a statement.
     Suffices(Statement),
     /// `CASE e`.
-    Case(Expr),
+    Case(Expression),
     /// `PICK x \in S : e`.
     Pick {
         /// The bounds of what is picked.
         bounds: Vec<Bound>,
         /// What holds of it.
-        body: Expr,
+        body: Expression,
     },
     /// `HAVE e`.
-    Have(Expr),
+    Have(Expression),
     /// `TAKE x \in S`.
     Take(Vec<Bound>),
     /// `WITNESS e, f`.
-    Witness(Vec<Expr>),
+    Witness(Vec<Expression>),
     /// `DEFINE` or bare definitions.
     Define(Vec<Definition>),
     /// `USE` or `HIDE` as a step.
@@ -254,14 +254,14 @@ pub struct Bound {
     /// Whether the names are a tuple pattern `<<x, y>>` that one member is split into.
     pub tuple: bool,
     /// The set, when the names are bounded.
-    pub set: Option<Expr>,
+    pub set: Option<Expression>,
 }
 
 /// An expression and where it starts.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Expr {
+pub struct Expression {
     /// What it is.
-    pub kind: ExprKind,
+    pub kind: ExpressionKind,
     /// Where it starts.
     pub place: Place,
 }
@@ -272,7 +272,7 @@ pub struct Segment {
     /// The identifier, operator symbol, or selector such as `1` or `<<`.
     pub name: Name,
     /// The arguments given to it, empty when none are written.
-    pub arguments: Vec<Expr>,
+    pub arguments: Vec<Expression>,
 }
 
 /// The kinds of quantifier.
@@ -295,7 +295,7 @@ pub struct Change {
     /// Each step of the path after `!`.
     pub path: Vec<Selector>,
     /// The new value, in which `@` is the old one.
-    pub value: Expr,
+    pub value: Expression,
 }
 
 /// One step into a value in an `EXCEPT` path.
@@ -305,13 +305,13 @@ pub enum Selector {
     /// `.field`.
     Field(Name),
     /// `[a, b]`.
-    Index(Vec<Expr>),
+    Index(Vec<Expression>),
 }
 
 /// What an expression is.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
-pub enum ExprKind {
+pub enum ExpressionKind {
     /// A name, possibly through instances, applied to its arguments when it has any.
     Name(Vec<Segment>),
     /// A number as written: digits, a decimal, or `\b`, `\o` or `\h` and digits.
@@ -330,57 +330,57 @@ pub enum ExprKind {
     /// `MODULE M` named as a fact.
     ModuleName(Name),
     /// An expression in parentheses.
-    Parens(Box<Expr>),
+    Parens(Box<Expression>),
     /// A prefix operator.
-    Prefix(Name, Box<Expr>),
+    Prefix(Name, Box<Expression>),
     /// An infix operator.
-    Infix(Name, Box<Expr>, Box<Expr>),
+    Infix(Name, Box<Expression>, Box<Expression>),
     /// A postfix operator, such as `'`.
-    Postfix(Name, Box<Expr>),
+    Postfix(Name, Box<Expression>),
     /// `A \X B \X C`.
-    Product(Vec<Expr>),
+    Product(Vec<Expression>),
     /// A bulleted list of `/\` (true) or `\/` (false).
-    Bullets(bool, Vec<Expr>),
+    Bullets(bool, Vec<Expression>),
     /// `IF c THEN a ELSE b`.
-    If(Box<Expr>, Box<Expr>, Box<Expr>),
+    If(Box<Expression>, Box<Expression>, Box<Expression>),
     /// `CASE p -> e [] q -> f [] OTHER -> g`.
-    Case(Vec<(Expr, Expr)>, Option<Box<Expr>>),
+    Case(Vec<(Expression, Expression)>, Option<Box<Expression>>),
     /// `LET defs IN body`.
-    Let(Vec<Unit>, Box<Expr>),
+    Let(Vec<Unit>, Box<Expression>),
     /// `\A x \in S : P` and the other quantifiers.
-    Quantified(Quantifier, Vec<Bound>, Box<Expr>),
+    Quantified(Quantifier, Vec<Bound>, Box<Expression>),
     /// `CHOOSE x \in S : P`.
-    Choose(Box<Bound>, Box<Expr>),
+    Choose(Box<Bound>, Box<Expression>),
     /// `{a, b}`.
-    SetOf(Vec<Expr>),
+    SetOf(Vec<Expression>),
     /// `{x \in S : P}`.
-    Filter(Box<Bound>, Box<Expr>),
+    Filter(Box<Bound>, Box<Expression>),
     /// `{e : x \in S}`.
-    Image(Box<Expr>, Vec<Bound>),
+    Image(Box<Expression>, Vec<Bound>),
     /// `[x \in S |-> e]`.
-    Function(Vec<Bound>, Box<Expr>),
+    Function(Vec<Bound>, Box<Expression>),
     /// `[S -> T]`.
-    Functions(Box<Expr>, Box<Expr>),
+    Functions(Box<Expression>, Box<Expression>),
     /// `[a |-> e, b |-> f]`.
-    Record(Vec<(Name, Expr)>),
+    Record(Vec<(Name, Expression)>),
     /// `[a : S, b : T]`.
-    Records(Vec<(Name, Expr)>),
+    Records(Vec<(Name, Expression)>),
     /// `[f EXCEPT ![a] = e, !.b = f]`.
-    Except(Box<Expr>, Vec<Change>),
+    Except(Box<Expression>, Vec<Change>),
     /// `<<a, b>>`.
-    Tuple(Vec<Expr>),
+    Tuple(Vec<Expression>),
     /// `f[a, b]`.
-    Apply(Box<Expr>, Vec<Expr>),
+    Apply(Box<Expression>, Vec<Expression>),
     /// `r.field`.
-    Field(Box<Expr>, Name),
+    Field(Box<Expression>, Name),
     /// `[A]_v`.
-    Square(Box<Expr>, Box<Expr>),
+    Square(Box<Expression>, Box<Expression>),
     /// `<<A>>_v`.
-    Angle(Box<Expr>, Box<Expr>),
+    Angle(Box<Expression>, Box<Expression>),
     /// `WF_v(A)` (false) or `SF_v(A)` (true).
-    Fair(bool, Box<Expr>, Box<Expr>),
+    Fair(bool, Box<Expression>, Box<Expression>),
     /// `LAMBDA x, y : e`.
-    Lambda(Vec<Name>, Box<Expr>),
+    Lambda(Vec<Name>, Box<Expression>),
     /// `label :: e` or `label(x) :: e`.
-    Label(Name, Vec<Name>, Box<Expr>),
+    Label(Name, Vec<Name>, Box<Expression>),
 }

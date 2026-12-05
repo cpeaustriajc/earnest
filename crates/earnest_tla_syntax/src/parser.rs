@@ -1,4 +1,4 @@
-mod expr;
+mod expression;
 mod proof;
 mod unit;
 
@@ -73,12 +73,12 @@ impl Parser {
         token
     }
 
-    fn is_op(&self, symbol: &str) -> bool {
-        self.is_op_at(0, symbol)
+    fn is_operator(&self, symbol: &str) -> bool {
+        self.is_operator_at(0, symbol)
     }
 
-    fn is_op_at(&self, ahead: usize, symbol: &str) -> bool {
-        matches!(self.kind_at(ahead), Kind::Op(found) if *found == symbol)
+    fn is_operator_at(&self, ahead: usize, symbol: &str) -> bool {
+        matches!(self.kind_at(ahead), Kind::Operator(found) if *found == symbol)
     }
 
     fn is_word(&self, word: &str) -> bool {
@@ -89,8 +89,8 @@ impl Parser {
         matches!(self.kind_at(ahead), Kind::Word(found) if found == word)
     }
 
-    fn eat_op(&mut self, symbol: &str) -> bool {
-        let found = self.is_op(symbol);
+    fn eat_operator(&mut self, symbol: &str) -> bool {
+        let found = self.is_operator(symbol);
         if found {
             self.bump();
         }
@@ -105,8 +105,8 @@ impl Parser {
         found
     }
 
-    fn expect_op(&mut self, symbol: &str) -> Parse<()> {
-        if self.eat_op(symbol) {
+    fn expect_operator(&mut self, symbol: &str) -> Parse<()> {
+        if self.eat_operator(symbol) {
             Ok(())
         } else {
             self.fail(&format!("`{symbol}`"))
@@ -126,7 +126,7 @@ impl Parser {
             Kind::Word(word) => format!("`{word}`"),
             Kind::Number(number) => format!("the number `{number}`"),
             Kind::Text(_) => "a string".to_owned(),
-            Kind::Op(symbol) => format!("`{symbol}`"),
+            Kind::Operator(symbol) => format!("`{symbol}`"),
             Kind::Step(_) => "a proof step".to_owned(),
             Kind::Dashes => "a line of dashes".to_owned(),
             Kind::ModuleEnd => "the end of the module".to_owned(),
@@ -141,7 +141,7 @@ impl Parser {
 
     fn identifier(&mut self) -> Parse<Name> {
         match self.kind() {
-            Kind::Word(word) if !crate::ops::RESERVED.contains(&word.as_str()) => {
+            Kind::Word(word) if !crate::operators::RESERVED.contains(&word.as_str()) => {
                 let text = word.clone();
                 let place = self.bump().place;
                 Ok(Name { text, place })
@@ -151,7 +151,7 @@ impl Parser {
     }
 
     fn is_identifier_at(&self, ahead: usize) -> bool {
-        matches!(self.kind_at(ahead), Kind::Word(word) if !crate::ops::RESERVED.contains(&word.as_str()))
+        matches!(self.kind_at(ahead), Kind::Word(word) if !crate::operators::RESERVED.contains(&word.as_str()))
     }
 
     fn attempt<T>(&mut self, parse: impl FnOnce(&mut Self) -> Parse<Option<T>>) -> Option<T> {
@@ -167,11 +167,11 @@ impl Parser {
 
     fn operator_symbol_at(&self, ahead: usize) -> Option<&'static str> {
         match self.kind_at(ahead) {
-            Kind::Op(symbol) => {
-                let symbol = crate::ops::canonical(symbol);
-                let infix = crate::ops::infix(symbol).is_some();
-                let prefix = crate::ops::prefix(symbol).is_some() || symbol == "-.";
-                let postfix = crate::ops::POSTFIX.contains(&symbol);
+            Kind::Operator(symbol) => {
+                let symbol = crate::operators::canonical(symbol);
+                let infix = crate::operators::infix(symbol).is_some();
+                let prefix = crate::operators::prefix(symbol).is_some() || symbol == "-.";
+                let postfix = crate::operators::POSTFIX.contains(&symbol);
                 if infix || prefix || postfix {
                     Some(symbol)
                 } else {

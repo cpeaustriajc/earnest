@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 fn value(written: &ConfigValue) -> String {
     match written {
-        ConfigValue::Int(number) => number.to_string(),
+        ConfigValue::Integer(number) => number.to_string(),
         ConfigValue::Text(text) => format!("\"{text}\""),
         ConfigValue::Bool(true) => "TRUE".to_owned(),
         ConfigValue::Bool(false) => "FALSE".to_owned(),

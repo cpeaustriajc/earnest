@@ -5,7 +5,7 @@ pub(crate) enum Kind {
     Word(String),
     Number(String),
     Text(String),
-    Op(&'static str),
+    Operator(&'static str),
     Step(Step),
     Dashes,
     ModuleEnd,
@@ -344,19 +344,19 @@ fn next_kind(cursor: &mut Cursor, first: char) -> Kind {
     }
     if first == ']' && cursor.peek(1) == Some('_') {
         cursor.bump_many(2);
-        return Kind::Op("]_");
+        return Kind::Operator("]_");
     }
     if first == '>' && cursor.starts_with(">>_") {
         cursor.bump_many(3);
-        return Kind::Op(">>_");
+        return Kind::Operator(">>_");
     }
     if let Some(symbol) = SYMBOLS.iter().find(|symbol| cursor.starts_with(symbol)) {
         cursor.bump_many(symbol.chars().count());
-        return Kind::Op(symbol);
+        return Kind::Operator(symbol);
     }
     if let Some((_, symbol)) = UNICODE.iter().find(|(letter, _)| *letter == first) {
         cursor.bump();
-        return Kind::Op(symbol);
+        return Kind::Operator(symbol);
     }
     cursor.bump();
     Kind::Bad(format!("the character `{first}` can't start a token"))
@@ -401,7 +401,7 @@ fn word(cursor: &mut Cursor) -> Kind {
     if value.chars().all(|next| next == '_') {
         cursor.at -= value.len() - 1;
         cursor.column -= value.len() - 1;
-        return Kind::Op("_");
+        return Kind::Operator("_");
     }
     if value.chars().all(|next| next.is_ascii_digit()) {
         let point = cursor.peek(0) == Some('.');
@@ -422,7 +422,7 @@ fn word(cursor: &mut Cursor) -> Kind {
 fn backslash(cursor: &mut Cursor) -> Kind {
     if cursor.peek(1) == Some('/') {
         cursor.bump_many(2);
-        return Kind::Op("\\/");
+        return Kind::Operator("\\/");
     }
     let mut name = String::new();
     while let Some(next) = cursor
@@ -455,11 +455,11 @@ fn backslash(cursor: &mut Cursor) -> Kind {
     }
     if let Some((_, symbol)) = NAMED.iter().find(|(known, _)| *known == name) {
         cursor.bump_many(1 + name.len());
-        return Kind::Op(symbol);
+        return Kind::Operator(symbol);
     }
     if name.is_empty() {
         cursor.bump();
-        return Kind::Op("\\");
+        return Kind::Operator("\\");
     }
     cursor.bump_many(1 + name.len());
     Kind::Bad(format!("`\\{name}` is not a TLA+ operator"))

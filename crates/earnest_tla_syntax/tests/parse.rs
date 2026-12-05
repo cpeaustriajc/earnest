@@ -1,8 +1,8 @@
 //! Reading TLA+ modules: how each expression groups, each unit reads, and what is refused, as SANY does.
 
 use earnest_tla_syntax::{
-    Assumed, Defined, Expr, ExprKind, Module, Problem, Proof, Selector, Statement, StepBody, Unit,
-    parse,
+    Assumed, Defined, Expression, ExpressionKind, Module, Problem, Proof, Selector, Statement,
+    StepBody, Unit, parse,
 };
 
 fn module(body: &str) -> Module {
@@ -17,7 +17,7 @@ fn refused(body: &str) -> Problem {
     parse(&text).expect_err("the module is refused")
 }
 
-fn body_of(unit: &Unit) -> &Expr {
+fn body_of(unit: &Unit) -> &Expression {
     match unit {
         Unit::Definition(definition) => match &definition.body {
             Defined::Operator { body, .. } | Defined::Function { body, .. } => body,
@@ -27,10 +27,10 @@ fn body_of(unit: &Unit) -> &Expr {
     }
 }
 
-fn shape(expr: &Expr) -> String {
-    let list = |items: &[Expr]| items.iter().map(shape).collect::<Vec<_>>().join(" ");
-    match &expr.kind {
-        ExprKind::Name(segments) => segments
+fn shape(expression: &Expression) -> String {
+    let list = |items: &[Expression]| items.iter().map(shape).collect::<Vec<_>>().join(" ");
+    match &expression.kind {
+        ExpressionKind::Name(segments) => segments
             .iter()
             .map(|segment| {
                 if segment.arguments.is_empty() {
@@ -41,26 +41,26 @@ fn shape(expr: &Expr) -> String {
             })
             .collect::<Vec<_>>()
             .join("!"),
-        ExprKind::Number(number) => number.clone(),
-        ExprKind::Text(text) => format!("{text:?}"),
-        ExprKind::Old => "@".to_owned(),
-        ExprKind::Parens(inner) => shape(inner),
-        ExprKind::Prefix(name, operand) | ExprKind::Postfix(name, operand) => {
+        ExpressionKind::Number(number) => number.clone(),
+        ExpressionKind::Text(text) => format!("{text:?}"),
+        ExpressionKind::Old => "@".to_owned(),
+        ExpressionKind::Parens(inner) => shape(inner),
+        ExpressionKind::Prefix(name, operand) | ExpressionKind::Postfix(name, operand) => {
             format!("({} {})", name.text, shape(operand))
         }
-        ExprKind::Infix(name, left, right) => {
+        ExpressionKind::Infix(name, left, right) => {
             format!("({} {} {})", name.text, shape(left), shape(right))
         }
-        ExprKind::Product(factors) => format!("(\\X {})", list(factors)),
-        ExprKind::Bullets(true, items) => format!("(and {})", list(items)),
-        ExprKind::Bullets(false, items) => format!("(or {})", list(items)),
-        ExprKind::If(condition, then, otherwise) => format!(
+        ExpressionKind::Product(factors) => format!("(\\X {})", list(factors)),
+        ExpressionKind::Bullets(true, items) => format!("(and {})", list(items)),
+        ExpressionKind::Bullets(false, items) => format!("(or {})", list(items)),
+        ExpressionKind::If(condition, then, otherwise) => format!(
             "(if {} {} {})",
             shape(condition),
             shape(then),
             shape(otherwise)
         ),
-        ExprKind::Case(arms, other) => {
+        ExpressionKind::Case(arms, other) => {
             let arms: Vec<String> = arms
                 .iter()
                 .map(|(condition, value)| format!("({} {})", shape(condition), shape(value)))
@@ -70,62 +70,66 @@ fn shape(expr: &Expr) -> String {
                 .map_or_else(String::new, |other| format!(" (other {})", shape(other)));
             format!("(case {}{other})", arms.join(" "))
         }
-        ExprKind::Let(units, body) => format!("(let {} {})", units.len(), shape(body)),
-        ExprKind::Quantified(quantifier, bounds, body) => {
+        ExpressionKind::Let(units, body) => format!("(let {} {})", units.len(), shape(body)),
+        ExpressionKind::Quantified(quantifier, bounds, body) => {
             format!("({quantifier:?} {} {})", bounds.len(), shape(body))
         }
-        ExprKind::Choose(_, body) => format!("(choose {})", shape(body)),
-        ExprKind::SetOf(items) => format!("{{{}}}", list(items)),
-        ExprKind::Filter(bound, body) => format!(
+        ExpressionKind::Choose(_, body) => format!("(choose {})", shape(body)),
+        ExpressionKind::SetOf(items) => format!("{{{}}}", list(items)),
+        ExpressionKind::Filter(bound, body) => format!(
             "(filter {} {})",
             bound.set.as_ref().map_or_else(String::new, shape),
             shape(body)
         ),
-        ExprKind::Image(value, bounds) => format!("(image {} {})", shape(value), bounds.len()),
-        ExprKind::Function(bounds, body) => format!("(fn {} {})", bounds.len(), shape(body)),
-        ExprKind::Functions(domain, range) => format!("(-> {} {})", shape(domain), shape(range)),
-        ExprKind::Record(fields) => {
+        ExpressionKind::Image(value, bounds) => {
+            format!("(image {} {})", shape(value), bounds.len())
+        }
+        ExpressionKind::Function(bounds, body) => format!("(fn {} {})", bounds.len(), shape(body)),
+        ExpressionKind::Functions(domain, range) => {
+            format!("(-> {} {})", shape(domain), shape(range))
+        }
+        ExpressionKind::Record(fields) => {
             let fields: Vec<String> = fields
                 .iter()
                 .map(|(name, value)| format!("{}={}", name.text, shape(value)))
                 .collect();
             format!("[{}]", fields.join(" "))
         }
-        ExprKind::Records(fields) => {
+        ExpressionKind::Records(fields) => {
             let fields: Vec<String> = fields
                 .iter()
                 .map(|(name, value)| format!("{}:{}", name.text, shape(value)))
                 .collect();
             format!("[{}]", fields.join(" "))
         }
-        ExprKind::Except(function, changes) => {
+        ExpressionKind::Except(function, changes) => {
             format!("(except {} {})", shape(function), changes.len())
         }
-        ExprKind::Tuple(items) => format!("<<{}>>", list(items)),
-        ExprKind::Apply(function, arguments) => {
+        ExpressionKind::Tuple(items) => format!("<<{}>>", list(items)),
+        ExpressionKind::Apply(function, arguments) => {
             format!("(apply {} {})", shape(function), list(arguments))
         }
-        ExprKind::Field(record, field) => format!("(. {} {})", shape(record), field.text),
-        ExprKind::Square(action, subscript) => {
+        ExpressionKind::Field(record, field) => format!("(. {} {})", shape(record), field.text),
+        ExpressionKind::Square(action, subscript) => {
             format!("([] {} {})", shape(action), shape(subscript))
         }
-        ExprKind::Angle(action, subscript) => {
+        ExpressionKind::Angle(action, subscript) => {
             format!("(<> {} {})", shape(action), shape(subscript))
         }
-        ExprKind::Fair(strong, subscript, action) => format!(
+        ExpressionKind::Fair(strong, subscript, action) => format!(
             "({} {} {})",
             if *strong { "SF" } else { "WF" },
             shape(subscript),
             shape(action)
         ),
-        ExprKind::Lambda(names, body) => format!("(lambda {} {})", names.len(), shape(body)),
-        ExprKind::Label(name, _, body) => format!("({}:: {})", name.text, shape(body)),
+        ExpressionKind::Lambda(names, body) => format!("(lambda {} {})", names.len(), shape(body)),
+        ExpressionKind::Label(name, _, body) => format!("({}:: {})", name.text, shape(body)),
         other => format!("{other:?}"),
     }
 }
 
-fn reads(expr: &str) -> String {
-    let parsed = module(&format!("Op == {expr}"));
+fn reads(expression: &str) -> String {
+    let parsed = module(&format!("Op == {expression}"));
     shape(body_of(&parsed.units[0]))
 }
 
@@ -247,7 +251,7 @@ fn every_kind_of_bracket_reads() {
 #[test]
 fn except_paths_read_fields_and_indexes() {
     let parsed = module("Op == [f EXCEPT ![a, b].c = @ + 1, !.d = 2]");
-    let ExprKind::Except(_, changes) = &body_of(&parsed.units[0]).kind else {
+    let ExpressionKind::Except(_, changes) = &body_of(&parsed.units[0]).kind else {
         panic!("an EXCEPT");
     };
     assert_eq!(changes.len(), 2, "two changes");

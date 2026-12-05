@@ -1,7 +1,9 @@
 use super::{Parse, Parser};
 use crate::lexer::Kind;
-use crate::ops::{self, Precedence};
-use crate::{Bound, Change, Expr, ExprKind, Name, Problem, Quantifier, Segment, Selector};
+use crate::operators::{self, Precedence};
+use crate::{
+    Bound, Change, Expression, ExpressionKind, Name, Problem, Quantifier, Segment, Selector,
+};
 
 type Outer = Option<(Precedence, &'static str)>;
 
@@ -17,26 +19,26 @@ pub(crate) enum Sets {
     Optional,
 }
 
-fn boxed(expr: Expr) -> Box<Expr> {
-    Box::new(expr)
+fn boxed(expression: Expression) -> Box<Expression> {
+    Box::new(expression)
 }
 
 impl Parser {
-    pub(crate) fn expr(&mut self) -> Parse<Expr> {
-        self.expr_within(None)
+    pub(crate) fn expression(&mut self) -> Parse<Expression> {
+        self.expression_within(None)
     }
 
     fn infix_here(&self) -> Option<(&'static str, Precedence)> {
         match self.kind() {
-            Kind::Op(symbol) => {
-                let symbol = ops::canonical(symbol);
-                ops::infix(symbol).map(|precedence| (symbol, precedence))
+            Kind::Operator(symbol) => {
+                let symbol = operators::canonical(symbol);
+                operators::infix(symbol).map(|precedence| (symbol, precedence))
             }
             _ => None,
         }
     }
 
-    fn expr_within(&mut self, outer: Outer) -> Parse<Expr> {
+    fn expression_within(&mut self, outer: Outer) -> Parse<Expression> {
         if self.depth >= super::MOST_NESTING {
             return Err(Problem::at(
                 format!("expressions nest more than {} deep", super::MOST_NESTING),
@@ -44,12 +46,12 @@ impl Parser {
             ));
         }
         self.depth += 1;
-        let parsed = self.expr_chain(outer);
+        let parsed = self.expression_chain(outer);
         self.depth -= 1;
         parsed
     }
 
-    fn expr_chain(&mut self, outer: Outer) -> Parse<Expr> {
+    fn expression_chain(&mut self, outer: Outer) -> Parse<Expression> {
         let mut left = self.operand()?;
         while let Some((symbol, precedence)) = self.infix_here() {
             if let Some((outer, outer_symbol)) = outer
@@ -72,32 +74,36 @@ impl Parser {
                 text: symbol.to_owned(),
                 place: token.place,
             };
-            let right = self.expr_within(Some((precedence, symbol)))?;
+            let right = self.expression_within(Some((precedence, symbol)))?;
             let place = left.place;
             let kind = if symbol == "\\X" {
                 match left.kind {
-                    ExprKind::Product(mut factors) => {
+                    ExpressionKind::Product(mut factors) => {
                         factors.push(right);
-                        ExprKind::Product(factors)
+                        ExpressionKind::Product(factors)
                     }
-                    other => ExprKind::Product(vec![Expr { kind: other, place }, right]),
+                    other => {
+                        ExpressionKind::Product(vec![Expression { kind: other, place }, right])
+                    }
                 }
             } else {
-                ExprKind::Infix(name, boxed(left), boxed(right))
+                ExpressionKind::Infix(name, boxed(left), boxed(right))
             };
-            left = Expr { kind, place };
+            left = Expression { kind, place };
         }
         Ok(left)
     }
 
-    fn operand(&mut self) -> Parse<Expr> {
+    fn operand(&mut self) -> Parse<Expression> {
         let place = self.place();
-        if self.is_op("/\\") || self.is_op("\\/") {
+        if self.is_operator("/\\") || self.is_operator("\\/") {
             return self.bullets();
         }
         let prefix = match self.kind() {
-            Kind::Op(symbol) => ops::prefix(symbol).map(|precedence| (*symbol, precedence)),
-            Kind::Word(word) => ops::prefix_word(word).map(|precedence| {
+            Kind::Operator(symbol) => {
+                operators::prefix(symbol).map(|precedence| (*symbol, precedence))
+            }
+            Kind::Word(word) => operators::prefix_word(word).map(|precedence| {
                 let symbol: &'static str = match word.as_str() {
                     "DOMAIN" => "DOMAIN",
                     "ENABLED" => "ENABLED",
@@ -111,10 +117,10 @@ impl Parser {
         };
         if let Some((symbol, precedence)) = prefix {
             self.bump();
-            let operand = self.expr_within(Some((precedence, symbol)))?;
+            let operand = self.expression_within(Some((precedence, symbol)))?;
             let text = if symbol == "-" { "-." } else { symbol };
-            return Ok(Expr {
-                kind: ExprKind::Prefix(
+            return Ok(Expression {
+                kind: ExpressionKind::Prefix(
                     Name {
                         text: text.to_owned(),
                         place,
@@ -124,15 +130,15 @@ impl Parser {
                 place,
             });
         }
-        let mut expr = self.primary()?;
+        let mut expression = self.primary()?;
         loop {
             let place = self.place();
-            if self.is_op("[") {
+            if self.is_operator("[") {
                 self.bump();
                 let arguments = self.comma_list("]")?;
-                let at = expr.place;
-                expr = Expr {
-                    kind: ExprKind::Apply(boxed(expr), arguments),
+                let at = expression.place;
+                expression = Expression {
+                    kind: ExpressionKind::Apply(boxed(expression), arguments),
                     place: at,
                 };
                 continue;
@@ -140,32 +146,32 @@ impl Parser {
             if self.at_field_access() {
                 self.bump();
                 let field = self.field_name()?;
-                let at = expr.place;
-                expr = Expr {
-                    kind: ExprKind::Field(boxed(expr), field),
+                let at = expression.place;
+                expression = Expression {
+                    kind: ExpressionKind::Field(boxed(expression), field),
                     place: at,
                 };
                 continue;
             }
-            if let Kind::Op(symbol) = self.kind()
-                && ops::POSTFIX.contains(symbol)
+            if let Kind::Operator(symbol) = self.kind()
+                && operators::POSTFIX.contains(symbol)
             {
                 let text = (*symbol).to_owned();
                 self.bump();
-                let at = expr.place;
-                expr = Expr {
-                    kind: ExprKind::Postfix(Name { text, place }, boxed(expr)),
+                let at = expression.place;
+                expression = Expression {
+                    kind: ExpressionKind::Postfix(Name { text, place }, boxed(expression)),
                     place: at,
                 };
                 continue;
             }
-            return Ok(expr);
+            return Ok(expression);
         }
     }
 
     fn at_field_access(&self) -> bool {
         let field_follows = matches!(self.kind_at(1), Kind::Word(_));
-        self.is_op(".") && field_follows
+        self.is_operator(".") && field_follows
     }
 
     fn field_name(&mut self) -> Parse<Name> {
@@ -179,15 +185,15 @@ impl Parser {
         }
     }
 
-    fn bullets(&mut self) -> Parse<Expr> {
+    fn bullets(&mut self) -> Parse<Expression> {
         let first = self.raw().clone();
-        let conjunction = matches!(first.kind, Kind::Op("/\\"));
+        let conjunction = matches!(first.kind, Kind::Operator("/\\"));
         let column = first.place.column;
         let mut items = Vec::new();
         loop {
             self.bump();
             self.fences.push(column);
-            let item = self.expr();
+            let item = self.expression();
             self.fences.pop();
             items.push(item?);
             let next = self.raw();
@@ -197,32 +203,35 @@ impl Parser {
                 break;
             }
         }
-        Ok(Expr {
-            kind: ExprKind::Bullets(conjunction, items),
+        Ok(Expression {
+            kind: ExpressionKind::Bullets(conjunction, items),
             place: first.place,
         })
     }
 
-    pub(crate) fn comma_list(&mut self, close: &str) -> Parse<Vec<Expr>> {
+    pub(crate) fn comma_list(&mut self, close: &str) -> Parse<Vec<Expression>> {
         let mut items = vec![self.argument()?];
-        while self.eat_op(",") {
+        while self.eat_operator(",") {
             items.push(self.argument()?);
         }
-        self.expect_op(close)?;
+        self.expect_operator(close)?;
         Ok(items)
     }
 
-    pub(crate) fn argument(&mut self) -> Parse<Expr> {
+    pub(crate) fn argument(&mut self) -> Parse<Expression> {
         let operand_follows = matches!(
             self.kind_at(1),
-            Kind::Word(_) | Kind::Number(_) | Kind::Text(_) | Kind::Op("(" | "{" | "[" | "<<")
+            Kind::Word(_)
+                | Kind::Number(_)
+                | Kind::Text(_)
+                | Kind::Operator("(" | "{" | "[" | "<<")
         );
         if let Some(symbol) = self.operator_symbol_at(0)
             && !operand_follows
         {
             let place = self.bump().place;
-            return Ok(Expr {
-                kind: ExprKind::Name(vec![Segment {
+            return Ok(Expression {
+                kind: ExpressionKind::Name(vec![Segment {
                     name: Name {
                         text: symbol.to_owned(),
                         place,
@@ -235,58 +244,60 @@ impl Parser {
         if self.is_word("LAMBDA") {
             return self.lambda();
         }
-        self.expr()
+        self.expression()
     }
 
-    fn lambda(&mut self) -> Parse<Expr> {
+    fn lambda(&mut self) -> Parse<Expression> {
         let place = self.bump().place;
         let mut names = vec![self.identifier()?];
-        while self.eat_op(",") {
+        while self.eat_operator(",") {
             names.push(self.identifier()?);
         }
-        self.expect_op(":")?;
-        let body = self.expr()?;
-        Ok(Expr {
-            kind: ExprKind::Lambda(names, boxed(body)),
+        self.expect_operator(":")?;
+        let body = self.expression()?;
+        Ok(Expression {
+            kind: ExpressionKind::Lambda(names, boxed(body)),
             place,
         })
     }
 
-    fn primary(&mut self) -> Parse<Expr> {
+    fn primary(&mut self) -> Parse<Expression> {
         let place = self.place();
         let kind = match self.kind().clone() {
             Kind::Number(number) => {
                 self.bump();
-                ExprKind::Number(number)
+                ExpressionKind::Number(number)
             }
             Kind::Text(text) => {
                 self.bump();
-                ExprKind::Text(text)
+                ExpressionKind::Text(text)
             }
             Kind::Step(step) => {
                 self.bump();
-                ExprKind::StepName {
+                ExpressionKind::StepName {
                     level: step.level,
                     name: step.name,
                 }
             }
-            Kind::Op("@") => {
+            Kind::Operator("@") => {
                 self.bump();
-                ExprKind::Old
+                ExpressionKind::Old
             }
-            Kind::Op("(") => {
+            Kind::Operator("(") => {
                 self.bump();
-                let inner = self.expr()?;
-                self.expect_op(")")?;
-                ExprKind::Parens(boxed(inner))
+                let inner = self.expression()?;
+                self.expect_operator(")")?;
+                ExpressionKind::Parens(boxed(inner))
             }
-            Kind::Op(symbol) if self.infix_called_like_a_function(symbol) => {
+            Kind::Operator(symbol) if self.infix_called_like_a_function(symbol) => {
                 return self.name_or_label(Calls::Allowed);
             }
-            Kind::Op("{") => return self.braces(),
-            Kind::Op("[") => return self.brackets(),
-            Kind::Op("<<") => return self.angles(),
-            Kind::Op(symbol @ ("\\A" | "\\E" | "\\AA" | "\\EE")) => self.quantified(symbol)?,
+            Kind::Operator("{") => return self.braces(),
+            Kind::Operator("[") => return self.brackets(),
+            Kind::Operator("<<") => return self.angles(),
+            Kind::Operator(symbol @ ("\\A" | "\\E" | "\\AA" | "\\EE")) => {
+                self.quantified(symbol)?
+            }
             Kind::Word(word) => match word.as_str() {
                 "IF" => self.if_then_else()?,
                 "CASE" => return self.case(),
@@ -296,22 +307,24 @@ impl Parser {
                 "WF_" | "SF_" => self.fairness()?,
                 "MODULE" => {
                     self.bump();
-                    ExprKind::ModuleName(self.identifier()?)
+                    ExpressionKind::ModuleName(self.identifier()?)
                 }
-                _ if ops::RESERVED.contains(&word.as_str()) => return self.fail("an expression"),
+                _ if operators::RESERVED.contains(&word.as_str()) => {
+                    return self.fail("an expression");
+                }
                 _ => return self.name_or_label(Calls::Allowed),
             },
             _ => return self.fail("an expression"),
         };
-        Ok(Expr { kind, place })
+        Ok(Expression { kind, place })
     }
 
     fn infix_called_like_a_function(&self, symbol: &'static str) -> bool {
-        let infix = ops::infix(ops::canonical(symbol)).is_some();
-        infix && self.is_op_at(1, "(")
+        let infix = operators::infix(operators::canonical(symbol)).is_some();
+        infix && self.is_operator_at(1, "(")
     }
 
-    fn quantified(&mut self, symbol: &str) -> Parse<ExprKind> {
+    fn quantified(&mut self, symbol: &str) -> Parse<ExpressionKind> {
         self.bump();
         let quantifier = match symbol {
             "\\A" => Quantifier::Forall,
@@ -320,37 +333,37 @@ impl Parser {
             _ => Quantifier::TemporalExists,
         };
         let bounds = self.bounds(Sets::Optional)?;
-        self.expect_op(":")?;
-        let body = self.expr()?;
-        Ok(ExprKind::Quantified(quantifier, bounds, boxed(body)))
+        self.expect_operator(":")?;
+        let body = self.expression()?;
+        Ok(ExpressionKind::Quantified(quantifier, bounds, boxed(body)))
     }
 
-    fn if_then_else(&mut self) -> Parse<ExprKind> {
+    fn if_then_else(&mut self) -> Parse<ExpressionKind> {
         self.bump();
-        let condition = self.expr()?;
+        let condition = self.expression()?;
         self.expect_word("THEN")?;
-        let then = self.expr()?;
+        let then = self.expression()?;
         self.expect_word("ELSE")?;
-        let otherwise = self.expr()?;
-        Ok(ExprKind::If(
+        let otherwise = self.expression()?;
+        Ok(ExpressionKind::If(
             boxed(condition),
             boxed(then),
             boxed(otherwise),
         ))
     }
 
-    fn let_in(&mut self) -> Parse<ExprKind> {
+    fn let_in(&mut self) -> Parse<ExpressionKind> {
         self.bump();
         let mut units = Vec::new();
         while !self.is_word("IN") {
             units.push(self.let_unit()?);
         }
         self.bump();
-        let body = self.expr()?;
-        Ok(ExprKind::Let(units, boxed(body)))
+        let body = self.expression()?;
+        Ok(ExpressionKind::Let(units, boxed(body)))
     }
 
-    fn choose(&mut self) -> Parse<ExprKind> {
+    fn choose(&mut self) -> Parse<ExpressionKind> {
         let place = self.bump().place;
         let mut bounds = self.bounds(Sets::Optional)?;
         let one_bound = bounds.len() == 1;
@@ -359,68 +372,77 @@ impl Parser {
         if !binds_one_name && !binds_one_tuple {
             return Err(Problem::at("CHOOSE binds one name or one tuple", place));
         }
-        self.expect_op(":")?;
-        let body = self.expr()?;
-        Ok(ExprKind::Choose(Box::new(bounds.remove(0)), boxed(body)))
+        self.expect_operator(":")?;
+        let body = self.expression()?;
+        Ok(ExpressionKind::Choose(
+            Box::new(bounds.remove(0)),
+            boxed(body),
+        ))
     }
 
-    fn fairness(&mut self) -> Parse<ExprKind> {
+    fn fairness(&mut self) -> Parse<ExpressionKind> {
         let strong = self.is_word("SF_");
         self.bump();
         let subscript = self.subscript()?;
-        self.expect_op("(")?;
-        let action = self.expr()?;
-        self.expect_op(")")?;
-        Ok(ExprKind::Fair(strong, boxed(subscript), boxed(action)))
+        self.expect_operator("(")?;
+        let action = self.expression()?;
+        self.expect_operator(")")?;
+        Ok(ExpressionKind::Fair(
+            strong,
+            boxed(subscript),
+            boxed(action),
+        ))
     }
 
-    fn case(&mut self) -> Parse<Expr> {
+    fn case(&mut self) -> Parse<Expression> {
         let place = self.bump().place;
         let mut arms = Vec::new();
         let mut other = None;
         loop {
             if self.eat_word("OTHER") {
-                self.expect_op("->")?;
-                other = Some(boxed(self.expr()?));
+                self.expect_operator("->")?;
+                other = Some(boxed(self.expression()?));
                 break;
             }
-            let condition = self.expr()?;
-            self.expect_op("->")?;
-            let value = self.expr()?;
+            let condition = self.expression()?;
+            self.expect_operator("->")?;
+            let value = self.expression()?;
             arms.push((condition, value));
-            if !self.eat_op("[]") {
+            if !self.eat_operator("[]") {
                 break;
             }
         }
-        Ok(Expr {
-            kind: ExprKind::Case(arms, other),
+        Ok(Expression {
+            kind: ExpressionKind::Case(arms, other),
             place,
         })
     }
 
-    fn name_or_label(&mut self, calls: Calls) -> Parse<Expr> {
+    fn name_or_label(&mut self, calls: Calls) -> Parse<Expression> {
         let place = self.place();
         let mut segments = Vec::new();
         loop {
             let name = self.segment_name()?;
-            let arguments = if calls == Calls::Allowed && self.is_op("(") {
+            let arguments = if calls == Calls::Allowed && self.is_operator("(") {
                 self.bump();
                 self.comma_list(")")?
             } else {
                 Vec::new()
             };
             segments.push(Segment { name, arguments });
-            if !self.eat_op("!") {
+            if !self.eat_operator("!") {
                 break;
             }
         }
-        if segments.len() == 1 && self.is_op("::") {
+        if segments.len() == 1 && self.is_operator("::") {
             self.bump();
             let Segment { name, arguments } = segments.remove(0);
             let parameters = arguments
                 .into_iter()
                 .map(|argument| match argument.kind {
-                    ExprKind::Name(mut path) if path.len() == 1 && path[0].arguments.is_empty() => {
+                    ExpressionKind::Name(mut path)
+                        if path.len() == 1 && path[0].arguments.is_empty() =>
+                    {
                         Ok(path.remove(0).name)
                     }
                     _ => Err(Problem::at(
@@ -429,14 +451,14 @@ impl Parser {
                     )),
                 })
                 .collect::<Parse<Vec<_>>>()?;
-            let body = self.expr()?;
-            return Ok(Expr {
-                kind: ExprKind::Label(name, parameters, boxed(body)),
+            let body = self.expression()?;
+            return Ok(Expression {
+                kind: ExpressionKind::Label(name, parameters, boxed(body)),
                 place,
             });
         }
-        Ok(Expr {
-            kind: ExprKind::Name(segments),
+        Ok(Expression {
+            kind: ExpressionKind::Name(segments),
             place,
         })
     }
@@ -444,10 +466,10 @@ impl Parser {
     fn segment_name(&mut self) -> Parse<Name> {
         let place = self.place();
         let text = match self.kind() {
-            Kind::Word(word) if !ops::RESERVED.contains(&word.as_str()) => word.clone(),
+            Kind::Word(word) if !operators::RESERVED.contains(&word.as_str()) => word.clone(),
             Kind::Number(number) => number.clone(),
-            Kind::Op(symbol @ ("<<" | ">>" | ":" | "@")) => (*symbol).to_owned(),
-            Kind::Op("(") => {
+            Kind::Operator(symbol @ ("<<" | ">>" | ":" | "@")) => (*symbol).to_owned(),
+            Kind::Operator("(") => {
                 return Ok(Name {
                     text: String::new(),
                     place,
@@ -462,72 +484,72 @@ impl Parser {
         Ok(Name { text, place })
     }
 
-    fn subscript(&mut self) -> Parse<Expr> {
+    fn subscript(&mut self) -> Parse<Expression> {
         let place = self.place();
-        if self.is_op("<<") {
+        if self.is_operator("<<") {
             return self.angles();
         }
-        if self.eat_op("(") {
-            let inner = self.expr()?;
-            self.expect_op(")")?;
-            return Ok(Expr {
-                kind: ExprKind::Parens(boxed(inner)),
+        if self.eat_operator("(") {
+            let inner = self.expression()?;
+            self.expect_operator(")")?;
+            return Ok(Expression {
+                kind: ExpressionKind::Parens(boxed(inner)),
                 place,
             });
         }
-        let mut expr = self.name_or_label(Calls::Forbidden)?;
-        while self.is_op("[") || self.at_field_access() {
-            if self.eat_op("[") {
+        let mut expression = self.name_or_label(Calls::Forbidden)?;
+        while self.is_operator("[") || self.at_field_access() {
+            if self.eat_operator("[") {
                 let arguments = self.comma_list("]")?;
-                let at = expr.place;
-                expr = Expr {
-                    kind: ExprKind::Apply(boxed(expr), arguments),
+                let at = expression.place;
+                expression = Expression {
+                    kind: ExpressionKind::Apply(boxed(expression), arguments),
                     place: at,
                 };
             } else {
                 self.bump();
                 let field = self.field_name()?;
-                let at = expr.place;
-                expr = Expr {
-                    kind: ExprKind::Field(boxed(expr), field),
+                let at = expression.place;
+                expression = Expression {
+                    kind: ExpressionKind::Field(boxed(expression), field),
                     place: at,
                 };
             }
         }
-        Ok(expr)
+        Ok(expression)
     }
 
-    fn angles(&mut self) -> Parse<Expr> {
+    fn angles(&mut self) -> Parse<Expression> {
         let place = self.bump().place;
         let mut items = Vec::new();
-        if !self.is_op(">>") && !self.is_op(">>_") {
-            items.push(self.expr()?);
-            while self.eat_op(",") {
-                items.push(self.expr()?);
+        if !self.is_operator(">>") && !self.is_operator(">>_") {
+            items.push(self.expression()?);
+            while self.eat_operator(",") {
+                items.push(self.expression()?);
             }
         }
-        if self.eat_op(">>_") {
+        if self.eat_operator(">>_") {
             if items.len() != 1 {
                 return Err(Problem::at("`<<A>>_v` holds one action", place));
             }
             let subscript = self.subscript()?;
-            return Ok(Expr {
-                kind: ExprKind::Angle(boxed(items.remove(0)), boxed(subscript)),
+            return Ok(Expression {
+                kind: ExpressionKind::Angle(boxed(items.remove(0)), boxed(subscript)),
                 place,
             });
         }
-        self.expect_op(">>")?;
-        Ok(Expr {
-            kind: ExprKind::Tuple(items),
+        self.expect_operator(">>")?;
+        Ok(Expression {
+            kind: ExpressionKind::Tuple(items),
             place,
         })
     }
 
-    fn braces(&mut self) -> Parse<Expr> {
+    fn braces(&mut self) -> Parse<Expression> {
         let place = self.bump().place;
-        if self.eat_op("}") {
-            return Ok(Expr {
-                kind: ExprKind::SetOf(Vec::new()),
+        if self.eat_operator("}") {
+            return Ok(Expression {
+                kind: ExpressionKind::SetOf(Vec::new()),
                 place,
             });
         }
@@ -535,47 +557,47 @@ impl Parser {
             let Some(bound) = parser.one_bound()? else {
                 return Ok(None);
             };
-            if !parser.eat_op(":") {
+            if !parser.eat_operator(":") {
                 return Ok(None);
             }
-            let body = parser.expr()?;
-            parser.expect_op("}")?;
-            Ok(Some(ExprKind::Filter(Box::new(bound), boxed(body))))
+            let body = parser.expression()?;
+            parser.expect_operator("}")?;
+            Ok(Some(ExpressionKind::Filter(Box::new(bound), boxed(body))))
         }) {
-            return Ok(Expr { kind, place });
+            return Ok(Expression { kind, place });
         }
-        let first = self.expr()?;
-        if self.eat_op(":") {
+        let first = self.expression()?;
+        if self.eat_operator(":") {
             let bounds = self.bounds(Sets::Required)?;
-            self.expect_op("}")?;
-            return Ok(Expr {
-                kind: ExprKind::Image(boxed(first), bounds),
+            self.expect_operator("}")?;
+            return Ok(Expression {
+                kind: ExpressionKind::Image(boxed(first), bounds),
                 place,
             });
         }
         let mut items = vec![first];
-        while self.eat_op(",") {
-            items.push(self.expr()?);
+        while self.eat_operator(",") {
+            items.push(self.expression()?);
         }
-        self.expect_op("}")?;
-        Ok(Expr {
-            kind: ExprKind::SetOf(items),
+        self.expect_operator("}")?;
+        Ok(Expression {
+            kind: ExpressionKind::SetOf(items),
             place,
         })
     }
 
     fn one_bound(&mut self) -> Parse<Option<Bound>> {
-        let (names, tuple) = if self.is_op("<<") {
+        let (names, tuple) = if self.is_operator("<<") {
             (self.tuple_names()?, true)
         } else if self.is_identifier_at(0) {
             (vec![self.identifier()?], false)
         } else {
             return Ok(None);
         };
-        if !self.eat_op("\\in") {
+        if !self.eat_operator("\\in") {
             return Ok(None);
         }
-        let set = self.expr()?;
+        let set = self.expression()?;
         Ok(Some(Bound {
             names,
             tuple,
@@ -584,12 +606,12 @@ impl Parser {
     }
 
     fn tuple_names(&mut self) -> Parse<Vec<Name>> {
-        self.expect_op("<<")?;
+        self.expect_operator("<<")?;
         let mut names = vec![self.identifier()?];
-        while self.eat_op(",") {
+        while self.eat_operator(",") {
             names.push(self.identifier()?);
         }
-        self.expect_op(">>")?;
+        self.expect_operator(">>")?;
         Ok(names)
     }
 
@@ -597,71 +619,71 @@ impl Parser {
         let mut bounds = Vec::new();
         loop {
             let place = self.place();
-            let (names, tuple) = if self.is_op("<<") {
+            let (names, tuple) = if self.is_operator("<<") {
                 (self.tuple_names()?, true)
             } else {
                 let mut names = vec![self.identifier()?];
-                while self.is_op(",") && self.is_identifier_at(1) {
+                while self.is_operator(",") && self.is_identifier_at(1) {
                     self.bump();
                     names.push(self.identifier()?);
                 }
                 (names, false)
             };
-            let set = if self.eat_op("\\in") {
-                Some(self.expr()?)
+            let set = if self.eat_operator("\\in") {
+                Some(self.expression()?)
             } else if sets == Sets::Required || tuple {
                 return Err(Problem::at("expected `\\in` and a set", place));
             } else {
                 None
             };
             bounds.push(Bound { names, tuple, set });
-            if !self.eat_op(",") {
+            if !self.eat_operator(",") {
                 return Ok(bounds);
             }
         }
     }
 
-    fn brackets(&mut self) -> Parse<Expr> {
+    fn brackets(&mut self) -> Parse<Expression> {
         let place = self.bump().place;
         let starts_with_field = matches!(self.kind(), Kind::Word(_));
-        let record = starts_with_field && self.is_op_at(1, "|->");
-        let record_set = starts_with_field && self.is_op_at(1, ":");
+        let record = starts_with_field && self.is_operator_at(1, "|->");
+        let record_set = starts_with_field && self.is_operator_at(1, ":");
         if record || record_set {
             let separator = if record { "|->" } else { ":" };
             let mut fields = Vec::new();
             loop {
                 let name = self.field_name()?;
-                self.expect_op(separator)?;
-                fields.push((name, self.expr()?));
-                if !self.eat_op(",") {
+                self.expect_operator(separator)?;
+                fields.push((name, self.expression()?));
+                if !self.eat_operator(",") {
                     break;
                 }
             }
-            self.expect_op("]")?;
+            self.expect_operator("]")?;
             let kind = if record {
-                ExprKind::Record(fields)
+                ExpressionKind::Record(fields)
             } else {
-                ExprKind::Records(fields)
+                ExpressionKind::Records(fields)
             };
-            return Ok(Expr { kind, place });
+            return Ok(Expression { kind, place });
         }
         if let Some(kind) = self.attempt(|parser| {
             let bounds = parser.bounds(Sets::Required)?;
-            if !parser.eat_op("|->") {
+            if !parser.eat_operator("|->") {
                 return Ok(None);
             }
-            let body = parser.expr()?;
-            parser.expect_op("]")?;
-            Ok(Some(ExprKind::Function(bounds, boxed(body))))
+            let body = parser.expression()?;
+            parser.expect_operator("]")?;
+            Ok(Some(ExpressionKind::Function(bounds, boxed(body))))
         }) {
-            return Ok(Expr { kind, place });
+            return Ok(Expression { kind, place });
         }
-        let first = self.expr()?;
-        if self.eat_op("->") {
-            let range = self.expr()?;
-            self.expect_op("]")?;
-            return Ok(Expr {
-                kind: ExprKind::Functions(boxed(first), boxed(range)),
+        let first = self.expression()?;
+        if self.eat_operator("->") {
+            let range = self.expression()?;
+            self.expect_operator("]")?;
+            return Ok(Expression {
+                kind: ExpressionKind::Functions(boxed(first), boxed(range)),
                 place,
             });
         }
@@ -669,20 +691,20 @@ impl Parser {
             let mut changes = Vec::new();
             loop {
                 changes.push(self.change()?);
-                if !self.eat_op(",") {
+                if !self.eat_operator(",") {
                     break;
                 }
             }
-            self.expect_op("]")?;
-            return Ok(Expr {
-                kind: ExprKind::Except(boxed(first), changes),
+            self.expect_operator("]")?;
+            return Ok(Expression {
+                kind: ExpressionKind::Except(boxed(first), changes),
                 place,
             });
         }
-        if self.eat_op("]_") {
+        if self.eat_operator("]_") {
             let subscript = self.subscript()?;
-            return Ok(Expr {
-                kind: ExprKind::Square(boxed(first), boxed(subscript)),
+            return Ok(Expression {
+                kind: ExpressionKind::Square(boxed(first), boxed(subscript)),
                 place,
             });
         }
@@ -690,12 +712,12 @@ impl Parser {
     }
 
     fn change(&mut self) -> Parse<Change> {
-        self.expect_op("!")?;
+        self.expect_operator("!")?;
         let mut path = Vec::new();
         loop {
-            if self.eat_op(".") {
+            if self.eat_operator(".") {
                 path.push(Selector::Field(self.field_name()?));
-            } else if self.eat_op("[") {
+            } else if self.eat_operator("[") {
                 path.push(Selector::Index(self.comma_list("]")?));
             } else {
                 break;
@@ -704,8 +726,8 @@ impl Parser {
         if path.is_empty() {
             return self.fail("`.` or `[` after `!`");
         }
-        self.expect_op("=")?;
-        let value = self.expr()?;
+        self.expect_operator("=")?;
+        let value = self.expression()?;
         Ok(Change { path, value })
     }
 }

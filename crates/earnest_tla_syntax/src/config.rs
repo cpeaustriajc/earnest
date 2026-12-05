@@ -102,7 +102,7 @@ pub struct Override {
 #[non_exhaustive]
 pub enum ConfigValue {
     /// A number, which TLC holds in 32 bits.
-    Int(i32),
+    Integer(i32),
     /// A string.
     Text(String),
     /// `TRUE` or `FALSE`.
@@ -157,7 +157,7 @@ impl Reader {
             Kind::Word(word) => word.clone(),
             Kind::Number(number) => number.clone(),
             Kind::Text(text) => format!("\"{text}\""),
-            Kind::Op(symbol) => (*symbol).to_owned(),
+            Kind::Operator(symbol) => (*symbol).to_owned(),
             Kind::Step(_) => "<step>".to_owned(),
             Kind::Dashes => "----".to_owned(),
             Kind::ModuleEnd => "====".to_owned(),
@@ -329,12 +329,12 @@ impl Reader {
             Kind::Number(number) if number.contains('.') => Ok(ConfigValue::Model(number.clone())),
             Kind::Number(number) => number
                 .parse::<i32>()
-                .map(ConfigValue::Int)
+                .map(ConfigValue::Integer)
                 .map_err(|_| Problem::at(format!("`{number}` is not a number TLC holds"), place)),
             Kind::Text(text) => Ok(ConfigValue::Text(text.clone())),
             Kind::Word(word) if word == "TRUE" => Ok(ConfigValue::Bool(true)),
             Kind::Word(word) if word == "FALSE" => Ok(ConfigValue::Bool(false)),
-            Kind::Op("{") => {
+            Kind::Operator("{") => {
                 let mut items = Vec::new();
                 if self.next()? != "}" {
                     loop {

@@ -1,4 +1,4 @@
-use super::expr::Sets;
+use super::expression::Sets;
 use super::{Parse, Parser};
 use crate::lexer::Kind;
 use crate::{
@@ -31,7 +31,7 @@ impl Parser {
         let mut extends = Vec::new();
         if self.eat_word("EXTENDS") {
             extends.push(self.identifier()?);
-            while self.eat_op(",") {
+            while self.eat_operator(",") {
                 extends.push(self.identifier()?);
             }
         }
@@ -66,7 +66,7 @@ impl Parser {
                 ..definition
             })]);
         };
-        let keyword = crate::ops::RESERVED.contains(&word.as_str());
+        let keyword = crate::operators::RESERVED.contains(&word.as_str());
         let local_allowed = word == "INSTANCE" || !keyword;
         if local && !local_allowed {
             return self.fail("a definition or an instance after `LOCAL`");
@@ -75,7 +75,7 @@ impl Parser {
             "VARIABLE" | "VARIABLES" => {
                 self.bump();
                 let mut names = vec![self.identifier()?];
-                while self.eat_op(",") {
+                while self.eat_operator(",") {
                     names.push(self.identifier()?);
                 }
                 Unit::Variables(names)
@@ -99,7 +99,7 @@ impl Parser {
             _ if ASSUMPTIONS.contains(&word.as_str()) => {
                 self.bump();
                 let name = self.name_before_definition()?;
-                let body = self.expr()?;
+                let body = self.expression()?;
                 Unit::Assume(Assumption { name, body })
             }
             _ if THEOREMS.contains(&word.as_str()) => {
@@ -121,7 +121,7 @@ impl Parser {
     }
 
     fn name_before_definition(&mut self) -> Parse<Option<crate::Name>> {
-        if self.is_identifier_at(0) && self.is_op_at(1, "==") {
+        if self.is_identifier_at(0) && self.is_operator_at(1, "==") {
             let name = self.identifier()?;
             self.bump();
             return Ok(Some(name));
@@ -139,24 +139,24 @@ impl Parser {
     pub(crate) fn is_definition_start(&self) -> bool {
         let at_name = self.is_identifier_at(0);
         if at_name {
-            if self.is_op_at(1, "==") {
+            if self.is_operator_at(1, "==") {
                 return true;
             }
             for (open, close) in [("(", ")"), ("[", "]")] {
-                if self.is_op_at(1, open) {
+                if self.is_operator_at(1, open) {
                     return self.closing_then_defines(1, open, close);
                 }
             }
             let operator_next = self.operator_symbol_at(1).is_some();
-            let postfix_definition = operator_next && self.is_op_at(2, "==");
+            let postfix_definition = operator_next && self.is_operator_at(2, "==");
             let infix_definition =
-                operator_next && self.is_identifier_at(2) && self.is_op_at(3, "==");
+                operator_next && self.is_identifier_at(2) && self.is_operator_at(3, "==");
             if postfix_definition || infix_definition {
                 return true;
             }
         }
         let operator_first = self.operator_symbol_at(0).is_some();
-        operator_first && self.is_identifier_at(1) && self.is_op_at(2, "==")
+        operator_first && self.is_identifier_at(1) && self.is_operator_at(2, "==")
     }
 
     fn closing_then_defines(&self, start: usize, open: &str, close: &str) -> bool {
@@ -164,11 +164,11 @@ impl Parser {
         let mut ahead = start;
         loop {
             match self.kind_at(ahead) {
-                Kind::Op(symbol) if *symbol == open => depth += 1,
-                Kind::Op(symbol) if *symbol == close => {
+                Kind::Operator(symbol) if *symbol == open => depth += 1,
+                Kind::Operator(symbol) if *symbol == close => {
                     depth -= 1;
                     if depth == 0 {
-                        return self.is_op_at(ahead + 1, "==");
+                        return self.is_operator_at(ahead + 1, "==");
                     }
                 }
                 Kind::End | Kind::ModuleEnd | Kind::Dashes => return false,
@@ -182,7 +182,7 @@ impl Parser {
         let place = self.place();
         let (name, parameters) = if self.is_identifier_at(0) {
             if self.is_identifier_at(2)
-                && self.is_op_at(3, "==")
+                && self.is_operator_at(3, "==")
                 && let Some(symbol) = self.operator_symbol_at(1)
             {
                 let left = self.identifier()?;
@@ -195,7 +195,7 @@ impl Parser {
                     },
                     vec![plain(left), plain(right)],
                 )
-            } else if self.is_op_at(2, "==")
+            } else if self.is_operator_at(2, "==")
                 && let Some(symbol) = self.operator_symbol_at(1)
             {
                 let operand = self.identifier()?;
@@ -209,11 +209,11 @@ impl Parser {
                 )
             } else {
                 let name = self.identifier()?;
-                if self.eat_op("[") {
+                if self.eat_operator("[") {
                     let bounds = self.bounds(Sets::Required)?;
-                    self.expect_op("]")?;
-                    self.expect_op("==")?;
-                    let body = self.expr()?;
+                    self.expect_operator("]")?;
+                    self.expect_operator("==")?;
+                    let body = self.expression()?;
                     return Ok(Definition {
                         local: false,
                         name,
@@ -221,12 +221,12 @@ impl Parser {
                     });
                 }
                 let mut parameters = Vec::new();
-                if self.eat_op("(") {
+                if self.eat_operator("(") {
                     parameters.push(self.declared()?);
-                    while self.eat_op(",") {
+                    while self.eat_operator(",") {
                         parameters.push(self.declared()?);
                     }
-                    self.expect_op(")")?;
+                    self.expect_operator(")")?;
                 }
                 (name, parameters)
             }
@@ -244,7 +244,7 @@ impl Parser {
         } else {
             return self.fail("a definition");
         };
-        if !self.eat_op("==") {
+        if !self.eat_operator("==") {
             return Err(Problem::at(
                 format!("expected `==` in the definition of `{}`", name.text),
                 place,
@@ -261,7 +261,7 @@ impl Parser {
                 },
             });
         }
-        let body = self.expr()?;
+        let body = self.expression()?;
         Ok(Definition {
             local: false,
             name,
@@ -286,10 +286,10 @@ impl Parser {
                     }
                     _ => self.identifier()?,
                 };
-                self.expect_op("<-")?;
+                self.expect_operator("<-")?;
                 let value = self.argument()?;
                 substitutions.push((name, value));
-                if !self.eat_op(",") {
+                if !self.eat_operator(",") {
                     break;
                 }
             }
@@ -303,21 +303,21 @@ impl Parser {
 
     pub(crate) fn declarations(&mut self) -> Parse<Vec<Declared>> {
         let mut declared = vec![self.declared()?];
-        while self.eat_op(",") {
+        while self.eat_operator(",") {
             declared.push(self.declared()?);
         }
         Ok(declared)
     }
 
     fn declared(&mut self) -> Parse<Declared> {
-        if self.is_op("_") {
+        if self.is_operator("_") {
             self.bump();
             let place = self.place();
             let Some(symbol) = self.operator_symbol_at(0) else {
                 return self.fail("an operator after `_`");
             };
             self.bump();
-            let arity = if self.eat_op("_") { 2 } else { 1 };
+            let arity = if self.eat_operator("_") { 2 } else { 1 };
             return Ok(Declared {
                 name: Name {
                     text: symbol.to_owned(),
@@ -327,7 +327,7 @@ impl Parser {
             });
         }
         if let Some(symbol) = self.operator_symbol_at(0)
-            && self.is_op_at(1, "_")
+            && self.is_operator_at(1, "_")
         {
             let place = self.bump().place;
             self.bump();
@@ -342,15 +342,15 @@ impl Parser {
         }
         let name = self.identifier()?;
         let mut arity = 0;
-        if self.eat_op("(") {
+        if self.eat_operator("(") {
             loop {
-                self.expect_op("_")?;
+                self.expect_operator("_")?;
                 arity += 1;
-                if !self.eat_op(",") {
+                if !self.eat_operator(",") {
                     break;
                 }
             }
-            self.expect_op(")")?;
+            self.expect_operator(")")?;
         }
         Ok(Declared { name, arity })
     }

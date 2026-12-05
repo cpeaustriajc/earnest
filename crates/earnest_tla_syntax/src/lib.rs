@@ -12,21 +12,21 @@
 //! It does not resolve names, read the modules named by `EXTENDS` and `INSTANCE`, or check
 //! levels and arities: those are later phases.
 
-mod ast;
 mod config;
 mod lexer;
-mod ops;
+mod operators;
 mod parser;
 mod problem;
+mod syntax_tree;
 
-pub use ast::{
-    Assumed, Assumption, Bound, Change, Declared, Defined, Definition, Expr, ExprKind, Instance,
-    Level, Module, Name, Place, Proof, ProofStep, Quantifier, Segment, Selector, Statement,
-    StepBody, Theorem, Unit, Usage,
-};
 pub use config::{Config, ConfigValue, Constant, Override, parse_config};
 pub use parser::MOST_NESTING;
 pub use problem::Problem;
+pub use syntax_tree::{
+    Assumed, Assumption, Bound, Change, Declared, Defined, Definition, Expression, ExpressionKind,
+    Instance, Level, Module, Name, Place, Proof, ProofStep, Quantifier, Segment, Selector,
+    Statement, StepBody, Theorem, Unit, Usage,
+};
 
 /// Reads every module written at the top level of a `.tla` file, in order.
 ///
