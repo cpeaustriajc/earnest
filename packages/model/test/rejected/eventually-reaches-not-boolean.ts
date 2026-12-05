@@ -6,10 +6,10 @@ export const Cart = m.model("Cart", {
 });
 
 export const press = m.action(Cart, "the buyer presses Add", {
-  when: (s) => s.cta === "Add",
+  when: (state) => state.cta === "Add",
   changes: () => ({ cta: "Adding" }),
 });
 
 export const lands = m.eventually(Cart, "The item lands in the cart", {
-  reaches: (s) => s.count,
+  reaches: (state) => state.count,
 });

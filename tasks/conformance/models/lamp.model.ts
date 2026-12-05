@@ -6,14 +6,14 @@ export const Lamp = m.model("Lamp", {
 });
 
 export const toggle = m.action(Lamp, "someone flips the switch", {
-	changes: (s) => ({ power: !s.power }),
+	changes: (state) => ({ power: !state.power }),
 });
 
 export const brighten = m.action(Lamp, "someone turns the dial up", {
-	when: (s) => s.power && s.level < 2,
-	changes: (s) => ({ level: s.level + 1 }),
+	when: (state) => state.power && state.level < 2,
+	changes: (state) => ({ level: state.level + 1 }),
 });
 
-export const dim = m.rule(Lamp, "The dial is never at full while the lamp is off", (s) => s.power || s.level < 2);
+export const dim = m.rule(Lamp, "The dial is never at full while the lamp is off", (state) => state.power || state.level < 2);
 
 export type State = m.Infer<typeof Lamp>;

@@ -7,7 +7,7 @@ export const Split = m.model("Split", {
 
 export const cut = m.action(Split, "the number is cut", {
 	input: { by: m.int(0, 2) },
-	changes: (s, { by }) => ({ q: m.div(s.n, by) }),
+	changes: (state, { by }) => ({ q: m.div(state.n, by) }),
 });
 
 export const Below = m.model("Below", {
@@ -16,5 +16,5 @@ export const Below = m.model("Below", {
 });
 
 export const slice = m.action(Below, "the number is cut", {
-	changes: (s) => ({ q: m.div(s.n, 1) }),
+	changes: (state) => ({ q: m.div(state.n, 1) }),
 });

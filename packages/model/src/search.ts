@@ -147,15 +147,15 @@ const BY_ZERO = "takes a division or a remainder by zero";
 const WRONG_KIND = "uses a value of the wrong kind";
 
 /** What `attempt` gives: the result, or the sentence part saying why there is none. */
-export type Attempt<T> =
-  | { readonly fault: null; readonly value: T }
+export type Attempt<Result> =
+  | { readonly fault: null; readonly value: Result }
   | { readonly fault: string; readonly value: null };
 
 /**
  * Runs part of a model and turns a fault into a value: reading a field of `null`, or using a
  * value as something it is not. Any other error is a mistake in the model file and is thrown.
  */
-export const attempt = <T>(run: () => T): Attempt<T> => {
+export const attempt = <Result>(run: () => Result): Attempt<Result> => {
   try {
     return { fault: null, value: run() };
   } catch (thrown) {

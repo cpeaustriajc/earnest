@@ -12,22 +12,26 @@ export const AddToCartFocus = m.model("AddToCartFocus", {
 
 export const press = m.action(AddToCartFocus, "the buyer presses Add", {
   input: { by: Press },
-  when: (s, { by }) => s.cta === "Add" && (by === "mouse" || s.focus === "Add"),
+  when: (state, { by }) => state.cta === "Add" && (by === "mouse" || state.focus === "Add"),
   changes: (_, { by }) => ({ cta: "Adding", pressBy: by, keyboardAdd: by === "keyboard" }),
 });
 
 export const focusLandsOnInCart = m.rule(
   AddToCartFocus,
   "After a keyboard add lands, focus is on In cart",
-  (s) => s.pressBy !== "keyboard" || s.cta !== "InCart" || s.focus === "InCart",
+  (state) => state.pressBy !== "keyboard" || state.cta !== "InCart" || state.focus === "InCart",
 );
 
-export const inCart = m.end(AddToCartFocus, "The item is in the cart", (s) => s.cta === "InCart");
+export const inCart = m.end(
+  AddToCartFocus,
+  "The item is in the cart",
+  (state) => state.cta === "InCart",
+);
 
 export const view = m.view(AddToCartFocus, {
   title: "Add to cart focus",
-  state: (s) => `${s.cta}, focus on ${s.focus}`,
-  group: (s) => s.surface,
+  state: (state) => `${state.cta}, focus on ${state.focus}`,
+  group: (state) => state.surface,
   step: { press: "press Add" },
   colors: { broken: "#c62828" },
 });

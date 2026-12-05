@@ -8,4 +8,4 @@ export const mark = m.action(Stamp, "the app stamps the time", {
 	changes: () => ({ parity: m.rem(Date.now(), 2) }),
 });
 
-export const binary = m.rule(Stamp, "The parity is zero or one", (s) => s.parity <= 1);
+export const binary = m.rule(Stamp, "The parity is zero or one", (state) => state.parity <= 1);

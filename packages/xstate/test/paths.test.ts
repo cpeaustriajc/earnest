@@ -33,7 +33,7 @@ const valueAndContext = (snapshot: GateSnapshot): string =>
 const byEnd = <Shape extends { readonly end: string }>(
   paths: readonly GatePath[],
   shape: (path: GatePath) => Shape,
-): Shape[] => paths.map(shape).sort((a, b) => a.end.localeCompare(b.end));
+): Shape[] => paths.map(shape).sort((left, right) => left.end.localeCompare(right.end));
 
 const wholePath = (path: GatePath) => ({
   end: valueAndContext(path.state),

@@ -7,28 +7,28 @@ export const Ticket = m.model("Ticket", {
 });
 
 export const fix = m.action(Ticket, "a developer fixes the bug", {
-	when: (s) => s.stage === "open",
+	when: (state) => state.stage === "open",
 	changes: () => ({ stage: "fixed" }),
 });
 
 export const close = m.action(Ticket, "the ticket is closed", {
-	when: (s) => s.stage === "fixed",
+	when: (state) => state.stage === "fixed",
 	changes: () => ({ stage: "closed" }),
 });
 
 export const decline = m.action(Ticket, "the ticket is closed without a fix", {
-	when: (s) => s.stage === "open",
+	when: (state) => state.stage === "open",
 	changes: () => ({ stage: "closed" }),
 });
 
-export const done = m.end(Ticket, "The ticket is closed", (s) => s.stage === "closed");
+export const done = m.end(Ticket, "The ticket is closed", (state) => state.stage === "closed");
 
 export const closes = m.eventually(Ticket, "Every ticket is closed", {
-	reaches: (s) => s.stage === "closed",
+	reaches: (state) => state.stage === "closed",
 });
 
 export const fixed = m.eventually(Ticket, "Every ticket is fixed", {
-	reaches: (s) => s.stage === "fixed",
+	reaches: (state) => state.stage === "fixed",
 });
 
 export type State = m.Infer<typeof Ticket>;

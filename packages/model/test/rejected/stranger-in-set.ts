@@ -10,5 +10,5 @@ export const Cart = m.model("Cart", {
 });
 
 export const press = m.action(Cart, "the buyer presses Add", {
-  changes: (s) => ({ seen: s.seen.add("touch") }),
+  changes: (state) => ({ seen: state.seen.add("touch") }),
 });

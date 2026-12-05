@@ -8,14 +8,14 @@ export const Basket = m.model("Basket", {
 
 export const add = m.action(Basket, "an item goes in", {
 	input: { item: Item },
-	when: (s, { item }) => !s.items.has(item),
-	changes: (s, { item }) => ({ items: s.items.add(item) }),
+	when: (state, { item }) => !state.items.has(item),
+	changes: (state, { item }) => ({ items: state.items.add(item) }),
 });
 
 export const remove = m.action(Basket, "an item comes out", {
 	input: { item: Item },
-	when: (s, { item }) => s.items.has(item),
-	changes: (s, { item }) => ({ items: s.items.delete(item) }),
+	when: (state, { item }) => state.items.has(item),
+	changes: (state, { item }) => ({ items: state.items.delete(item) }),
 });
 
-export const counted = m.rule(Basket, "The basket holds at most four items", (s) => s.items.size <= 4);
+export const counted = m.rule(Basket, "The basket holds at most four items", (state) => state.items.size <= 4);

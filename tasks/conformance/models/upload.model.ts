@@ -7,60 +7,60 @@ export const Upload = m.model("Upload", {
 });
 
 export const send = m.action(Upload, "the app sends the file", {
-	when: (s) => s.call.isIdle && s.backoff.isIdle,
-	changes: (s) => ({ call: s.call.send() }),
+	when: (state) => state.call.isIdle && state.backoff.isIdle,
+	changes: (state) => ({ call: state.call.send() }),
 });
 
 export const succeed = m.action(Upload, "the server accepts the file", {
-	when: (s) => s.call.isPending,
-	changes: (s) => ({ call: s.call.succeed() }),
+	when: (state) => state.call.isPending,
+	changes: (state) => ({ call: state.call.succeed() }),
 });
 
 export const fail = m.action(Upload, "the server rejects the file", {
-	when: (s) => s.call.isPending,
-	changes: (s) => ({ call: s.call.fail() }),
+	when: (state) => state.call.isPending,
+	changes: (state) => ({ call: state.call.fail() }),
 });
 
 export const wait = m.action(Upload, "the app backs off before another try", {
-	when: (s) => s.call.hasFailed && s.tries.canRetry && s.backoff.isIdle,
-	changes: (s) => ({ call: s.call.reset(), backoff: s.backoff.start(), tries: s.tries.again() }),
+	when: (state) => state.call.hasFailed && state.tries.canRetry && state.backoff.isIdle,
+	changes: (state) => ({ call: state.call.reset(), backoff: state.backoff.start(), tries: state.tries.again() }),
 });
 
 export const wake = m.action(Upload, "the backoff timer fires", {
-	when: (s) => s.backoff.isRunning,
-	changes: (s) => ({ backoff: s.backoff.fire() }),
+	when: (state) => state.backoff.isRunning,
+	changes: (state) => ({ backoff: state.backoff.fire() }),
 });
 
 export const rearm = m.action(Upload, "the app clears the fired timer", {
-	when: (s) => s.backoff.hasFired,
-	changes: (s) => ({ backoff: s.backoff.reset() }),
+	when: (state) => state.backoff.hasFired,
+	changes: (state) => ({ backoff: state.backoff.reset() }),
 });
 
 export const abort = m.action(Upload, "the user starts over while the app waits", {
-	when: (s) => s.backoff.isRunning,
-	changes: (s) => ({ backoff: s.backoff.cancel(), tries: s.tries.reset() }),
+	when: (state) => state.backoff.isRunning,
+	changes: (state) => ({ backoff: state.backoff.cancel(), tries: state.tries.reset() }),
 });
 
 export const quiet = m.rule(
 	Upload,
 	"A settled call has no timer running",
-	(s) => !s.call.isSettled || s.backoff.isIdle,
+	(state) => !state.call.isSettled || state.backoff.isIdle,
 );
 
 export const waiting = m.rule(
 	Upload,
 	"While the timer is not idle the call is idle",
-	(s) => s.backoff.isIdle || s.call.isIdle,
+	(state) => state.backoff.isIdle || state.call.isIdle,
 );
 
 export const counted = m.rule(
 	Upload,
 	"The tries never pass the maximum",
-	(s) => s.tries.attempts <= 2 && (!s.tries.isExhausted || !s.tries.canRetry),
+	(state) => state.tries.attempts <= 2 && (!state.tries.isExhausted || !state.tries.canRetry),
 );
 
-export const sent = m.end(Upload, "The file is uploaded", (s) => s.call.hasSucceeded);
+export const sent = m.end(Upload, "The file is uploaded", (state) => state.call.hasSucceeded);
 
-export const spent = m.end(Upload, "Every try failed", (s) => s.call.hasFailed && s.tries.isExhausted);
+export const spent = m.end(Upload, "Every try failed", (state) => state.call.hasFailed && state.tries.isExhausted);
 
 export type State = m.Infer<typeof Upload>;

@@ -90,41 +90,41 @@ const bookingOptions = {
 const switcher = setup({
   types: {
     context: {} as { type: "a" | "b" },
-    events: {} as { type: "SET"; s: "a" | "b" | "c" } | { type: "FLIP"; s: "a" | "b" },
+    events: {} as { type: "SET"; state: "a" | "b" | "c" } | { type: "FLIP"; state: "a" | "b" },
   },
 }).createMachine({
   context: { type: "a" },
   on: {
     SET: {
-      guard: ({ event }) => event.s !== "c",
-      actions: assign({ type: ({ event }) => (event.s === "c" ? "a" : event.s) }),
+      guard: ({ event }) => event.state !== "c",
+      actions: assign({ type: ({ event }) => (event.state === "c" ? "a" : event.state) }),
     },
     FLIP: {
-      guard: ({ context, event }) => context.type !== event.s,
-      actions: assign({ type: ({ event }) => event.s }),
+      guard: ({ context, event }) => context.type !== event.state,
+      actions: assign({ type: ({ event }) => event.state }),
     },
   },
 });
 
 const switcherOptions = {
   name: "Switcher",
-  events: { SET: { s: m.enum(["a", "b", "c"]) }, FLIP: { s: m.enum(["a", "b"]) } },
+  events: { SET: { state: m.enum(["a", "b", "c"]) }, FLIP: { state: m.enum(["a", "b"]) } },
   context: { type: m.enum(["a", "b"]) },
 };
 
-test("a field may be named type, and a payload field s is renamed where it is a parameter", () => {
+test("a field may be named type, and a payload field state is renamed where it is a parameter", () => {
   const { text } = modelFileOf(switcher, switcherOptions);
   expect(text).toContain('  type: m.enum(["a", "b"]).initial("a"),');
-  expect(text).toContain("s_: m.Infer<typeof SET_s>");
-  expect(text).toContain("changes: (_, input) => ({ type: input.s }),");
+  expect(text).toContain("state_: m.Infer<typeof SET_state>");
+  expect(text).toContain("changes: (_, input) => ({ type: input.state }),");
 });
 
 test("a payload is copied into a field only where every value it declares fits the field", () => {
   const { text } = modelFileOf(switcher, switcherOptions);
   const set = text.slice(text.indexOf("export const SET"), text.indexOf("export const FLIP"));
-  expect(set).not.toContain("input.s })");
+  expect(set).not.toContain("input.state })");
   const flip = text.slice(text.indexOf("export const FLIP"));
-  expect(flip).toContain("({ type: input.s })");
+  expect(flip).toContain("({ type: input.state })");
 });
 
 const lampLeaving = (dim: null | undefined) =>
@@ -155,7 +155,7 @@ const lampOptions = {
 
 test("an optional boolean is tested against true and false, and a record field left undefined is written null", () => {
   const { text } = modelFileOf(lampLeaving(undefined), lampOptions);
-  expect(text).toContain("s.flag !== false");
+  expect(text).toContain("state.flag !== false");
   expect(text).toContain("spot: { lit: true, dim: null }");
 });
 
@@ -191,7 +191,7 @@ test("a rule that throws where the machine never goes is listed and is false the
   expect(written.threw.map(({ part, id, context }) => [part, id, context])).toEqual([
     ["rule", "small", { n: LAST }],
   ]);
-  expect(written.text).toContain('m.rule(Fragile, "The count is small", (s) => s.n !== 3)');
+  expect(written.text).toContain('m.rule(Fragile, "The count is small", (state) => state.n !== 3)');
 });
 
 test("an event type and a rule id that are not names are renamed, keeping the originals", () => {

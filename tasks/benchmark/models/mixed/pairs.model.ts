@@ -6,15 +6,15 @@ export const Pairs = m.model("Pairs", {
 });
 
 export const raiseB = m.action(Pairs, "the upper number goes up", {
-	when: (s) => s.b < 14,
-	changes: (s) => ({ b: s.b + 1 }),
+	when: (state) => state.b < 14,
+	changes: (state) => ({ b: state.b + 1 }),
 });
 
 export const raiseA = m.action(Pairs, "the lower number catches up by one", {
-	when: (s) => s.a < s.b,
-	changes: (s) => ({ a: s.a + 1 }),
+	when: (state) => state.a < state.b,
+	changes: (state) => ({ a: state.a + 1 }),
 });
 
-export const ordered = m.rule(Pairs, "The lower number never passes the upper", (s) => s.a <= s.b);
+export const ordered = m.rule(Pairs, "The lower number never passes the upper", (state) => state.a <= state.b);
 
-export const level = m.end(Pairs, "Both numbers are at the top", (s) => s.a === 14 && s.b === 14);
+export const level = m.end(Pairs, "Both numbers are at the top", (state) => state.a === 14 && state.b === 14);

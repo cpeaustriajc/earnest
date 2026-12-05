@@ -10,5 +10,5 @@ export const Cart = m.model("Cart", {
 });
 
 export const press = m.action(Cart, "the buyer presses Add", {
-  when: (s) => s.cta === "Add",
+  when: (state) => state.cta === "Add",
 });

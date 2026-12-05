@@ -28,7 +28,7 @@ test("a division by zero in a change is a fault, as the checker reports it", () 
   const Split = m.model("Split", { n: m.int(0, 3).initial(3), q: m.int(0, 3).initial(0) });
   const cut = m.action(Split, "the number is cut", {
     input: { by: m.int(0, 2) },
-    changes: (s, { by }) => ({ q: m.div(s.n, by) }),
+    changes: (state, { by }) => ({ q: m.div(state.n, by) }),
   });
   const found = explore(Split, { exports: { cut } });
   expect(found.states).toBe(3);
@@ -38,22 +38,25 @@ test("a division by zero in a change is a fault, as the checker reports it", () 
 
 test("a division of a negative number in a rule, an end and a when has a value, not a fault", () => {
   const Rule = m.model("Rule", { n: m.int(-1, 1).initial(-1) });
-  const rule = m.rule(Rule, "Rule", (s) => m.div(s.n, 1) !== 99);
+  const rule = m.rule(Rule, "Rule", (state) => m.div(state.n, 1) !== 99);
   const always = m.end(Rule, "Always", () => true);
   expect(messages(explore(Rule, { exports: { rule, always } }))).toStrictEqual([]);
   const When = m.model("When", { n: m.int(-1, 1).initial(-1) });
-  const inWhen = m.action(When, "when", { when: (s) => m.div(s.n, 1) === 0, changes: () => ({}) });
+  const inWhen = m.action(When, "when", {
+    when: (state) => m.div(state.n, 1) === 0,
+    changes: () => ({}),
+  });
   expect(messages(explore(When, { exports: { inWhen } }))).toStrictEqual([STUCK]);
   const Ended = m.model("Ended", { n: m.int(-1, 1).initial(-1) });
-  const over = m.end(Ended, "Over", (s) => m.div(s.n, 1) === 0);
+  const over = m.end(Ended, "Over", (state) => m.div(state.n, 1) === 0);
   expect(messages(explore(Ended, { exports: { over } }))).toStrictEqual([STUCK]);
 });
 
 test("replay reports the division fault of an action", () => {
   const Then = m.model("Then", { n: m.int(0, 2).initial(1), d: m.int(0, 1).initial(0) });
-  const share = m.action(Then, "share", { changes: (s) => ({ n: m.div(s.n, s.d) }) });
-  const state = (n: number) => [
-    { name: "n", value: n },
+  const share = m.action(Then, "share", { changes: (state) => ({ n: m.div(state.n, state.d) }) });
+  const state = (count: number) => [
+    { name: "n", value: count },
     { name: "d", value: 0 },
   ];
   const path = { start: state(1), steps: [{ action: "share", state: state(0) }] };

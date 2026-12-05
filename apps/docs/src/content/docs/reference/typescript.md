@@ -22,22 +22,22 @@ export const AddToCartFocus = m.model("AddToCartFocus", {
 
 export const press = m.action(AddToCartFocus, "the buyer presses Add", {
 	input: { by: Press },
-	when: (s, { by }) => s.cta === "Add" && (by === "mouse" || s.focus === "Add"),
+	when: (state, { by }) => state.cta === "Add" && (by === "mouse" || state.focus === "Add"),
 	changes: (_, { by }) => ({ cta: "Adding", pressBy: by, keyboardAdd: by === "keyboard" }),
 });
 
 export const focusLandsOnInCart = m.rule(
 	AddToCartFocus,
 	"After a keyboard add lands, focus is on In cart",
-	(s) => s.pressBy !== "keyboard" || s.cta !== "InCart" || s.focus === "InCart",
+	(state) => state.pressBy !== "keyboard" || state.cta !== "InCart" || state.focus === "InCart",
 );
 
-export const inCart = m.end(AddToCartFocus, "The item is in the cart", (s) => s.cta === "InCart");
+export const inCart = m.end(AddToCartFocus, "The item is in the cart", (state) => state.cta === "InCart");
 
 export const view = m.view(AddToCartFocus, {
 	title: "Add to cart focus",
-	state: (s) => `${s.cta}, focus on ${s.focus}`,
-	group: (s) => s.surface,
+	state: (state) => `${state.cta}, focus on ${state.focus}`,
+	group: (state) => state.surface,
 	step: { press: "press Add" },
 	colors: { broken: "#c62828" },
 });
@@ -66,7 +66,7 @@ A witness names steps the model must be able to take from every start state, and
 ```ts title="src/panel.model.ts"
 export const reopens = m.witness(Panel, "Open, show more, close, open: the panel opens on the first page", {
 	steps: [open, m.step(more, { by: "mouse" }), close, open],
-	expect: (s) => s.open && s.page === 1,
+	expect: (state) => state.open && state.page === 1,
 });
 ```
 
@@ -88,8 +88,8 @@ A rule about runs says that every run comes to a state where a condition is true
 
 ```ts title="src/cart.model.ts"
 export const offered = m.eventually(Cart, "Once approved, the cart offers checkout", {
-	after: (s) => s.approved,
-	reaches: (s) => s.offers,
+	after: (state) => state.approved,
+	reaches: (state) => state.offers,
 });
 ```
 
@@ -148,7 +148,7 @@ Allowed inside functions:
 ### Scoping, numbers, records, and nesting
 
 - **Unique names per scope:** Duplicate `const` declarations in the same scope, a `const` colliding with a function parameter, and duplicate parameter names (`(n, n) => ...`) are refused. Nested blocks and function parameters may shadow outer names.
-- **Lexical scoping:** An action input is in scope only inside a function that declares it, either destructured (`(s, { by }) => ...`) or as an object (`(s, input) => input.by`). `when` and `changes` may take different inputs; where a function does not take an input, that identifier refers to any top-level constant of the same name. A block `const` is scoped to the whole block, so reading it before its declaration or inside its own initializer (`const a = a + 1;`) is refused.
+- **Lexical scoping:** An action input is in scope only inside a function that declares it, either destructured (`(state, { by }) => ...`) or as an object (`(state, input) => input.by`). `when` and `changes` may take different inputs; where a function does not take an input, that identifier refers to any top-level constant of the same name. A block `const` is scoped to the whole block, so reading it before its declaration or inside its own initializer (`const a = a + 1;`) is refused.
 - **Numbers:** Numbers are exact JavaScript safe integers, from `-9007199254740991` to `9007199254740991` (`-(2^53 - 1)` to `2^53 - 1`). Literals, `m.int` bounds, and `m.oneOf` numbers outside this range are refused (and throw in `@earnestjs/model`). Computing a number outside this range during search is a `fault` (`"computes a number too large to hold"`) in rules, ends, `when`, `changes`, and helpers.
 - **Records:** A record literal matches a declared record when each field matches (optional fields accept a value or `null`). Records from conditional branches, `const` bindings, spread expressions, helper returns, or entries in `m.mapOf`, `m.setOf`, and `m.seqOf` unify into the declared record type. Unlike Rust, TypeScript records are structural: two records with the same fields have the same type.
 - **Nesting depth:** Expressions are parsed up to a nesting depth of `1000` (brackets, prefix operators, operator chains, and nested statements; characters inside strings, template literal text, or comments do not count). Deeper files are reported as `unreadable` without blocking other models in the run.
@@ -160,7 +160,7 @@ Any construct outside the allowed subset makes the file `unreadable`, including:
 - `await`, loops, `let`, assignments, `new`, classes, `fetch`, `Date`, `Math.random`, value imports other than `@earnestjs/model`, duplicate keys in an object literal, duplicate values in `m.enum` or `m.oneOf`, and undefined names (even inside unused constants).
 - **`%` and `%=`:** Use `m.rem(a, b)` instead. `m.rem` is JavaScript's `a % b`, with the sign of `a` (`m.rem(-7, 2)` is `-1`, `m.rem(7, -2)` is `1`), and faults on a zero divisor (`"takes a division or a remainder by zero"`) where `%` gives `NaN`, in both `earnest verify` and `@earnestjs/model`.
 - **`/` and `/=`:** Use `m.div(a, b)` instead. JavaScript `/` produces fractions; `m.div` is `Math.trunc(a / b)`, exact for every safe integer and the same as Rust's `/` (`m.div(-7, 2)` is `-3`, `m.div(-7, -2)` is `3`), and faults on a zero divisor in both `earnest verify` and `@earnestjs/model`. A Quint model floors instead; see [Division and remainder](/reference/quint/#division-and-remainder).
-- **Type assertions (`as`, `satisfies`, `<Type>value`) except `as const`, and postfix `!`:** These erase `null` at compile time without checking at runtime (`(s.o as number) < 3` evaluates `null < 3` as `true` in JavaScript). Use `m.some(value)` instead, which faults on `null` in both `earnest verify` and `@earnestjs/model`.
+- **Type assertions (`as`, `satisfies`, `<Type>value`) except `as const`, and postfix `!`:** These erase `null` at compile time without checking at runtime (`(state.o as number) < 3` evaluates `null < 3` as `true` in JavaScript). Use `m.some(value)` instead, which faults on `null` in both `earnest verify` and `@earnestjs/model`.
 
 ## Running a model in Node
 
@@ -186,11 +186,11 @@ import { search } from "@earnestjs/model";
 
 const found = search({
   starts: [{ gate: "Locked", paid: false }],
-  key: (s) => `${s.gate};${s.paid}`,
-  moves: (s) =>
-    s.gate === "Locked"
+  key: (state) => `${state.gate};${state.paid}`,
+  moves: (state) =>
+    state.gate === "Locked"
       ? [
-          ...(s.paid ? [] : [{ move: "pay", next: { ...s, paid: true } }]),
+          ...(state.paid ? [] : [{ move: "pay", next: { ...s, paid: true } }]),
           { move: "push", next: { ...s, gate: "Open" } },
         ]
       : [{ move: "enter", next: { gate: "Locked", paid: false } }],
@@ -198,7 +198,7 @@ const found = search({
     {
       id: "locked",
       says: "The gate stays locked until the visitor pays",
-      holds: (s) => s.gate === "Locked" || s.paid,
+      holds: (state) => state.gate === "Locked" || state.paid,
     },
   ],
 });
