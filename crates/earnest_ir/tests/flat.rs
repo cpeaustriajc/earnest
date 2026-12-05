@@ -3,7 +3,7 @@
 //! the same value or the same fault and the same note of numbers beyond 32 bits, through
 //! `eval`, `scalar` and `truth`, and inside a comparison or an equality.
 
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Order, Scalar, eval, truth};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Order, Scalar, eval, truth};
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Value};
 
 const SLOTS: usize = 4;
@@ -64,8 +64,8 @@ fn int(number: i64) -> Expression {
     Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 const MATHS: [Math; 5] = [
@@ -76,13 +76,13 @@ const MATHS: [Math; 5] = [
     Math::Remainder,
 ];
 
-fn unary_ops() -> [Op; 5] {
+fn unary_operators() -> [Operator; 5] {
     [
-        Op::Safe,
-        Op::Fit(IntType::U8),
-        Op::Fit(IntType::I32),
-        Op::Fit(IntType::U64),
-        Op::Negate,
+        Operator::Safe,
+        Operator::Fit(IntType::U8),
+        Operator::Fit(IntType::I32),
+        Operator::Fit(IntType::U64),
+        Operator::Negate,
     ]
 }
 
@@ -158,14 +158,20 @@ fn agrees_as_truth(expression: &Expression) {
 fn agrees_inside_conditions(expression: &Expression) {
     agrees(expression);
     for other in [int(3), Expression::Local(0), Expression::Field(7)] {
-        agrees_as_truth(&apply(Op::Equal, vec![expression.clone(), other.clone()]));
-        agrees_as_truth(&apply(Op::Differ, vec![other.clone(), expression.clone()]));
         agrees_as_truth(&apply(
-            Op::Order(Order::Less),
+            Operator::Equal,
             vec![expression.clone(), other.clone()],
         ));
         agrees_as_truth(&apply(
-            Op::Order(Order::GreaterOrEqual),
+            Operator::Differ,
+            vec![other.clone(), expression.clone()],
+        ));
+        agrees_as_truth(&apply(
+            Operator::Order(Order::Less),
+            vec![expression.clone(), other.clone()],
+        ));
+        agrees_as_truth(&apply(
+            Operator::Order(Order::GreaterOrEqual),
             vec![other, expression.clone()],
         ));
     }
@@ -193,17 +199,17 @@ fn grown(shuffle: &mut Shuffle, depth: usize, leaves: &[Expression]) -> Expressi
     }
     let inner = grown(shuffle, depth - 1, leaves);
     match shuffle.below(4) {
-        0 => apply(shuffle.pick(&unary_ops()), vec![inner]),
+        0 => apply(shuffle.pick(&unary_operators()), vec![inner]),
         1 => apply(
-            Op::Math(shuffle.pick(&MATHS)),
+            Operator::Math(shuffle.pick(&MATHS)),
             vec![shuffle.pick(leaves), inner],
         ),
         2 => apply(
-            Op::Math(shuffle.pick(&MATHS)),
+            Operator::Math(shuffle.pick(&MATHS)),
             vec![inner, grown(shuffle, depth / 2, leaves)],
         ),
         _ => apply(
-            Op::Math(shuffle.pick(&MATHS)),
+            Operator::Math(shuffle.pick(&MATHS)),
             vec![inner, shuffle.pick(leaves)],
         ),
     }
@@ -215,7 +221,10 @@ fn every_operation_of_two_leaves_gives_what_the_walk_gives() {
     for math in MATHS {
         for left in &leaves {
             for right in &leaves {
-                agrees(&apply(Op::Math(math), vec![left.clone(), right.clone()]));
+                agrees(&apply(
+                    Operator::Math(math),
+                    vec![left.clone(), right.clone()],
+                ));
             }
         }
     }
@@ -224,16 +233,16 @@ fn every_operation_of_two_leaves_gives_what_the_walk_gives() {
 #[test]
 fn every_bound_and_negation_of_a_leaf_or_an_operation_gives_what_the_walk_gives() {
     let leaves = leaves();
-    for op in unary_ops() {
+    for operator in unary_operators() {
         for leaf in &leaves {
-            agrees(&apply(op, vec![leaf.clone()]));
+            agrees(&apply(operator, vec![leaf.clone()]));
             for math in MATHS {
                 for other in [int(1), int(2), Expression::Field(3), Expression::Local(1)] {
-                    let inner = apply(Op::Math(math), vec![leaf.clone(), other.clone()]);
-                    agrees(&apply(op, vec![inner.clone()]));
-                    agrees(&apply(op, vec![apply(op, vec![inner])]));
-                    let reversed = apply(Op::Math(math), vec![other, leaf.clone()]);
-                    agrees(&apply(op, vec![reversed]));
+                    let inner = apply(Operator::Math(math), vec![leaf.clone(), other.clone()]);
+                    agrees(&apply(operator, vec![inner.clone()]));
+                    agrees(&apply(operator, vec![apply(operator, vec![inner])]));
+                    let reversed = apply(Operator::Math(math), vec![other, leaf.clone()]);
+                    agrees(&apply(operator, vec![reversed]));
                 }
             }
         }
@@ -259,18 +268,21 @@ fn a_remainder_or_a_quotient_of_a_sum_by_a_constant_gives_what_the_walk_gives() 
     for field in 0..=state().len() {
         for slot in 0..=SLOTS {
             let sum = apply(
-                Op::Safe,
+                Operator::Safe,
                 vec![apply(
-                    Op::Math(Math::Add),
+                    Operator::Math(Math::Add),
                     vec![Expression::Field(field), Expression::Local(slot)],
                 )],
             );
             for divisor in divisors {
                 for math in [Math::Remainder, Math::Divide] {
-                    let divided = apply(Op::Math(math), vec![sum.clone(), int(divisor)]);
-                    agrees(&apply(Op::Safe, vec![divided.clone()]));
-                    agrees(&apply(Op::Fit(IntType::U8), vec![divided]));
-                    agrees(&apply(Op::Math(math), vec![int(divisor), sum.clone()]));
+                    let divided = apply(Operator::Math(math), vec![sum.clone(), int(divisor)]);
+                    agrees(&apply(Operator::Safe, vec![divided.clone()]));
+                    agrees(&apply(Operator::Fit(IntType::U8), vec![divided]));
+                    agrees(&apply(
+                        Operator::Math(math),
+                        vec![int(divisor), sum.clone()],
+                    ));
                 }
             }
         }
@@ -291,14 +303,17 @@ fn operations_nested_three_and_four_deep_give_what_the_walk_gives() {
 fn a_wheel_that_turns_by_a_sum_and_a_remainder_gives_what_the_walk_gives() {
     let sum = |left: Expression, right: Expression| {
         apply(
-            Op::Safe,
-            vec![apply(Op::Math(Math::Add), vec![left, right])],
+            Operator::Safe,
+            vec![apply(Operator::Math(Math::Add), vec![left, right])],
         )
     };
     let hundred = |inner: Expression| {
         apply(
-            Op::Safe,
-            vec![apply(Op::Math(Math::Remainder), vec![inner, int(100)])],
+            Operator::Safe,
+            vec![apply(
+                Operator::Math(Math::Remainder),
+                vec![inner, int(100)],
+            )],
         )
     };
     for field in 0..=state().len() {

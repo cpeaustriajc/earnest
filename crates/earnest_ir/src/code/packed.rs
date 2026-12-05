@@ -1,7 +1,7 @@
 use super::Code;
 use super::num::Bound;
 use crate::eval::{arithmetic, compare};
-use crate::{Expression, Frame, Math, Op, Order};
+use crate::{Expression, Frame, Math, Operator, Order};
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
 
@@ -328,7 +328,7 @@ impl Term {
                     lowest: whole.lowest,
                 })
             }
-            Expression::Apply(Op::Math(math), arguments) => match arguments.as_slice() {
+            Expression::Apply(Operator::Math(math), arguments) => match arguments.as_slice() {
                 [left, right] => Some(Self::Math(Box::new(Arith {
                     math: *math,
                     left: Self::of(left, fields)?,
@@ -336,8 +336,10 @@ impl Term {
                 }))),
                 _ => None,
             },
-            Expression::Apply(Op::Safe, arguments) => Self::bounded(Bound::Safe, arguments, fields),
-            Expression::Apply(Op::Fit(ty), arguments) => {
+            Expression::Apply(Operator::Safe, arguments) => {
+                Self::bounded(Bound::Safe, arguments, fields)
+            }
+            Expression::Apply(Operator::Fit(ty), arguments) => {
                 Self::bounded(Bound::Fit(*ty), arguments, fields)
             }
             _ => None,
@@ -499,14 +501,18 @@ impl Test {
                     branches => Self::Choose(Box::new(branches)),
                 },
             ),
-            Expression::Apply(op, arguments) => match (op, arguments.as_slice()) {
-                (Op::Not, [inner]) => Some(match Self::of(inner, fields)? {
+            Expression::Apply(operator, arguments) => match (operator, arguments.as_slice()) {
+                (Operator::Not, [inner]) => Some(match Self::of(inner, fields)? {
                     Self::Const(flag) => Self::Const(!flag),
                     other => Self::Not(Box::new(other)),
                 }),
-                (Op::Order(order), [left, right]) => Self::order(*order, left, right, fields),
-                (Op::Equal, [left, right]) => Self::equality(left, right, Sense::Kept, fields),
-                (Op::Differ, [left, right]) => Self::equality(left, right, Sense::Turned, fields),
+                (Operator::Order(order), [left, right]) => Self::order(*order, left, right, fields),
+                (Operator::Equal, [left, right]) => {
+                    Self::equality(left, right, Sense::Kept, fields)
+                }
+                (Operator::Differ, [left, right]) => {
+                    Self::equality(left, right, Sense::Turned, fields)
+                }
                 _ => None,
             },
             _ => None,
@@ -877,25 +883,27 @@ impl Put {
     fn moved(expression: &Expression, into: Whole, fields: &Fields<'_>) -> Option<Self> {
         let (field, change) = match expression {
             Expression::Field(_) => (expression, 0),
-            Expression::Apply(Op::Safe, arguments) if into.within(Bound::Safe) => {
+            Expression::Apply(Operator::Safe, arguments) if into.within(Bound::Safe) => {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
-            Expression::Apply(Op::Fit(ty), arguments) if into.within(Bound::Fit(*ty)) => {
+            Expression::Apply(Operator::Fit(ty), arguments) if into.within(Bound::Fit(*ty)) => {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
-            Expression::Apply(Op::Math(Math::Add), arguments) => match arguments.as_slice() {
+            Expression::Apply(Operator::Math(Math::Add), arguments) => match arguments.as_slice() {
                 [field, Expression::Const(Value::Int(number))]
                 | [Expression::Const(Value::Int(number)), field] => {
                     (field.plain(), i128::from(*number))
                 }
                 _ => return None,
             },
-            Expression::Apply(Op::Math(Math::Subtract), arguments) => match arguments.as_slice() {
-                [field, Expression::Const(Value::Int(number))] => {
-                    (field.plain(), -i128::from(*number))
+            Expression::Apply(Operator::Math(Math::Subtract), arguments) => {
+                match arguments.as_slice() {
+                    [field, Expression::Const(Value::Int(number))] => {
+                        (field.plain(), -i128::from(*number))
+                    }
+                    _ => return None,
                 }
-                _ => return None,
-            },
+            }
             _ => return None,
         };
         let (from, whole) = fields.whole(field)?;
@@ -978,7 +986,7 @@ fn given(expression: &Expression, inputs: &[(usize, Value)]) -> Expression {
             |(_, value)| Expression::Const(value.clone()),
         ),
         Expression::Const(_) | Expression::Field(_) => expression.clone(),
-        Expression::Apply(op, arguments) => Expression::Apply(*op, each(arguments)),
+        Expression::Apply(operator, arguments) => Expression::Apply(*operator, each(arguments)),
         Expression::And(left, right) => Expression::And(boxed(left), boxed(right)),
         Expression::Or(left, right) => Expression::Or(boxed(left), boxed(right)),
         Expression::Choose(test, yes, no) => Expression::Choose(boxed(test), boxed(yes), boxed(no)),

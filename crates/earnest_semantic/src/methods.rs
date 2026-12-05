@@ -3,7 +3,9 @@ use super::types::{Binding, Scope, Type, Typed};
 use super::{Lowerer, Lowering};
 use earnest_ast::{Term, TermKind};
 use earnest_diagnostics::Place;
-use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use earnest_ir::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{IntType, Value};
 
 #[derive(Clone, Copy)]
@@ -33,61 +35,117 @@ struct Shelves {
     value: Type,
 }
 
-type Signature = (Op, Takes, Gives);
+type Signature = (Operator, Takes, Gives);
 
 fn set_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "has" => (Op::Set(SetOp::Has), Takes::Item, Gives::Bool),
-        "add" => (Op::Set(SetOp::Add), Takes::Item, Gives::Same),
-        "delete" => (Op::Set(SetOp::Delete), Takes::Item, Gives::Same),
-        "union" => (Op::Set(SetOp::Union), Takes::Same, Gives::Same),
-        "intersect" => (Op::Set(SetOp::Intersect), Takes::Same, Gives::Same),
-        "subtract" => (Op::Set(SetOp::Subtract), Takes::Same, Gives::Same),
-        "is_subset" => (Op::Set(SetOp::IsSubset), Takes::Same, Gives::Bool),
-        "size" => (Op::Set(SetOp::Size), Takes::Nothing, Gives::Int),
+        "has" => (Operator::Set(SetOperator::Has), Takes::Item, Gives::Bool),
+        "add" => (Operator::Set(SetOperator::Add), Takes::Item, Gives::Same),
+        "delete" => (Operator::Set(SetOperator::Delete), Takes::Item, Gives::Same),
+        "union" => (Operator::Set(SetOperator::Union), Takes::Same, Gives::Same),
+        "intersect" => (
+            Operator::Set(SetOperator::Intersect),
+            Takes::Same,
+            Gives::Same,
+        ),
+        "subtract" => (
+            Operator::Set(SetOperator::Subtract),
+            Takes::Same,
+            Gives::Same,
+        ),
+        "is_subset" => (
+            Operator::Set(SetOperator::IsSubset),
+            Takes::Same,
+            Gives::Bool,
+        ),
+        "size" => (Operator::Set(SetOperator::Size), Takes::Nothing, Gives::Int),
         _ => return None,
     })
 }
 
 fn map_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "has" => (Op::Map(MapOp::Has), Takes::Key, Gives::Bool),
-        "get" => (Op::Map(MapOp::Get), Takes::Key, Gives::OptionalValue),
-        "set" => (Op::Map(MapOp::Set), Takes::KeyAndValue, Gives::Same),
-        "delete" => (Op::Map(MapOp::Delete), Takes::Key, Gives::Same),
-        "size" => (Op::Map(MapOp::Size), Takes::Nothing, Gives::Int),
-        "keys" => (Op::Map(MapOp::Keys), Takes::Nothing, Gives::KeySet),
+        "has" => (Operator::Map(MapOperator::Has), Takes::Key, Gives::Bool),
+        "get" => (
+            Operator::Map(MapOperator::Get),
+            Takes::Key,
+            Gives::OptionalValue,
+        ),
+        "set" => (
+            Operator::Map(MapOperator::Set),
+            Takes::KeyAndValue,
+            Gives::Same,
+        ),
+        "delete" => (Operator::Map(MapOperator::Delete), Takes::Key, Gives::Same),
+        "size" => (Operator::Map(MapOperator::Size), Takes::Nothing, Gives::Int),
+        "keys" => (
+            Operator::Map(MapOperator::Keys),
+            Takes::Nothing,
+            Gives::KeySet,
+        ),
         _ => return None,
     })
 }
 
 fn seq_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Op::Seq(SeqOp::Size), Takes::Nothing, Gives::Int),
-        "get" => (Op::Seq(SeqOp::Get), Takes::Number, Gives::OptionalItem),
-        "first" => (Op::Seq(SeqOp::First), Takes::Nothing, Gives::OptionalItem),
-        "last" => (Op::Seq(SeqOp::Last), Takes::Nothing, Gives::OptionalItem),
-        "push" => (Op::Seq(SeqOp::Push), Takes::Item, Gives::Same),
-        "shift" => (Op::Seq(SeqOp::Shift), Takes::Nothing, Gives::Same),
-        "pop" => (Op::Seq(SeqOp::Pop), Takes::Nothing, Gives::Same),
-        "includes" => (Op::Seq(SeqOp::Includes), Takes::Item, Gives::Bool),
+        "size" => (Operator::Seq(SeqOperator::Size), Takes::Nothing, Gives::Int),
+        "get" => (
+            Operator::Seq(SeqOperator::Get),
+            Takes::Number,
+            Gives::OptionalItem,
+        ),
+        "first" => (
+            Operator::Seq(SeqOperator::First),
+            Takes::Nothing,
+            Gives::OptionalItem,
+        ),
+        "last" => (
+            Operator::Seq(SeqOperator::Last),
+            Takes::Nothing,
+            Gives::OptionalItem,
+        ),
+        "push" => (Operator::Seq(SeqOperator::Push), Takes::Item, Gives::Same),
+        "shift" => (
+            Operator::Seq(SeqOperator::Shift),
+            Takes::Nothing,
+            Gives::Same,
+        ),
+        "pop" => (Operator::Seq(SeqOperator::Pop), Takes::Nothing, Gives::Same),
+        "includes" => (
+            Operator::Seq(SeqOperator::Includes),
+            Takes::Item,
+            Gives::Bool,
+        ),
         _ => return None,
     })
 }
 
 fn queue_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Op::Seq(SeqOp::Size), Takes::Nothing, Gives::Int),
-        "head" => (Op::Seq(SeqOp::First), Takes::Nothing, Gives::OptionalItem),
-        "send" => (Op::Seq(SeqOp::Push), Takes::Item, Gives::Same),
-        "receive" => (Op::Seq(SeqOp::Shift), Takes::Nothing, Gives::Same),
-        "includes" => (Op::Seq(SeqOp::Includes), Takes::Item, Gives::Bool),
+        "size" => (Operator::Seq(SeqOperator::Size), Takes::Nothing, Gives::Int),
+        "head" => (
+            Operator::Seq(SeqOperator::First),
+            Takes::Nothing,
+            Gives::OptionalItem,
+        ),
+        "send" => (Operator::Seq(SeqOperator::Push), Takes::Item, Gives::Same),
+        "receive" => (
+            Operator::Seq(SeqOperator::Shift),
+            Takes::Nothing,
+            Gives::Same,
+        ),
+        "includes" => (
+            Operator::Seq(SeqOperator::Includes),
+            Takes::Item,
+            Gives::Bool,
+        ),
         _ => return None,
     })
 }
 
 fn is(expression: Expression, wanted: Expression) -> Expression {
-    apply(Op::Equal, vec![expression, wanted])
+    apply(Operator::Equal, vec![expression, wanted])
 }
 
 fn int(number: i64) -> Expression {
@@ -227,7 +285,7 @@ impl Lowerer<'_> {
         call: &Call<'_>,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
-        let (op, takes, gives) = signature;
+        let (operator, takes, gives) = signature;
         let mut arguments = vec![on];
         let mut same = shelves.same.clone();
         let size = Type::Int(self.size_type());
@@ -266,7 +324,7 @@ impl Lowerer<'_> {
             Gives::OptionalValue => self.found(&shelves.value, call)?,
             Gives::KeySet => Type::Set(Box::new(shelves.key.clone())),
         };
-        Ok(Typed::new(apply(op, arguments), ty))
+        Ok(Typed::new(apply(operator, arguments), ty))
     }
 
     pub(super) fn size_type(&self) -> Option<IntType> {
@@ -298,9 +356,9 @@ impl Lowerer<'_> {
             return self.signed(on, shelves, found, call, scope);
         }
         let size = if kind == Shelf::Set {
-            Op::Set(SetOp::Size)
+            Operator::Set(SetOperator::Size)
         } else {
-            Op::Seq(SeqOp::Size)
+            Operator::Seq(SeqOperator::Size)
         };
         let sweep = match call.name {
             "is_empty" => {
@@ -373,7 +431,7 @@ impl Lowerer<'_> {
         }
         if call.name == "is_empty" {
             self.arity(call, 0)?;
-            let empty = is(apply(Op::Map(MapOp::Size), vec![on]), int(0));
+            let empty = is(apply(Operator::Map(MapOperator::Size), vec![on]), int(0));
             return Ok(Typed::new(empty, Type::Bool));
         }
         Err(self.unknown(&shelves.same, call))
@@ -394,8 +452,11 @@ impl Lowerer<'_> {
         match call.name {
             "is_full" => {
                 self.arity(call, 0)?;
-                let size = apply(Op::Seq(SeqOp::Size), vec![on]);
-                let at_capacity = apply(Op::Order(Order::GreaterOrEqual), vec![size, int(full)]);
+                let size = apply(Operator::Seq(SeqOperator::Size), vec![on]);
+                let at_capacity = apply(
+                    Operator::Order(Order::GreaterOrEqual),
+                    vec![size, int(full)],
+                );
                 Ok(Typed::new(at_capacity, Type::Bool))
             }
             "clear" => {
@@ -424,15 +485,18 @@ impl Lowerer<'_> {
             }
             "is_some" => {
                 self.arity(call, 0)?;
-                Ok(Typed::new(apply(Op::Differ, vec![on, null]), Type::Bool))
+                Ok(Typed::new(
+                    apply(Operator::Differ, vec![on, null]),
+                    Type::Bool,
+                ))
             }
             "is_some_and" => {
                 self.arity(call, 1)?;
                 let (slot, body) = self.test(call, &inner, scope)?;
-                let present = apply(Op::Differ, vec![on.clone(), null]);
+                let present = apply(Operator::Differ, vec![on.clone(), null]);
                 let bound = Expression::Bind {
                     slot,
-                    value: Box::new(apply(Op::Unwrap, vec![on])),
+                    value: Box::new(apply(Operator::Unwrap, vec![on])),
                     body: Box::new(body),
                 };
                 Ok(Typed::new(
@@ -441,7 +505,7 @@ impl Lowerer<'_> {
                 ))
             }
             _ => {
-                let unwrapped = Typed::new(apply(Op::Unwrap, vec![on]), inner);
+                let unwrapped = Typed::new(apply(Operator::Unwrap, vec![on]), inner);
                 self.method(unwrapped, call.name, call.arguments, call.place, scope)
             }
         }
@@ -463,7 +527,7 @@ impl Lowerer<'_> {
         self.arity(call, usize::from(takes_owner))?;
         if takes_owner {
             let given = self.argument(call, 0, owner, scope)?;
-            let held = apply(Op::SomeOf, vec![given.expression]);
+            let held = apply(Operator::SomeOf, vec![given.expression]);
             return Ok(if call.name == "acquire" {
                 Typed::new(held, lock)
             } else {
@@ -472,7 +536,10 @@ impl Lowerer<'_> {
         }
         match call.name {
             "is_free" => Ok(Typed::new(is(on, null), Type::Bool)),
-            "is_held" => Ok(Typed::new(apply(Op::Differ, vec![on, null]), Type::Bool)),
+            "is_held" => Ok(Typed::new(
+                apply(Operator::Differ, vec![on, null]),
+                Type::Bool,
+            )),
             "holder" => Ok(Typed::new(on, Type::optional(owner.clone()))),
             "release" => Ok(Typed::new(null, lock)),
             _ => Err(self.unknown(&lock, call)),
@@ -482,7 +549,7 @@ impl Lowerer<'_> {
     fn on_plain_lock(&mut self, on: Expression, call: &Call<'_>) -> Lowering<Typed> {
         let lock = Type::Lock(None);
         let lowered = match call.name {
-            "is_free" => Typed::new(apply(Op::Not, vec![on]), Type::Bool),
+            "is_free" => Typed::new(apply(Operator::Not, vec![on]), Type::Bool),
             "is_held" => Typed::new(on, Type::Bool),
             "acquire" => Typed::new(Expression::Const(Value::Bool(true)), lock),
             "release" => Typed::new(Expression::Const(Value::Bool(false)), lock),
@@ -550,14 +617,14 @@ impl Lowerer<'_> {
         let lowered = match call.name {
             "attempts" => Typed::new(on, Type::Int(self.size_type())),
             "can_retry" => Typed::new(
-                apply(Op::Order(Order::Less), vec![on, int(most)]),
+                apply(Operator::Order(Order::Less), vec![on, int(most)]),
                 Type::Bool,
             ),
             "is_exhausted" => Typed::new(
-                apply(Op::Order(Order::GreaterOrEqual), vec![on, int(most)]),
+                apply(Operator::Order(Order::GreaterOrEqual), vec![on, int(most)]),
                 Type::Bool,
             ),
-            "again" => Typed::new(apply(Op::Math(Math::Add), vec![on, int(1)]), retry),
+            "again" => Typed::new(apply(Operator::Math(Math::Add), vec![on, int(1)]), retry),
             "reset" => Typed::new(int(0), retry),
             _ => return Err(self.unknown(&retry, call)),
         };

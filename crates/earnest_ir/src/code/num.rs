@@ -2,7 +2,7 @@ use super::chain::Chain;
 use super::shared::Shared;
 use super::val::Val;
 use crate::eval::{OWN_SLOT, arithmetic, is_safe, wrong_or_null};
-use crate::{Expression, Fault, Frame, Math, Op};
+use crate::{Expression, Fault, Frame, Math, Operator};
 use earnest_value::{IntType, Value};
 
 #[derive(Clone, Copy, Debug)]
@@ -139,12 +139,12 @@ impl Num {
     }
 
     fn tree(expression: &Expression, shared: &Shared) -> Option<Self> {
-        let Expression::Apply(op, arguments) = expression else {
+        let Expression::Apply(operator, arguments) = expression else {
             return None;
         };
-        Some(match (op, arguments.as_slice()) {
+        Some(match (operator, arguments.as_slice()) {
             (
-                Op::Math(math),
+                Operator::Math(math),
                 [
                     Expression::Field(field),
                     Expression::Const(Value::Int(number)),
@@ -155,15 +155,15 @@ impl Num {
                 field: *field,
                 number: *number,
             },
-            (Op::Math(math), [left, right]) => Self::Math {
+            (Operator::Math(math), [left, right]) => Self::Math {
                 math: *math,
                 bound: Bound::Any,
                 left: Operand::of(left, shared),
                 right: Operand::of(right, shared),
             },
-            (Op::Safe, [inner]) => Self::bounded(Bound::Safe, inner, shared),
-            (Op::Fit(ty), [inner]) => Self::bounded(Bound::Fit(*ty), inner, shared),
-            (Op::Negate, [inner]) => Self::Negate(Operand::of(inner, shared)),
+            (Operator::Safe, [inner]) => Self::bounded(Bound::Safe, inner, shared),
+            (Operator::Fit(ty), [inner]) => Self::bounded(Bound::Fit(*ty), inner, shared),
+            (Operator::Negate, [inner]) => Self::Negate(Operand::of(inner, shared)),
             _ => return None,
         })
     }

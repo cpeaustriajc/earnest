@@ -4,7 +4,7 @@ use crate::build::{
     seq_of, seq_shape, spread, starting, take, text,
 };
 use earnest_ast::{ActionDraft, Draft, Shape, Term};
-use earnest_ir::{Expression, Model, Op};
+use earnest_ir::{Expression, Model, Operator};
 use earnest_value::Value;
 
 fn guest() -> Shape {
@@ -39,7 +39,7 @@ fn wrapped(expression: &Expression) -> usize {
         all.iter().map(|(_, each)| wrapped(each)).sum()
     };
     match expression {
-        Expression::Apply(Op::SomeOf, operands) => 1 + inside(operands),
+        Expression::Apply(Operator::SomeOf, operands) => 1 + inside(operands),
         Expression::Apply(_, operands)
         | Expression::SetOf(operands)
         | Expression::SeqOf(operands) => inside(operands),

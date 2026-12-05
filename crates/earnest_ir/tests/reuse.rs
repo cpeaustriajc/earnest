@@ -3,7 +3,7 @@
 //! depends on the state and the slots it reads alone, and it must put every input again when an
 //! expression may overwrite the slot of one. These cases pin both answers.
 
-use earnest_ir::{Action, Code, Expression, Input, Math, Op, Order, Shelf, Sweep};
+use earnest_ir::{Action, Code, Expression, Input, Math, Operator, Order, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 
 fn code(expression: Expression) -> Code {
@@ -21,7 +21,7 @@ fn input(name: &str, slot: usize) -> Input {
 }
 
 fn sum(left: Expression, right: Expression) -> Expression {
-    Expression::Apply(Op::Math(Math::Add), vec![left, right])
+    Expression::Apply(Operator::Math(Math::Add), vec![left, right])
 }
 
 fn action(inputs: Vec<Input>, guard: Expression, updates: Vec<Expression>) -> Action {
@@ -72,7 +72,7 @@ fn an_expression_that_reads_slots_names_each_once_in_order() {
 #[test]
 fn an_expression_that_reads_only_fields_reads_no_slot() {
     let fields = Expression::Apply(
-        Op::Order(Order::Less),
+        Operator::Order(Order::Less),
         vec![
             Expression::Field(0),
             sum(Expression::Field(1), Expression::Const(Value::Int(2))),
@@ -111,7 +111,7 @@ fn an_action_that_only_reads_its_inputs_overwrites_none() {
     let plain = action(
         vec![input("a", 0), input("b", 1)],
         Expression::Apply(
-            Op::Order(Order::Less),
+            Operator::Order(Order::Less),
             vec![Expression::Local(1), Expression::Const(Value::Int(1))],
         ),
         vec![sum(Expression::Field(0), Expression::Local(0))],

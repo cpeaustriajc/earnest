@@ -2,7 +2,7 @@ use crate::build::{Sketch, apply, below, both, int, is, is_not, not, plus, steps
 use earnest_check::{
     FieldStorage, FindingKind, Limits, Outcome, Status, Verdict, explore, packing,
 };
-use earnest_ir::{Code, Expression, MapOp, Math, Model, Op, Order, Pick, SetOp};
+use earnest_ir::{Code, Expression, MapOperator, Math, Model, Operator, Order, Pick, SetOperator};
 use earnest_value::{Domain, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,8 +20,8 @@ fn set_of(numbers: &[i64]) -> Value {
     )
 }
 
-fn set_op(op: SetOp, set: &Expression, item: Expression) -> Expression {
-    Expression::Apply(Op::Set(op), vec![set.clone(), item])
+fn set_operator(operator: SetOperator, set: &Expression, item: Expression) -> Expression {
+    Expression::Apply(Operator::Set(operator), vec![set.clone(), item])
 }
 
 fn picked(mut model: Model, picks: &[(usize, usize, Expression)]) -> Model {
@@ -53,12 +53,16 @@ fn serving(stops: Stops) -> Model {
         yes(),
         &[(
             &pending,
-            set_op(SetOp::Delete, &pending, Expression::Local(WHO)),
+            set_operator(SetOperator::Delete, &pending, Expression::Local(WHO)),
         )],
     );
     sketch.rule(
         "twoIsNotServedFirst",
-        apply(Op::Differ, &pending, Expression::Const(set_of(&[1, 3]))),
+        apply(
+            Operator::Differ,
+            &pending,
+            Expression::Const(set_of(&[1, 3])),
+        ),
     );
     if stops == Stops::Anywhere {
         sketch.end("anywhere", yes());
@@ -71,25 +75,25 @@ fn grows(jobs: usize, max_states: usize) -> Outcome {
     let mut sketch = Sketch::new();
     let seen = sketch.field("seen", Domain::Any, vec![set_of(&[0])]);
     let last = sketch.field("last", Domain::Any, vec![Value::Int(0)]);
-    let next = apply(Op::Math(Math::Add), &Expression::Local(WHO), int(1));
+    let next = apply(Operator::Math(Math::Add), &Expression::Local(WHO), int(1));
     sketch.action_with(
         "extend",
         &[("x", Vec::new())],
         apply(
-            Op::Order(Order::Less),
+            Operator::Order(Order::Less),
             &Expression::Local(WHO),
             int(GROWN_TO - 1),
         ),
         &[
-            (&seen, set_op(SetOp::Add, &seen, next)),
+            (&seen, set_operator(SetOperator::Add, &seen, next)),
             (&last, Expression::Local(WHO)),
         ],
     );
     sketch.rule(
         "belowForty",
         apply(
-            Op::Order(Order::Less),
-            &Expression::Apply(Op::Set(SetOp::Size), vec![seen.clone()]),
+            Operator::Order(Order::Less),
+            &Expression::Apply(Operator::Set(SetOperator::Size), vec![seen.clone()]),
             int(GROWN_TO),
         ),
     );
@@ -152,19 +156,23 @@ fn a_set_may_read_an_earlier_input_of_the_same_action() {
     sketch.action_with(
         "add",
         &[("who", Vec::new()), ("by", Vec::new())],
-        apply(Op::Order(Order::Less), &total, int(100)),
+        apply(Operator::Order(Order::Less), &total, int(100)),
         &[(
             &total,
             apply(
-                Op::Math(Math::Add),
-                &apply(Op::Math(Math::Multiply), &Expression::Local(WHO), int(10)),
+                Operator::Math(Math::Add),
+                &apply(
+                    Operator::Math(Math::Multiply),
+                    &Expression::Local(WHO),
+                    int(10),
+                ),
                 Expression::Local(BY),
             ),
         )],
     );
     sketch.end("anywhere", yes());
-    let up_to_limit = Expression::Apply(Op::Interval, vec![int(1), limit]);
-    let up_to_who = Expression::Apply(Op::Interval, vec![int(0), Expression::Local(WHO)]);
+    let up_to_limit = Expression::Apply(Operator::Interval, vec![int(1), limit]);
+    let up_to_who = Expression::Apply(Operator::Interval, vec![int(0), Expression::Local(WHO)]);
     let model = picked(sketch.model(), &[(0, WHO, up_to_limit), (0, BY, up_to_who)]);
     let outcome = explore(&model, &Limits::default());
     assert_eq!(
@@ -272,23 +280,31 @@ fn taking(padding: usize, jobs: usize, max_states: usize) -> Outcome {
     let cap = sketch.field("cap", Domain::Any, vec![Value::Int(0)]);
     let clock = sketch.field("clock", Domain::Any, vec![Value::Int(0)]);
     let padded = Expression::Apply(
-        Op::Set(SetOp::Size),
+        Operator::Set(SetOperator::Size),
         vec![Expression::SetOf(vec![pending.clone(); padding])],
     );
     sketch.action_with(
         "take",
         &[("who", Vec::new())],
         Expression::And(
-            Box::new(apply(Op::Differ, &Expression::Local(WHO), cap.clone())),
-            Box::new(apply(Op::Equal, &padded, int(1))),
+            Box::new(apply(
+                Operator::Differ,
+                &Expression::Local(WHO),
+                cap.clone(),
+            )),
+            Box::new(apply(Operator::Equal, &padded, int(1))),
         ),
         &[(
             &pending,
-            set_op(SetOp::Delete, &pending, Expression::Local(WHO)),
+            set_operator(SetOperator::Delete, &pending, Expression::Local(WHO)),
         )],
     );
     sketch.action("raise", below(&cap, 2), &[(&cap, plus(&cap, 1))]);
-    let untouched = apply(Op::Equal, &pending, Expression::Const(set_of(&[1, 2, 3])));
+    let untouched = apply(
+        Operator::Equal,
+        &pending,
+        Expression::Const(set_of(&[1, 2, 3])),
+    );
     sketch.action(
         "tick",
         both(below(&clock, 3), untouched),
@@ -297,7 +313,7 @@ fn taking(padding: usize, jobs: usize, max_states: usize) -> Outcome {
     sketch.rule(
         "somethingIsLeftOnceTheCapIsTwo",
         not(&both(
-            apply(Op::Equal, &pending, Expression::Const(set_of(&[]))),
+            apply(Operator::Equal, &pending, Expression::Const(set_of(&[]))),
             is(&cap, 2),
         )),
     );
@@ -380,18 +396,21 @@ fn wide_map(far: i64) -> Value {
 }
 
 fn far_of(wide: &Expression) -> Expression {
-    apply(Op::Map(MapOp::Get), wide, int(FAR_KEY))
+    apply(Operator::Map(MapOperator::Get), wide, int(FAR_KEY))
 }
 
 fn with_far(wide: Expression, value: Expression) -> Expression {
-    Expression::Apply(Op::Map(MapOp::Set), vec![wide, int(FAR_KEY), value])
+    Expression::Apply(
+        Operator::Map(MapOperator::Set),
+        vec![wide, int(FAR_KEY), value],
+    )
 }
 
 fn padded_by(padding: usize, read: &Expression) -> Expression {
     apply(
-        Op::Equal,
+        Operator::Equal,
         &Expression::Apply(
-            Op::Set(SetOp::Size),
+            Operator::Set(SetOperator::Size),
             vec![Expression::SetOf(vec![read.clone(); padding])],
         ),
         int(1),
@@ -454,7 +473,7 @@ fn over_a_wide_field(wide: Wide, padding: usize) -> Model {
                     &map,
                     with_far(
                         map.clone(),
-                        apply(Op::Math(Math::Add), &far, Expression::Local(WHO)),
+                        apply(Operator::Math(Math::Add), &far, Expression::Local(WHO)),
                     ),
                 )],
             );

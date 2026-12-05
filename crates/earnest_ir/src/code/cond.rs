@@ -2,7 +2,7 @@ use super::num::{Operand, Stop, int_at, pair};
 use super::shared::Shared;
 use super::val::{Binding, Place, Val};
 use crate::eval::{as_bool, compare};
-use crate::{Expression, Fault, Frame, Op, Order};
+use crate::{Expression, Fault, Frame, Operator, Order};
 use earnest_value::Value;
 use std::mem::{Discriminant, discriminant};
 
@@ -93,9 +93,9 @@ impl Cond {
                 let binding = Binding::of(*slot, value, Self::of(body, shared), shared);
                 Some(Self::Bind(Box::new(binding)))
             }
-            Expression::Apply(op, arguments) => match (op, arguments.as_slice()) {
+            Expression::Apply(operator, arguments) => match (operator, arguments.as_slice()) {
                 (
-                    Op::Order(order),
+                    Operator::Order(order),
                     [
                         Expression::Field(field),
                         Expression::Const(Value::Int(number)),
@@ -105,18 +105,18 @@ impl Cond {
                     field: *field,
                     number: *number,
                 }),
-                (Op::Order(order), [left, right]) => Some(Self::Order {
+                (Operator::Order(order), [left, right]) => Some(Self::Order {
                     order: *order,
                     left: Operand::of(left, shared),
                     right: Operand::of(right, shared),
                 }),
-                (Op::Equal, [left, right]) => {
+                (Operator::Equal, [left, right]) => {
                     Some(Self::equality(left, right, Wanted::Equal, shared))
                 }
-                (Op::Differ, [left, right]) => {
+                (Operator::Differ, [left, right]) => {
                     Some(Self::equality(left, right, Wanted::Different, shared))
                 }
-                (Op::Not, [inner]) => Some(Self::Not(Box::new(Self::of(inner, shared)))),
+                (Operator::Not, [inner]) => Some(Self::Not(Box::new(Self::of(inner, shared)))),
                 _ => None,
             },
             _ => None,

@@ -1,6 +1,8 @@
 use crate::json::{Expression as Quint, Scheme};
 use crate::reader::{Read, Reader, endless};
-use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use earnest_ir::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{MOST_VALUES_LISTED, Sym, Value};
 use std::collections::BTreeSet;
 
@@ -11,7 +13,7 @@ const MOST_POWERSET_ITEMS: u32 = MOST_VALUES_LISTED.ilog2();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Data {
-    Apply(Op, usize),
+    Apply(Operator, usize),
     Record,
     Field,
     With,
@@ -43,7 +45,7 @@ pub(crate) enum Data {
 }
 
 pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
-    let set = |op| Data::Apply(Op::Set(op), 2);
+    let set = |operator| Data::Apply(Operator::Set(operator), 2);
     let found = match opcode {
         "Rec" => Data::Record,
         "field" => Data::Field,
@@ -58,11 +60,11 @@ pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
         "Map" => Data::Map,
         "contains" => Data::Contains,
         "in" => Data::In,
-        "union" => set(SetOp::Union),
-        "intersect" => set(SetOp::Intersect),
-        "exclude" => set(SetOp::Subtract),
+        "union" => set(SetOperator::Union),
+        "intersect" => set(SetOperator::Intersect),
+        "exclude" => set(SetOperator::Subtract),
         "subseteq" => Data::Subset,
-        "size" => Data::Apply(Op::Set(SetOp::Size), 1),
+        "size" => Data::Apply(Operator::Set(SetOperator::Size), 1),
         "filter" => Data::Sweep(Sweep::Filter, Shelf::Set),
         "exists" => Data::Sweep(Sweep::Some, Shelf::Set),
         "forall" => Data::Sweep(Sweep::Every, Shelf::Set),
@@ -73,28 +75,28 @@ pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
         "flatten" => Data::Flatten,
         "powerset" => Data::Powerset,
         "isFinite" => Data::IsFinite,
-        "to" => Data::Apply(Op::Interval, 2),
-        "get" => Data::Apply(Op::Map(MapOp::MustGet), 2),
-        "keys" => Data::Apply(Op::Map(MapOp::Keys), 1),
-        "put" => Data::Apply(Op::Map(MapOp::Set), 3),
-        "set" => Data::Apply(Op::Map(MapOp::Replace), 3),
+        "to" => Data::Apply(Operator::Interval, 2),
+        "get" => Data::Apply(Operator::Map(MapOperator::MustGet), 2),
+        "keys" => Data::Apply(Operator::Map(MapOperator::Keys), 1),
+        "put" => Data::Apply(Operator::Map(MapOperator::Set), 3),
+        "set" => Data::Apply(Operator::Map(MapOperator::Replace), 3),
         "setBy" => Data::SetBy,
         "mapBy" => Data::MapBy,
         "setToMap" => Data::SetToMap,
-        "append" => Data::Apply(Op::Seq(SeqOp::Push), 2),
-        "concat" => Data::Apply(Op::Seq(SeqOp::Concat), 2),
-        "head" => Data::Apply(Op::Seq(SeqOp::Head), 1),
-        "tail" => Data::Apply(Op::Seq(SeqOp::Tail), 1),
-        "length" => Data::Apply(Op::Seq(SeqOp::Size), 1),
-        "nth" => Data::Apply(Op::Seq(SeqOp::Nth), 2),
+        "append" => Data::Apply(Operator::Seq(SeqOperator::Push), 2),
+        "concat" => Data::Apply(Operator::Seq(SeqOperator::Concat), 2),
+        "head" => Data::Apply(Operator::Seq(SeqOperator::Head), 1),
+        "tail" => Data::Apply(Operator::Seq(SeqOperator::Tail), 1),
+        "length" => Data::Apply(Operator::Seq(SeqOperator::Size), 1),
+        "nth" => Data::Apply(Operator::Seq(SeqOperator::Nth), 2),
         "indices" => Data::Indices,
         "getOnlyElement" => Data::Only,
         "fieldNames" => Data::FieldNames,
         "foldr" => Data::FoldRight,
-        "replaceAt" => Data::Apply(Op::Seq(SeqOp::ReplaceAt), 3),
-        "slice" => Data::Apply(Op::Seq(SeqOp::Slice), 3),
+        "replaceAt" => Data::Apply(Operator::Seq(SeqOperator::ReplaceAt), 3),
+        "slice" => Data::Apply(Operator::Seq(SeqOperator::Slice), 3),
         "range" => Data::UpTo,
-        "ipow" => Data::Apply(Op::Power, 2),
+        "ipow" => Data::Apply(Operator::Power, 2),
         _ => return None,
     };
     Some(found)
@@ -110,11 +112,11 @@ const NO_MORE_FIELDS: &str = "empty";
 fn member(name: &str, item: Expression) -> Expression {
     if name == NATURALS {
         apply(
-            Op::Order(Order::GreaterOrEqual),
+            Operator::Order(Order::GreaterOrEqual),
             vec![item, Expression::Const(Value::Int(0))],
         )
     } else {
-        apply(Op::Equal, vec![item.clone(), item])
+        apply(Operator::Equal, vec![item.clone(), item])
     }
 }
 
@@ -133,8 +135,8 @@ fn boxed(expression: Expression) -> Box<Expression> {
     Box::new(expression)
 }
 
-fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 fn empty_set() -> Expression {
@@ -327,9 +329,9 @@ impl<'a> Reader<'a> {
 
     fn built(&mut self, data: Data, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
         match data {
-            Data::Apply(op, wanted) => {
+            Data::Apply(operator, wanted) => {
                 self.given(opcode, args, wanted)?;
-                Ok(apply(op, self.each(args)?))
+                Ok(apply(operator, self.each(args)?))
             }
             Data::Record => self.record(args, opcode),
             Data::Field => {
@@ -422,11 +424,14 @@ impl<'a> Reader<'a> {
                 let carried = self.carried();
                 let image = self.under(lambda, vec![carried.item()])?;
                 let (start, body) = if data == Data::SetMap {
-                    let added = apply(Op::Set(SetOp::Add), vec![carried.total(), image]);
+                    let added = apply(
+                        Operator::Set(SetOperator::Add),
+                        vec![carried.total(), image],
+                    );
                     (empty_set(), added)
                 } else {
                     let put = vec![carried.total(), carried.item(), image];
-                    (empty_map(), apply(Op::Map(MapOp::Set), put))
+                    (empty_map(), apply(Operator::Map(MapOperator::Set), put))
                 };
                 Ok(Self::folded(&carried, source, start, body))
             }
@@ -447,7 +452,10 @@ impl<'a> Reader<'a> {
                 self.given(opcode, args, 1)?;
                 let source = self.pure(&args[0])?;
                 let carried = self.carried();
-                let body = apply(Op::Set(SetOp::Union), vec![carried.total(), carried.item()]);
+                let body = apply(
+                    Operator::Set(SetOperator::Union),
+                    vec![carried.total(), carried.item()],
+                );
                 Ok(Self::folded(&carried, source, empty_set(), body))
             }
             Data::SetToMap => {
@@ -456,7 +464,7 @@ impl<'a> Reader<'a> {
                 let carried = self.carried();
                 let (key, value) = (self.position(1), self.position(2));
                 let body = apply(
-                    Op::Map(MapOp::Once),
+                    Operator::Map(MapOperator::Once),
                     vec![
                         carried.total(),
                         Expression::Get(boxed(carried.item()), key),
@@ -472,19 +480,19 @@ impl<'a> Reader<'a> {
             Data::IsFinite => {
                 self.given(opcode, args, 1)?;
                 let source = self.pure(&args[0])?;
-                Ok(apply(Op::Equal, vec![source.clone(), source]))
+                Ok(apply(Operator::Equal, vec![source.clone(), source]))
             }
             Data::SetBy => self.set_by(opcode, args),
             Data::Indices => {
                 self.given(opcode, args, 1)?;
                 let list = self.pure(&args[0])?;
-                let size = apply(Op::Seq(SeqOp::Size), vec![list]);
+                let size = apply(Operator::Seq(SeqOperator::Size), vec![list]);
                 let highest = apply(
-                    Op::Math(Math::Subtract),
+                    Operator::Math(Math::Subtract),
                     vec![size, Expression::Const(Value::Int(1))],
                 );
                 Ok(apply(
-                    Op::Interval,
+                    Operator::Interval,
                     vec![Expression::Const(Value::Int(0)), highest],
                 ))
             }
@@ -505,7 +513,7 @@ impl<'a> Reader<'a> {
 
     fn within(ends: [usize; 2], item: Expression) -> Expression {
         let [lo, hi] = ends;
-        let order = |order, left, right| apply(Op::Order(order), vec![left, right]);
+        let order = |order, left, right| apply(Operator::Order(order), vec![left, right]);
         Expression::And(
             boxed(order(
                 Order::LessOrEqual,
@@ -531,7 +539,7 @@ impl<'a> Reader<'a> {
         let item = self.pure(item)?;
         let Some((ends, values)) = self.bound_ends(set)? else {
             let set = self.pure(set)?;
-            return Ok(apply(Op::Set(SetOp::Has), vec![set, item]));
+            return Ok(apply(Operator::Set(SetOperator::Has), vec![set, item]));
         };
         let slot = self.fresh();
         let test = Self::within(ends, Expression::Local(slot));
@@ -546,7 +554,10 @@ impl<'a> Reader<'a> {
         let items = self.pure(items)?;
         let Some((ends, values)) = self.bound_ends(set)? else {
             let set = self.pure(set)?;
-            return Ok(apply(Op::Set(SetOp::IsSubset), vec![items, set]));
+            return Ok(apply(
+                Operator::Set(SetOperator::IsSubset),
+                vec![items, set],
+            ));
         };
         let slot = self.fresh();
         let every = Expression::Sweep {
@@ -563,10 +574,10 @@ impl<'a> Reader<'a> {
         let values = vec![self.pure(start)?, self.pure(end)?];
         let ends = [self.fresh(), self.fresh()];
         let [lo, hi] = ends.map(Expression::Local);
-        let counts_up = apply(Op::Order(Order::Less), vec![lo.clone(), hi.clone()]);
+        let counts_up = apply(Operator::Order(Order::Less), vec![lo.clone(), hi.clone()]);
         let chosen = Expression::Choose(
             boxed(counts_up),
-            boxed(apply(Op::Ascending, vec![lo, hi])),
+            boxed(apply(Operator::Ascending, vec![lo, hi])),
             boxed(Expression::SeqOf(Vec::new())),
         );
         Ok(Self::bound(ends, values, chosen))
@@ -603,7 +614,7 @@ impl<'a> Reader<'a> {
         let lambda = self.lambda(&args[2], 2, opcode)?;
         let flipped = self.carried();
         let reversed = apply(
-            Op::Seq(SeqOp::Concat),
+            Operator::Seq(SeqOperator::Concat),
             vec![Expression::SeqOf(vec![flipped.item()]), flipped.total()],
         );
         let backwards = Self::folded_as(
@@ -631,15 +642,21 @@ impl<'a> Reader<'a> {
         let carried = self.carried();
         let key = Expression::Const(Value::Int(ONLY_KEY));
         let keyed = apply(
-            Op::Map(MapOp::Set),
+            Operator::Map(MapOperator::Set),
             vec![carried.total(), key, carried.item()],
         );
         let by_size = Self::folded(&carried, Expression::Local(slot), empty_map(), keyed);
-        let size = apply(Op::Set(SetOp::Size), vec![Expression::Local(slot)]);
+        let size = apply(
+            Operator::Set(SetOperator::Size),
+            vec![Expression::Local(slot)],
+        );
         Ok(Expression::Bind {
             slot,
             value: boxed(source),
-            body: boxed(apply(Op::Map(MapOp::MustGet), vec![by_size, size])),
+            body: boxed(apply(
+                Operator::Map(MapOperator::MustGet),
+                vec![by_size, size],
+            )),
         })
     }
 
@@ -692,11 +709,17 @@ impl<'a> Reader<'a> {
         let lambda = self.lambda(&args[2], 1, opcode)?;
         let slot = self.fresh();
         let changed = self.under(lambda, vec![Expression::Local(slot)])?;
-        let old = apply(Op::Map(MapOp::MustGet), vec![map.clone(), key.clone()]);
+        let old = apply(
+            Operator::Map(MapOperator::MustGet),
+            vec![map.clone(), key.clone()],
+        );
         Ok(Expression::Bind {
             slot,
             value: boxed(old),
-            body: boxed(apply(Op::Map(MapOp::Set), vec![map, key, changed])),
+            body: boxed(apply(
+                Operator::Map(MapOperator::Set),
+                vec![map, key, changed],
+            )),
         })
     }
 
@@ -737,8 +760,14 @@ impl<'a> Reader<'a> {
         let one = self.tuple(picked);
         for (carried, set) in folds.into_iter().rev() {
             let body = match inner.take() {
-                None => apply(Op::Set(SetOp::Add), vec![carried.total(), one.clone()]),
-                Some(deeper) => apply(Op::Set(SetOp::Union), vec![carried.total(), deeper]),
+                None => apply(
+                    Operator::Set(SetOperator::Add),
+                    vec![carried.total(), one.clone()],
+                ),
+                Some(deeper) => apply(
+                    Operator::Set(SetOperator::Union),
+                    vec![carried.total(), deeper],
+                ),
             };
             inner = Some(Self::folded(&carried, set, empty_set(), body));
         }
@@ -778,7 +807,10 @@ impl<'a> Reader<'a> {
         let (tag_name, value_name) = (self.text(TAG), self.text(VALUE));
         let tag = Expression::Get(boxed(Expression::Local(slot)), tag_name);
         let value = Expression::Get(boxed(Expression::Local(slot)), value_name);
-        let no_case = apply(Op::Map(MapOp::MustGet), vec![empty_map(), tag.clone()]);
+        let no_case = apply(
+            Operator::Map(MapOperator::MustGet),
+            vec![empty_map(), tag.clone()],
+        );
         let mut read = Vec::with_capacity(cases.len() / 2);
         for case in cases.chunks(2) {
             let [Quint::Str { value: name }, lambda] = case else {
@@ -795,7 +827,7 @@ impl<'a> Reader<'a> {
                 None => body,
                 Some(name) => Expression::Choose(
                     boxed(apply(
-                        Op::Equal,
+                        Operator::Equal,
                         vec![tag.clone(), Expression::Const(Value::Str(name))],
                     )),
                     boxed(body),

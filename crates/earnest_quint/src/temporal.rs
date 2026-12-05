@@ -3,7 +3,7 @@ use crate::json::{Def, Entry, Expression as Quint, Param};
 use crate::reach::defs_reached;
 use crate::reader::{Choice, Path, Read, Reader, Refusal, all_of, constant, reads_state};
 use earnest_ir::{
-    Action, Alone, Eventually, Expression, FairStep, Fairness, Input, Op, Pick, Rule, truth,
+    Action, Alone, Eventually, Expression, FairStep, Fairness, Input, Operator, Pick, Rule, truth,
 };
 use earnest_value::Value;
 use std::collections::HashMap;
@@ -911,7 +911,7 @@ impl<'a> Properties<'_, 'a> {
     }
 
     fn negated(&mut self, whole: &'a Quint, inner: &'a Quint) -> Read<Goal> {
-        let not = |holds: Expression| Expression::Apply(Op::Not, vec![holds]);
+        let not = |holds: Expression| Expression::Apply(Operator::Not, vec![holds]);
         if let Quint::App { opcode, args, .. } = self.unfolded(inner)
             && let [over] = args.as_slice()
             && self.first_temporal(over, 0).is_none()

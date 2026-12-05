@@ -1,6 +1,6 @@
 use crate::eval::OWN_SLOT;
 use crate::parts::Binders;
-use crate::{Expression, Op, Shelf, Sweep};
+use crate::{Expression, Operator, Shelf, Sweep};
 use earnest_value::{Sym, Value};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
@@ -20,7 +20,7 @@ enum Shape {
     Const(Value),
     Field(usize),
     Local(usize),
-    Apply(Op, Vec<Id>),
+    Apply(Operator, Vec<Id>),
     And(Id, Id),
     Or(Id, Id),
     Choose(Id, Id, Id),
@@ -104,15 +104,15 @@ struct Node {
     weight: u32,
 }
 
-fn step_of(op: Op) -> u32 {
-    match op {
-        Op::Set(_)
-        | Op::Map(_)
-        | Op::Seq(_)
-        | Op::Power
-        | Op::Interval
-        | Op::Ascending
-        | Op::InTlcOrder => LOOKUP_STEP,
+fn step_of(operator: Operator) -> u32 {
+    match operator {
+        Operator::Set(_)
+        | Operator::Map(_)
+        | Operator::Seq(_)
+        | Operator::Power
+        | Operator::Interval
+        | Operator::Ascending
+        | Operator::InTlcOrder => LOOKUP_STEP,
         _ => PLAIN_STEP,
     }
 }
@@ -302,9 +302,9 @@ impl Sketch {
                 reach: READS_NO_LOOP,
             },
             Expression::Local(slot) => self.local(*slot),
-            Expression::Apply(op, items) => {
-                let mut sketched = self.each(3, items.iter(), step_of(*op));
-                sketched.hash = hash_of((sketched.hash, op));
+            Expression::Apply(operator, items) => {
+                let mut sketched = self.each(3, items.iter(), step_of(*operator));
+                sketched.hash = hash_of((sketched.hash, operator));
                 sketched
             }
             Expression::And(left, right) => {
@@ -472,7 +472,7 @@ impl Canon {
             Expression::Const(value) => Shape::Const(value.clone()),
             Expression::Field(index) => Shape::Field(*index),
             Expression::Local(slot) => Shape::Local(self.renamed(*slot)),
-            Expression::Apply(op, items) => Shape::Apply(*op, self.all(items)),
+            Expression::Apply(operator, items) => Shape::Apply(*operator, self.all(items)),
             Expression::And(left, right) => Shape::And(self.visit(left), self.visit(right)),
             Expression::Or(left, right) => Shape::Or(self.visit(left), self.visit(right)),
             Expression::Choose(test, yes, no) => {
@@ -638,7 +638,7 @@ impl Canon {
         let cheap = match &shape {
             Shape::Const(_) | Shape::Field(_) | Shape::Local(_) => true,
             Shape::Get(inner, _) => self.cheap(*inner),
-            Shape::Apply(Op::SomeOf, items) => items.iter().all(|item| self.cheap(*item)),
+            Shape::Apply(Operator::SomeOf, items) => items.iter().all(|item| self.cheap(*item)),
             Shape::Bind(slot, _, body) => {
                 self.nodes.get(*body).map(|node| &node.shape) == Some(&Shape::Local(*slot))
             }
@@ -659,7 +659,7 @@ impl Canon {
     fn weight_of(&self, shape: &Shape) -> u32 {
         let step = match shape {
             Shape::Const(_) | Shape::Field(_) | Shape::Local(_) | Shape::Get(..) => 0,
-            Shape::Apply(op, _) => step_of(*op),
+            Shape::Apply(operator, _) => step_of(*operator),
             Shape::And(..) | Shape::Or(..) | Shape::Choose(..) | Shape::Bind(..) => PLAIN_STEP,
             Shape::Record(_)
             | Shape::With(..)
@@ -729,7 +729,7 @@ impl Canon {
             Shape::Const(value) => Expression::Const(value.clone()),
             Shape::Field(index) => Expression::Field(*index),
             Shape::Local(slot) => Expression::Local(*slot),
-            Shape::Apply(op, items) => Expression::Apply(*op, all(items)),
+            Shape::Apply(operator, items) => Expression::Apply(*operator, all(items)),
             Shape::And(left, right) => Expression::And(build(left), build(right)),
             Shape::Or(left, right) => Expression::Or(build(left), build(right)),
             Shape::Choose(test, yes, no) => Expression::Choose(build(test), build(yes), build(no)),

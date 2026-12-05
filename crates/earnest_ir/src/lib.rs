@@ -35,7 +35,7 @@ pub enum Order {
 }
 
 /// Arithmetic on two numbers. A result that does not fit in 64 bits is [`Fault::Overflow`], and
-/// so is one past the safe integers when it is wrapped in [`Op::Safe`].
+/// so is one past the safe integers when it is wrapped in [`Operator::Safe`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Math {
@@ -58,7 +58,7 @@ pub enum Math {
     /// Rust's `/` on integers and TypeScript's `Math.trunc(a / b)`: the exact quotient with its
     /// fraction dropped, so `-7 / 2` is -3. A second number of zero is [`Fault::ByZero`], and a
     /// quotient that does not fit in 64 bits, the smallest `i64` over -1, is
-    /// [`Fault::Overflow`]. A smaller type's bound is the [`Op::Fit`] around it.
+    /// [`Fault::Overflow`]. A smaller type's bound is the [`Operator::Fit`] around it.
     TruncatedDivide,
     /// Rust's `%` on integers and JavaScript's `%`: the remainder that goes with
     /// [`Math::TruncatedDivide`], with the sign of the first number, so `-7 % 2` is -1 and
@@ -71,7 +71,7 @@ pub enum Math {
 /// A primitive on a set. The set is the first argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum SetOp {
+pub enum SetOperator {
     /// Whether the second argument is an item.
     Has,
     /// The set with the second argument as an item.
@@ -93,7 +93,7 @@ pub enum SetOp {
 /// A primitive on a map. The map is the first argument and the key the second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum MapOp {
+pub enum MapOperator {
     /// Whether the key has a value.
     Has,
     /// The key's value, or `null` without one.
@@ -119,7 +119,7 @@ pub enum MapOp {
 /// A primitive on a sequence or a queue. The sequence is the first argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum SeqOp {
+pub enum SeqOperator {
     /// How many items it holds.
     Size,
     /// The item at the position in the second argument, counted from 0, or `null` when there
@@ -158,7 +158,7 @@ pub enum SeqOp {
 /// An operation on evaluated arguments, used in [`Expression::Apply`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Op {
+pub enum Operator {
     /// The opposite of a boolean.
     Not,
     /// A number with its sign flipped.
@@ -184,11 +184,11 @@ pub enum Op {
     /// Arithmetic on two numbers.
     Math(Math),
     /// A primitive on a set.
-    Set(SetOp),
+    Set(SetOperator),
     /// A primitive on a map.
-    Map(MapOp),
+    Map(MapOperator),
     /// A primitive on a sequence or a queue.
-    Seq(SeqOp),
+    Seq(SeqOperator),
     /// The first number to the power of the second. A negative power and zero to the power
     /// zero are [`Fault::Undefined`].
     Power,
@@ -251,7 +251,7 @@ pub enum Expression {
     /// The local value in this slot: an input, a binding or a test's item.
     Local(usize),
     /// An operation on the values of the arguments, all evaluated first, in order.
-    Apply(Op, Vec<Self>),
+    Apply(Operator, Vec<Self>),
     /// True when both are true. The second is not evaluated when the first is false.
     And(Box<Self>, Box<Self>),
     /// True when either is true. The second is not evaluated when the first is true.

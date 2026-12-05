@@ -11,7 +11,7 @@ mod limits;
 mod listed;
 mod modules;
 mod names;
-mod ops;
+mod operators;
 mod runs;
 mod shape;
 mod walks;

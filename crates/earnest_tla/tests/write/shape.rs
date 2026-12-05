@@ -1,7 +1,7 @@
 use crate::wellformed::assert_well_formed;
 use earnest_ir::{
-    Action, Code, End, Expression, Field, Input, MapOp, Math, Model, Op, Order, Rule, SeqOp, SetOp,
-    Shelf, Sweep, View,
+    Action, Code, End, Expression, Field, Input, MapOperator, Math, Model, Operator, Order, Rule,
+    SeqOperator, SetOperator, Shelf, Sweep, View,
 };
 use earnest_tla::write;
 use earnest_value::{Domain, Sym, Symbols, Value};
@@ -106,44 +106,44 @@ fn domain() -> BoxedStrategy<Domain> {
     .boxed()
 }
 
-fn op() -> BoxedStrategy<Op> {
+fn operator() -> BoxedStrategy<Operator> {
     select(vec![
-        Op::Not,
-        Op::Negate,
-        Op::SomeOf,
-        Op::Unwrap,
-        Op::Equal,
-        Op::Differ,
-        Op::Order(Order::Less),
-        Op::Order(Order::LessOrEqual),
-        Op::Order(Order::Greater),
-        Op::Order(Order::GreaterOrEqual),
-        Op::Math(Math::Add),
-        Op::Math(Math::Subtract),
-        Op::Math(Math::Multiply),
-        Op::Math(Math::Remainder),
-        Op::Set(SetOp::Has),
-        Op::Set(SetOp::Add),
-        Op::Set(SetOp::Delete),
-        Op::Set(SetOp::Union),
-        Op::Set(SetOp::Intersect),
-        Op::Set(SetOp::Subtract),
-        Op::Set(SetOp::IsSubset),
-        Op::Set(SetOp::Size),
-        Op::Map(MapOp::Has),
-        Op::Map(MapOp::Get),
-        Op::Map(MapOp::Set),
-        Op::Map(MapOp::Delete),
-        Op::Map(MapOp::Size),
-        Op::Map(MapOp::Keys),
-        Op::Seq(SeqOp::Size),
-        Op::Seq(SeqOp::Get),
-        Op::Seq(SeqOp::First),
-        Op::Seq(SeqOp::Last),
-        Op::Seq(SeqOp::Push),
-        Op::Seq(SeqOp::Shift),
-        Op::Seq(SeqOp::Pop),
-        Op::Seq(SeqOp::Includes),
+        Operator::Not,
+        Operator::Negate,
+        Operator::SomeOf,
+        Operator::Unwrap,
+        Operator::Equal,
+        Operator::Differ,
+        Operator::Order(Order::Less),
+        Operator::Order(Order::LessOrEqual),
+        Operator::Order(Order::Greater),
+        Operator::Order(Order::GreaterOrEqual),
+        Operator::Math(Math::Add),
+        Operator::Math(Math::Subtract),
+        Operator::Math(Math::Multiply),
+        Operator::Math(Math::Remainder),
+        Operator::Set(SetOperator::Has),
+        Operator::Set(SetOperator::Add),
+        Operator::Set(SetOperator::Delete),
+        Operator::Set(SetOperator::Union),
+        Operator::Set(SetOperator::Intersect),
+        Operator::Set(SetOperator::Subtract),
+        Operator::Set(SetOperator::IsSubset),
+        Operator::Set(SetOperator::Size),
+        Operator::Map(MapOperator::Has),
+        Operator::Map(MapOperator::Get),
+        Operator::Map(MapOperator::Set),
+        Operator::Map(MapOperator::Delete),
+        Operator::Map(MapOperator::Size),
+        Operator::Map(MapOperator::Keys),
+        Operator::Seq(SeqOperator::Size),
+        Operator::Seq(SeqOperator::Get),
+        Operator::Seq(SeqOperator::First),
+        Operator::Seq(SeqOperator::Last),
+        Operator::Seq(SeqOperator::Push),
+        Operator::Seq(SeqOperator::Shift),
+        Operator::Seq(SeqOperator::Pop),
+        Operator::Seq(SeqOperator::Includes),
     ])
     .boxed()
 }
@@ -182,7 +182,8 @@ fn expression() -> BoxedStrategy<Expression> {
         let list = proptest::collection::vec(inner.clone(), 0..4);
         let pair = (inner.clone(), inner.clone());
         prop_oneof![
-            (op(), list.clone()).prop_map(|(found, arguments)| Expression::Apply(found, arguments)),
+            (operator(), list.clone())
+                .prop_map(|(found, arguments)| Expression::Apply(found, arguments)),
             pair.clone()
                 .prop_map(|(left, right)| Expression::And(Box::new(left), Box::new(right))),
             pair.clone()

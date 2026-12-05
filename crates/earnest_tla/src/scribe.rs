@@ -1,7 +1,9 @@
 use crate::helper::Helper;
 use crate::kind::Kind;
 use crate::names::Names;
-use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use earnest_ir::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{Domain, IntType, Notation, Sym, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -281,7 +283,7 @@ impl<'a> Scribe<'a> {
                 Some(local) => Written::new(local.name.clone(), local.kind.clone()),
                 None => unknown("a local value that nothing binds"),
             },
-            Expression::Apply(op, arguments) => self.apply(*op, arguments, scope),
+            Expression::Apply(operator, arguments) => self.apply(*operator, arguments, scope),
             Expression::And(left, right) => self.both(left, AND, right, scope),
             Expression::Or(left, right) => self.both(left, OR, right, scope),
             Expression::Choose(test, yes, no) => {
@@ -580,7 +582,7 @@ impl<'a> Scribe<'a> {
         scope: &mut Scope,
     ) -> Written {
         let (declared, source, in_tlc_order, tuple_items) = match source {
-            Expression::Apply(Op::InTlcOrder, inner) if declared == Shelf::Seq => {
+            Expression::Apply(Operator::InTlcOrder, inner) if declared == Shelf::Seq => {
                 match inner.as_slice() {
                     [set] => (Shelf::Set, set, true, Vec::new()),
                     [set, Expression::Const(Value::Seq(items))] => (
@@ -649,17 +651,22 @@ impl<'a> Scribe<'a> {
         Written::new(text, first.kind.join(&step.kind)).needing([over.sound, first.sound])
     }
 
-    fn apply(&mut self, op: Op, arguments: &[Expression], scope: &mut Scope) -> Written {
+    fn apply(
+        &mut self,
+        operator: Operator,
+        arguments: &[Expression],
+        scope: &mut Scope,
+    ) -> Written {
         let given = self.each(arguments, scope);
         let mut needed = needs_of(&given);
         if matches!(self.symbols.notation(), Notation::Quint(_))
-            && let Some((written, divisor)) = floored(op, &given)
+            && let Some((written, divisor)) = floored(operator, &given)
         {
             needed.push(Some(format!("({divisor} # 0)")));
             return written.needing(needed);
         }
-        needed.push(has_a_value(op, &given));
-        applied(op, &given).needing(needed)
+        needed.push(has_a_value(operator, &given));
+        applied(operator, &given).needing(needed)
     }
 
     fn before(
@@ -873,61 +880,65 @@ fn short_circuit(
     format!("({definitions} {body})")
 }
 
-fn applied(op: Op, given: &[Written]) -> Written {
+fn applied(operator: Operator, given: &[Written]) -> Written {
     let Some(first) = given.first() else {
         return unknown("an operation without an argument");
     };
-    if let Some(done) = alone(op, first) {
+    if let Some(done) = alone(operator, first) {
         return done;
     }
     let Some(second) = given.get(1) else {
         return unknown("an operation that lacks its second argument");
     };
-    pair(op, first, second, given.get(2))
+    pair(operator, first, second, given.get(2))
 }
 
-fn alone(op: Op, on: &Written) -> Option<Written> {
+fn alone(operator: Operator, on: &Written) -> Option<Written> {
     let text = &on.text;
-    Some(match op {
-        Op::Not => Written::truth(format!("(~{text})")),
-        Op::Negate => Written::new(format!("(-{text})"), Kind::Int),
-        Op::SomeOf => Written::new(
+    Some(match operator {
+        Operator::Not => Written::truth(format!("(~{text})")),
+        Operator::Negate => Written::new(format!("(-{text})"), Kind::Int),
+        Operator::SomeOf => Written::new(
             tuple_of(std::slice::from_ref(text)),
             Kind::optional(on.kind.clone()),
         ),
-        Op::Unwrap => Written::new(format!("{text}[1]"), on.kind.present()),
-        Op::Fit(_) | Op::Safe => Written::new(text.clone(), Kind::Int),
-        Op::Assert => Written::truth("TRUE".to_owned()),
-        Op::Set(SetOp::Size) => Written::new(format!("Cardinality({text})"), Kind::Int),
-        Op::Map(MapOp::Size) => Written::new(format!("Cardinality(DOMAIN {text})"), Kind::Int),
-        Op::Map(MapOp::Keys) => Written::new(format!("(DOMAIN {text})"), Kind::set(on.kind.key())),
-        Op::Seq(SeqOp::Size) => Written::new(format!("Len({text})"), Kind::Int),
-        Op::Seq(SeqOp::First) => found(
+        Operator::Unwrap => Written::new(format!("{text}[1]"), on.kind.present()),
+        Operator::Fit(_) | Operator::Safe => Written::new(text.clone(), Kind::Int),
+        Operator::Assert => Written::truth("TRUE".to_owned()),
+        Operator::Set(SetOperator::Size) => Written::new(format!("Cardinality({text})"), Kind::Int),
+        Operator::Map(MapOperator::Size) => {
+            Written::new(format!("Cardinality(DOMAIN {text})"), Kind::Int)
+        }
+        Operator::Map(MapOperator::Keys) => {
+            Written::new(format!("(DOMAIN {text})"), Kind::set(on.kind.key()))
+        }
+        Operator::Seq(SeqOperator::Size) => Written::new(format!("Len({text})"), Kind::Int),
+        Operator::Seq(SeqOperator::First) => found(
             Helper::SeqFirst,
             Helper::SeqFirstOptional,
             on.kind.item(),
             &[text],
         ),
-        Op::Seq(SeqOp::Last) => found(
+        Operator::Seq(SeqOperator::Last) => found(
             Helper::SeqLast,
             Helper::SeqLastOptional,
             on.kind.item(),
             &[text],
         ),
-        Op::Seq(SeqOp::Shift) => call(Helper::SeqShift, &[text], on.kind.clone()),
-        Op::Seq(SeqOp::Pop) => call(Helper::SeqPop, &[text], on.kind.clone()),
-        Op::Seq(SeqOp::Head) => call(Helper::SeqHead, &[text], on.kind.item()),
-        Op::Seq(SeqOp::Tail) => call(Helper::SeqTail, &[text], on.kind.clone()),
+        Operator::Seq(SeqOperator::Shift) => call(Helper::SeqShift, &[text], on.kind.clone()),
+        Operator::Seq(SeqOperator::Pop) => call(Helper::SeqPop, &[text], on.kind.clone()),
+        Operator::Seq(SeqOperator::Head) => call(Helper::SeqHead, &[text], on.kind.item()),
+        Operator::Seq(SeqOperator::Tail) => call(Helper::SeqTail, &[text], on.kind.clone()),
         _ => return None,
     })
 }
 
-fn pair(op: Op, first: &Written, second: &Written, third: Option<&Written>) -> Written {
+fn pair(operator: Operator, first: &Written, second: &Written, third: Option<&Written>) -> Written {
     let (left, right) = (&first.text, &second.text);
-    match op {
-        Op::Equal => Written::truth(format!("({left} = {right})")),
-        Op::Differ => Written::truth(format!("({left} # {right})")),
-        Op::Order(order) => {
+    match operator {
+        Operator::Equal => Written::truth(format!("({left} = {right})")),
+        Operator::Differ => Written::truth(format!("({left} # {right})")),
+        Operator::Order(order) => {
             let sign = match order {
                 Order::Less => "<",
                 Order::LessOrEqual => "<=",
@@ -937,7 +948,7 @@ fn pair(op: Op, first: &Written, second: &Written, third: Option<&Written>) -> W
             };
             Written::truth(format!("({left} {sign} {right})"))
         }
-        Op::Math(math) => {
+        Operator::Math(math) => {
             let sign = match math {
                 Math::Add => "+",
                 Math::Subtract => "-",
@@ -958,46 +969,51 @@ fn pair(op: Op, first: &Written, second: &Written, third: Option<&Written>) -> W
             };
             Written::new(format!("({left} {sign} {right})"), Kind::Int)
         }
-        Op::Set(set_op) => on_set(set_op, first, second),
-        Op::Map(map_op) => on_map(map_op, first, second, third),
-        Op::Seq(seq_op) => on_seq(seq_op, first, second, third),
-        Op::Power => call(Helper::Power, &[left, right], Kind::Int),
-        Op::Interval => Written::new(format!("({left}..{right})"), Kind::set(Kind::Int)),
-        Op::Ascending => call(Helper::Ascending, &[left, right], Kind::seq(Kind::Int)),
+        Operator::Set(set_operator) => on_set(set_operator, first, second),
+        Operator::Map(map_operator) => on_map(map_operator, first, second, third),
+        Operator::Seq(seq_operator) => on_seq(seq_operator, first, second, third),
+        Operator::Power => call(Helper::Power, &[left, right], Kind::Int),
+        Operator::Interval => Written::new(format!("({left}..{right})"), Kind::set(Kind::Int)),
+        Operator::Ascending => call(Helper::Ascending, &[left, right], Kind::seq(Kind::Int)),
         _ => unknown("an operation added after it was written"),
     }
 }
 
-fn on_set(op: SetOp, first: &Written, second: &Written) -> Written {
+fn on_set(operator: SetOperator, first: &Written, second: &Written) -> Written {
     let (left, right) = (&first.text, &second.text);
     let both = first.kind.join(&second.kind);
-    match op {
-        SetOp::Has => Written::truth(format!("({right} \\in {left})")),
-        SetOp::Add => Written::new(
+    match operator {
+        SetOperator::Has => Written::truth(format!("({right} \\in {left})")),
+        SetOperator::Add => Written::new(
             format!("({left} \\cup {{{right}}})"),
             first.kind.join(&Kind::set(second.kind.clone())),
         ),
-        SetOp::Delete => Written::new(format!("({left} \\ {{{right}}})"), first.kind.clone()),
-        SetOp::Union => Written::new(format!("({left} \\cup {right})"), both),
-        SetOp::Intersect => Written::new(format!("({left} \\cap {right})"), both),
-        SetOp::Subtract => Written::new(format!("({left} \\ {right})"), both),
-        SetOp::IsSubset => Written::truth(format!("({left} \\subseteq {right})")),
+        SetOperator::Delete => Written::new(format!("({left} \\ {{{right}}})"), first.kind.clone()),
+        SetOperator::Union => Written::new(format!("({left} \\cup {right})"), both),
+        SetOperator::Intersect => Written::new(format!("({left} \\cap {right})"), both),
+        SetOperator::Subtract => Written::new(format!("({left} \\ {right})"), both),
+        SetOperator::IsSubset => Written::truth(format!("({left} \\subseteq {right})")),
         _ => unknown("a set primitive added after it was written"),
     }
 }
 
-fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>) -> Written {
+fn on_map(
+    operator: MapOperator,
+    first: &Written,
+    second: &Written,
+    third: Option<&Written>,
+) -> Written {
     let (map, key) = (&first.text, &second.text);
-    match (op, third) {
-        (MapOp::Has, _) => Written::truth(format!("({key} \\in DOMAIN {map})")),
-        (MapOp::Get, _) => found(
+    match (operator, third) {
+        (MapOperator::Has, _) => Written::truth(format!("({key} \\in DOMAIN {map})")),
+        (MapOperator::Get, _) => found(
             Helper::MapGet,
             Helper::MapGetOptional,
             first.kind.value(),
             &[map, key],
         ),
-        (MapOp::Delete, _) => call(Helper::MapDelete, &[map, key], first.kind.clone()),
-        (MapOp::Set, Some(value)) => {
+        (MapOperator::Delete, _) => call(Helper::MapDelete, &[map, key], first.kind.clone()),
+        (MapOperator::Set, Some(value)) => {
             let set = Kind::map(second.kind.clone(), value.kind.clone());
             call(
                 Helper::MapSet,
@@ -1005,8 +1021,8 @@ fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>)
                 first.kind.join(&set),
             )
         }
-        (MapOp::Set, None) => unknown("a map set without a value"),
-        (MapOp::Once, Some(value)) => {
+        (MapOperator::Set, None) => unknown("a map set without a value"),
+        (MapOperator::Once, Some(value)) => {
             let set = Kind::map(second.kind.clone(), value.kind.clone());
             let written = call(
                 Helper::MapSet,
@@ -1025,8 +1041,8 @@ fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>)
                 written.kind,
             )
         }
-        (MapOp::MustGet, _) => call(Helper::MapMustGet, &[map, key], first.kind.value()),
-        (MapOp::Replace, Some(value)) => call(
+        (MapOperator::MustGet, _) => call(Helper::MapMustGet, &[map, key], first.kind.value()),
+        (MapOperator::Replace, Some(value)) => call(
             Helper::MapReplace,
             &[map, key, &value.text],
             first
@@ -1037,27 +1053,32 @@ fn on_map(op: MapOp, first: &Written, second: &Written, third: Option<&Written>)
     }
 }
 
-fn on_seq(op: SeqOp, first: &Written, second: &Written, third: Option<&Written>) -> Written {
+fn on_seq(
+    operator: SeqOperator,
+    first: &Written,
+    second: &Written,
+    third: Option<&Written>,
+) -> Written {
     let (seq, other) = (&first.text, &second.text);
-    match op {
-        SeqOp::Get => found(
+    match operator {
+        SeqOperator::Get => found(
             Helper::SeqGet,
             Helper::SeqGetOptional,
             first.kind.item(),
             &[seq, other],
         ),
-        SeqOp::Push => Written::new(
+        SeqOperator::Push => Written::new(
             format!("Append({seq}, {other})"),
             first.kind.join(&Kind::seq(second.kind.clone())),
         ),
-        SeqOp::Includes => call(Helper::SeqIncludes, &[seq, other], Kind::Bool),
-        SeqOp::Nth => call(Helper::SeqNth, &[seq, other], first.kind.item()),
-        SeqOp::Concat => Written::new(
+        SeqOperator::Includes => call(Helper::SeqIncludes, &[seq, other], Kind::Bool),
+        SeqOperator::Nth => call(Helper::SeqNth, &[seq, other], first.kind.item()),
+        SeqOperator::Concat => Written::new(
             format!("({seq} \\o {other})"),
             first.kind.join(&second.kind),
         ),
-        SeqOp::Slice | SeqOp::ReplaceAt => match third {
-            Some(last) if op == SeqOp::Slice => call(
+        SeqOperator::Slice | SeqOperator::ReplaceAt => match third {
+            Some(last) if operator == SeqOperator::Slice => call(
                 Helper::SeqSlice,
                 &[seq, other, &last.text],
                 first.kind.clone(),
@@ -1073,10 +1094,10 @@ fn on_seq(op: SeqOp, first: &Written, second: &Written, third: Option<&Written>)
     }
 }
 
-fn floored(op: Op, given: &[Written]) -> Option<(Written, String)> {
-    let helper = match op {
-        Op::Math(Math::Divide) => Helper::FlooredDivision,
-        Op::Math(Math::Remainder) => Helper::FlooredRemainder,
+fn floored(operator: Operator, given: &[Written]) -> Option<(Written, String)> {
+    let helper = match operator {
+        Operator::Math(Math::Divide) => Helper::FlooredDivision,
+        Operator::Math(Math::Remainder) => Helper::FlooredRemainder,
         _ => return None,
     };
     let [left, right, ..] = given else {
@@ -1088,17 +1109,19 @@ fn floored(op: Op, given: &[Written]) -> Option<(Written, String)> {
     ))
 }
 
-fn has_a_value(op: Op, given: &[Written]) -> Option<String> {
-    match (op, given) {
-        (Op::Unwrap, [on, ..]) => Some(format!("({} # {NULL})", on.text)),
-        (Op::Fit(ty), [on, ..]) => inside(ty, &on.text),
-        (Op::Assert, [on, ..]) => Some(on.text.clone()),
-        (Op::Math(Math::Remainder | Math::Divide), [left, right, ..]) => Some(format!(
+fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
+    match (operator, given) {
+        (Operator::Unwrap, [on, ..]) => Some(format!("({} # {NULL})", on.text)),
+        (Operator::Fit(ty), [on, ..]) => inside(ty, &on.text),
+        (Operator::Assert, [on, ..]) => Some(on.text.clone()),
+        (Operator::Math(Math::Remainder | Math::Divide), [left, right, ..]) => Some(format!(
             "(({} >= 0) {AND} ({} >= 1))",
             left.text, right.text
         )),
-        (Op::Math(Math::TruncatedDivide), [_, right, ..]) => Some(format!("({} # 0)", right.text)),
-        (Op::Math(Math::TruncatedRemainder(ty)), [left, right, ..]) => {
+        (Operator::Math(Math::TruncatedDivide), [_, right, ..]) => {
+            Some(format!("({} # 0)", right.text))
+        }
+        (Operator::Math(Math::TruncatedRemainder(ty)), [left, right, ..]) => {
             let lowest = ty
                 .map(IntType::lowest)
                 .filter(|lowest| *lowest < 0 && *lowest > i64::from(i32::MIN));

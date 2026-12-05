@@ -1,10 +1,10 @@
-use crate::{Expression, Op};
+use crate::{Expression, Operator};
 use rustc_hash::FxHashMap;
 
 impl Expression {
     pub(crate) fn plain(&self) -> &Self {
         match self {
-            Self::Apply(Op::SomeOf, arguments) => match arguments.as_slice() {
+            Self::Apply(Operator::SomeOf, arguments) => match arguments.as_slice() {
                 [inner] => inner.plain(),
                 _ => self,
             },

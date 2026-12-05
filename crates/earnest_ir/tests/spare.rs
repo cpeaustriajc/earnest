@@ -2,7 +2,7 @@
 //! ([`Frame::reusing`]). A value an update kept from its guard in one state must be bound again
 //! in the next, and every answer must be the one a fresh frame gives.
 
-use earnest_ir::{Code, Expression, Frame, Op, Spare};
+use earnest_ir::{Code, Expression, Frame, Operator, Spare};
 use earnest_value::Value;
 
 const SLOT: usize = 0;
@@ -17,7 +17,7 @@ fn bound(body: Expression) -> Expression {
 
 fn guard_and_update() -> (Code, Code) {
     let guard = bound(Expression::Apply(
-        Op::Equal,
+        Operator::Equal,
         vec![Expression::Local(SLOT), Expression::Const(Value::Int(1))],
     ));
     let update = bound(Expression::Local(SLOT));

@@ -6,7 +6,8 @@
 //! and the inputs are slots no expression binds.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep, eval, truth,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, Order, SeqOperator, SetOperator,
+    Shelf, Sweep, eval, truth,
 };
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Sym, Symbols, Value};
 use earnest_value::{Notation, Quint};
@@ -188,8 +189,8 @@ impl Scoping {
                     ),
                 }
             }
-            Expression::Apply(op, items) => {
-                Expression::Apply(*op, items.iter().map(|item| self.of(item)).collect())
+            Expression::Apply(operator, items) => {
+                Expression::Apply(*operator, items.iter().map(|item| self.of(item)).collect())
             }
             Expression::SetOf(items) => {
                 Expression::SetOf(items.iter().map(|item| self.of(item)).collect())
@@ -308,8 +309,8 @@ fn null() -> Expression {
     Expression::Const(Value::Null)
 }
 
-fn apply(op: Op, arguments: &[Expression]) -> Expression {
-    Expression::Apply(op, arguments.to_vec())
+fn apply(operator: Operator, arguments: &[Expression]) -> Expression {
+    Expression::Apply(operator, arguments.to_vec())
 }
 
 fn ints(numbers: &[i64]) -> Vec<Value> {
@@ -346,32 +347,32 @@ fn map(pairs: &[(i64, i64)]) -> Expression {
 }
 
 fn faulting() -> Expression {
-    apply(Op::Unwrap, &[null()])
+    apply(Operator::Unwrap, &[null()])
 }
 
-fn math(op: Math, left: i64, right: i64) -> Result<Value, Fault> {
-    value_of(&apply(Op::Math(op), &[int(left), int(right)]))
+fn math(operator: Math, left: i64, right: i64) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Math(operator), &[int(left), int(right)]))
 }
 
-fn order(op: Order, left: i64, right: i64) -> Result<Value, Fault> {
-    value_of(&apply(Op::Order(op), &[int(left), int(right)]))
+fn order(operator: Order, left: i64, right: i64) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Order(operator), &[int(left), int(right)]))
 }
 
-fn on_set(op: SetOp, arguments: &[Expression]) -> Result<Value, Fault> {
-    value_of(&apply(Op::Set(op), arguments))
+fn on_set(operator: SetOperator, arguments: &[Expression]) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Set(operator), arguments))
 }
 
-fn on_map(op: MapOp, arguments: &[Expression]) -> Result<Value, Fault> {
-    value_of(&apply(Op::Map(op), arguments))
+fn on_map(operator: MapOperator, arguments: &[Expression]) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Map(operator), arguments))
 }
 
-fn on_seq(op: SeqOp, arguments: &[Expression]) -> Result<Value, Fault> {
-    value_of(&apply(Op::Seq(op), arguments))
+fn on_seq(operator: SeqOperator, arguments: &[Expression]) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Seq(operator), arguments))
 }
 
 fn item_above(limit: i64) -> Expression {
     apply(
-        Op::Order(Order::Greater),
+        Operator::Order(Order::Greater),
         &[Expression::Local(0), int(limit)],
     )
 }
@@ -425,51 +426,69 @@ fn a_slot_the_frame_does_not_have_is_never_written_and_can_not_be_read() {
 
 #[test]
 fn not_gives_the_opposite_boolean() {
-    assert_eq!(value_of(&apply(Op::Not, &[yes()])), NO);
-    assert_eq!(value_of(&apply(Op::Not, &[no()])), YES);
-    assert_eq!(value_of(&apply(Op::Not, &[int(1)])), Err(Fault::WrongKind));
-    assert_eq!(value_of(&apply(Op::Not, &[null()])), Err(Fault::NullRead));
+    assert_eq!(value_of(&apply(Operator::Not, &[yes()])), NO);
+    assert_eq!(value_of(&apply(Operator::Not, &[no()])), YES);
+    assert_eq!(
+        value_of(&apply(Operator::Not, &[int(1)])),
+        Err(Fault::WrongKind)
+    );
+    assert_eq!(
+        value_of(&apply(Operator::Not, &[null()])),
+        Err(Fault::NullRead)
+    );
 }
 
 #[test]
 fn negate_flips_the_sign_and_overflows_on_the_smallest_number() {
-    assert_eq!(value_of(&apply(Op::Negate, &[int(5)])), Ok(Value::Int(-5)));
-    assert_eq!(value_of(&apply(Op::Negate, &[int(-5)])), Ok(Value::Int(5)));
     assert_eq!(
-        value_of(&apply(Op::Negate, &[int(i64::MIN)])),
+        value_of(&apply(Operator::Negate, &[int(5)])),
+        Ok(Value::Int(-5))
+    );
+    assert_eq!(
+        value_of(&apply(Operator::Negate, &[int(-5)])),
+        Ok(Value::Int(5))
+    );
+    assert_eq!(
+        value_of(&apply(Operator::Negate, &[int(i64::MIN)])),
         Err(Fault::Overflow)
     );
 }
 
 #[test]
 fn a_present_optional_is_the_plain_value() {
-    assert_eq!(value_of(&apply(Op::SomeOf, &[int(3)])), Ok(Value::Int(3)));
-    assert_eq!(value_of(&apply(Op::Unwrap, &[int(3)])), Ok(Value::Int(3)));
+    assert_eq!(
+        value_of(&apply(Operator::SomeOf, &[int(3)])),
+        Ok(Value::Int(3))
+    );
+    assert_eq!(
+        value_of(&apply(Operator::Unwrap, &[int(3)])),
+        Ok(Value::Int(3))
+    );
 }
 
 #[test]
 fn reading_through_null_is_a_fault() {
     assert_eq!(
-        value_of(&apply(Op::Unwrap, &[null()])),
+        value_of(&apply(Operator::Unwrap, &[null()])),
         Err(Fault::NullRead)
     );
 }
 
 #[test]
 fn equal_and_differ_compare_whole_values() {
-    assert_eq!(value_of(&apply(Op::Equal, &[int(1), int(1)])), YES);
-    assert_eq!(value_of(&apply(Op::Equal, &[int(1), int(2)])), NO);
-    assert_eq!(value_of(&apply(Op::Equal, &[int(1), yes()])), NO);
-    assert_eq!(value_of(&apply(Op::Equal, &[null(), null()])), YES);
-    assert_eq!(value_of(&apply(Op::Equal, &[null(), int(0)])), NO);
-    assert_eq!(value_of(&apply(Op::Differ, &[int(1), int(2)])), YES);
-    assert_eq!(value_of(&apply(Op::Differ, &[int(1), int(1)])), NO);
+    assert_eq!(value_of(&apply(Operator::Equal, &[int(1), int(1)])), YES);
+    assert_eq!(value_of(&apply(Operator::Equal, &[int(1), int(2)])), NO);
+    assert_eq!(value_of(&apply(Operator::Equal, &[int(1), yes()])), NO);
+    assert_eq!(value_of(&apply(Operator::Equal, &[null(), null()])), YES);
+    assert_eq!(value_of(&apply(Operator::Equal, &[null(), int(0)])), NO);
+    assert_eq!(value_of(&apply(Operator::Differ, &[int(1), int(2)])), YES);
+    assert_eq!(value_of(&apply(Operator::Differ, &[int(1), int(1)])), NO);
     assert_eq!(
-        value_of(&apply(Op::Equal, &[set(&[1, 2]), set(&[2, 1])])),
+        value_of(&apply(Operator::Equal, &[set(&[1, 2]), set(&[2, 1])])),
         YES
     );
     assert_eq!(
-        value_of(&apply(Op::Equal, &[seq(&[1, 2]), seq(&[2, 1])])),
+        value_of(&apply(Operator::Equal, &[seq(&[1, 2]), seq(&[2, 1])])),
         NO
     );
 }
@@ -477,20 +496,26 @@ fn equal_and_differ_compare_whole_values() {
 #[test]
 fn an_operation_missing_an_argument_is_malformed() {
     assert_eq!(
-        value_of(&apply(Op::Equal, &[int(1)])),
+        value_of(&apply(Operator::Equal, &[int(1)])),
         Err(Fault::WrongKind)
     );
-    assert_eq!(value_of(&apply(Op::Not, &[])), Err(Fault::WrongKind));
+    assert_eq!(value_of(&apply(Operator::Not, &[])), Err(Fault::WrongKind));
     assert_eq!(
-        value_of(&apply(Op::Math(Math::Add), &[int(1)])),
+        value_of(&apply(Operator::Math(Math::Add), &[int(1)])),
         Err(Fault::WrongKind)
     );
-    assert_eq!(on_set(SetOp::Has, &[set(&[1])]), Err(Fault::WrongKind));
     assert_eq!(
-        on_map(MapOp::Set, &[map(&[]), int(1)]),
+        on_set(SetOperator::Has, &[set(&[1])]),
         Err(Fault::WrongKind)
     );
-    assert_eq!(on_seq(SeqOp::Push, &[seq(&[])]), Err(Fault::WrongKind));
+    assert_eq!(
+        on_map(MapOperator::Set, &[map(&[]), int(1)]),
+        Err(Fault::WrongKind)
+    );
+    assert_eq!(
+        on_seq(SeqOperator::Push, &[seq(&[])]),
+        Err(Fault::WrongKind)
+    );
 }
 
 #[test]
@@ -508,11 +533,11 @@ fn numbers_compare_in_all_four_orders() {
 
 #[test]
 fn comparing_null_with_a_number_is_a_null_read() {
-    let below = apply(Op::Order(Order::Less), &[null(), int(1)]);
+    let below = apply(Operator::Order(Order::Less), &[null(), int(1)]);
     assert_eq!(value_of(&below), Err(Fault::NullRead));
-    let above = apply(Op::Order(Order::Greater), &[int(1), null()]);
+    let above = apply(Operator::Order(Order::Greater), &[int(1), null()]);
     assert_eq!(value_of(&above), Err(Fault::NullRead));
-    let wrong = apply(Op::Order(Order::Less), &[yes(), int(1)]);
+    let wrong = apply(Operator::Order(Order::Less), &[yes(), int(1)]);
     assert_eq!(value_of(&wrong), Err(Fault::WrongKind));
 }
 
@@ -620,7 +645,10 @@ fn a_binding_is_visible_in_its_body() {
     let bound = Expression::Bind {
         slot: 2,
         value: Box::new(int(5)),
-        body: Box::new(apply(Op::Math(Math::Add), &[Expression::Local(2), int(1)])),
+        body: Box::new(apply(
+            Operator::Math(Math::Add),
+            &[Expression::Local(2), int(1)],
+        )),
     };
     assert_eq!(value_of(&bound), Ok(Value::Int(6)));
 }
@@ -705,28 +733,31 @@ fn collection_literals_build_a_set_a_sequence_and_a_map() {
 
 #[test]
 fn a_set_answers_membership_and_size() {
-    assert_eq!(on_set(SetOp::Has, &[set(&[1, 2]), int(2)]), YES);
-    assert_eq!(on_set(SetOp::Has, &[set(&[1, 2]), int(3)]), NO);
-    assert_eq!(on_set(SetOp::Size, &[set(&[1, 2, 5])]), Ok(Value::Int(3)));
-    assert_eq!(on_set(SetOp::Size, &[set(&[])]), Ok(Value::Int(0)));
+    assert_eq!(on_set(SetOperator::Has, &[set(&[1, 2]), int(2)]), YES);
+    assert_eq!(on_set(SetOperator::Has, &[set(&[1, 2]), int(3)]), NO);
+    assert_eq!(
+        on_set(SetOperator::Size, &[set(&[1, 2, 5])]),
+        Ok(Value::Int(3))
+    );
+    assert_eq!(on_set(SetOperator::Size, &[set(&[])]), Ok(Value::Int(0)));
 }
 
 #[test]
 fn a_set_gains_and_loses_items_without_duplicates() {
     assert_eq!(
-        on_set(SetOp::Add, &[set(&[1]), int(2)]),
+        on_set(SetOperator::Add, &[set(&[1]), int(2)]),
         Ok(set_value(&[1, 2]))
     );
     assert_eq!(
-        on_set(SetOp::Add, &[set(&[1]), int(1)]),
+        on_set(SetOperator::Add, &[set(&[1]), int(1)]),
         Ok(set_value(&[1]))
     );
     assert_eq!(
-        on_set(SetOp::Delete, &[set(&[1, 2]), int(1)]),
+        on_set(SetOperator::Delete, &[set(&[1, 2]), int(1)]),
         Ok(set_value(&[2]))
     );
     assert_eq!(
-        on_set(SetOp::Delete, &[set(&[1, 2]), int(3)]),
+        on_set(SetOperator::Delete, &[set(&[1, 2]), int(3)]),
         Ok(set_value(&[1, 2]))
     );
 }
@@ -736,36 +767,45 @@ fn two_sets_combine_by_union_intersection_and_difference() {
     let left = set(&[1, 2, 3]);
     let right = set(&[2, 3, 4]);
     assert_eq!(
-        on_set(SetOp::Union, &[left.clone(), right.clone()]),
+        on_set(SetOperator::Union, &[left.clone(), right.clone()]),
         Ok(set_value(&[1, 2, 3, 4]))
     );
     assert_eq!(
-        on_set(SetOp::Intersect, &[left.clone(), right.clone()]),
+        on_set(SetOperator::Intersect, &[left.clone(), right.clone()]),
         Ok(set_value(&[2, 3]))
     );
-    assert_eq!(on_set(SetOp::Subtract, &[left, right]), Ok(set_value(&[1])));
+    assert_eq!(
+        on_set(SetOperator::Subtract, &[left, right]),
+        Ok(set_value(&[1]))
+    );
 }
 
 #[test]
 fn a_subset_has_no_item_the_other_set_lacks() {
     assert_eq!(
-        on_set(SetOp::IsSubset, &[set(&[1, 2]), set(&[1, 2, 3])]),
+        on_set(SetOperator::IsSubset, &[set(&[1, 2]), set(&[1, 2, 3])]),
         YES
     );
-    assert_eq!(on_set(SetOp::IsSubset, &[set(&[1, 2]), set(&[1, 2])]), YES);
-    assert_eq!(on_set(SetOp::IsSubset, &[set(&[]), set(&[])]), YES);
     assert_eq!(
-        on_set(SetOp::IsSubset, &[set(&[1, 4]), set(&[1, 2, 3])]),
+        on_set(SetOperator::IsSubset, &[set(&[1, 2]), set(&[1, 2])]),
+        YES
+    );
+    assert_eq!(on_set(SetOperator::IsSubset, &[set(&[]), set(&[])]), YES);
+    assert_eq!(
+        on_set(SetOperator::IsSubset, &[set(&[1, 4]), set(&[1, 2, 3])]),
         NO
     );
 }
 
 #[test]
 fn a_set_primitive_on_another_kind_of_value_is_a_fault() {
-    assert_eq!(on_set(SetOp::Size, &[null()]), Err(Fault::NullRead));
-    assert_eq!(on_set(SetOp::Size, &[seq(&[1])]), Err(Fault::WrongKind));
+    assert_eq!(on_set(SetOperator::Size, &[null()]), Err(Fault::NullRead));
     assert_eq!(
-        on_set(SetOp::Union, &[set(&[1]), null()]),
+        on_set(SetOperator::Size, &[seq(&[1])]),
+        Err(Fault::WrongKind)
+    );
+    assert_eq!(
+        on_set(SetOperator::Union, &[set(&[1]), null()]),
         Err(Fault::NullRead)
     );
 }
@@ -773,97 +813,103 @@ fn a_set_primitive_on_another_kind_of_value_is_a_fault() {
 #[test]
 fn a_map_answers_lookups_and_size() {
     let scores = map(&[(1, 10), (2, 20)]);
-    assert_eq!(on_map(MapOp::Has, &[scores.clone(), int(2)]), YES);
-    assert_eq!(on_map(MapOp::Has, &[scores.clone(), int(3)]), NO);
+    assert_eq!(on_map(MapOperator::Has, &[scores.clone(), int(2)]), YES);
+    assert_eq!(on_map(MapOperator::Has, &[scores.clone(), int(3)]), NO);
     assert_eq!(
-        on_map(MapOp::Get, &[scores.clone(), int(2)]),
+        on_map(MapOperator::Get, &[scores.clone(), int(2)]),
         Ok(Value::Int(20))
     );
     assert_eq!(
-        on_map(MapOp::Get, &[scores.clone(), int(3)]),
+        on_map(MapOperator::Get, &[scores.clone(), int(3)]),
         Ok(Value::Null)
     );
     assert_eq!(
-        on_map(MapOp::Size, std::slice::from_ref(&scores)),
+        on_map(MapOperator::Size, std::slice::from_ref(&scores)),
         Ok(Value::Int(2))
     );
-    assert_eq!(on_map(MapOp::Keys, &[scores]), Ok(set_value(&[1, 2])));
-    assert_eq!(on_map(MapOp::Keys, &[map(&[])]), Ok(set_value(&[])));
+    assert_eq!(on_map(MapOperator::Keys, &[scores]), Ok(set_value(&[1, 2])));
+    assert_eq!(on_map(MapOperator::Keys, &[map(&[])]), Ok(set_value(&[])));
 }
 
 #[test]
 fn a_map_gains_replaces_and_loses_entries() {
     let scores = map(&[(1, 10)]);
     assert_eq!(
-        on_map(MapOp::Set, &[scores.clone(), int(2), int(20)]),
+        on_map(MapOperator::Set, &[scores.clone(), int(2), int(20)]),
         Ok(map_value(&[(1, 10), (2, 20)]))
     );
     assert_eq!(
-        on_map(MapOp::Set, &[scores.clone(), int(1), int(11)]),
+        on_map(MapOperator::Set, &[scores.clone(), int(1), int(11)]),
         Ok(map_value(&[(1, 11)]))
     );
     assert_eq!(
-        on_map(MapOp::Delete, &[scores.clone(), int(1)]),
+        on_map(MapOperator::Delete, &[scores.clone(), int(1)]),
         Ok(map_value(&[]))
     );
     assert_eq!(
-        on_map(MapOp::Delete, &[scores, int(5)]),
+        on_map(MapOperator::Delete, &[scores, int(5)]),
         Ok(map_value(&[(1, 10)]))
     );
 }
 
 #[test]
 fn a_map_primitive_on_another_kind_of_value_is_a_fault() {
-    assert_eq!(on_map(MapOp::Size, &[null()]), Err(Fault::NullRead));
-    assert_eq!(on_map(MapOp::Size, &[set(&[1])]), Err(Fault::WrongKind));
+    assert_eq!(on_map(MapOperator::Size, &[null()]), Err(Fault::NullRead));
+    assert_eq!(
+        on_map(MapOperator::Size, &[set(&[1])]),
+        Err(Fault::WrongKind)
+    );
 }
 
 #[test]
 fn a_sequence_answers_size_and_membership() {
-    assert_eq!(on_seq(SeqOp::Size, &[seq(&[4, 4, 5])]), Ok(Value::Int(3)));
-    assert_eq!(on_seq(SeqOp::Size, &[seq(&[])]), Ok(Value::Int(0)));
-    assert_eq!(on_seq(SeqOp::Includes, &[seq(&[4, 5]), int(5)]), YES);
-    assert_eq!(on_seq(SeqOp::Includes, &[seq(&[4, 5]), int(6)]), NO);
+    assert_eq!(
+        on_seq(SeqOperator::Size, &[seq(&[4, 4, 5])]),
+        Ok(Value::Int(3))
+    );
+    assert_eq!(on_seq(SeqOperator::Size, &[seq(&[])]), Ok(Value::Int(0)));
+    assert_eq!(on_seq(SeqOperator::Includes, &[seq(&[4, 5]), int(5)]), YES);
+    assert_eq!(on_seq(SeqOperator::Includes, &[seq(&[4, 5]), int(6)]), NO);
 }
 
 #[test]
 fn a_sequence_gives_items_by_position_counted_from_zero() {
     let items = seq(&[7, 8, 9]);
     assert_eq!(
-        on_seq(SeqOp::Get, &[items.clone(), int(0)]),
+        on_seq(SeqOperator::Get, &[items.clone(), int(0)]),
         Ok(Value::Int(7))
     );
     assert_eq!(
-        on_seq(SeqOp::Get, &[items.clone(), int(2)]),
+        on_seq(SeqOperator::Get, &[items.clone(), int(2)]),
         Ok(Value::Int(9))
     );
     assert_eq!(
-        on_seq(SeqOp::First, std::slice::from_ref(&items)),
+        on_seq(SeqOperator::First, std::slice::from_ref(&items)),
         Ok(Value::Int(7))
     );
-    assert_eq!(on_seq(SeqOp::Last, &[items]), Ok(Value::Int(9)));
+    assert_eq!(on_seq(SeqOperator::Last, &[items]), Ok(Value::Int(9)));
 }
 
 #[test]
 fn a_position_a_sequence_does_not_have_gives_null() {
     let items = seq(&[7, 8, 9]);
     assert_eq!(
-        on_seq(SeqOp::Get, &[items.clone(), int(3)]),
+        on_seq(SeqOperator::Get, &[items.clone(), int(3)]),
         Ok(Value::Null)
     );
-    assert_eq!(on_seq(SeqOp::Get, &[items, int(-1)]), Ok(Value::Null));
-    assert_eq!(on_seq(SeqOp::First, &[seq(&[])]), Ok(Value::Null));
-    assert_eq!(on_seq(SeqOp::Last, &[seq(&[])]), Ok(Value::Null));
+    assert_eq!(on_seq(SeqOperator::Get, &[items, int(-1)]), Ok(Value::Null));
+    assert_eq!(on_seq(SeqOperator::First, &[seq(&[])]), Ok(Value::Null));
+    assert_eq!(on_seq(SeqOperator::Last, &[seq(&[])]), Ok(Value::Null));
 }
 
 #[test]
 fn a_position_that_is_not_a_number_is_a_fault() {
     assert_eq!(
-        on_seq(SeqOp::Get, &[seq(&[7]), null()]),
+        on_seq(SeqOperator::Get, &[seq(&[7]), null()]),
         Err(Fault::NullRead)
     );
     assert_eq!(
-        on_seq(SeqOp::Get, &[seq(&[7]), yes()]),
+        on_seq(SeqOperator::Get, &[seq(&[7]), yes()]),
         Err(Fault::WrongKind)
     );
 }
@@ -871,29 +917,32 @@ fn a_position_that_is_not_a_number_is_a_fault() {
 #[test]
 fn a_sequence_grows_at_the_end_and_shrinks_at_either_end() {
     assert_eq!(
-        on_seq(SeqOp::Push, &[seq(&[1, 2]), int(3)]),
+        on_seq(SeqOperator::Push, &[seq(&[1, 2]), int(3)]),
         Ok(seq_value(&[1, 2, 3]))
     );
     assert_eq!(
-        on_seq(SeqOp::Shift, &[seq(&[1, 2, 3])]),
+        on_seq(SeqOperator::Shift, &[seq(&[1, 2, 3])]),
         Ok(seq_value(&[2, 3]))
     );
     assert_eq!(
-        on_seq(SeqOp::Pop, &[seq(&[1, 2, 3])]),
+        on_seq(SeqOperator::Pop, &[seq(&[1, 2, 3])]),
         Ok(seq_value(&[1, 2]))
     );
 }
 
 #[test]
 fn an_empty_sequence_stays_empty_when_an_item_is_taken() {
-    assert_eq!(on_seq(SeqOp::Shift, &[seq(&[])]), Ok(seq_value(&[])));
-    assert_eq!(on_seq(SeqOp::Pop, &[seq(&[])]), Ok(seq_value(&[])));
+    assert_eq!(on_seq(SeqOperator::Shift, &[seq(&[])]), Ok(seq_value(&[])));
+    assert_eq!(on_seq(SeqOperator::Pop, &[seq(&[])]), Ok(seq_value(&[])));
 }
 
 #[test]
 fn a_sequence_primitive_on_another_kind_of_value_is_a_fault() {
-    assert_eq!(on_seq(SeqOp::First, &[null()]), Err(Fault::NullRead));
-    assert_eq!(on_seq(SeqOp::First, &[set(&[1])]), Err(Fault::WrongKind));
+    assert_eq!(on_seq(SeqOperator::First, &[null()]), Err(Fault::NullRead));
+    assert_eq!(
+        on_seq(SeqOperator::First, &[set(&[1])]),
+        Err(Fault::WrongKind)
+    );
 }
 
 #[test]
@@ -944,7 +993,7 @@ fn filter_keeps_the_passing_items_in_a_collection_of_the_same_kind() {
 #[test]
 fn a_test_stops_at_the_first_item_that_decides_it() {
     let above_zero_or_fault = Expression::Choose(
-        Box::new(apply(Op::Equal, &[Expression::Local(0), int(9)])),
+        Box::new(apply(Operator::Equal, &[Expression::Local(0), int(9)])),
         Box::new(faulting()),
         Box::new(item_above(0)),
     );
@@ -1007,8 +1056,8 @@ fn a_condition_is_true_or_false_and_anything_else_is_a_fault() {
 
 #[test]
 fn a_fault_inside_an_argument_is_the_fault_of_the_whole_expression() {
-    let overflowing = apply(Op::Math(Math::Add), &[int(i64::MAX), int(1)]);
-    let compared = apply(Op::Order(Order::Less), &[overflowing, int(0)]);
+    let overflowing = apply(Operator::Math(Math::Add), &[int(i64::MAX), int(1)]);
+    let compared = apply(Operator::Order(Order::Less), &[overflowing, int(0)]);
     assert_eq!(value_of(&compared), Err(Fault::Overflow));
 }
 
@@ -1042,7 +1091,7 @@ fn each_fault_finishes_a_sentence_about_what_was_evaluated() {
 }
 
 fn fit(ty: IntType, number: i64) -> Result<Value, Fault> {
-    value_of(&apply(Op::Fit(ty), &[int(number)]))
+    value_of(&apply(Operator::Fit(ty), &[int(number)]))
 }
 
 #[test]
@@ -1068,8 +1117,8 @@ fn a_number_outside_its_integer_type_is_a_fault_that_names_the_type() {
 #[test]
 fn a_difference_is_computed_first_and_then_must_fit() {
     let below = |start: i64| {
-        let difference = apply(Op::Math(Math::Subtract), &[int(start), int(1)]);
-        value_of(&apply(Op::Fit(IntType::U8), &[difference]))
+        let difference = apply(Operator::Math(Math::Subtract), &[int(start), int(1)]);
+        value_of(&apply(Operator::Fit(IntType::U8), &[difference]))
     };
     assert_eq!(below(1), Ok(Value::Int(0)), "1 - 1 is a `u8`");
     assert_eq!(below(0), Err(Fault::Outside(IntType::U8)), "0 - 1 is not");
@@ -1077,7 +1126,7 @@ fn a_difference_is_computed_first_and_then_must_fit() {
 
 #[test]
 fn only_a_number_can_fit_an_integer_type() {
-    let fitted = |inner: Expression| value_of(&apply(Op::Fit(IntType::U8), &[inner]));
+    let fitted = |inner: Expression| value_of(&apply(Operator::Fit(IntType::U8), &[inner]));
     assert_eq!(fitted(null()), Err(Fault::NullRead));
     assert_eq!(fitted(yes()), Err(Fault::WrongKind));
     assert_eq!(fitted(faulting()), Err(Fault::NullRead), "the fault inside");
@@ -1085,7 +1134,7 @@ fn only_a_number_can_fit_an_integer_type() {
 
 #[test]
 fn a_number_past_the_safe_integers_is_an_overflow_when_it_must_be_safe() {
-    let safe = |number: i64| value_of(&apply(Op::Safe, &[int(number)]));
+    let safe = |number: i64| value_of(&apply(Operator::Safe, &[int(number)]));
     assert_eq!(
         safe(MOST_SAFE_INTEGER),
         Ok(Value::Int(MOST_SAFE_INTEGER)),
@@ -1107,52 +1156,59 @@ fn a_number_past_the_safe_integers_is_an_overflow_when_it_must_be_safe() {
         "-2^53 likewise"
     );
     assert_eq!(
-        value_of(&apply(Op::Safe, &[yes()])),
+        value_of(&apply(Operator::Safe, &[yes()])),
         Err(Fault::WrongKind),
         "only a number can be safe"
     );
 }
 
 fn overflowing() -> Expression {
-    apply(Op::Math(Math::Add), &[int(i64::MAX), int(1)])
+    apply(Operator::Math(Math::Add), &[int(i64::MAX), int(1)])
 }
 
 #[test]
 fn every_argument_is_evaluated_before_the_kind_of_any_is_checked() {
-    let compared = apply(Op::Order(Order::Less), &[null(), overflowing()]);
+    let compared = apply(Operator::Order(Order::Less), &[null(), overflowing()]);
     assert_eq!(value_of(&compared), Err(Fault::Overflow));
-    let summed = apply(Op::Math(Math::Add), &[yes(), overflowing()]);
+    let summed = apply(Operator::Math(Math::Add), &[yes(), overflowing()]);
     assert_eq!(value_of(&summed), Err(Fault::Overflow));
-    let made_safe = apply(Op::Safe, &[apply(Op::Unwrap, &[null()])]);
+    let made_safe = apply(Operator::Safe, &[apply(Operator::Unwrap, &[null()])]);
     assert_eq!(value_of(&made_safe), Err(Fault::NullRead));
 }
 
 #[test]
 fn the_kind_of_the_first_argument_is_checked_before_the_second() {
-    let null_first = apply(Op::Order(Order::Less), &[null(), yes()]);
+    let null_first = apply(Operator::Order(Order::Less), &[null(), yes()]);
     assert_eq!(value_of(&null_first), Err(Fault::NullRead));
-    let wrong_first = apply(Op::Math(Math::Subtract), &[yes(), null()]);
+    let wrong_first = apply(Operator::Math(Math::Subtract), &[yes(), null()]);
     assert_eq!(value_of(&wrong_first), Err(Fault::WrongKind));
-    let wrong_second = apply(Op::Math(Math::Remainder), &[int(-1), null()]);
+    let wrong_second = apply(Operator::Math(Math::Remainder), &[int(-1), null()]);
     assert_eq!(value_of(&wrong_second), Err(Fault::NullRead));
 }
 
 #[test]
 fn an_argument_past_those_an_operation_takes_is_still_evaluated() {
-    let extra = |op: Op, arguments: &[Expression]| value_of(&apply(op, arguments));
-    assert_eq!(extra(Op::Safe, &[int(1), faulting()]), Err(Fault::NullRead));
+    let extra =
+        |operator: Operator, arguments: &[Expression]| value_of(&apply(operator, arguments));
     assert_eq!(
-        extra(Op::Math(Math::Add), &[int(1), int(2), faulting()]),
+        extra(Operator::Safe, &[int(1), faulting()]),
         Err(Fault::NullRead)
     );
     assert_eq!(
-        extra(Op::Order(Order::Less), &[int(1), int(2), faulting()]),
+        extra(Operator::Math(Math::Add), &[int(1), int(2), faulting()]),
         Err(Fault::NullRead)
     );
-    assert_eq!(extra(Op::Not, &[yes(), faulting()]), Err(Fault::NullRead));
-    assert_eq!(extra(Op::Equal, &[int(1), int(1), int(2)]), YES);
     assert_eq!(
-        extra(Op::Math(Math::Add), &[int(1), int(2), int(3)]),
+        extra(Operator::Order(Order::Less), &[int(1), int(2), faulting()]),
+        Err(Fault::NullRead)
+    );
+    assert_eq!(
+        extra(Operator::Not, &[yes(), faulting()]),
+        Err(Fault::NullRead)
+    );
+    assert_eq!(extra(Operator::Equal, &[int(1), int(1), int(2)]), YES);
+    assert_eq!(
+        extra(Operator::Math(Math::Add), &[int(1), int(2), int(3)]),
         Ok(Value::Int(3))
     );
 }
@@ -1160,19 +1216,20 @@ fn an_argument_past_those_an_operation_takes_is_still_evaluated() {
 #[test]
 fn a_missing_field_is_malformed_before_any_later_argument_is_evaluated() {
     let compared = apply(
-        Op::Order(Order::Less),
+        Operator::Order(Order::Less),
         &[Expression::Field(9), overflowing()],
     );
     assert_eq!(value_in(&ints(&[1]), &compared), Err(Fault::WrongKind));
-    let equal = apply(Op::Equal, &[Expression::Local(9), overflowing()]);
+    let equal = apply(Operator::Equal, &[Expression::Local(9), overflowing()]);
     assert_eq!(value_in(&ints(&[1]), &equal), Err(Fault::WrongKind));
 }
 
 #[test]
 fn values_of_different_kinds_are_unequal_and_never_a_fault() {
     let state = vec![Value::Null, Value::Bool(true), Value::Int(4)];
-    let equal =
-        |left: Expression, right: Expression| value_in(&state, &apply(Op::Equal, &[left, right]));
+    let equal = |left: Expression, right: Expression| {
+        value_in(&state, &apply(Operator::Equal, &[left, right]))
+    };
     assert_eq!(equal(Expression::Field(0), int(0)), NO);
     assert_eq!(equal(int(1), Expression::Field(1)), NO);
     assert_eq!(equal(Expression::Field(2), int(4)), YES);
@@ -1183,7 +1240,7 @@ fn values_of_different_kinds_are_unequal_and_never_a_fault() {
         equal(Expression::Field(1), overflowing()),
         Err(Fault::Overflow)
     );
-    let differ = apply(Op::Differ, &[Expression::Field(0), int(0)]);
+    let differ = apply(Operator::Differ, &[Expression::Field(0), int(0)]);
     assert_eq!(value_in(&state, &differ), YES);
 }
 
@@ -1195,7 +1252,7 @@ fn wide_after(expression: &Expression) -> (Result<Value, Fault>, bool) {
 #[test]
 fn only_arithmetic_beyond_32_bits_or_too_large_to_hold_is_marked() {
     let above_32_bits = i64::from(i32::MAX) + 1;
-    let sum = |left: i64, right: i64| apply(Op::Math(Math::Add), &[int(left), int(right)]);
+    let sum = |left: i64, right: i64| apply(Operator::Math(Math::Add), &[int(left), int(right)]);
     assert_eq!(
         wide_after(&sum(i64::from(i32::MAX), 0)),
         (Ok(Value::Int(i64::from(i32::MAX))), false)
@@ -1205,20 +1262,23 @@ fn only_arithmetic_beyond_32_bits_or_too_large_to_hold_is_marked() {
         (Ok(Value::Int(above_32_bits)), true)
     );
     assert_eq!(wide_after(&overflowing()), (Err(Fault::Overflow), true));
-    let unsafe_sum = apply(Op::Safe, &[sum(MOST_SAFE_INTEGER, 1)]);
+    let unsafe_sum = apply(Operator::Safe, &[sum(MOST_SAFE_INTEGER, 1)]);
     assert_eq!(wide_after(&unsafe_sum), (Err(Fault::Overflow), true));
-    let unfit = apply(Op::Fit(IntType::U8), &[sum(above_32_bits, 0)]);
+    let unfit = apply(Operator::Fit(IntType::U8), &[sum(above_32_bits, 0)]);
     assert_eq!(wide_after(&unfit), (Err(Fault::Outside(IntType::U8)), true));
-    let remainder = apply(Op::Math(Math::Remainder), &[int(above_32_bits), int(0)]);
+    let remainder = apply(
+        Operator::Math(Math::Remainder),
+        &[int(above_32_bits), int(0)],
+    );
     assert_eq!(wide_after(&remainder), (Err(Fault::Remainder), false));
-    let kind = apply(Op::Math(Math::Add), &[null(), int(above_32_bits)]);
+    let kind = apply(Operator::Math(Math::Add), &[null(), int(above_32_bits)]);
     assert_eq!(wide_after(&kind), (Err(Fault::NullRead), false));
-    let negated = apply(Op::Negate, &[int(above_32_bits)]);
+    let negated = apply(Operator::Negate, &[int(above_32_bits)]);
     assert_eq!(
         wide_after(&negated),
         (Ok(Value::Int(-above_32_bits)), false)
     );
-    let compared = apply(Op::Order(Order::Less), &[int(above_32_bits), int(0)]);
+    let compared = apply(Operator::Order(Order::Less), &[int(above_32_bits), int(0)]);
     assert_eq!(wide_after(&compared), (NO, false));
 }
 
@@ -1226,7 +1286,7 @@ fn only_arithmetic_beyond_32_bits_or_too_large_to_hold_is_marked() {
 fn a_condition_that_chooses_a_value_that_is_not_a_boolean_is_a_fault() {
     let chosen = Expression::Choose(Box::new(yes()), Box::new(int(1)), Box::new(no()));
     assert_eq!(condition(&chosen), Err(Fault::WrongKind));
-    let negated = apply(Op::Not, &[null()]);
+    let negated = apply(Operator::Not, &[null()]);
     assert_eq!(condition(&negated), Err(Fault::NullRead));
     let and = Expression::And(Box::new(int(1)), Box::new(faulting()));
     assert_eq!(condition(&and), Err(Fault::WrongKind));
@@ -1280,57 +1340,57 @@ fn any_value() -> impl Strategy<Value = Value> {
     })
 }
 
-fn any_op() -> impl Strategy<Value = Op> {
-    let set_ops = prop_oneof![
-        Just(SetOp::Has),
-        Just(SetOp::Add),
-        Just(SetOp::Delete),
-        Just(SetOp::Union),
-        Just(SetOp::Intersect),
-        Just(SetOp::Subtract),
-        Just(SetOp::IsSubset),
-        Just(SetOp::Size),
+fn any_operator() -> impl Strategy<Value = Operator> {
+    let set_operators = prop_oneof![
+        Just(SetOperator::Has),
+        Just(SetOperator::Add),
+        Just(SetOperator::Delete),
+        Just(SetOperator::Union),
+        Just(SetOperator::Intersect),
+        Just(SetOperator::Subtract),
+        Just(SetOperator::IsSubset),
+        Just(SetOperator::Size),
     ];
-    let map_ops = prop_oneof![
-        Just(MapOp::Has),
-        Just(MapOp::Get),
-        Just(MapOp::Set),
-        Just(MapOp::Delete),
-        Just(MapOp::Size),
-        Just(MapOp::Keys),
+    let map_operators = prop_oneof![
+        Just(MapOperator::Has),
+        Just(MapOperator::Get),
+        Just(MapOperator::Set),
+        Just(MapOperator::Delete),
+        Just(MapOperator::Size),
+        Just(MapOperator::Keys),
     ];
-    let sequence_ops = prop_oneof![
-        Just(SeqOp::Size),
-        Just(SeqOp::Get),
-        Just(SeqOp::First),
-        Just(SeqOp::Last),
-        Just(SeqOp::Push),
-        Just(SeqOp::Shift),
-        Just(SeqOp::Pop),
-        Just(SeqOp::Includes),
+    let sequence_operators = prop_oneof![
+        Just(SeqOperator::Size),
+        Just(SeqOperator::Get),
+        Just(SeqOperator::First),
+        Just(SeqOperator::Last),
+        Just(SeqOperator::Push),
+        Just(SeqOperator::Shift),
+        Just(SeqOperator::Pop),
+        Just(SeqOperator::Includes),
     ];
     prop_oneof![
-        2 => Just(Op::Not),
-        1 => Just(Op::Negate),
-        2 => Just(Op::SomeOf),
-        1 => Just(Op::Unwrap),
-        1 => Just(Op::Safe),
-        1 => Just(Op::Fit(IntType::U8)),
-        1 => Just(Op::Fit(IntType::I32)),
-        3 => Just(Op::Equal),
-        3 => Just(Op::Differ),
-        1 => Just(Op::Order(Order::Less)),
-        1 => Just(Op::Order(Order::LessOrEqual)),
-        1 => Just(Op::Order(Order::Greater)),
-        1 => Just(Op::Order(Order::GreaterOrEqual)),
-        1 => Just(Op::Math(Math::Add)),
-        1 => Just(Op::Math(Math::Subtract)),
-        1 => Just(Op::Math(Math::Multiply)),
-        1 => Just(Op::Math(Math::Remainder)),
-        1 => Just(Op::Math(Math::Divide)),
-        2 => set_ops.prop_map(Op::Set),
-        2 => map_ops.prop_map(Op::Map),
-        2 => sequence_ops.prop_map(Op::Seq),
+        2 => Just(Operator::Not),
+        1 => Just(Operator::Negate),
+        2 => Just(Operator::SomeOf),
+        1 => Just(Operator::Unwrap),
+        1 => Just(Operator::Safe),
+        1 => Just(Operator::Fit(IntType::U8)),
+        1 => Just(Operator::Fit(IntType::I32)),
+        3 => Just(Operator::Equal),
+        3 => Just(Operator::Differ),
+        1 => Just(Operator::Order(Order::Less)),
+        1 => Just(Operator::Order(Order::LessOrEqual)),
+        1 => Just(Operator::Order(Order::Greater)),
+        1 => Just(Operator::Order(Order::GreaterOrEqual)),
+        1 => Just(Operator::Math(Math::Add)),
+        1 => Just(Operator::Math(Math::Subtract)),
+        1 => Just(Operator::Math(Math::Multiply)),
+        1 => Just(Operator::Math(Math::Remainder)),
+        1 => Just(Operator::Math(Math::Divide)),
+        2 => set_operators.prop_map(Operator::Set),
+        2 => map_operators.prop_map(Operator::Map),
+        2 => sequence_operators.prop_map(Operator::Seq),
     ]
 }
 
@@ -1351,8 +1411,8 @@ fn any_expression() -> impl Strategy<Value = Expression> {
         let boxed = || inner.clone().prop_map(Box::new);
         let named = || proptest::collection::vec((any_name(), inner.clone()), 0..4);
         prop_oneof![
-            6 => (any_op(), proptest::collection::vec(inner.clone(), 0..4))
-                .prop_map(|(op, arguments)| Expression::Apply(op, arguments)),
+            6 => (any_operator(), proptest::collection::vec(inner.clone(), 0..4))
+                .prop_map(|(operator, arguments)| Expression::Apply(operator, arguments)),
             2 => (boxed(), boxed()).prop_map(|(left, right)| Expression::And(left, right)),
             2 => (boxed(), boxed()).prop_map(|(left, right)| Expression::Or(left, right)),
             1 => (boxed(), boxed(), boxed()).prop_map(|(test, yes, no)| Expression::Choose(test, yes, no)),
@@ -1597,7 +1657,7 @@ fn any_sum() -> impl Strategy<Value = Expression> {
             inner.clone(),
             inner,
         )
-            .prop_map(|(math, left, right)| apply(Op::Math(math), &[left, right]))
+            .prop_map(|(math, left, right)| apply(Operator::Math(math), &[left, right]))
     })
 }
 
@@ -1607,7 +1667,7 @@ fn any_comparison() -> impl Strategy<Value = Expression> {
         any_sum(),
         any_sum(),
     )
-        .prop_map(|(order, left, right)| apply(Op::Order(order), &[left, right]))
+        .prop_map(|(order, left, right)| apply(Operator::Order(order), &[left, right]))
 }
 
 fn any_loop() -> impl Strategy<Value = Expression> {
@@ -1707,7 +1767,7 @@ fn reading(expression: &Expression, order: &[usize]) -> Expression {
             item: *item,
             body: boxed(body),
         },
-        Expression::Apply(op, items) => Expression::Apply(*op, all(items)),
+        Expression::Apply(operator, items) => Expression::Apply(*operator, all(items)),
         Expression::SetOf(items) => Expression::SetOf(all(items)),
         Expression::SeqOf(items) => Expression::SeqOf(all(items)),
         Expression::And(left, right) => Expression::And(boxed(left), boxed(right)),
@@ -1916,7 +1976,7 @@ proptest! {
 
 fn field_below(field: usize, number: i64) -> Expression {
     apply(
-        Op::Order(Order::Less),
+        Operator::Order(Order::Less),
         &[Expression::Field(field), int(number)],
     )
 }

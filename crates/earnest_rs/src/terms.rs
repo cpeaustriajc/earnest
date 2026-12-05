@@ -134,8 +134,8 @@ fn is_state(expression: &Expr) -> bool {
     matches!(unwrapped(expression), Expr::Path(name) if name.path.is_ident("self"))
 }
 
-fn operator(op: &BinOp) -> Option<Binary> {
-    Some(match op {
+fn operator(operator: &BinOp) -> Option<Binary> {
+    Some(match operator {
         BinOp::And(_) => Binary::And,
         BinOp::Or(_) => Binary::Or,
         BinOp::Eq(_) => Binary::Equal,
@@ -153,9 +153,9 @@ fn operator(op: &BinOp) -> Option<Binary> {
     })
 }
 
-fn changes_in_place(op: &BinOp) -> bool {
+fn changes_in_place(operator: &BinOp) -> bool {
     matches!(
-        op,
+        operator,
         BinOp::AddAssign(_)
             | BinOp::SubAssign(_)
             | BinOp::MulAssign(_)
@@ -625,7 +625,7 @@ impl Reader<'_> {
     }
 
     fn unary(&mut self, unary: &ExprUnary) -> Term {
-        let op = match unary.op {
+        let operator = match unary.op {
             UnOp::Not(_) => Unary::Not,
             UnOp::Neg(_) => {
                 if let Expr::Lit(literal) = unwrapped(&unary.expr)
@@ -647,16 +647,16 @@ impl Reader<'_> {
             }
         };
         let inner = self.term(&unary.expr);
-        at(unary.op.span(), TermKind::Unary(op, Box::new(inner)))
+        at(unary.op.span(), TermKind::Unary(operator, Box::new(inner)))
     }
 
     fn binary(&mut self, binary: &ExprBinary) -> Term {
         let left = self.term(&binary.left);
         let right = self.term(&binary.right);
-        if let Some(op) = operator(&binary.op) {
+        if let Some(operator) = operator(&binary.op) {
             return at(
                 start_of(&binary.left),
-                TermKind::Binary(op, Box::new(left), Box::new(right)),
+                TermKind::Binary(operator, Box::new(left), Box::new(right)),
             );
         }
         let feature = self.text(binary.op.span());

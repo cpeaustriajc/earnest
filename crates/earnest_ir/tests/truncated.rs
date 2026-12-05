@@ -3,7 +3,7 @@
 //! number. The prepared [`Code`] and the reference walk give the same answer and the same fault,
 //! and Quint's [`Math::Divide`] still floors on the same numbers.
 
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, eval};
 use earnest_value::{IntType, Notation, Quint, Value};
 use proptest::prelude::*;
 
@@ -15,16 +15,16 @@ fn int(number: i64) -> Expression {
     Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 fn math(math: Math, left: Expression, right: Expression) -> Expression {
-    apply(Op::Math(math), vec![left, right])
+    apply(Operator::Math(math), vec![left, right])
 }
 
 fn fitted(ty: IntType, inner: Expression) -> Expression {
-    apply(Op::Fit(ty), vec![inner])
+    apply(Operator::Fit(ty), vec![inner])
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,26 +40,29 @@ fn agreed(expression: &Expression, state: &[Value]) -> Gave {
     Gave(reference)
 }
 
-fn of_fields(op: Math, left: i64, right: i64) -> Gave {
+fn of_fields(operator: Math, left: i64, right: i64) -> Gave {
     let state = [Value::Int(left), Value::Int(right)];
     agreed(
-        &math(op, Expression::Field(0), Expression::Field(1)),
+        &math(operator, Expression::Field(0), Expression::Field(1)),
         &state,
     )
 }
 
-fn every_form(op: Math, left: i64, right: i64) -> Gave {
+fn every_form(operator: Math, left: i64, right: i64) -> Gave {
     let state = [Value::Int(left), Value::Int(right)];
     let forms = [
-        math(op, int(left), int(right)),
-        math(op, Expression::Field(0), int(right)),
-        math(op, int(left), Expression::Field(1)),
-        math(op, Expression::Field(0), Expression::Field(1)),
+        math(operator, int(left), int(right)),
+        math(operator, Expression::Field(0), int(right)),
+        math(operator, int(left), Expression::Field(1)),
+        math(operator, Expression::Field(0), Expression::Field(1)),
         fitted(
             IntType::I64,
-            math(op, Expression::Field(0), Expression::Field(1)),
+            math(operator, Expression::Field(0), Expression::Field(1)),
         ),
-        apply(Op::Safe, vec![math(op, Expression::Field(0), int(right))]),
+        apply(
+            Operator::Safe,
+            vec![math(operator, Expression::Field(0), int(right))],
+        ),
     ];
     let answers: Vec<Gave> = forms.iter().map(|form| agreed(form, &state)).collect();
     let first = answers[0].clone();
@@ -96,16 +99,16 @@ fn the_remainder_has_the_sign_of_the_first_number_for_all_four_signs() {
 
 #[test]
 fn a_divisor_of_zero_is_the_fault_of_a_division_by_zero() {
-    for op in [
+    for operator in [
         DIVIDE,
         REMAINDER,
         Math::TruncatedRemainder(Some(IntType::I8)),
     ] {
         for left in [-7, 0, 7] {
             assert_eq!(
-                every_form(op, left, 0).0,
+                every_form(operator, left, 0).0,
                 Err(Fault::ByZero),
-                "{op:?} {left} by 0"
+                "{operator:?} {left} by 0"
             );
         }
     }

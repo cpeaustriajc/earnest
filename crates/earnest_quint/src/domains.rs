@@ -1,5 +1,6 @@
 use earnest_ir::{
-    Action, Expression, Guess, MapOp, Math, Op, Order, Pick, SeqOp, SetOp, Shelf, Sweep,
+    Action, Expression, Guess, MapOperator, Math, Operator, Order, Pick, SeqOperator, SetOperator,
+    Shelf, Sweep,
 };
 use earnest_value::{Domain, Sym, Value};
 use std::collections::HashMap;
@@ -516,7 +517,7 @@ impl Facts {
     }
 
     fn add_int_bound(&mut self, expression: Expression, lo: Option<i64>, hi: Option<i64>) {
-        if let Expression::Apply(Op::Seq(SeqOp::Size), args) = &expression
+        if let Expression::Apply(Operator::Seq(SeqOperator::Size), args) = &expression
             && let [seq_expression] = args.as_slice()
             && let Some(max) = hi.and_then(|bound| usize::try_from(bound).ok())
         {
@@ -526,7 +527,7 @@ impl Facts {
     }
 
     fn add_int_ne(&mut self, expression: Expression, value: i64) {
-        if let Expression::Apply(Op::Seq(SeqOp::Size), args) = &expression
+        if let Expression::Apply(Operator::Seq(SeqOperator::Size), args) = &expression
             && let [seq_expression] = args.as_slice()
             && let Ok(len) = usize::try_from(value)
         {
@@ -639,12 +640,12 @@ fn normalize(
             Some((_, None)) => None,
             None => Some(Expression::Local(*slot)),
         },
-        Expression::Apply(op, args) => {
+        Expression::Apply(operator, args) => {
             let mut out = Vec::with_capacity(args.len());
             for arg in args {
                 out.push(normalize(arg, binds, budget)?);
             }
-            Some(Expression::Apply(*op, out))
+            Some(Expression::Apply(*operator, out))
         }
         Expression::Get(inner, name) => Some(Expression::Get(
             Box::new(normalize(inner, binds, budget)?),
@@ -683,13 +684,13 @@ fn norm(expression: &Expression, binds: &[(usize, Option<&Expression>)]) -> Opti
 fn const_int(expression: &Expression, binds: &[(usize, Option<&Expression>)]) -> Option<i64> {
     match expression {
         Expression::Const(Value::Int(number)) => Some(*number),
-        Expression::Apply(Op::Negate, args) => {
+        Expression::Apply(Operator::Negate, args) => {
             let [inner] = args.as_slice() else {
                 return None;
             };
             const_int(inner, binds)?.checked_neg()
         }
-        Expression::Apply(Op::Math(math), args) => {
+        Expression::Apply(Operator::Math(math), args) => {
             let [left, right] = args.as_slice() else {
                 return None;
             };
@@ -785,17 +786,17 @@ fn extract_facts<'e>(
             extract_facts(body, Polarity::Positive, binds, facts);
             binds.pop();
         }
-        Expression::Apply(Op::Not, args) => {
+        Expression::Apply(Operator::Not, args) => {
             if let [inner] = args.as_slice() {
                 extract_facts(inner, polarity.flip(), binds, facts);
             }
         }
-        Expression::Apply(Op::Assert, args) if polarity == Polarity::Positive => {
+        Expression::Apply(Operator::Assert, args) if polarity == Polarity::Positive => {
             if let [inner] = args.as_slice() {
                 extract_facts(inner, Polarity::Positive, binds, facts);
             }
         }
-        Expression::Apply(Op::Order(order), args) => {
+        Expression::Apply(Operator::Order(order), args) => {
             let [left, right] = args.as_slice() else {
                 return;
             };
@@ -826,19 +827,21 @@ fn extract_facts<'e>(
                 }
             }
         }
-        Expression::Apply(Op::Equal, args) if polarity == Polarity::Positive => {
+        Expression::Apply(Operator::Equal, args) if polarity == Polarity::Positive => {
             record_equal(args, binds, facts);
         }
-        Expression::Apply(Op::Differ, args) if polarity == Polarity::Negative => {
+        Expression::Apply(Operator::Differ, args) if polarity == Polarity::Negative => {
             record_equal(args, binds, facts);
         }
-        Expression::Apply(Op::Differ, args) if polarity == Polarity::Positive => {
+        Expression::Apply(Operator::Differ, args) if polarity == Polarity::Positive => {
             record_differ(args, binds, facts);
         }
-        Expression::Apply(Op::Equal, args) if polarity == Polarity::Negative => {
+        Expression::Apply(Operator::Equal, args) if polarity == Polarity::Negative => {
             record_differ(args, binds, facts);
         }
-        Expression::Apply(Op::Set(SetOp::Has), args) if polarity == Polarity::Positive => {
+        Expression::Apply(Operator::Set(SetOperator::Has), args)
+            if polarity == Polarity::Positive =>
+        {
             record_set_has(args, binds, facts);
         }
         _ => {}
@@ -868,7 +871,7 @@ fn record_set_has(args: &[Expression], binds: &[(usize, Option<&Expression>)], f
         return;
     };
     match set_expression {
-        Expression::Apply(Op::Interval, bounds) => {
+        Expression::Apply(Operator::Interval, bounds) => {
             if let [lo_expression, hi_expression] = bounds.as_slice() {
                 let lo = const_int(lo_expression, binds);
                 let hi = const_int(hi_expression, binds);
@@ -1053,7 +1056,7 @@ impl<'e> Env<'e> {
                 item,
                 body,
             } => self.eval_fold(*shelf, source, start, (*total, *item), body),
-            Expression::Apply(op, args) => self.eval_apply(*op, args),
+            Expression::Apply(operator, args) => self.eval_apply(*operator, args),
             _ => Abs::Top,
         };
         self.refine(expression, raw)
@@ -1251,13 +1254,17 @@ impl<'e> Env<'e> {
         if check.subset_of(&acc) { acc } else { Abs::Top }
     }
 
-    fn eval_apply(&mut self, op: Op, args: &'e [Expression]) -> Abs {
-        match op {
-            Op::Not | Op::Equal | Op::Differ | Op::Order(_) | Op::Assert => Abs::Bool,
-            Op::SomeOf | Op::Unwrap | Op::Safe | Op::Fit(_) => {
+    fn eval_apply(&mut self, operator: Operator, args: &'e [Expression]) -> Abs {
+        match operator {
+            Operator::Not
+            | Operator::Equal
+            | Operator::Differ
+            | Operator::Order(_)
+            | Operator::Assert => Abs::Bool,
+            Operator::SomeOf | Operator::Unwrap | Operator::Safe | Operator::Fit(_) => {
                 args.first().map_or(Abs::Top, |inner| self.eval(inner))
             }
-            Op::Negate => match args.first().map(|inner| self.eval(inner)) {
+            Operator::Negate => match args.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
                 Some(Abs::Int { lo, hi }) => Abs::Int {
                     lo: hi.and_then(i64::checked_neg),
@@ -1265,9 +1272,9 @@ impl<'e> Env<'e> {
                 },
                 _ => Abs::Top,
             },
-            Op::Math(math) => self.eval_math(math, args),
-            Op::Power => Abs::Int { lo: None, hi: None },
-            Op::Interval => {
+            Operator::Math(math) => self.eval_math(math, args),
+            Operator::Power => Abs::Int { lo: None, hi: None },
+            Operator::Interval => {
                 let [left, right] = args else {
                     return Abs::Top;
                 };
@@ -1279,7 +1286,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Set(Box::new(Abs::Top)),
                 }
             }
-            Op::Ascending => {
+            Operator::Ascending => {
                 let [left, right] = args else {
                     return Abs::Top;
                 };
@@ -1301,7 +1308,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            Op::InTlcOrder => match args.first().map(|inner| self.eval(inner)) {
+            Operator::InTlcOrder => match args.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
                 Some(Abs::Set(elem)) => {
                     let max = elem.cardinality();
@@ -1309,9 +1316,9 @@ impl<'e> Env<'e> {
                 }
                 _ => Abs::Top,
             },
-            Op::Set(set_op) => self.eval_set(set_op, args),
-            Op::Map(map_op) => self.eval_map(map_op, args),
-            Op::Seq(seq_op) => self.eval_seq(seq_op, args),
+            Operator::Set(set_operator) => self.eval_set(set_operator, args),
+            Operator::Map(map_operator) => self.eval_map(map_operator, args),
+            Operator::Seq(seq_operator) => self.eval_seq(seq_operator, args),
             _ => Abs::Top,
         }
     }
@@ -1401,10 +1408,10 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_set(&mut self, op: SetOp, args: &'e [Expression]) -> Abs {
-        match (op, args) {
-            (SetOp::Has | SetOp::IsSubset, _) => Abs::Bool,
-            (SetOp::Size, [set_expression]) => match self.eval(set_expression) {
+    fn eval_set(&mut self, operator: SetOperator, args: &'e [Expression]) -> Abs {
+        match (operator, args) {
+            (SetOperator::Has | SetOperator::IsSubset, _) => Abs::Bool,
+            (SetOperator::Size, [set_expression]) => match self.eval(set_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Set(elem) => Abs::Int {
                     lo: Some(0),
@@ -1417,11 +1424,11 @@ impl<'e> Env<'e> {
                     hi: None,
                 },
             },
-            (SetOp::Size, _) => Abs::Int {
+            (SetOperator::Size, _) => Abs::Int {
                 lo: Some(0),
                 hi: None,
             },
-            (SetOp::Add, [set_expression, item_expression]) => {
+            (SetOperator::Add, [set_expression, item_expression]) => {
                 let set = self.eval(set_expression);
                 let item = self.eval(item_expression);
                 if matches!(set, Abs::Bottom) || matches!(item, Abs::Bottom) {
@@ -1432,8 +1439,10 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SetOp::Delete | SetOp::Subtract, [set_expression, ..]) => self.eval(set_expression),
-            (SetOp::Union, [left, right]) => {
+            (SetOperator::Delete | SetOperator::Subtract, [set_expression, ..]) => {
+                self.eval(set_expression)
+            }
+            (SetOperator::Union, [left, right]) => {
                 let first = self.eval(left);
                 let second = self.eval(right);
                 if matches!(first, Abs::Bottom) || matches!(second, Abs::Bottom) {
@@ -1446,7 +1455,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SetOp::Intersect, [left, right]) => {
+            (SetOperator::Intersect, [left, right]) => {
                 let first = self.eval(left);
                 let second = self.eval(right);
                 if matches!(first, Abs::Bottom) || matches!(second, Abs::Bottom) {
@@ -1461,10 +1470,10 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_map(&mut self, op: MapOp, args: &'e [Expression]) -> Abs {
-        match (op, args) {
-            (MapOp::Has, _) => Abs::Bool,
-            (MapOp::Size, [map_expression]) => match self.eval(map_expression) {
+    fn eval_map(&mut self, operator: MapOperator, args: &'e [Expression]) -> Abs {
+        match (operator, args) {
+            (MapOperator::Has, _) => Abs::Bool,
+            (MapOperator::Size, [map_expression]) => match self.eval(map_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Map { key, .. } => Abs::Int {
                     lo: Some(0),
@@ -1477,16 +1486,16 @@ impl<'e> Env<'e> {
                     hi: None,
                 },
             },
-            (MapOp::Size, _) => Abs::Int {
+            (MapOperator::Size, _) => Abs::Int {
                 lo: Some(0),
                 hi: None,
             },
-            (MapOp::Keys, [map_expression]) => match self.eval(map_expression) {
+            (MapOperator::Keys, [map_expression]) => match self.eval(map_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Map { key, .. } => Abs::Set(key),
                 _ => Abs::Top,
             },
-            (MapOp::MustGet, [map_expression, key_expression]) => {
+            (MapOperator::MustGet, [map_expression, key_expression]) => {
                 let map = self.eval(map_expression);
                 let key = self.eval(key_expression);
                 if matches!(map, Abs::Bottom) || matches!(key, Abs::Bottom) {
@@ -1498,7 +1507,7 @@ impl<'e> Env<'e> {
                 }
             }
             (
-                MapOp::Set | MapOp::Replace | MapOp::Once,
+                MapOperator::Set | MapOperator::Replace | MapOperator::Once,
                 [map_expression, key_expression, val_expression],
             ) => {
                 let map = self.eval(map_expression);
@@ -1521,7 +1530,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (MapOp::Delete, [map_expression, key_expression]) => {
+            (MapOperator::Delete, [map_expression, key_expression]) => {
                 let map = self.eval(map_expression);
                 let key = self.eval(key_expression);
                 if matches!(map, Abs::Bottom) || matches!(key, Abs::Bottom) {
@@ -1533,10 +1542,10 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_seq(&mut self, op: SeqOp, args: &'e [Expression]) -> Abs {
-        match (op, args) {
-            (SeqOp::Includes, _) => Abs::Bool,
-            (SeqOp::Size, [seq_expression]) => match self.eval(seq_expression) {
+    fn eval_seq(&mut self, operator: SeqOperator, args: &'e [Expression]) -> Abs {
+        match (operator, args) {
+            (SeqOperator::Includes, _) => Abs::Bool,
+            (SeqOperator::Size, [seq_expression]) => match self.eval(seq_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Seq { max, .. } => Abs::Int {
                     lo: Some(0),
@@ -1547,12 +1556,12 @@ impl<'e> Env<'e> {
                     hi: None,
                 },
             },
-            (SeqOp::Head, [seq_expression]) => match self.eval(seq_expression) {
+            (SeqOperator::Head, [seq_expression]) => match self.eval(seq_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Seq { item, .. } => *item,
                 _ => Abs::Top,
             },
-            (SeqOp::Nth, [seq_expression, index_expression]) => {
+            (SeqOperator::Nth, [seq_expression, index_expression]) => {
                 let seq = self.eval(seq_expression);
                 let index = self.eval(index_expression);
                 if matches!(seq, Abs::Bottom) || matches!(index, Abs::Bottom) {
@@ -1563,7 +1572,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SeqOp::Push, [seq_expression, item_expression]) => {
+            (SeqOperator::Push, [seq_expression, item_expression]) => {
                 let seq = self.eval(seq_expression);
                 let item = self.eval(item_expression);
                 if matches!(seq, Abs::Bottom) || matches!(item, Abs::Bottom) {
@@ -1577,7 +1586,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SeqOp::Tail | SeqOp::Shift | SeqOp::Pop, [seq_expression]) => {
+            (SeqOperator::Tail | SeqOperator::Shift | SeqOperator::Pop, [seq_expression]) => {
                 match self.eval(seq_expression) {
                     Abs::Bottom => Abs::Bottom,
                     Abs::Seq { item, max } => Abs::Seq {
@@ -1587,8 +1596,8 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SeqOp::Slice, [seq_expression, ..]) => self.eval(seq_expression),
-            (SeqOp::ReplaceAt, [seq_expression, index_expression, val_expression]) => {
+            (SeqOperator::Slice, [seq_expression, ..]) => self.eval(seq_expression),
+            (SeqOperator::ReplaceAt, [seq_expression, index_expression, val_expression]) => {
                 let seq = self.eval(seq_expression);
                 let index = self.eval(index_expression);
                 let val = self.eval(val_expression);
@@ -1606,7 +1615,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SeqOp::Concat, [left, right]) => {
+            (SeqOperator::Concat, [left, right]) => {
                 let first = self.eval(left);
                 let second = self.eval(right);
                 if matches!(first, Abs::Bottom) || matches!(second, Abs::Bottom) {
@@ -1707,9 +1716,10 @@ fn field_root(expression: &Expression) -> Option<usize> {
     match expression {
         Expression::Field(position) => Some(*position),
         Expression::Get(inner, _) => field_root(inner),
-        Expression::Apply(Op::Seq(SeqOp::Size) | Op::Map(MapOp::MustGet), args) => {
-            args.first().and_then(field_root)
-        }
+        Expression::Apply(
+            Operator::Seq(SeqOperator::Size) | Operator::Map(MapOperator::MustGet),
+            args,
+        ) => args.first().and_then(field_root),
         _ => None,
     }
 }
@@ -1729,7 +1739,10 @@ fn record_threshold(
     let Some(bucket) = out.get_mut(pos) else {
         return;
     };
-    if matches!(normed, Expression::Apply(Op::Seq(SeqOp::Size), _)) {
+    if matches!(
+        normed,
+        Expression::Apply(Operator::Seq(SeqOperator::Size), _)
+    ) {
         bucket.add_seq(constant);
     } else {
         bucket.add_int(constant);
@@ -1757,7 +1770,7 @@ fn collect_thresholds_expression<'e>(
             collect_thresholds_expression(yes, binds, out);
             collect_thresholds_expression(no, binds, out);
         }
-        Expression::Apply(Op::Differ | Op::Equal | Op::Order(_), args) => {
+        Expression::Apply(Operator::Differ | Operator::Equal | Operator::Order(_), args) => {
             if let [left, right] = args.as_slice() {
                 if let Some(constant) = const_int(right, binds) {
                     record_threshold(left, constant, binds, out);
@@ -1964,7 +1977,8 @@ pub(crate) fn infer(
 mod tests {
     use crate::code;
     use earnest_ir::{
-        Action, Expression, Guess, Input, Layout, MapOp, Math, Op, Order, Pick, SeqOp, SetOp,
+        Action, Expression, Guess, Input, Layout, MapOperator, Math, Operator, Order, Pick,
+        SeqOperator, SetOperator,
     };
     use earnest_value::{Domain, Symbols, Value};
     use std::collections::{BTreeMap, BTreeSet};
@@ -2014,16 +2028,16 @@ mod tests {
                 },
             ],
             Expression::Apply(
-                Op::Order(Order::Less),
+                Operator::Order(Order::Less),
                 vec![
-                    Expression::Apply(Op::Seq(SeqOp::Size), vec![Expression::Field(1)]),
+                    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(1)]),
                     Expression::Const(Value::Int(3)),
                 ],
             ),
             vec![
                 None,
                 Some(Expression::Apply(
-                    Op::Seq(SeqOp::Push),
+                    Operator::Seq(SeqOperator::Push),
                     vec![
                         Expression::Field(1),
                         Expression::Record(vec![
@@ -2039,9 +2053,9 @@ mod tests {
     }
 
     fn shelves_ship(item_sym: earnest_value::Sym, qty_sym: earnest_value::Sym) -> Action {
-        let head = Expression::Apply(Op::Seq(SeqOp::Head), vec![Expression::Field(1)]);
+        let head = Expression::Apply(Operator::Seq(SeqOperator::Head), vec![Expression::Field(1)]);
         let stock_of_o = Expression::Apply(
-            Op::Map(MapOp::MustGet),
+            Operator::Map(MapOperator::MustGet),
             vec![
                 Expression::Field(0),
                 Expression::Get(Box::new(Expression::Local(2)), item_sym),
@@ -2052,9 +2066,12 @@ mod tests {
             Vec::new(),
             Expression::And(
                 Box::new(Expression::Apply(
-                    Op::Order(Order::Greater),
+                    Operator::Order(Order::Greater),
                     vec![
-                        Expression::Apply(Op::Seq(SeqOp::Size), vec![Expression::Field(1)]),
+                        Expression::Apply(
+                            Operator::Seq(SeqOperator::Size),
+                            vec![Expression::Field(1)],
+                        ),
                         Expression::Const(Value::Int(0)),
                     ],
                 )),
@@ -2062,7 +2079,7 @@ mod tests {
                     slot: 2,
                     value: Box::new(head.clone()),
                     body: Box::new(Expression::Apply(
-                        Op::Order(Order::GreaterOrEqual),
+                        Operator::Order(Order::GreaterOrEqual),
                         vec![stock_of_o.clone(), qty_of_o.clone()],
                     )),
                 }),
@@ -2072,33 +2089,36 @@ mod tests {
                     slot: 2,
                     value: Box::new(head),
                     body: Box::new(Expression::Apply(
-                        Op::Map(MapOp::Set),
+                        Operator::Map(MapOperator::Set),
                         vec![
                             Expression::Field(0),
                             Expression::Get(Box::new(Expression::Local(2)), item_sym),
-                            Expression::Apply(Op::Math(Math::Subtract), vec![stock_of_o, qty_of_o]),
+                            Expression::Apply(
+                                Operator::Math(Math::Subtract),
+                                vec![stock_of_o, qty_of_o],
+                            ),
                         ],
                     )),
                 }),
                 Some(Expression::Apply(
-                    Op::Seq(SeqOp::Tail),
+                    Operator::Seq(SeqOperator::Tail),
                     vec![Expression::Field(1)],
                 )),
                 Some(Expression::Apply(
-                    Op::Set(SetOp::Union),
+                    Operator::Set(SetOperator::Union),
                     vec![
                         Expression::Field(2),
                         Expression::SetOf(vec![Expression::Apply(
-                            Op::Math(Math::Remainder),
+                            Operator::Math(Math::Remainder),
                             vec![Expression::Field(3), Expression::Const(Value::Int(8))],
                         )]),
                     ],
                 )),
                 Some(Expression::Apply(
-                    Op::Math(Math::Remainder),
+                    Operator::Math(Math::Remainder),
                     vec![
                         Expression::Apply(
-                            Op::Math(Math::Add),
+                            Operator::Math(Math::Add),
                             vec![Expression::Field(3), Expression::Const(Value::Int(1))],
                         ),
                         Expression::Const(Value::Int(8)),
@@ -2110,7 +2130,7 @@ mod tests {
 
     fn shelves_restock(items: &[Value]) -> Action {
         let stock_of_i = Expression::Apply(
-            Op::Map(MapOp::MustGet),
+            Operator::Map(MapOperator::MustGet),
             vec![Expression::Field(0), Expression::Local(0)],
         );
         action(
@@ -2121,17 +2141,17 @@ mod tests {
                 values: items.to_vec(),
             }],
             Expression::Apply(
-                Op::Order(Order::Less),
+                Operator::Order(Order::Less),
                 vec![stock_of_i.clone(), Expression::Const(Value::Int(6))],
             ),
             vec![
                 Some(Expression::Apply(
-                    Op::Map(MapOp::Set),
+                    Operator::Map(MapOperator::Set),
                     vec![
                         Expression::Field(0),
                         Expression::Local(0),
                         Expression::Apply(
-                            Op::Math(Math::Add),
+                            Operator::Math(Math::Add),
                             vec![stock_of_i, Expression::Const(Value::Int(1))],
                         ),
                     ],
@@ -2212,11 +2232,11 @@ mod tests {
         let step = action(
             Vec::new(),
             Expression::Apply(
-                Op::Order(Order::Less),
+                Operator::Order(Order::Less),
                 vec![Expression::Field(0), Expression::Const(Value::Int(100))],
             ),
             vec![Some(Expression::Apply(
-                Op::Math(Math::Add),
+                Operator::Math(Math::Add),
                 vec![Expression::Field(0), Expression::Const(Value::Int(1))],
             ))],
         );
@@ -2231,11 +2251,11 @@ mod tests {
     #[test]
     fn a_value_bound_only_when_a_test_holds_keeps_the_range_of_the_value() {
         let below_five = Expression::Apply(
-            Op::Order(Order::Less),
+            Operator::Order(Order::Less),
             vec![Expression::Field(0), Expression::Const(Value::Int(5))],
         );
         let one_more = Expression::Apply(
-            Op::Math(Math::Add),
+            Operator::Math(Math::Add),
             vec![Expression::Field(0), Expression::Const(Value::Int(1))],
         );
         let step = action(
@@ -2267,11 +2287,11 @@ mod tests {
             Expression::Const(Value::Bool(true)),
             vec![
                 Some(Expression::Apply(
-                    Op::Math(Math::Add),
+                    Operator::Math(Math::Add),
                     vec![Expression::Field(0), Expression::Const(Value::Int(1))],
                 )),
                 Some(Expression::Apply(
-                    Op::Math(Math::Add),
+                    Operator::Math(Math::Add),
                     vec![Expression::Field(1), Expression::Const(Value::Int(1))],
                 )),
             ],
@@ -2297,11 +2317,11 @@ mod tests {
             Expression::Const(Value::Bool(true)),
             vec![
                 Some(Expression::Apply(
-                    Op::Math(Math::Add),
+                    Operator::Math(Math::Add),
                     vec![Expression::Field(0), Expression::Const(Value::Int(1))],
                 )),
                 Some(Expression::Apply(
-                    Op::Math(Math::Add),
+                    Operator::Math(Math::Add),
                     vec![Expression::Field(1), Expression::Const(Value::Int(1))],
                 )),
             ],
@@ -2356,11 +2376,11 @@ mod tests {
         let up = action(
             Vec::new(),
             Expression::Apply(
-                Op::Differ,
+                Operator::Differ,
                 vec![Expression::Field(0), Expression::Const(Value::Int(999_999))],
             ),
             vec![Some(Expression::Apply(
-                Op::Math(Math::Add),
+                Operator::Math(Math::Add),
                 vec![Expression::Field(0), Expression::Const(Value::Int(1))],
             ))],
         );
@@ -2373,11 +2393,11 @@ mod tests {
         let down = action(
             Vec::new(),
             Expression::Apply(
-                Op::Differ,
+                Operator::Differ,
                 vec![Expression::Field(0), Expression::Const(Value::Int(0))],
             ),
             vec![Some(Expression::Apply(
-                Op::Math(Math::Subtract),
+                Operator::Math(Math::Subtract),
                 vec![Expression::Field(0), Expression::Const(Value::Int(1))],
             ))],
         );
@@ -2393,11 +2413,11 @@ mod tests {
         let skip = action(
             Vec::new(),
             Expression::Apply(
-                Op::Differ,
+                Operator::Differ,
                 vec![Expression::Field(0), Expression::Const(Value::Int(999_999))],
             ),
             vec![Some(Expression::Apply(
-                Op::Math(Math::Add),
+                Operator::Math(Math::Add),
                 vec![Expression::Field(0), Expression::Const(Value::Int(2))],
             ))],
         );
@@ -2413,14 +2433,14 @@ mod tests {
         let grow = action(
             Vec::new(),
             Expression::Apply(
-                Op::Differ,
+                Operator::Differ,
                 vec![
-                    Expression::Apply(Op::Seq(SeqOp::Size), vec![Expression::Field(0)]),
+                    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(0)]),
                     Expression::Const(Value::Int(20)),
                 ],
             ),
             vec![Some(Expression::Apply(
-                Op::Seq(SeqOp::Push),
+                Operator::Seq(SeqOperator::Push),
                 vec![Expression::Field(0), Expression::Const(Value::Int(1))],
             ))],
         );
@@ -2461,7 +2481,7 @@ mod tests {
                     total: 0,
                     item: 1,
                     body: Box::new(Expression::Apply(
-                        Op::Seq(SeqOp::Push),
+                        Operator::Seq(SeqOperator::Push),
                         vec![Expression::Local(0), Expression::Local(1)],
                     )),
                 }),
@@ -2472,7 +2492,7 @@ mod tests {
                     total: 2,
                     item: 3,
                     body: Box::new(Expression::Apply(
-                        Op::Math(Math::Add),
+                        Operator::Math(Math::Add),
                         vec![Expression::Local(2), Expression::Const(Value::Int(1))],
                     )),
                 }),
@@ -2517,12 +2537,12 @@ mod tests {
                     total: 0,
                     item: 1,
                     body: Box::new(Expression::Apply(
-                        Op::Seq(SeqOp::Push),
+                        Operator::Seq(SeqOperator::Push),
                         vec![Expression::Local(0), Expression::Local(1)],
                     )),
                 }),
                 Some(Expression::Apply(
-                    Op::InTlcOrder,
+                    Operator::InTlcOrder,
                     vec![Expression::Field(0)],
                 )),
             ],

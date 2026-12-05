@@ -9,7 +9,7 @@ use earnest_chart::{
 };
 use earnest_check::{Graph, Limits, Outcome, Outline, explore};
 use earnest_ir::Model;
-use earnest_ir::{Expression, Op};
+use earnest_ir::{Expression, Operator};
 use earnest_value::Value;
 use models::{Dice, random_model};
 
@@ -181,14 +181,14 @@ fn with_premises(model: &mut Model, dice: &mut Dice) {
     let fields = model.fields.len();
     for rule in &mut model.rules {
         let given = Expression::Apply(
-            Op::Equal,
+            Operator::Equal,
             vec![
                 Expression::Field(dice.below(fields)),
                 Expression::Const(Value::Int(1)),
             ],
         );
         let implied = Expression::Or(
-            Box::new(Expression::Apply(Op::Not, vec![given])),
+            Box::new(Expression::Apply(Operator::Not, vec![given])),
             Box::new(rule.holds.expression().clone()),
         );
         rule.holds = implied.into();

@@ -3,7 +3,7 @@
 //! exact arithmetic gives, where a plain code gives [`Fault::Overflow`].
 
 use earnest_ir::Scalar;
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Order, SeqOp, eval, truth};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Order, SeqOperator, eval, truth};
 use earnest_value::{BigInt, Notation, Quint, Value};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
@@ -22,8 +22,8 @@ fn number(text: &str) -> Value {
     Value::whole(big(text))
 }
 
-fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 fn constant(value: Value) -> Expression {
@@ -107,7 +107,7 @@ fn divided(left: &BigInt, right: &BigInt) -> (Result<Value, Fault>, Result<Value
     let state = [first, second];
     let of = |math| {
         apply(
-            Op::Math(math),
+            Operator::Math(math),
             vec![Expression::Field(0), Expression::Field(1)],
         )
     };
@@ -161,7 +161,7 @@ proptest! {
         left in edges(),
         right in edges(),
     ) {
-        let expression = apply(Op::Math(math), vec![Expression::Field(0), Expression::Field(1)]);
+        let expression = apply(Operator::Math(math), vec![Expression::Field(0), Expression::Field(1)]);
         let state = [Value::Int(left), Value::Int(right)];
         let found = both(&expression, &state).0;
         if let Some(answer) = exact(math, left, right) {
@@ -188,7 +188,7 @@ proptest! {
         right in edges(),
     ) {
         let wide = BigInt::from(i64::MAX) * 4;
-        let expression = apply(Op::Math(math), vec![Expression::Field(0), Expression::Field(1)]);
+        let expression = apply(Operator::Math(math), vec![Expression::Field(0), Expression::Field(1)]);
         let state = [Value::whole(&wide + left), Value::whole(&wide + right)];
         let found = both(&expression, &state).0;
         let (first, second) = (&wide + left, &wide + right);
@@ -205,7 +205,7 @@ proptest! {
 
     #[test]
     fn a_plain_code_still_faults_past_64_bits(left in edges(), right in edges()) {
-        let expression = apply(Op::Math(Math::Multiply), vec![Expression::Field(0), Expression::Field(1)]);
+        let expression = apply(Operator::Math(Math::Multiply), vec![Expression::Field(0), Expression::Field(1)]);
         let state = [Value::Int(left), Value::Int(right)];
         let found = Code::new(expression).eval(&mut Frame::new(&state, SLOTS));
         let expected = left.checked_mul(right).map(Value::Int).ok_or(Fault::Overflow);
@@ -222,7 +222,7 @@ proptest! {
             first.cmp(&second)
         );
         let expression = apply(
-            Op::Order(Order::Less),
+            Operator::Order(Order::Less),
             vec![constant(Value::whole(first.clone())), Expression::Field(0)],
         );
         let state = [Value::whole(second.clone())];
@@ -240,29 +240,32 @@ fn a_number_has_one_value_whatever_built_it() {
     assert_eq!(number("9223372036854775807"), Value::Int(i64::MAX));
     assert!(matches!(number("9223372036854775808"), Value::Big(_)));
     let sum = apply(
-        Op::Math(Math::Add),
+        Operator::Math(Math::Add),
         vec![constant(Value::Int(i64::MAX)), constant(Value::Int(1))],
     );
-    let back = apply(Op::Math(Math::Subtract), vec![sum, constant(Value::Int(1))]);
+    let back = apply(
+        Operator::Math(Math::Subtract),
+        vec![sum, constant(Value::Int(1))],
+    );
     assert_eq!(both(&back, &[]).0, Ok(Value::Int(i64::MAX)));
 }
 
 #[test]
 fn negation_and_powers_leave_64_bits() {
-    let negated = apply(Op::Negate, vec![constant(Value::Int(i64::MIN))]);
+    let negated = apply(Operator::Negate, vec![constant(Value::Int(i64::MIN))]);
     assert_eq!(both(&negated, &[]).0, Ok(number("9223372036854775808")));
     let power = apply(
-        Op::Power,
+        Operator::Power,
         vec![constant(Value::Int(2)), constant(Value::Int(70))],
     );
     assert_eq!(both(&power, &[]).0, Ok(number("1180591620717411303424")));
     let huge = apply(
-        Op::Power,
+        Operator::Power,
         vec![constant(Value::Int(2)), constant(number("4294967296"))],
     );
     assert_eq!(both(&huge, &[]).0, Err(Fault::Overflow));
     let negative = apply(
-        Op::Power,
+        Operator::Power,
         vec![constant(Value::Int(2)), constant(Value::Int(-1))],
     );
     assert_eq!(both(&negative, &[]).0, Err(Fault::Undefined));
@@ -294,12 +297,12 @@ fn division_floors_and_the_remainder_follows_for_all_four_signs() {
 fn a_negative_field_by_a_constant_floors_in_values_and_in_tests() {
     for (math, answer) in [(Math::Divide, -4), (Math::Remainder, 1)] {
         let part = apply(
-            Op::Math(math),
+            Operator::Math(math),
             vec![Expression::Field(0), constant(Value::Int(2))],
         );
         let state = [Value::Int(-7)];
         assert_eq!(both(&part, &state).0, Ok(Value::Int(answer)));
-        let test = apply(Op::Equal, vec![part, constant(Value::Int(answer))]);
+        let test = apply(Operator::Equal, vec![part, constant(Value::Int(answer))]);
         let reference = truth(&test, &mut Frame::new(&state, SLOTS).numbers_of(quint()));
         let prepared = Code::new(test)
             .of_any_size()
@@ -328,7 +331,7 @@ fn division_by_zero_stays_a_fault_at_every_size() {
 #[test]
 fn a_plain_code_still_faults_on_a_negative_division() {
     let expression = apply(
-        Op::Math(Math::Divide),
+        Operator::Math(Math::Divide),
         vec![constant(Value::Int(-7)), constant(Value::Int(2))],
     );
     assert_eq!(
@@ -345,7 +348,7 @@ fn a_plain_code_still_faults_on_a_negative_division() {
 fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
     let lo = number("18446744073709551616");
     let hi = number("18446744073709551618");
-    let range = apply(Op::Interval, vec![constant(lo.clone()), constant(hi)]);
+    let range = apply(Operator::Interval, vec![constant(lo.clone()), constant(hi)]);
     let expected: BTreeSet<Value> = [
         "18446744073709551616",
         "18446744073709551617",
@@ -356,12 +359,12 @@ fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
     .collect();
     assert_eq!(both(&range, &[]).0, Ok(Value::set(expected)));
     let wide = apply(
-        Op::Interval,
+        Operator::Interval,
         vec![constant(lo), constant(number("18446744073709551616000"))],
     );
     assert_eq!(both(&wide, &[]).0, Err(Fault::TooWide));
     let across = apply(
-        Op::Ascending,
+        Operator::Ascending,
         vec![
             constant(Value::Int(i64::MAX)),
             constant(number("9223372036854775809")),
@@ -380,12 +383,12 @@ fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
 fn a_position_past_64_bits_is_not_in_a_list() {
     let list = constant(Value::seq(vec![Value::Int(1)]));
     let nth = apply(
-        Op::Seq(SeqOp::Nth),
+        Operator::Seq(SeqOperator::Nth),
         vec![list.clone(), constant(number("18446744073709551616"))],
     );
     assert_eq!(both(&nth, &[]).0, Err(Fault::Missing));
     let get = apply(
-        Op::Seq(SeqOp::Get),
+        Operator::Seq(SeqOperator::Get),
         vec![list, constant(number("-18446744073709551616"))],
     );
     assert_eq!(both(&get, &[]).0, Ok(Value::Null));
@@ -394,9 +397,12 @@ fn a_position_past_64_bits_is_not_in_a_list() {
 #[test]
 fn a_number_past_64_bits_equals_only_itself_and_is_beyond_32_bits() {
     let big = number("18446744073709551616");
-    let same = apply(Op::Equal, vec![Expression::Field(0), constant(big.clone())]);
+    let same = apply(
+        Operator::Equal,
+        vec![Expression::Field(0), constant(big.clone())],
+    );
     let small = apply(
-        Op::Equal,
+        Operator::Equal,
         vec![Expression::Field(0), constant(Value::Int(5))],
     );
     let state = [big];
@@ -408,7 +414,7 @@ fn a_number_past_64_bits_equals_only_itself_and_is_beyond_32_bits() {
         Ok(false)
     );
     let doubled = apply(
-        Op::Math(Math::Multiply),
+        Operator::Math(Math::Multiply),
         vec![constant(Value::Int(i64::MAX)), constant(Value::Int(2))],
     );
     let mut frame = Frame::new(&[], SLOTS);
@@ -441,7 +447,7 @@ fn truths(expression: &Expression, state: &[Value]) -> Judged {
 #[test]
 fn a_code_answers_a_value_and_a_test_alike_whatever_its_top() {
     let past = apply(
-        Op::Math(Math::Add),
+        Operator::Math(Math::Add),
         vec![Expression::Field(0), constant(Value::Int(1))],
     );
     let held = |body: Expression| Expression::Bind {
@@ -450,7 +456,7 @@ fn a_code_answers_a_value_and_a_test_alike_whatever_its_top() {
         body: Box::new(body),
     };
     let above = apply(
-        Op::Order(Order::Greater),
+        Operator::Order(Order::Greater),
         vec![Expression::Local(1), constant(Value::Int(0))],
     );
     let state = [Value::Int(i64::MAX), Value::Bool(true)];

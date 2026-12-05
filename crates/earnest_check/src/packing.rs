@@ -1,6 +1,6 @@
 use crate::expand::{FromRows, Move};
 use crate::store::{Lookup, Store};
-use earnest_ir::{Expression, MapOp, Math, Model, Op, SeqOp, SetOp};
+use earnest_ir::{Expression, MapOperator, Math, Model, Operator, SeqOperator, SetOperator};
 use earnest_value::{Domain, Symbols, Value};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -213,17 +213,19 @@ impl<'e> Causes<'e> {
     fn of(&mut self, expression: &'e Expression) -> Option<UpdateCause> {
         match expression {
             Expression::Fold { .. } => Some(UpdateCause::Fold),
-            Expression::Apply(Op::Seq(SeqOp::Push | SeqOp::Concat), _) => {
+            Expression::Apply(Operator::Seq(SeqOperator::Push | SeqOperator::Concat), _) => {
                 Some(UpdateCause::SeqGrowth)
             }
             Expression::Apply(
-                Op::Math(Math::Add | Math::Subtract | Math::Multiply) | Op::Power,
+                Operator::Math(Math::Add | Math::Subtract | Math::Multiply) | Operator::Power,
                 _,
             ) => Some(UpdateCause::IntGrowth),
-            Expression::Apply(Op::Set(SetOp::Add | SetOp::Union), _) | Expression::SetOf(_) => {
-                Some(UpdateCause::SetGrowth)
-            }
-            Expression::Apply(Op::Map(MapOp::Set | MapOp::Replace | MapOp::Once), _)
+            Expression::Apply(Operator::Set(SetOperator::Add | SetOperator::Union), _)
+            | Expression::SetOf(_) => Some(UpdateCause::SetGrowth),
+            Expression::Apply(
+                Operator::Map(MapOperator::Set | MapOperator::Replace | MapOperator::Once),
+                _,
+            )
             | Expression::MapOf(_) => Some(UpdateCause::MapGrowth),
             Expression::And(left, right) | Expression::Or(left, right) => {
                 self.of(left).or_else(|| self.of(right))
@@ -346,7 +348,9 @@ fn missing_bound_reason(
 #[cfg(test)]
 mod tests {
     use super::{FieldStorage, UpdateCause, packing, update_cause};
-    use earnest_ir::{Action, Code, Expression, Field, Math, Model, Op, Order, Runs, Shelf, View};
+    use earnest_ir::{
+        Action, Code, Expression, Field, Math, Model, Operator, Order, Runs, Shelf, View,
+    };
     use earnest_value::{Domain, Symbols, Value};
 
     fn counter_model(domain: Domain, guard: Expression) -> Model {
@@ -371,7 +375,7 @@ mod tests {
                 inputs: Vec::new(),
                 guard: Code::new(guard),
                 updates: vec![Some(Code::new(Expression::Apply(
-                    Op::Math(Math::Add),
+                    Operator::Math(Math::Add),
                     vec![Expression::Field(0), Expression::Const(Value::Int(1))],
                 )))],
                 slots: 0,
@@ -388,7 +392,7 @@ mod tests {
         let model = counter_model(
             Domain::Int { lo: 0, hi: 999_999 },
             Expression::Apply(
-                Op::Order(Order::Less),
+                Operator::Order(Order::Less),
                 vec![Expression::Field(0), Expression::Const(Value::Int(999_999))],
             ),
         );
@@ -431,10 +435,10 @@ mod tests {
         };
         let grown = |read: Expression| {
             Expression::Apply(
-                Op::Math(Math::Add),
+                Operator::Math(Math::Add),
                 vec![
                     Expression::Field(0),
-                    Expression::Apply(Op::Math(Math::Multiply), vec![read.clone(), read]),
+                    Expression::Apply(Operator::Math(Math::Multiply), vec![read.clone(), read]),
                 ],
             )
         };
@@ -453,7 +457,7 @@ mod tests {
         let read_three_times = |slot| {
             Expression::Choose(
                 Box::new(Expression::Apply(
-                    Op::Equal,
+                    Operator::Equal,
                     vec![Expression::Local(slot), Expression::Const(Value::Int(0))],
                 )),
                 Box::new(Expression::Local(slot)),

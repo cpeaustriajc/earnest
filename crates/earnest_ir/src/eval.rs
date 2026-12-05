@@ -1,4 +1,6 @@
-use crate::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use crate::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{BigInt, IntType, MOST_SAFE_INTEGER, Notation, Sym, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -9,7 +11,7 @@ const NO_ROUND: u64 = 0;
 const FIRST_ROUND: u64 = 1;
 pub(crate) const NO_UNIT: u64 = 0;
 
-/// The most numbers [`Op::Interval`] and [`Op::Ascending`] build. A wider range is
+/// The most numbers [`Operator::Interval`] and [`Operator::Ascending`] build. A wider range is
 /// [`Fault::TooWide`] instead of taking the machine's memory.
 pub const MOST_RANGE_VALUES: u64 = 1_000_000;
 
@@ -448,7 +450,7 @@ pub fn eval(expression: &Expression, frame: &mut Frame<'_>) -> Result<Value, Fau
         Expression::Const(value) => Ok(value.clone()),
         Expression::Field(index) => frame.state.get(*index).cloned().ok_or(Fault::WrongKind),
         Expression::Local(slot) => frame.locals.get(*slot).cloned().ok_or(Fault::WrongKind),
-        Expression::Apply(op, arguments) => applied(*op, arguments, frame, eval),
+        Expression::Apply(operator, arguments) => applied(*operator, arguments, frame, eval),
         Expression::And(left, right) => {
             Ok(Value::Bool(truth(left, frame)? && truth(right, frame)?))
         }
@@ -681,7 +683,7 @@ impl<B> Test<'_, B> {
 }
 
 pub(crate) fn applied<T>(
-    op: Op,
+    operator: Operator,
     arguments: &[T],
     frame: &mut Frame<'_>,
     evaluate: impl Fn(&T, &mut Frame<'_>) -> Evaluated,
@@ -702,50 +704,52 @@ pub(crate) fn applied<T>(
     for argument in remaining {
         evaluate(argument, frame)?;
     }
-    match op {
-        Op::Not => Ok(Value::Bool(!as_bool(&first)?)),
-        Op::Negate => as_int(&first)
+    match operator {
+        Operator::Not => Ok(Value::Bool(!as_bool(&first)?)),
+        Operator::Negate => as_int(&first)
             .and_then(|number| number.checked_neg().ok_or(Fault::Overflow))
             .map(Value::Int)
-            .or_else(|fault| beyond(op, (&first, None), fault, frame)),
-        Op::Unwrap if first == Value::Null => Err(Fault::NullRead),
-        Op::SomeOf | Op::Unwrap => Ok(first),
-        Op::Safe | Op::Fit(_) if matches!(first, Value::Big(_)) => Err(bound_fault(op)),
-        Op::Safe if is_safe(as_int(&first)?) => Ok(first),
-        Op::Safe => Err(Fault::Overflow),
-        Op::Fit(ty) if ty.holds(as_int(&first)?) => Ok(first),
-        Op::Fit(ty) => Err(Fault::Outside(ty)),
-        Op::Equal => Ok(Value::Bool(first == second.ok_or(Fault::WrongKind)?)),
-        Op::Differ => Ok(Value::Bool(first != second.ok_or(Fault::WrongKind)?)),
-        Op::Order(order) => int_pair(&first, second.as_ref())
+            .or_else(|fault| beyond(operator, (&first, None), fault, frame)),
+        Operator::Unwrap if first == Value::Null => Err(Fault::NullRead),
+        Operator::SomeOf | Operator::Unwrap => Ok(first),
+        Operator::Safe | Operator::Fit(_) if matches!(first, Value::Big(_)) => {
+            Err(bound_fault(operator))
+        }
+        Operator::Safe if is_safe(as_int(&first)?) => Ok(first),
+        Operator::Safe => Err(Fault::Overflow),
+        Operator::Fit(ty) if ty.holds(as_int(&first)?) => Ok(first),
+        Operator::Fit(ty) => Err(Fault::Outside(ty)),
+        Operator::Equal => Ok(Value::Bool(first == second.ok_or(Fault::WrongKind)?)),
+        Operator::Differ => Ok(Value::Bool(first != second.ok_or(Fault::WrongKind)?)),
+        Operator::Order(order) => int_pair(&first, second.as_ref())
             .map(|(left, right)| Value::Bool(compare(order, left, right)))
-            .or_else(|fault| beyond(op, (&first, second.as_ref()), fault, frame)),
-        Op::Math(math) => {
+            .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame)),
+        Operator::Math(math) => {
             let answer = int_pair(&first, second.as_ref())
                 .and_then(|(left, right)| arithmetic(math, left, right));
             frame.note(&answer);
             answer
                 .map(Value::Int)
-                .or_else(|fault| beyond(op, (&first, second.as_ref()), fault, frame))
+                .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame))
         }
-        Op::Set(set_op) => on_set(set_op, first, second),
-        Op::Map(map_op) => on_map(map_op, first, second, third),
-        Op::Seq(seq_op) => on_seq(seq_op, first, second, third),
-        Op::Power => {
+        Operator::Set(set_operator) => on_set(set_operator, first, second),
+        Operator::Map(map_operator) => on_map(map_operator, first, second, third),
+        Operator::Seq(seq_operator) => on_seq(seq_operator, first, second, third),
+        Operator::Power => {
             let answer =
                 int_pair(&first, second.as_ref()).and_then(|(base, power)| raised(base, power));
             frame.note(&answer);
             answer
                 .map(Value::Int)
-                .or_else(|fault| beyond(op, (&first, second.as_ref()), fault, frame))
+                .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame))
         }
-        Op::Interval => int_pair(&first, second.as_ref())
+        Operator::Interval => int_pair(&first, second.as_ref())
             .and_then(|(lo, hi)| {
                 narrow(lo, hi.saturating_add(1))?;
                 Ok(Value::set((lo..=hi).map(Value::Int).collect()))
             })
-            .or_else(|fault| beyond(op, (&first, second.as_ref()), fault, frame)),
-        Op::Ascending => int_pair(&first, second.as_ref())
+            .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame)),
+        Operator::Ascending => int_pair(&first, second.as_ref())
             .and_then(|(lo, hi)| {
                 if lo > hi {
                     return Err(Fault::Undefined);
@@ -753,8 +757,8 @@ pub(crate) fn applied<T>(
                 narrow(lo, hi)?;
                 Ok(Value::seq((lo..hi).map(Value::Int).collect()))
             })
-            .or_else(|fault| beyond(op, (&first, second.as_ref()), fault, frame)),
-        Op::InTlcOrder => {
+            .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame)),
+        Operator::InTlcOrder => {
             let tuple_items: Vec<Sym> = match &second {
                 Some(Value::Seq(items)) => items
                     .iter()
@@ -770,8 +774,8 @@ pub(crate) fn applied<T>(
                 &tuple_items,
             )))
         }
-        Op::Assert if as_bool(&first)? => Ok(first),
-        Op::Assert => Err(Fault::Asserted),
+        Operator::Assert if as_bool(&first)? => Ok(first),
+        Operator::Assert => Err(Fault::Asserted),
     }
 }
 
@@ -785,7 +789,7 @@ fn narrow(lo: i64, end: i64) -> Result<(), Fault> {
 #[cold]
 #[inline(never)]
 fn beyond(
-    op: Op,
+    operator: Operator,
     (first, second): (&Value, Option<&Value>),
     fault: Fault,
     frame: &mut Frame<'_>,
@@ -793,30 +797,30 @@ fn beyond(
     if !frame.unbounded || !retried(fault) {
         return Err(fault);
     }
-    match op {
-        Op::Negate => Ok(Value::whole(-whole_of(first)?)),
-        Op::Order(order) => {
+    match operator {
+        Operator::Negate => Ok(Value::whole(-whole_of(first)?)),
+        Operator::Order(order) => {
             let (left, right) = whole_pair(first, second)?;
             Ok(Value::Bool(ordered(order, left.cmp(&right))))
         }
-        Op::Math(math) => {
+        Operator::Math(math) => {
             let (left, right) = whole_pair(first, second)?;
             let answer = whole_arithmetic(math, left, right);
             frame.note_whole(&answer);
             answer
         }
-        Op::Power => {
+        Operator::Power => {
             let (base, power) = whole_pair(first, second)?;
             let answer = whole_power(&base, &power);
             frame.note_whole(&answer);
             answer
         }
-        Op::Interval => {
+        Operator::Interval => {
             let (lo, hi) = whole_pair(first, second)?;
             let end = &hi + 1;
             Ok(Value::set(whole_range(lo, &end)?.collect()))
         }
-        Op::Ascending => {
+        Operator::Ascending => {
             let (lo, hi) = whole_pair(first, second)?;
             if lo > hi {
                 return Err(Fault::Undefined);
@@ -843,9 +847,9 @@ fn ordered(order: Order, found: std::cmp::Ordering) -> bool {
     }
 }
 
-fn bound_fault(op: Op) -> Fault {
-    match op {
-        Op::Fit(ty) => Fault::Outside(ty),
+fn bound_fault(operator: Operator) -> Fault {
+    match operator {
+        Operator::Fit(ty) => Fault::Outside(ty),
         _ => Fault::Overflow,
     }
 }
@@ -1041,70 +1045,75 @@ fn needed(argument: Option<Value>) -> Evaluated {
     argument.ok_or(Fault::WrongKind)
 }
 
-fn on_set(op: SetOp, first: Value, second: Option<Value>) -> Evaluated {
+fn on_set(operator: SetOperator, first: Value, second: Option<Value>) -> Evaluated {
     let items = set_in(&first)?;
-    match op {
-        SetOp::Size => size_of(items.len()),
-        SetOp::Has => Ok(Value::Bool(items.contains(&needed(second)?))),
-        SetOp::Add => {
+    match operator {
+        SetOperator::Size => size_of(items.len()),
+        SetOperator::Has => Ok(Value::Bool(items.contains(&needed(second)?))),
+        SetOperator::Add => {
             let item = needed(second)?;
             let mut items = as_set(first)?;
             items.insert(item);
             Ok(Value::set(items))
         }
-        SetOp::Delete => {
+        SetOperator::Delete => {
             let item = needed(second)?;
             let mut items = as_set(first)?;
             items.remove(&item);
             Ok(Value::set(items))
         }
-        SetOp::Union => {
+        SetOperator::Union => {
             let other = needed(second)?;
             Ok(Value::set(items.union(set_in(&other)?).cloned().collect()))
         }
-        SetOp::Intersect => {
+        SetOperator::Intersect => {
             let other = needed(second)?;
             Ok(Value::set(
                 items.intersection(set_in(&other)?).cloned().collect(),
             ))
         }
-        SetOp::Subtract => {
+        SetOperator::Subtract => {
             let other = needed(second)?;
             Ok(Value::set(
                 items.difference(set_in(&other)?).cloned().collect(),
             ))
         }
-        SetOp::IsSubset => {
+        SetOperator::IsSubset => {
             let other = needed(second)?;
             Ok(Value::Bool(items.is_subset(set_in(&other)?)))
         }
     }
 }
 
-fn on_map(op: MapOp, first: Value, second: Option<Value>, third: Option<Value>) -> Evaluated {
+fn on_map(
+    operator: MapOperator,
+    first: Value,
+    second: Option<Value>,
+    third: Option<Value>,
+) -> Evaluated {
     let entries = map_in(&first)?;
-    match op {
-        MapOp::Size => size_of(entries.len()),
-        MapOp::Keys => Ok(Value::set(entries.keys().cloned().collect())),
-        MapOp::Has => Ok(Value::Bool(entries.contains_key(&needed(second)?))),
-        MapOp::Get => Ok(entries
+    match operator {
+        MapOperator::Size => size_of(entries.len()),
+        MapOperator::Keys => Ok(Value::set(entries.keys().cloned().collect())),
+        MapOperator::Has => Ok(Value::Bool(entries.contains_key(&needed(second)?))),
+        MapOperator::Get => Ok(entries
             .get(&needed(second)?)
             .cloned()
             .unwrap_or(Value::Null)),
-        MapOp::Delete => {
+        MapOperator::Delete => {
             let key = needed(second)?;
             let mut entries = as_map(first)?;
             entries.remove(&key);
             Ok(Value::map(entries))
         }
-        MapOp::Set => {
+        MapOperator::Set => {
             let key = needed(second)?;
             let value = needed(third)?;
             let mut entries = as_map(first)?;
             entries.insert(key, value);
             Ok(Value::map(entries))
         }
-        MapOp::Once => {
+        MapOperator::Once => {
             let key = needed(second)?;
             let value = needed(third)?;
             if entries.get(&key).is_some_and(|kept| *kept != value) {
@@ -1114,8 +1123,8 @@ fn on_map(op: MapOp, first: Value, second: Option<Value>, third: Option<Value>) 
             entries.insert(key, value);
             Ok(Value::map(entries))
         }
-        MapOp::MustGet => entries.get(&needed(second)?).cloned().ok_or(Fault::Missing),
-        MapOp::Replace => {
+        MapOperator::MustGet => entries.get(&needed(second)?).cloned().ok_or(Fault::Missing),
+        MapOperator::Replace => {
             let key = needed(second)?;
             let value = needed(third)?;
             if !entries.contains_key(&key) {
@@ -1143,45 +1152,52 @@ fn position_in(items: &[Value], position: &Value) -> Result<usize, Fault> {
         .ok_or(Fault::Missing)
 }
 
-fn on_seq(op: SeqOp, first: Value, second: Option<Value>, third: Option<Value>) -> Evaluated {
+fn on_seq(
+    operator: SeqOperator,
+    first: Value,
+    second: Option<Value>,
+    third: Option<Value>,
+) -> Evaluated {
     let items = seq_in(&first)?;
-    match op {
-        SeqOp::Size => size_of(items.len()),
-        SeqOp::First => Ok(items.first().cloned().unwrap_or(Value::Null)),
-        SeqOp::Last => Ok(items.last().cloned().unwrap_or(Value::Null)),
-        SeqOp::Pop => {
+    match operator {
+        SeqOperator::Size => size_of(items.len()),
+        SeqOperator::First => Ok(items.first().cloned().unwrap_or(Value::Null)),
+        SeqOperator::Last => Ok(items.last().cloned().unwrap_or(Value::Null)),
+        SeqOperator::Pop => {
             let mut items = as_seq(first)?;
             items.pop();
             Ok(Value::seq(items))
         }
-        SeqOp::Get => {
+        SeqOperator::Get => {
             let position = as_position(&needed(second)?)?;
             let found = usize::try_from(position)
                 .ok()
                 .and_then(|index| items.get(index));
             Ok(found.cloned().unwrap_or(Value::Null))
         }
-        SeqOp::Push => {
+        SeqOperator::Push => {
             let item = needed(second)?;
             let mut items = as_seq(first)?;
             items.push(item);
             Ok(Value::seq(items))
         }
-        SeqOp::Includes => Ok(Value::Bool(items.contains(&needed(second)?))),
-        SeqOp::Nth => {
+        SeqOperator::Includes => Ok(Value::Bool(items.contains(&needed(second)?))),
+        SeqOperator::Nth => {
             let index = position_in(items, &needed(second)?)?;
             items.get(index).cloned().ok_or(Fault::Missing)
         }
-        SeqOp::Head => items.first().cloned().ok_or(Fault::Missing),
-        SeqOp::Tail if items.is_empty() => Err(Fault::Missing),
-        SeqOp::Shift | SeqOp::Tail => Ok(Value::seq(items.iter().skip(1).cloned().collect())),
-        SeqOp::Concat => {
+        SeqOperator::Head => items.first().cloned().ok_or(Fault::Missing),
+        SeqOperator::Tail if items.is_empty() => Err(Fault::Missing),
+        SeqOperator::Shift | SeqOperator::Tail => {
+            Ok(Value::seq(items.iter().skip(1).cloned().collect()))
+        }
+        SeqOperator::Concat => {
             let other = needed(second)?;
             let mut items = as_seq(first)?;
             items.extend(seq_in(&other)?.iter().cloned());
             Ok(Value::seq(items))
         }
-        SeqOp::Slice => {
+        SeqOperator::Slice => {
             let from = as_position(&needed(second)?)?;
             let to = as_position(&needed(third)?)?;
             let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
@@ -1192,7 +1208,7 @@ fn on_seq(op: SeqOp, first: Value, second: Option<Value>, third: Option<Value>) 
                 .map(|part| Value::seq(part.to_vec()))
                 .ok_or(Fault::Missing)
         }
-        SeqOp::ReplaceAt => {
+        SeqOperator::ReplaceAt => {
             let index = position_in(items, &needed(second)?)?;
             let item = needed(third)?;
             let mut items = as_seq(first)?;

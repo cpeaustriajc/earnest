@@ -8,7 +8,7 @@ use crate::select::Target;
 use earnest_ast::{ConditionDraft, Draft, RuleDraft};
 use earnest_chart::{ChangeKind, ChangedPart, NotCompared, RuleChange, RuleText};
 use earnest_check::{Limits, Verdict, explore};
-use earnest_ir::{Code, Eventually, Expression, Model, Op, Played, Rule, Setup, Witness};
+use earnest_ir::{Code, Eventually, Expression, Model, Operator, Played, Rule, Setup, Witness};
 use earnest_semantic::{EarlierParts, lower_with_earlier_parts};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -258,7 +258,7 @@ fn implies(first: &Rule, second: &Rule, id: String) -> Rule {
         text: String::new(),
         holds: Code::new(Expression::Or(
             Box::new(Expression::Apply(
-                Op::Not,
+                Operator::Not,
                 vec![first.holds.expression().clone()],
             )),
             Box::new(second.holds.expression().clone()),

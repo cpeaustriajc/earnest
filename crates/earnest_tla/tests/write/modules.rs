@@ -1,5 +1,5 @@
 use crate::build::{Sketch, both, boxed, either, input, int, null, one, two, yes};
-use earnest_ir::{Expression, Math, Op, Order, SeqOp, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Order, SeqOperator, Shelf, Sweep};
 use earnest_tla::{Files, Invariants};
 use earnest_value::{Domain, Value};
 
@@ -8,14 +8,14 @@ fn counter() -> Sketch {
     let count = sketch.number("count", 0, 3, 0);
     sketch.action(
         "inc",
-        two(Op::Order(Order::Less), &count, int(3)),
-        &[(&count, two(Op::Math(Math::Add), &count, int(1)))],
+        two(Operator::Order(Order::Less), &count, int(3)),
+        &[(&count, two(Operator::Math(Math::Add), &count, int(1)))],
     );
     sketch.rule(
         "bounded",
-        two(Op::Order(Order::LessOrEqual), &count, int(3)),
+        two(Operator::Order(Order::LessOrEqual), &count, int(3)),
     );
-    sketch.end("full", two(Op::Equal, &count, int(3)));
+    sketch.end("full", two(Operator::Equal, &count, int(3)));
     sketch
 }
 
@@ -91,22 +91,26 @@ fn a_queue_of_two_letters_is_this_module() {
         },
         vec![Value::seq(Vec::new())],
     );
-    let size = one(Op::Seq(SeqOp::Size), &inbox);
-    let full = two(Op::Order(Order::GreaterOrEqual), &size, int(2));
-    let empty = two(Op::Equal, &size, int(0));
+    let size = one(Operator::Seq(SeqOperator::Size), &inbox);
+    let full = two(Operator::Order(Order::GreaterOrEqual), &size, int(2));
+    let empty = two(Operator::Equal, &size, int(0));
     sketch.action_with(
         "deliver",
         vec![input("letter", 0, letters)],
-        one(Op::Not, &full),
+        one(Operator::Not, &full),
         &[(
             &inbox,
-            two(Op::Seq(SeqOp::Push), &inbox, Expression::Local(0)),
+            two(
+                Operator::Seq(SeqOperator::Push),
+                &inbox,
+                Expression::Local(0),
+            ),
         )],
     );
     sketch.action(
         "read",
-        one(Op::Not, &empty),
-        &[(&inbox, one(Op::Seq(SeqOp::Shift), &inbox))],
+        one(Operator::Not, &empty),
+        &[(&inbox, one(Operator::Seq(SeqOperator::Shift), &inbox))],
     );
     let a_card = Expression::Sweep {
         sweep: Sweep::Some,
@@ -114,14 +118,14 @@ fn a_queue_of_two_letters_is_this_module() {
         slot: 0,
         source: Box::new(inbox.clone()),
         body: Box::new(two(
-            Op::Equal,
+            Operator::Equal,
             &Expression::Local(0),
             Expression::Const(card),
         )),
     };
     sketch.rule(
         "bills",
-        either(two(Op::Order(Order::Less), &size, int(2)), a_card),
+        either(two(Operator::Order(Order::Less), &size, int(2)), a_card),
     );
     let files = sketch.written();
     let expected = "\
@@ -187,19 +191,22 @@ fn a_model_with_an_optional_record_is_this_module() {
     let total = sketch.number("total", 0, 2, 0);
     sketch.action(
         "clear",
-        two(Op::Differ, &chosen, null()),
+        two(Operator::Differ, &chosen, null()),
         &[(&chosen, null())],
     );
     sketch.action(
         "price",
-        two(Op::Equal, &total, int(0)),
+        two(Operator::Equal, &total, int(0)),
         &[(
             &total,
-            Expression::Get(Box::new(one(Op::Unwrap, &chosen)), qty),
+            Expression::Get(Box::new(one(Operator::Unwrap, &chosen)), qty),
         )],
     );
-    sketch.rule("capped", two(Op::Order(Order::LessOrEqual), &total, int(2)));
-    sketch.end("settled", two(Op::Equal, &chosen, null()));
+    sketch.rule(
+        "capped",
+        two(Operator::Order(Order::LessOrEqual), &total, int(2)),
+    );
+    sketch.end("settled", two(Operator::Equal, &chosen, null()));
     let expected = "\
 ---- MODULE Basket ----
 EXTENDS Integers, Sequences, FiniteSets, TLC
@@ -262,27 +269,30 @@ fn a_model_with_two_ends_and_a_stuck_state_is_this_module() {
     let saved = sketch.field("saved", Domain::Bool, vec![Value::Bool(false)]);
     sketch.action(
         "start",
-        two(Op::Equal, &phase, idle),
+        two(Operator::Equal, &phase, idle),
         &[(&phase, loading.clone())],
     );
     sketch.action(
         "finish",
-        two(Op::Equal, &phase, loading.clone()),
+        two(Operator::Equal, &phase, loading.clone()),
         &[(&phase, done.clone()), (&saved, yes())],
     );
     sketch.action(
         "fail",
-        two(Op::Equal, &phase, loading),
+        two(Operator::Equal, &phase, loading),
         &[(&phase, failed.clone())],
     );
     sketch.rule(
         "whole",
-        either(two(Op::Differ, &phase, done.clone()), saved.clone()),
+        either(two(Operator::Differ, &phase, done.clone()), saved.clone()),
     );
-    sketch.end("done", two(Op::Equal, &phase, done));
+    sketch.end("done", two(Operator::Equal, &phase, done));
     sketch.end(
         "gaveUp",
-        both(two(Op::Equal, &phase, failed), one(Op::Not, &saved)),
+        both(
+            two(Operator::Equal, &phase, failed),
+            one(Operator::Not, &saved),
+        ),
     );
     let files = sketch.written();
     let expected = "\
@@ -355,7 +365,7 @@ fn an_action_that_can_always_happen_is_guarded_only_by_the_range() {
     sketch.action(
         "add",
         yes(),
-        &[(&count, two(Op::Math(Math::Add), &count, int(1)))],
+        &[(&count, two(Operator::Math(Math::Add), &count, int(1)))],
     );
     let module = sketch.written().module;
     let expected = "\
@@ -378,7 +388,7 @@ fn an_action_with_two_inputs_tries_every_pair_of_their_values() {
             input("to", 0, Domain::Int { lo: 0, hi: 1 }),
             input("on", 1, Domain::Bool),
         ],
-        two(Op::Differ, &x_variable, Expression::Local(0)),
+        two(Operator::Differ, &x_variable, Expression::Local(0)),
         &[
             (&x_variable, Expression::Local(0)),
             (&lit, Expression::Local(1)),

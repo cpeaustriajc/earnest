@@ -1,6 +1,6 @@
 use crate::build::{bind, body_of, both, choose, either, int, null, one, two, yes};
-use crate::ops::{Stage, stage};
-use earnest_ir::{Expression, Math, Op, Order, Shelf, Sweep};
+use crate::operators::{Stage, stage};
+use earnest_ir::{Expression, Math, Operator, Order, Shelf, Sweep};
 use earnest_tla::Invariants;
 use earnest_value::{IntType, Value};
 
@@ -14,15 +14,15 @@ fn asked_first(mut stage: Stage, guard: Expression) -> String {
 }
 
 fn present(stage: &Stage) -> Expression {
-    one(Op::Unwrap, &stage.maybe)
+    one(Operator::Unwrap, &stage.maybe)
 }
 
 fn above_zero(value: &Expression) -> Expression {
-    two(Op::Order(Order::Greater), value, int(0))
+    two(Operator::Order(Order::Greater), value, int(0))
 }
 
 fn halves(value: &Expression) -> Expression {
-    two(Op::Math(Math::Remainder), value, int(2))
+    two(Operator::Math(Math::Remainder), value, int(2))
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn a_guard_that_reads_an_optional_first_asks_that_it_is_present() {
 #[test]
 fn a_guard_that_takes_a_remainder_first_asks_that_it_has_one() {
     let stage = stage();
-    let guard = two(Op::Equal, &halves(&stage.number), int(0));
+    let guard = two(Operator::Equal, &halves(&stage.number), int(0));
     assert_eq!(
         asked_first(stage, guard),
         "IF InRange /\\ ((n >= 0) /\\ (2 >= 1)) /\\ (Remainder(n, 2) = 0)"
@@ -48,13 +48,13 @@ fn a_guard_that_takes_a_remainder_first_asks_that_it_has_one() {
 #[test]
 fn an_operation_asks_for_its_arguments_before_itself() {
     let first = stage();
-    let sum = two(Op::Math(Math::Add), &present(&first), present(&first));
+    let sum = two(Operator::Math(Math::Add), &present(&first), present(&first));
     assert_eq!(
         asked_first(first, above_zero(&sum)),
         "IF InRange /\\ ((maybe # <<>>) /\\ (maybe # <<>>)) /\\ ((maybe[1] + maybe[1]) > 0)"
     );
     let second = stage();
-    let guard = two(Op::Equal, &halves(&present(&second)), int(0));
+    let guard = two(Operator::Equal, &halves(&present(&second)), int(0));
     assert_eq!(
         asked_first(second, guard),
         "IF InRange /\\ ((maybe # <<>>) /\\ ((maybe[1] >= 0) /\\ (2 >= 1))) /\\ \
@@ -66,7 +66,7 @@ fn an_operation_asks_for_its_arguments_before_itself() {
 fn the_second_side_of_an_or_is_asked_about_only_when_the_first_is_false() {
     let stage = stage();
     let guard = either(
-        two(Op::Equal, &stage.maybe, null()),
+        two(Operator::Equal, &stage.maybe, null()),
         above_zero(&present(&stage)),
     );
     assert_eq!(
@@ -91,7 +91,7 @@ fn both_sides_are_asked_about_in_order_when_both_can_fault() {
     let stage = stage();
     let guard = both(
         above_zero(&present(&stage)),
-        two(Op::Equal, &halves(&stage.number), int(0)),
+        two(Operator::Equal, &halves(&stage.number), int(0)),
     );
     assert_eq!(
         asked_first(stage, guard),
@@ -139,7 +139,7 @@ fn a_body_that_can_fault_is_asked_about_with_the_value_bound() {
     let guard = bind(
         0,
         stage.number.clone(),
-        two(Op::Equal, &halves(&Expression::Local(0)), int(0)),
+        two(Operator::Equal, &halves(&Expression::Local(0)), int(0)),
     );
     assert_eq!(
         asked_first(stage, guard),
@@ -152,9 +152,9 @@ fn a_body_that_can_fault_is_asked_about_with_the_value_bound() {
 fn a_test_over_a_set_of_numbers_is_asked_about_until_an_item_decides() {
     let stage = stage();
     let divides = two(
-        Op::Equal,
+        Operator::Equal,
         &two(
-            Op::Math(Math::Remainder),
+            Operator::Math(Math::Remainder),
             &Expression::Local(0),
             stage.number.clone(),
         ),
@@ -180,9 +180,9 @@ fn a_test_over_a_set_of_numbers_is_asked_about_until_an_item_decides() {
 fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
     let stage = stage();
     let divides = two(
-        Op::Equal,
+        Operator::Equal,
         &two(
-            Op::Math(Math::Remainder),
+            Operator::Math(Math::Remainder),
             &Expression::Local(0),
             stage.number.clone(),
         ),
@@ -215,7 +215,7 @@ fn the_parts_of_a_built_value_are_asked_about() {
     let record = Expression::Record(vec![(symbol_x, present(&stage))]);
     let read = Expression::Get(Box::new(record), symbol_x);
     let listed = Expression::SeqOf(vec![read, halves(&stage.number)]);
-    let guard = two(Op::Equal, &listed, Expression::SeqOf(Vec::new()));
+    let guard = two(Operator::Equal, &listed, Expression::SeqOf(Vec::new()));
     assert_eq!(
         asked_first(stage, guard),
         "IF InRange /\\ ((maybe # <<>>) /\\ ((n >= 0) /\\ (2 >= 1))) /\\ \
@@ -234,7 +234,7 @@ fn an_update_that_can_fault_is_asked_about_after_the_guard() {
         above_zero(&number),
         &[
             (&number, present),
-            (&maybe, one(Op::SomeOf, &halves(&number))),
+            (&maybe, one(Operator::SomeOf, &halves(&number))),
         ],
     );
     let module = stage.sketch.written().module;
@@ -266,7 +266,7 @@ fn an_action_that_can_always_happen_still_asks_about_its_update() {
 #[test]
 fn an_end_that_cannot_be_read_does_not_stop_the_checker() {
     let mut stage = stage();
-    let when = two(Op::Equal, &present(&stage), int(0));
+    let when = two(Operator::Equal, &present(&stage), int(0));
     stage.sketch.end("drained", when);
     let module = stage.sketch.written().module;
     assert_eq!(
@@ -357,10 +357,10 @@ fn the_second_invariant_of_a_rule_gets_a_name_nothing_else_has() {
 }
 
 fn one_less(stage: &Stage, ty: IntType) -> Expression {
-    let less = two(Op::Math(Math::Subtract), &stage.number, int(1));
+    let less = two(Operator::Math(Math::Subtract), &stage.number, int(1));
     two(
-        Op::Order(Order::LessOrEqual),
-        &one(Op::Fit(ty), &less),
+        Operator::Order(Order::LessOrEqual),
+        &one(Operator::Fit(ty), &less),
         int(2),
     )
 }

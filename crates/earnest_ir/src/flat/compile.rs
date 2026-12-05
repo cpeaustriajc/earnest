@@ -2,7 +2,7 @@ use super::bags::BagSpace;
 use super::run::{Bound, Inst, SetBin};
 use super::ty::{Atoms, Space, Ty, explode, guess};
 use crate::eval::OWN_SLOT;
-use crate::{Expression, MapOp, Op, SeqOp, SetOp, Shelf, Sweep};
+use crate::{Expression, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep};
 use earnest_value::{Sym, Value};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -289,7 +289,7 @@ impl<'c> Compiler<'c> {
                         ..span.clone()
                     })
             }
-            Expression::Apply(op, items) => self.apply(*op, items, want),
+            Expression::Apply(operator, items) => self.apply(*operator, items, want),
             Expression::And(left, right) => self.logic(left, right, Join::Both),
             Expression::Or(left, right) => self.logic(left, right, Join::Either),
             Expression::Choose(test, yes, no) => self.choose(test, yes, no, want),
@@ -474,7 +474,7 @@ impl<'c> Compiler<'c> {
         match expression {
             Expression::Const(_) => true,
             Expression::Local(slot) => self.inlined_at(*slot).is_some(),
-            Expression::Apply(Op::SomeOf, items)
+            Expression::Apply(Operator::SomeOf, items)
             | Expression::SetOf(items)
             | Expression::SeqOf(items) => items.iter().all(|item| self.never_faults(item)),
             Expression::Record(fields) => fields.iter().all(|(_, inner)| self.never_faults(inner)),
@@ -616,21 +616,26 @@ impl<'c> Compiler<'c> {
         Some(Span { varies, ..seq })
     }
 
-    fn apply(&mut self, op: Op, items: &[Expression], want: Option<&Ty>) -> Option<Span> {
-        match op {
-            Op::Not => {
+    fn apply(
+        &mut self,
+        operator: Operator,
+        items: &[Expression],
+        want: Option<&Ty>,
+    ) -> Option<Span> {
+        match operator {
+            Operator::Not => {
                 let from = self.truth(one(items)?)?;
                 let to = self.result(Ty::Bool, from.varies)?;
                 self.emit(Inst::Not(to.at, from.at));
                 Some(to)
             }
-            Op::Negate => {
+            Operator::Negate => {
                 let from = self.int(one(items)?)?;
                 let to = self.result(Ty::Int, from.varies)?;
                 self.emit(Inst::Negate(to.at, from.at));
                 Some(to)
             }
-            Op::SomeOf => {
+            Operator::SomeOf => {
                 let inner = match want {
                     Some(Ty::Opt(inner)) => Some((**inner).clone()),
                     _ => None,
@@ -642,7 +647,7 @@ impl<'c> Compiler<'c> {
                 let ty = Ty::Opt(Box::new(given.ty.clone()));
                 self.coerce(given, &ty)
             }
-            Op::Unwrap => {
+            Operator::Unwrap => {
                 let wanted = want.map(|ty| Ty::Opt(Box::new(ty.clone())));
                 let given = self.expression(one(items)?, wanted.as_ref())?;
                 match &given.ty {
@@ -654,17 +659,17 @@ impl<'c> Compiler<'c> {
                     _ => Some(given),
                 }
             }
-            Op::Safe | Op::Fit(_) => {
+            Operator::Safe | Operator::Fit(_) => {
                 let given = self.int(one(items)?)?;
-                let bound = match op {
-                    Op::Fit(ty) => Bound::Fit(ty),
+                let bound = match operator {
+                    Operator::Fit(ty) => Bound::Fit(ty),
                     _ => Bound::Safe,
                 };
                 self.emit(Inst::Bounded(given.at, bound));
                 Some(given)
             }
-            Op::Equal | Op::Differ => self.equal(items, op),
-            Op::Order(order) => {
+            Operator::Equal | Operator::Differ => self.equal(items, operator),
+            Operator::Order(order) => {
                 let (left, right) = pair(items)?;
                 let left = self.int(left)?;
                 let right = self.int(right)?;
@@ -677,7 +682,7 @@ impl<'c> Compiler<'c> {
                 });
                 Some(to)
             }
-            Op::Math(math) => {
+            Operator::Math(math) => {
                 let (left, right) = pair(items)?;
                 let left = self.int(left)?;
                 let right = self.int(right)?;
@@ -690,10 +695,10 @@ impl<'c> Compiler<'c> {
                 });
                 Some(to)
             }
-            Op::Set(set_op) => self.set(set_op, items, want),
-            Op::Map(map_op) => self.map(map_op, items, want),
-            Op::Seq(seq_op) => self.seq(seq_op, items, want),
-            Op::Assert => {
+            Operator::Set(set_operator) => self.set(set_operator, items, want),
+            Operator::Map(map_operator) => self.map(map_operator, items, want),
+            Operator::Seq(seq_operator) => self.seq(seq_operator, items, want),
+            Operator::Assert => {
                 let holds = self.truth(one(items)?)?;
                 self.emit(Inst::BailUnless(holds.at));
                 let at = self.regs.constant(&Ty::Bool, &Value::Bool(true))?;
@@ -703,7 +708,7 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    fn equal(&mut self, items: &[Expression], op: Op) -> Option<Span> {
+    fn equal(&mut self, items: &[Expression], operator: Operator) -> Option<Span> {
         let (left, right) = pair(items)?;
         let (first, second) = if lazy(left) || self.peek(left).is_none() {
             let second = self.expression(right, None)?;
@@ -769,34 +774,41 @@ impl<'c> Compiler<'c> {
         } else {
             self.emit(Inst::Set(to.at, 0));
         }
-        if op == Op::Differ {
+        if operator == Operator::Differ {
             self.emit(Inst::Not(to.at, to.at));
         }
         Some(to)
     }
 
-    fn set(&mut self, op: SetOp, items: &[Expression], want: Option<&Ty>) -> Option<Span> {
+    fn set(
+        &mut self,
+        operator: SetOperator,
+        items: &[Expression],
+        want: Option<&Ty>,
+    ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
-        let peeked = match (want, op) {
+        let peeked = match (want, operator) {
             (Some(ty @ Ty::Set(_)), _) => Some(ty.clone()),
-            (_, SetOp::Union | SetOp::Intersect | SetOp::Subtract | SetOp::IsSubset)
-                if self.peek(first).is_none() =>
-            {
-                rest.first().and_then(|other| self.peek(other))
-            }
+            (
+                _,
+                SetOperator::Union
+                | SetOperator::Intersect
+                | SetOperator::Subtract
+                | SetOperator::IsSubset,
+            ) if self.peek(first).is_none() => rest.first().and_then(|other| self.peek(other)),
             _ => None,
         };
         let set = self.expression(first, peeked.as_ref())?;
         if let Ty::Bag(space) = &set.ty {
             let space = Arc::clone(space);
-            return self.bag(op, &set, rest, &space);
+            return self.bag(operator, &set, rest, &space);
         }
         let Ty::Set(space) = &set.ty else {
             return None;
         };
         let space = Arc::clone(space);
-        match op {
-            SetOp::Has => {
+        match operator {
+            SetOperator::Has => {
                 let rank = self.rank(one(rest)?, &space)?;
                 let to = self.result(Ty::Bool, set.varies | rank.varies)?;
                 self.emit(Inst::BitHas {
@@ -806,10 +818,10 @@ impl<'c> Compiler<'c> {
                 });
                 Some(to)
             }
-            SetOp::Add | SetOp::Delete => {
+            SetOperator::Add | SetOperator::Delete => {
                 let rank = self.rank(one(rest)?, &space)?;
                 let set = self.owned(set)?;
-                if op == SetOp::Add {
+                if operator == SetOperator::Add {
                     self.emit(Inst::BitAdd {
                         set: set.at,
                         rank: rank.at,
@@ -825,12 +837,15 @@ impl<'c> Compiler<'c> {
                     ..set
                 })
             }
-            SetOp::Union | SetOp::Intersect | SetOp::Subtract | SetOp::IsSubset => {
+            SetOperator::Union
+            | SetOperator::Intersect
+            | SetOperator::Subtract
+            | SetOperator::IsSubset => {
                 let other = self.typed(one(rest)?, &set.ty)?;
-                let (bin, ty) = match op {
-                    SetOp::Union => (SetBin::Union, set.ty.clone()),
-                    SetOp::Intersect => (SetBin::Intersect, set.ty.clone()),
-                    SetOp::Subtract => (SetBin::Subtract, set.ty.clone()),
+                let (bin, ty) = match operator {
+                    SetOperator::Union => (SetBin::Union, set.ty.clone()),
+                    SetOperator::Intersect => (SetBin::Intersect, set.ty.clone()),
+                    SetOperator::Subtract => (SetBin::Subtract, set.ty.clone()),
                     _ => (SetBin::IsSubset, Ty::Bool),
                 };
                 let to = self.result(ty, set.varies | other.varies)?;
@@ -842,7 +857,7 @@ impl<'c> Compiler<'c> {
                 });
                 Some(to)
             }
-            SetOp::Size => {
+            SetOperator::Size => {
                 if !rest.is_empty() {
                     return None;
                 }
@@ -855,21 +870,21 @@ impl<'c> Compiler<'c> {
 
     fn bag(
         &mut self,
-        op: SetOp,
+        operator: SetOperator,
         bag: &Span,
         rest: &[Expression],
         space: &Arc<BagSpace>,
     ) -> Option<Span> {
-        match (op, rest) {
-            (SetOp::Has | SetOp::Add | SetOp::Delete, [item]) => {
+        match (operator, rest) {
+            (SetOperator::Has | SetOperator::Add | SetOperator::Delete, [item]) => {
                 let item = self.typed(item, &space.item)?;
-                let ty = if op == SetOp::Has {
+                let ty = if operator == SetOperator::Has {
                     Ty::Bool
                 } else {
                     bag.ty.clone()
                 };
                 let to = self.result(ty, bag.varies | item.varies)?;
-                if op == SetOp::Has {
+                if operator == SetOperator::Has {
                     self.emit(Inst::BagHas {
                         to: to.at,
                         bag: bag.at,
@@ -882,12 +897,12 @@ impl<'c> Compiler<'c> {
                         bag: bag.at,
                         item: item.at,
                         space: Arc::clone(space),
-                        add: op == SetOp::Add,
+                        add: operator == SetOperator::Add,
                     });
                 }
                 Some(to)
             }
-            (SetOp::Size, []) => {
+            (SetOperator::Size, []) => {
                 let to = self.result(Ty::Int, bag.varies)?;
                 self.emit(Inst::BagSize(to.at, bag.at));
                 Some(to)
@@ -925,7 +940,12 @@ impl<'c> Compiler<'c> {
         usize::try_from(space.keys.rank(value)?).ok()
     }
 
-    fn map(&mut self, op: MapOp, items: &[Expression], want: Option<&Ty>) -> Option<Span> {
+    fn map(
+        &mut self,
+        operator: MapOperator,
+        items: &[Expression],
+        want: Option<&Ty>,
+    ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
         let wanted = match want {
             Some(ty @ Ty::Map(..)) => Some(ty),
@@ -938,9 +958,9 @@ impl<'c> Compiler<'c> {
         let (space, value) = (Arc::clone(space), (**value).clone());
         let stride = value.width().checked_add(1)?;
         let slot_ty = Ty::Opt(Box::new(value.clone()));
-        match (op, rest) {
-            (MapOp::Size | MapOp::Keys, []) => {
-                let keys = op == MapOp::Keys;
+        match (operator, rest) {
+            (MapOperator::Size | MapOperator::Keys, []) => {
+                let keys = operator == MapOperator::Keys;
                 if keys && space.keys.values.len() > 64 {
                     return None;
                 }
@@ -959,7 +979,7 @@ impl<'c> Compiler<'c> {
                 });
                 Some(to)
             }
-            (MapOp::Get | MapOp::Has | MapOp::MustGet, [key]) => {
+            (MapOperator::Get | MapOperator::Has | MapOperator::MustGet, [key]) => {
                 let slot = if let Some(rank) = Self::static_rank(key, &space) {
                     map.part(rank.checked_mul(stride)?, slot_ty)?
                 } else {
@@ -973,20 +993,20 @@ impl<'c> Compiler<'c> {
                     });
                     to
                 };
-                match op {
-                    MapOp::Get => Some(slot),
-                    MapOp::Has => slot.part(0, Ty::Bool),
+                match operator {
+                    MapOperator::Get => Some(slot),
+                    MapOperator::Has => slot.part(0, Ty::Bool),
                     _ => {
                         self.emit(Inst::BailUnless(slot.at));
                         slot.part(1, value)
                     }
                 }
             }
-            (MapOp::Set | MapOp::Replace, [key, given]) => {
+            (MapOperator::Set | MapOperator::Replace, [key, given]) => {
                 let rank = self.rank(key, &space)?;
                 let given = self.typed(given, &value)?;
                 let map = self.owned(map)?;
-                if op == MapOp::Replace {
+                if operator == MapOperator::Replace {
                     let present = self.result(Ty::Bool, 0)?;
                     self.emit(Inst::SlotPresent {
                         to: present.at,
@@ -1007,7 +1027,7 @@ impl<'c> Compiler<'c> {
                     ..map
                 })
             }
-            (MapOp::Delete, [key]) => {
+            (MapOperator::Delete, [key]) => {
                 let rank = self.rank(key, &space)?;
                 let map = self.owned(map)?;
                 self.emit(Inst::SlotClear {
@@ -1024,7 +1044,12 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    fn seq(&mut self, op: SeqOp, items: &[Expression], want: Option<&Ty>) -> Option<Span> {
+    fn seq(
+        &mut self,
+        operator: SeqOperator,
+        items: &[Expression],
+        want: Option<&Ty>,
+    ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
         let wanted = match want {
             Some(ty @ Ty::Seq(..)) => Some(ty),
@@ -1037,9 +1062,9 @@ impl<'c> Compiler<'c> {
         let (item, most) = ((**item).clone(), *most);
         let width = item.width();
         let found_ty = Ty::Opt(Box::new(item.clone()));
-        match (op, rest) {
-            (SeqOp::Size, []) => seq.part(0, Ty::Int),
-            (SeqOp::Get | SeqOp::Nth, [index]) => {
+        match (operator, rest) {
+            (SeqOperator::Size, []) => seq.part(0, Ty::Int),
+            (SeqOperator::Get | SeqOperator::Nth, [index]) => {
                 let index = self.int(index)?;
                 let to = self.result(found_ty, seq.varies | index.varies)?;
                 self.emit(Inst::SeqAt {
@@ -1048,27 +1073,27 @@ impl<'c> Compiler<'c> {
                     index: index.at,
                     width,
                 });
-                if op == SeqOp::Nth {
+                if operator == SeqOperator::Nth {
                     self.emit(Inst::BailUnless(to.at));
                     return to.part(1, item);
                 }
                 Some(to)
             }
-            (SeqOp::First | SeqOp::Last | SeqOp::Head, []) => {
+            (SeqOperator::First | SeqOperator::Last | SeqOperator::Head, []) => {
                 let to = self.result(found_ty, seq.varies)?;
                 self.emit(Inst::SeqEnd {
                     to: to.at,
                     seq: seq.at,
                     width,
-                    last: op == SeqOp::Last,
+                    last: operator == SeqOperator::Last,
                 });
-                if op == SeqOp::Head {
+                if operator == SeqOperator::Head {
                     self.emit(Inst::BailUnless(to.at));
                     return to.part(1, item);
                 }
                 Some(to)
             }
-            (SeqOp::Push, [given]) => {
+            (SeqOperator::Push, [given]) => {
                 let given = self.typed(given, &item)?;
                 let seq = self.owned(seq)?;
                 self.emit(Inst::SeqPush {
@@ -1082,19 +1107,19 @@ impl<'c> Compiler<'c> {
                     ..seq
                 })
             }
-            (SeqOp::Shift | SeqOp::Pop | SeqOp::Tail, []) => {
-                if op == SeqOp::Tail {
+            (SeqOperator::Shift | SeqOperator::Pop | SeqOperator::Tail, []) => {
+                if operator == SeqOperator::Tail {
                     self.emit(Inst::BailUnless(seq.at));
                 }
                 let seq = self.owned(seq)?;
                 self.emit(Inst::SeqDrop {
                     seq: seq.at,
                     width,
-                    first: op != SeqOp::Pop,
+                    first: operator != SeqOperator::Pop,
                 });
                 Some(seq)
             }
-            (SeqOp::Includes, [given]) => {
+            (SeqOperator::Includes, [given]) => {
                 let given = self.typed(given, &item)?;
                 let to = self.result(Ty::Bool, seq.varies | given.varies)?;
                 self.emit(Inst::SeqHas {
@@ -1361,7 +1386,7 @@ impl<'c> Compiler<'c> {
                         .clone()
                 }
             }
-            Expression::Apply(op, items) => self.peek_apply(*op, items)?,
+            Expression::Apply(operator, items) => self.peek_apply(*operator, items)?,
             Expression::Choose(_, yes, no) => self.peek(yes).or_else(|| self.peek(no))?,
             Expression::Bind { slot, value, body } => {
                 let held = self.peek(value);
@@ -1408,55 +1433,57 @@ impl<'c> Compiler<'c> {
         })
     }
 
-    fn peek_apply(&mut self, op: Op, items: &[Expression]) -> Option<Ty> {
-        Some(match op {
-            Op::Not
-            | Op::Equal
-            | Op::Differ
-            | Op::Order(_)
-            | Op::Assert
-            | Op::Set(SetOp::Has | SetOp::IsSubset) => Ty::Bool,
-            Op::Negate
-            | Op::Math(_)
-            | Op::Safe
-            | Op::Fit(_)
-            | Op::Set(SetOp::Size)
-            | Op::Map(MapOp::Size)
-            | Op::Seq(SeqOp::Size) => Ty::Int,
-            Op::SomeOf => {
+    fn peek_apply(&mut self, operator: Operator, items: &[Expression]) -> Option<Ty> {
+        Some(match operator {
+            Operator::Not
+            | Operator::Equal
+            | Operator::Differ
+            | Operator::Order(_)
+            | Operator::Assert
+            | Operator::Set(SetOperator::Has | SetOperator::IsSubset) => Ty::Bool,
+            Operator::Negate
+            | Operator::Math(_)
+            | Operator::Safe
+            | Operator::Fit(_)
+            | Operator::Set(SetOperator::Size)
+            | Operator::Map(MapOperator::Size)
+            | Operator::Seq(SeqOperator::Size) => Ty::Int,
+            Operator::SomeOf => {
                 let inner = self.peek(one(items)?)?;
                 match inner {
                     Ty::Opt(_) => inner,
                     other => Ty::Opt(Box::new(other)),
                 }
             }
-            Op::Unwrap => match self.peek(one(items)?)? {
+            Operator::Unwrap => match self.peek(one(items)?)? {
                 Ty::Opt(inner) => *inner,
                 other => other,
             },
-            Op::Set(_) => self.peek(items.first()?)?,
-            Op::Map(map_op) => {
+            Operator::Set(_) => self.peek(items.first()?)?,
+            Operator::Map(map_operator) => {
                 let map = self.peek(items.first()?)?;
                 let Ty::Map(space, value) = &map else {
                     return None;
                 };
-                match map_op {
-                    MapOp::Has => Ty::Bool,
-                    MapOp::Get => Ty::Opt(value.clone()),
-                    MapOp::MustGet => (**value).clone(),
-                    MapOp::Keys => Ty::Set(Arc::clone(space)),
+                match map_operator {
+                    MapOperator::Has => Ty::Bool,
+                    MapOperator::Get => Ty::Opt(value.clone()),
+                    MapOperator::MustGet => (**value).clone(),
+                    MapOperator::Keys => Ty::Set(Arc::clone(space)),
                     _ => map,
                 }
             }
-            Op::Seq(seq_op) => {
+            Operator::Seq(seq_operator) => {
                 let seq = self.peek(items.first()?)?;
                 let Ty::Seq(item, _) = &seq else {
                     return None;
                 };
-                match seq_op {
-                    SeqOp::Get | SeqOp::First | SeqOp::Last => Ty::Opt(item.clone()),
-                    SeqOp::Nth | SeqOp::Head => (**item).clone(),
-                    SeqOp::Includes => Ty::Bool,
+                match seq_operator {
+                    SeqOperator::Get | SeqOperator::First | SeqOperator::Last => {
+                        Ty::Opt(item.clone())
+                    }
+                    SeqOperator::Nth | SeqOperator::Head => (**item).clone(),
+                    SeqOperator::Includes => Ty::Bool,
                     _ => seq,
                 }
             }

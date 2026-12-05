@@ -4,7 +4,8 @@
 //! when the total is not of the kind the step needs.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOp, Math, Op, SeqOp, SetOp, Shelf, Sweep, eval,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SeqOperator, SetOperator, Shelf,
+    Sweep, eval,
 };
 use earnest_value::Value;
 use proptest::prelude::*;
@@ -19,8 +20,8 @@ fn int(number: i64) -> Expression {
     Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: &[Expression]) -> Expression {
-    Expression::Apply(op, arguments.to_vec())
+fn apply(operator: Operator, arguments: &[Expression]) -> Expression {
+    Expression::Apply(operator, arguments.to_vec())
 }
 
 fn ints(numbers: &[i64]) -> Vec<Value> {
@@ -77,7 +78,10 @@ fn alone(expression: &Expression) -> Result<Value, Fault> {
 }
 
 fn half_of_item() -> Expression {
-    apply(Op::Math(Math::Divide), &[Expression::Local(ITEM), int(2)])
+    apply(
+        Operator::Math(Math::Divide),
+        &[Expression::Local(ITEM), int(2)],
+    )
 }
 
 #[test]
@@ -87,7 +91,7 @@ fn a_set_map_adds_each_image_once() {
         Expression::Const(set_value(&[1, 2, 3, 4])),
         Expression::Const(set_value(&[])),
         apply(
-            Op::Set(SetOp::Add),
+            Operator::Set(SetOperator::Add),
             &[Expression::Local(TOTAL), half_of_item()],
         ),
     ));
@@ -101,7 +105,7 @@ fn an_append_keeps_the_items_in_order() {
         Expression::Const(seq_value(&[5, 3, 5])),
         Expression::Const(seq_value(&[9])),
         apply(
-            Op::Seq(SeqOp::Push),
+            Operator::Seq(SeqOperator::Push),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
@@ -119,7 +123,7 @@ fn a_map_by_puts_each_key_with_its_image() {
         Expression::Const(set_value(&[2, 4])),
         Expression::Const(Value::map(std::collections::BTreeMap::new())),
         apply(
-            Op::Map(MapOp::Set),
+            Operator::Map(MapOperator::Set),
             &[
                 Expression::Local(TOTAL),
                 Expression::Local(ITEM),
@@ -145,10 +149,13 @@ fn a_step_that_faults_on_an_item_is_the_folds_fault() {
         Expression::Const(seq_value(&[1, 0])),
         Expression::Const(seq_value(&[])),
         apply(
-            Op::Seq(SeqOp::Push),
+            Operator::Seq(SeqOperator::Push),
             &[
                 Expression::Local(TOTAL),
-                apply(Op::Math(Math::Divide), &[int(6), Expression::Local(ITEM)]),
+                apply(
+                    Operator::Math(Math::Divide),
+                    &[int(6), Expression::Local(ITEM)],
+                ),
             ],
         ),
     ));
@@ -162,7 +169,10 @@ fn a_total_of_the_wrong_kind_faults_only_after_the_item_is_worked_out() {
             Shelf::Set,
             Expression::Const(set_value(&[0])),
             Expression::Const(start),
-            apply(Op::Set(SetOp::Add), &[Expression::Local(TOTAL), added]),
+            apply(
+                Operator::Set(SetOperator::Add),
+                &[Expression::Local(TOTAL), added],
+            ),
         ))
     };
     assert_eq!(
@@ -175,7 +185,10 @@ fn a_total_of_the_wrong_kind_faults_only_after_the_item_is_worked_out() {
         Err(Fault::NullRead),
         "null is read as a set"
     );
-    let dividing = apply(Op::Math(Math::Divide), &[int(1), Expression::Local(ITEM)]);
+    let dividing = apply(
+        Operator::Math(Math::Divide),
+        &[int(1), Expression::Local(ITEM)],
+    );
     assert_eq!(
         add_to(Value::Int(3), dividing),
         Err(Fault::Division),
@@ -190,7 +203,7 @@ fn a_total_of_the_wrong_kind_is_no_fault_when_there_is_no_item() {
         Expression::Const(seq_value(&[])),
         int(3),
         apply(
-            Op::Seq(SeqOp::Push),
+            Operator::Seq(SeqOperator::Push),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
@@ -199,12 +212,18 @@ fn a_total_of_the_wrong_kind_is_no_fault_when_there_is_no_item() {
 
 #[test]
 fn a_step_that_reads_its_total_again_is_still_folded_item_by_item() {
-    let size = apply(Op::Set(SetOp::Size), &[Expression::Local(TOTAL)]);
+    let size = apply(
+        Operator::Set(SetOperator::Size),
+        &[Expression::Local(TOTAL)],
+    );
     let answer = alone(&fold(
         Shelf::Set,
         Expression::Const(set_value(&[7, 8, 9])),
         Expression::Const(set_value(&[])),
-        apply(Op::Set(SetOp::Add), &[Expression::Local(TOTAL), size]),
+        apply(
+            Operator::Set(SetOperator::Add),
+            &[Expression::Local(TOTAL), size],
+        ),
     ));
     assert_eq!(
         answer,
@@ -221,7 +240,7 @@ fn a_start_that_another_part_still_holds_is_left_as_it_was() {
         Expression::Const(seq_value(&[1, 2])),
         start.clone(),
         apply(
-            Op::Seq(SeqOp::Push),
+            Operator::Seq(SeqOperator::Push),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     );
@@ -239,9 +258,9 @@ fn a_start_that_faults_comes_before_a_source_of_the_wrong_kind() {
     let answer = alone(&fold(
         Shelf::Set,
         int(4),
-        apply(Op::Math(Math::Divide), &[int(1), int(0)]),
+        apply(Operator::Math(Math::Divide), &[int(1), int(0)]),
         apply(
-            Op::Set(SetOp::Add),
+            Operator::Set(SetOperator::Add),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
@@ -278,12 +297,12 @@ fn any_image() -> impl Strategy<Value = Expression> {
     prop_oneof![
         3 => Just(Expression::Local(ITEM)),
         2 => Just(half_of_item()),
-        2 => Just(apply(Op::Math(Math::Divide), &[int(2), Expression::Local(ITEM)])),
+        2 => Just(apply(Operator::Math(Math::Divide), &[int(2), Expression::Local(ITEM)])),
         1 => Just(Expression::Local(OUTER)),
         1 => Just(Expression::Local(INPUT)),
         1 => Just(Expression::Field(0)),
-        1 => Just(apply(Op::Math(Math::Add), &[Expression::Local(ITEM), Expression::Local(OUTER)])),
-        1 => Just(apply(Op::Set(SetOp::Size), &[Expression::Local(TOTAL)])),
+        1 => Just(apply(Operator::Math(Math::Add), &[Expression::Local(ITEM), Expression::Local(OUTER)])),
+        1 => Just(apply(Operator::Set(SetOperator::Size), &[Expression::Local(TOTAL)])),
     ]
 }
 
@@ -296,10 +315,10 @@ fn grown(
 ) -> Expression {
     let total = Expression::Local(TOTAL);
     let body = match growth {
-        Growth::Add => apply(Op::Set(SetOp::Add), &[total, image]),
-        Growth::Push => apply(Op::Seq(SeqOp::Push), &[total, image]),
+        Growth::Add => apply(Operator::Set(SetOperator::Add), &[total, image]),
+        Growth::Push => apply(Operator::Seq(SeqOperator::Push), &[total, image]),
         Growth::Put => apply(
-            Op::Map(MapOp::Set),
+            Operator::Map(MapOperator::Set),
             &[total, Expression::Local(ITEM), image],
         ),
     };
@@ -323,7 +342,7 @@ proptest! {
     ) {
         let start = match start {
             Value::Int(0) => Expression::Local(INPUT),
-            Value::Int(-2) => apply(Op::Math(Math::Divide), &[int(1), int(0)]),
+            Value::Int(-2) => apply(Operator::Math(Math::Divide), &[int(1), int(0)]),
             other => Expression::Const(other),
         };
         let folded = grown(growth, shelf, Expression::Const(source), start, image);
@@ -334,7 +353,7 @@ proptest! {
                 slot: OUTER,
                 source: Box::new(Expression::Const(Value::seq(vec![outer, Value::Int(1)]))),
                 body: Box::new(apply(
-                    Op::Differ,
+                    Operator::Differ,
                     &[folded, Expression::Const(Value::Null)],
                 )),
             }

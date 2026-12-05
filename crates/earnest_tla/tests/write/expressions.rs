@@ -2,12 +2,14 @@ use crate::build::{
     Sketch, bind, both, boxed, choose, constant, either, helpers_of, input, int, map_value, no,
     null, one, set_value, two, yes,
 };
-use crate::ops::{Stage, stage};
-use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use crate::operators::{Stage, stage};
+use earnest_ir::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{Domain, Value};
 
 fn below(left: &Expression, right: i64) -> Expression {
-    two(Op::Order(Order::Less), left, int(right))
+    two(Operator::Order(Order::Less), left, int(right))
 }
 
 fn sweep(
@@ -52,7 +54,7 @@ fn a_negative_number_is_put_in_brackets() {
     assert_eq!(
         stage
             .sketch
-            .shown(two(Op::Math(Math::Subtract), &stage.number, int(-1))),
+            .shown(two(Operator::Math(Math::Subtract), &stage.number, int(-1))),
         "(n - (-1))"
     );
 }
@@ -155,13 +157,13 @@ fn a_tuple_in_a_tuple_keeps_its_brackets_apart() {
     assert_eq!(
         stage()
             .sketch
-            .shown(one(Op::SomeOf, &Expression::SeqOf(Vec::new()))),
+            .shown(one(Operator::SomeOf, &Expression::SeqOf(Vec::new()))),
         "<< <<>> >>"
     );
     assert_eq!(
         stage()
             .sketch
-            .shown(Expression::SeqOf(vec![one(Op::SomeOf, &int(1))])),
+            .shown(Expression::SeqOf(vec![one(Operator::SomeOf, &int(1))])),
         "<< <<1>> >>"
     );
 }
@@ -212,8 +214,8 @@ fn and_and_or_keep_their_sides_in_order() {
     );
     let third = stage();
     let guarded = either(
-        two(Op::Equal, &third.maybe, null()),
-        below(&one(Op::Unwrap, &third.maybe), 1),
+        two(Operator::Equal, &third.maybe, null()),
+        below(&one(Operator::Unwrap, &third.maybe), 1),
     );
     assert_eq!(
         third.sketch.shown(both(guarded, third.flag)),
@@ -236,18 +238,22 @@ fn a_choice_is_an_if_with_both_branches() {
 fn a_binding_is_a_let_and_each_one_in_a_definition_has_its_own_name() {
     let first = stage();
     let squared = two(
-        Op::Math(Math::Multiply),
+        Operator::Math(Math::Multiply),
         &Expression::Local(0),
         Expression::Local(0),
     );
-    let bound = bind(0, two(Op::Math(Math::Add), &first.number, int(1)), squared);
+    let bound = bind(
+        0,
+        two(Operator::Math(Math::Add), &first.number, int(1)),
+        squared,
+    );
     assert_eq!(
         first.sketch.shown(bound),
         "(LET local == (n + 1) IN (local * local))"
     );
     let second = stage();
     let sum = two(
-        Op::Math(Math::Add),
+        Operator::Math(Math::Add),
         &Expression::Local(0),
         Expression::Local(1),
     );
@@ -289,7 +295,7 @@ fn a_field_of_an_optional_record_is_read_from_inside_the_tuple() {
     let chosen = stage
         .sketch
         .field("chosen", Domain::Optional(boxed(item)), Vec::new());
-    let read = Expression::Get(Box::new(one(Op::Unwrap, &chosen)), qty);
+    let read = Expression::Get(Box::new(one(Operator::Unwrap, &chosen)), qty);
     assert_eq!(stage.sketch.shown(read), "chosen[1].qty");
 }
 
@@ -302,7 +308,10 @@ fn a_record_with_fields_replaced_is_an_except() {
     let one_change = Expression::With(Box::new(pair.clone()), vec![(symbol_x, int(1))]);
     let two_changes = Expression::With(
         Box::new(pair.clone()),
-        vec![(symbol_x, int(1)), (symbol_y, one(Op::SomeOf, &yes()))],
+        vec![
+            (symbol_x, int(1)),
+            (symbol_y, one(Operator::SomeOf, &yes())),
+        ],
     );
     let no_change = Expression::With(Box::new(pair), Vec::new());
     first.sketch.rule("one", one_change);
@@ -484,7 +493,7 @@ fn a_test_inside_a_test_has_its_own_item_name() {
         1,
         &stage.seen,
         two(
-            Op::Order(Order::Less),
+            Operator::Order(Order::Less),
             &Expression::Local(0),
             Expression::Local(1),
         ),
@@ -504,10 +513,10 @@ fn a_test_over_every_value_of_an_optional_declaration_compares_like_with_like() 
         stage.sketch.text("Ada"),
         stage.sketch.text("Bo"),
     ]);
-    let ada = one(Op::SomeOf, &constant(stage.sketch.text("Ada")));
+    let ada = one(Operator::SomeOf, &constant(stage.sketch.text("Ada")));
     let body = either(
-        two(Op::Equal, &Expression::Local(0), null()),
-        two(Op::Differ, &Expression::Local(0), ada),
+        two(Operator::Equal, &Expression::Local(0), null()),
+        two(Operator::Differ, &Expression::Local(0), ada),
     );
     let all = sweep(Sweep::Every, Shelf::Set, 0, &constant(every), body);
     assert_eq!(
@@ -520,20 +529,24 @@ fn a_test_over_every_value_of_an_optional_declaration_compares_like_with_like() 
 #[test]
 fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
     let first = stage();
-    let present = two(Op::Differ, &Expression::Local(0), null());
+    let present = two(Operator::Differ, &Expression::Local(0), null());
     let kept = sweep(Sweep::Filter, Shelf::Seq, 0, &first.gaps, present);
     assert_eq!(
-        first.sketch.shown(one(Op::Seq(SeqOp::First), &kept)),
+        first
+            .sketch
+            .shown(one(Operator::Seq(SeqOperator::First), &kept)),
         "SeqFirstOptional((LET Keep(item) == (item # <<>>) IN SelectSeq(gaps, Keep)))"
     );
     let second = stage();
     let pushed = two(
-        Op::Seq(SeqOp::Push),
+        Operator::Seq(SeqOperator::Push),
         &Expression::SeqOf(Vec::new()),
-        one(Op::SomeOf, &second.number),
+        one(Operator::SomeOf, &second.number),
     );
     assert_eq!(
-        second.sketch.shown(one(Op::Seq(SeqOp::Last), &pushed)),
+        second
+            .sketch
+            .shown(one(Operator::Seq(SeqOperator::Last), &pushed)),
         "SeqLastOptional(Append(<<>>, <<n>>))"
     );
     let third = stage();
@@ -543,13 +556,15 @@ fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
         third.gaps.clone(),
     );
     assert_eq!(
-        third.sketch.shown(one(Op::Seq(SeqOp::First), &either_one)),
+        third
+            .sketch
+            .shown(one(Operator::Seq(SeqOperator::First), &either_one)),
         "SeqFirstOptional((IF flag THEN <<>> ELSE gaps))"
     );
     let fourth = stage();
     let bound = bind(0, fourth.loose.clone(), {
         let key = Expression::SetOf(Vec::new());
-        two(Op::Map(MapOp::Get), &Expression::Local(0), key)
+        two(Operator::Map(MapOperator::Get), &Expression::Local(0), key)
     });
     assert_eq!(
         fourth.sketch.shown(bound),
@@ -561,15 +576,15 @@ fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
 fn a_value_read_from_a_map_or_a_sequence_is_unwrapped_like_any_optional() {
     let mut first = stage();
     let key = constant(first.sketch.text("a"));
-    let read = two(Op::Map(MapOp::Get), &first.book, key);
+    let read = two(Operator::Map(MapOperator::Get), &first.book, key);
     assert_eq!(
-        first.sketch.shown(one(Op::Unwrap, &read)),
+        first.sketch.shown(one(Operator::Unwrap, &read)),
         "MapGet(book, \"a\")[1]"
     );
     let second = stage();
-    let head = one(Op::Seq(SeqOp::First), &second.line);
+    let head = one(Operator::Seq(SeqOperator::First), &second.line);
     assert_eq!(
-        second.sketch.shown(two(Op::Differ, &head, null())),
+        second.sketch.shown(two(Operator::Differ, &head, null())),
         "(SeqFirst(line) # <<>>)"
     );
 }
@@ -577,23 +592,31 @@ fn a_value_read_from_a_map_or_a_sequence_is_unwrapped_like_any_optional() {
 #[test]
 fn the_lowered_form_of_each_library_primitive_is_written_from_the_same_parts() {
     let first = stage();
-    let present = two(Op::Differ, &first.maybe, null());
+    let present = two(Operator::Differ, &first.maybe, null());
     let test = bind(
         0,
-        one(Op::Unwrap, &first.maybe),
-        two(Op::Order(Order::Greater), &Expression::Local(0), int(0)),
+        one(Operator::Unwrap, &first.maybe),
+        two(
+            Operator::Order(Order::Greater),
+            &Expression::Local(0),
+            int(0),
+        ),
     );
     assert_eq!(
         first.sketch.shown(both(present, test)),
         "((maybe # <<>>) /\\ (LET local == maybe[1] IN (local > 0)))"
     );
     let second = stage();
-    let empty = two(Op::Equal, &one(Op::Set(SetOp::Size), &second.seen), int(0));
+    let empty = two(
+        Operator::Equal,
+        &one(Operator::Set(SetOperator::Size), &second.seen),
+        int(0),
+    );
     assert_eq!(second.sketch.shown(empty), "(Cardinality(seen) = 0)");
     let third = stage();
     let full = two(
-        Op::Order(Order::GreaterOrEqual),
-        &one(Op::Seq(SeqOp::Size), &third.line),
+        Operator::Order(Order::GreaterOrEqual),
+        &one(Operator::Seq(SeqOperator::Size), &third.line),
         int(2),
     );
     assert_eq!(third.sketch.shown(full), "(Len(line) >= 2)");
@@ -602,7 +625,9 @@ fn the_lowered_form_of_each_library_primitive_is_written_from_the_same_parts() {
     let idle = fourth.sketch.text("idle");
     let timer = fourth.sketch.field("timer", stages, vec![idle.clone()]);
     assert_eq!(
-        fourth.sketch.shown(two(Op::Equal, &timer, constant(idle))),
+        fourth
+            .sketch
+            .shown(two(Operator::Equal, &timer, constant(idle))),
         "(timer = \"idle\")"
     );
     let fifth = stage();
@@ -623,13 +648,13 @@ fn an_owned_lock_is_an_optional_owner_and_an_input_is_read_by_its_name() {
     sketch.action_with(
         "take",
         vec![input("who", 0, owners)],
-        two(Op::Equal, &job, null()),
-        &[(&job, one(Op::SomeOf, &who))],
+        two(Operator::Equal, &job, null()),
+        &[(&job, one(Operator::SomeOf, &who))],
     );
     sketch.action_with(
         "give",
         vec![input("who", 0, Domain::Bool)],
-        two(Op::Equal, &job, one(Op::SomeOf, &who)),
+        two(Operator::Equal, &job, one(Operator::SomeOf, &who)),
         &[(&job, null())],
     );
     let module = sketch.written().module;

@@ -31,7 +31,7 @@ pub enum Val {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
-pub enum Op {
+pub enum Operator {
     Get,
     Insert,
     Update,
@@ -91,7 +91,7 @@ pub struct Btree {
     focus: Option<Node>,
     to_split: Seq<Node, 8>,
     #[initial(None)]
-    op: Option<Op>,
+    operator: Option<Operator>,
     #[initial(None)]
     arg_key: Option<Key>,
     #[initial(None)]
@@ -300,7 +300,7 @@ impl Btree {
     fn get_req(&self, key: Key) -> Option<Self> {
         require!(self.phase == Phase::Ready);
         Some(Self {
-            op: Some(Op::Get),
+            operator: Some(Operator::Get),
             arg_key: Some(key),
             arg_val: None,
             ret: None,
@@ -321,7 +321,7 @@ impl Btree {
     fn insert_req(&self, key: Key, val: Val) -> Option<Self> {
         require!(self.phase == Phase::Ready);
         Some(Self {
-            op: Some(Op::Insert),
+            operator: Some(Operator::Insert),
             arg_key: Some(key),
             arg_val: Some(val),
             ret: None,
@@ -334,7 +334,7 @@ impl Btree {
     fn update_req(&self, key: Key, val: Val) -> Option<Self> {
         require!(self.phase == Phase::Ready);
         Some(Self {
-            op: Some(Op::Update),
+            operator: Some(Operator::Update),
             arg_key: Some(key),
             arg_val: Some(val),
             ret: None,

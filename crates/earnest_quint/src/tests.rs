@@ -1,6 +1,6 @@
 use crate::{is_compiled_quint, read};
 use earnest_diagnostics::Problem;
-use earnest_ir::{Expression, Model, Op, SetOp};
+use earnest_ir::{Expression, Model, Operator, SetOperator};
 use earnest_value::{Domain, Notation, Value};
 use std::collections::BTreeSet;
 
@@ -250,14 +250,14 @@ fn text_is_read_as_a_value() {
         text.rules[0].holds.expression(),
         &Expression::Choose(
             Box::new(Expression::Apply(
-                Op::Equal,
+                Operator::Equal,
                 vec![
                     Expression::Const(Value::Str(text.symbols.find("a").expect("a is a text"))),
                     Expression::Const(Value::Str(text.symbols.find("a").expect("a is a text"))),
                 ]
             )),
             Box::new(Expression::Apply(
-                Op::Order(earnest_ir::Order::GreaterOrEqual),
+                Operator::Order(earnest_ir::Order::GreaterOrEqual),
                 vec![Expression::Field(0), Expression::Const(Value::Int(0))]
             )),
             Box::new(Expression::Const(Value::Bool(false))),
@@ -284,7 +284,7 @@ fn a_set_variable_infers_its_element_domain_and_its_step_is_read() {
             .as_ref()
             .map(earnest_ir::Code::expression),
         Some(&Expression::Apply(
-            Op::Set(SetOp::Union),
+            Operator::Set(SetOperator::Union),
             vec![
                 Expression::Field(0),
                 Expression::SetOf(vec![Expression::Const(Value::Int(1))])
@@ -425,7 +425,7 @@ fn a_nondet_over_a_set_computed_from_the_state_is_an_input_worked_out_in_each_st
     assert_eq!(
         picks[0].from.expression(),
         &Expression::Apply(
-            Op::Interval,
+            Operator::Interval,
             vec![Expression::Const(Value::Int(0)), Expression::Field(0)]
         ),
         "0.to(x)"
@@ -481,7 +481,7 @@ fn an_integer_power_is_read() {
             .as_ref()
             .map(earnest_ir::Code::expression),
         Some(&Expression::Apply(
-            Op::Power,
+            Operator::Power,
             vec![Expression::Field(0), Expression::Const(Value::Int(2))]
         )),
         "x ^ 2"

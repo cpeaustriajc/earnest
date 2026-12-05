@@ -1,5 +1,5 @@
 use crate::eval::OWN_SLOT;
-use crate::{Expression, Frame, Math, Op};
+use crate::{Expression, Frame, Math, Operator};
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Value};
 
 #[derive(Clone, Copy, Debug)]
@@ -220,16 +220,16 @@ impl Building {
         if let Some(leaf) = Leaf::of(expression) {
             return Some(Part::Leaf(leaf));
         }
-        let Expression::Apply(op, arguments) = expression else {
+        let Expression::Apply(operator, arguments) = expression else {
             return None;
         };
-        match (op, arguments.as_slice()) {
-            (Op::Math(math), [left, right]) => self.math(*math, left, right),
-            (Op::Safe, [inner]) => {
+        match (operator, arguments.as_slice()) {
+            (Operator::Math(math), [left, right]) => self.math(*math, left, right),
+            (Operator::Safe, [inner]) => {
                 self.bounded(inner, MOST_SAFE_INTEGER.saturating_neg(), MOST_SAFE_INTEGER)
             }
-            (Op::Fit(ty), [inner]) => self.fitted(inner, *ty),
-            (Op::Negate, [inner]) => {
+            (Operator::Fit(ty), [inner]) => self.fitted(inner, *ty),
+            (Operator::Negate, [inner]) => {
                 let inner = self.part(inner)?;
                 self.begin(inner)?;
                 self.push(Step::Negate, NO_OPERAND);

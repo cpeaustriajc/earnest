@@ -59,8 +59,8 @@ impl Renamed {
             (Expression::Const(mine), Expression::Const(theirs)) => mine == theirs,
             (Expression::Field(mine), Expression::Field(theirs)) => mine == theirs,
             (Expression::Local(mine), Expression::Local(theirs)) => self.pair(*mine, *theirs),
-            (Expression::Apply(op, mine), Expression::Apply(other, theirs)) => {
-                op == other && self.all(mine, theirs)
+            (Expression::Apply(operator, mine), Expression::Apply(other, theirs)) => {
+                operator == other && self.all(mine, theirs)
             }
             (Expression::And(first, second), Expression::And(other_first, other_second))
             | (Expression::Or(first, second), Expression::Or(other_first, other_second)) => {

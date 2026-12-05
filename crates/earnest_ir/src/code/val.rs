@@ -5,7 +5,9 @@ use crate::eval::{
     Folding, OWN_SLOT, Test, applied, changed, each, field_of, fields_of, mapped, named,
     wrong_or_null,
 };
-use crate::{Expression, Fault, Frame, MapOp, Op, SeqOp, SetOp, Shelf, Sweep};
+use crate::{
+    Expression, Fault, Frame, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{Sym, Value};
 use std::sync::Arc;
 
@@ -150,7 +152,7 @@ pub(super) enum Val {
     Get(Box<Self>, Sym),
     Record(Box<[(Sym, Self)]>),
     With(Box<Self>, Box<[(Sym, Self)]>),
-    Apply(Op, Box<[Self]>),
+    Apply(Operator, Box<[Self]>),
     SetOf(Box<[Self]>),
     SeqOf(Box<[Self]>),
     MapOf(Box<[(Self, Self)]>),
@@ -252,13 +254,13 @@ impl Val {
                 body,
             } => Self::folded(*shelf, [source, start, body], [*total, *item], shared),
             Expression::And(..) | Expression::Or(..) => Self::Cond(Cond::of(expression, shared)),
-            Expression::Apply(op, arguments) => {
+            Expression::Apply(operator, arguments) => {
                 if let Some(num) = Num::shaped(expression, shared) {
                     Self::Num(num)
                 } else if let Some(cond) = Cond::shaped(expression, shared) {
                     Self::Cond(cond)
                 } else {
-                    Self::Apply(*op, all_of(arguments, shared))
+                    Self::Apply(*operator, all_of(arguments, shared))
                 }
             }
         }
@@ -325,7 +327,7 @@ impl Val {
                 let fields = fields_of(base.eval(frame)?)?;
                 Ok(changed(fields, named(changes, frame, Self::eval)?))
             }
-            Self::Apply(op, arguments) => applied(*op, arguments, frame, Self::eval),
+            Self::Apply(operator, arguments) => applied(*operator, arguments, frame, Self::eval),
             Self::SetOf(items) => Ok(Value::set(
                 each(items, frame, Self::eval)?.into_iter().collect(),
             )),
@@ -360,7 +362,7 @@ impl Val {
 
 impl Step {
     fn of(body: &Expression, total: usize, shared: &Shared) -> Option<Self> {
-        let Expression::Apply(op, arguments) = body else {
+        let Expression::Apply(operator, arguments) = body else {
             return None;
         };
         let (Some(Expression::Local(read)), rest) = (arguments.first(), arguments.get(1..)?) else {
@@ -369,10 +371,12 @@ impl Step {
         if *read != total || rest.iter().any(|part| reads(part, total)) {
             return None;
         }
-        match (op, rest) {
-            (Op::Set(SetOp::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
-            (Op::Seq(SeqOp::Push), [pushed]) => Some(Self::Push(Val::of(pushed, shared))),
-            (Op::Map(MapOp::Set), [key, value]) => {
+        match (operator, rest) {
+            (Operator::Set(SetOperator::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
+            (Operator::Seq(SeqOperator::Push), [pushed]) => {
+                Some(Self::Push(Val::of(pushed, shared)))
+            }
+            (Operator::Map(MapOperator::Set), [key, value]) => {
                 Some(Self::Put(Val::of(key, shared), Val::of(value, shared)))
             }
             _ => None,

@@ -3,7 +3,7 @@
 //! reference walk gives: the same truth, number or fault, and a note of numbers beyond 32 bits
 //! exactly where the walk notes one.
 
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Order, eval, truth};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Order, eval, truth};
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Value};
 
 const SLOTS: usize = 2;
@@ -87,7 +87,7 @@ fn int(number: i64) -> Expression {
 
 fn compared(order: Order, field: usize, number: i64) -> Expression {
     Expression::Apply(
-        Op::Order(order),
+        Operator::Order(order),
         vec![Expression::Field(field), int(number)],
     )
 }
@@ -179,7 +179,7 @@ fn an_and_of_comparisons_with_constants_stops_where_the_walk_stops() {
 #[test]
 fn an_and_that_mixes_comparisons_with_other_tests_tells_what_the_walk_tells() {
     let other = Expression::Apply(
-        Op::Equal,
+        Operator::Equal,
         vec![Expression::Field(7), Expression::Const(Value::Bool(true))],
     );
     for comparison in [compared(Order::Less, 0, 9), compared(Order::Less, 0, 2)] {
@@ -191,12 +191,12 @@ fn an_and_that_mixes_comparisons_with_other_tests_tells_what_the_walk_tells() {
 fn wrapped(expression: &Expression) -> Vec<Expression> {
     let mut all = vec![
         expression.clone(),
-        Expression::Apply(Op::Safe, vec![expression.clone()]),
+        Expression::Apply(Operator::Safe, vec![expression.clone()]),
     ];
     all.extend(
         TYPES
             .iter()
-            .map(|ty| Expression::Apply(Op::Fit(*ty), vec![expression.clone()])),
+            .map(|ty| Expression::Apply(Operator::Fit(*ty), vec![expression.clone()])),
     );
     all
 }
@@ -207,8 +207,10 @@ fn a_field_changed_by_a_constant_gives_what_the_walk_gives() {
     for math in MATHS {
         for field in fields() {
             for number in constants() {
-                let changed =
-                    Expression::Apply(Op::Math(math), vec![Expression::Field(field), int(number)]);
+                let changed = Expression::Apply(
+                    Operator::Math(math),
+                    vec![Expression::Field(field), int(number)],
+                );
                 for expression in wrapped(&changed) {
                     let mut prepared = Frame::new(&state, SLOTS);
                     let answer = Code::new(expression.clone()).eval(&mut prepared);

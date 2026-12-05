@@ -1,6 +1,8 @@
 use crate::build::{Sketch, apply, below, int, is, plus, steps, texts, yes};
 use earnest_check::{Limits, Outcome, RuleKind, RuleOutcome, Status, Verdict, explore};
-use earnest_ir::{Code, Expression, Field, Math, Model, Op, Order, Plan, Script, Stage, Witness};
+use earnest_ir::{
+    Code, Expression, Field, Math, Model, Operator, Order, Plan, Script, Stage, Witness,
+};
 use earnest_value::{Domain, Value};
 
 const UP: usize = 0;
@@ -16,11 +18,11 @@ fn ladder(starts: &[i64]) -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 3, starts);
     sketch.action("up", below(&number, 3), &[(&number, plus(&number, 1))]);
-    let landed = apply(Op::Math(Math::Add), &number, Expression::Local(0));
+    let landed = apply(Operator::Math(Math::Add), &number, Expression::Local(0));
     sketch.action_with(
         "jump",
         &[("by", numbers(&[1, 2]))],
-        apply(Op::Order(Order::LessOrEqual), &landed, int(3)),
+        apply(Operator::Order(Order::LessOrEqual), &landed, int(3)),
         &[(&number, landed.clone())],
     );
     sketch.action("reset", yes(), &[(&number, int(0))]);
@@ -123,7 +125,7 @@ fn a_step_of_alternatives_plays_each_action_with_each_input_that_can_happen() {
         "climbs",
         vec![plan(vec![expecting(
             &[UP, JUMP],
-            apply(Op::Order(Order::GreaterOrEqual), &number, int(1)),
+            apply(Operator::Order(Order::GreaterOrEqual), &number, int(1)),
         )])],
     );
     holds(&outcome, "climbs");
@@ -332,7 +334,7 @@ fn wide_run() -> Model {
         yes(),
         &[(
             &m_variable,
-            apply(Op::Math(Math::Add), &m_variable, Expression::Local(0)),
+            apply(Operator::Math(Math::Add), &m_variable, Expression::Local(0)),
         )],
     );
     sketch.end("anywhere", yes());

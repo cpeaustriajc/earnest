@@ -5,7 +5,7 @@
 //! table would make the search skip a value it must try, by the expansion that shows it.
 
 use earnest_ir::{
-    Action, Code, Expression, Fault, Frame, Input, Math, Op, Order, SetOp, Shelf, Sweep,
+    Action, Code, Expression, Fault, Frame, Input, Math, Operator, Order, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Domain, Sym, Symbols, Value};
 use proptest::prelude::*;
@@ -63,7 +63,7 @@ fn any_reading() -> impl Strategy<Value = Reading> {
 fn local_read_as(slot: usize, reading: Reading) -> Expression {
     match reading {
         Reading::Plain => Expression::Local(slot),
-        Reading::Optional => Expression::Apply(Op::SomeOf, vec![Expression::Local(slot)]),
+        Reading::Optional => Expression::Apply(Operator::SomeOf, vec![Expression::Local(slot)]),
     }
 }
 
@@ -87,22 +87,22 @@ fn any_reading_expression() -> impl Strategy<Value = Expression> {
     ];
     leaf.prop_recursive(4, 28, 3, |inner| {
         let boxed = || inner.clone().prop_map(Box::new);
-        let ops = prop_oneof![
-            Just(Op::Math(Math::Add)),
-            Just(Op::Math(Math::Divide)),
-            Just(Op::Math(Math::Multiply)),
-            Just(Op::Order(Order::Less)),
-            Just(Op::Equal),
-            Just(Op::Differ),
-            Just(Op::Not),
-            Just(Op::Unwrap),
-            Just(Op::Set(SetOp::Has)),
-            Just(Op::Set(SetOp::Add)),
-            Just(Op::Set(SetOp::Size)),
+        let operators = prop_oneof![
+            Just(Operator::Math(Math::Add)),
+            Just(Operator::Math(Math::Divide)),
+            Just(Operator::Math(Math::Multiply)),
+            Just(Operator::Order(Order::Less)),
+            Just(Operator::Equal),
+            Just(Operator::Differ),
+            Just(Operator::Not),
+            Just(Operator::Unwrap),
+            Just(Operator::Set(SetOperator::Has)),
+            Just(Operator::Set(SetOperator::Add)),
+            Just(Operator::Set(SetOperator::Size)),
         ];
         prop_oneof![
-            4 => (ops, proptest::collection::vec(inner.clone(), 1..3))
-                .prop_map(|(op, arguments)| Expression::Apply(op, arguments)),
+            4 => (operators, proptest::collection::vec(inner.clone(), 1..3))
+                .prop_map(|(operator, arguments)| Expression::Apply(operator, arguments)),
             2 => (boxed(), boxed()).prop_map(|(left, right)| Expression::And(left, right)),
             2 => (boxed(), boxed()).prop_map(|(left, right)| Expression::Or(left, right)),
             1 => (boxed(), boxed(), boxed()).prop_map(|(test, yes, no)| Expression::Choose(test, yes, no)),
@@ -385,7 +385,7 @@ fn read(slot: usize, field: usize) -> Expression {
 }
 
 fn equal(left: Expression, right: Expression) -> Expression {
-    Expression::Apply(Op::Equal, vec![left, right])
+    Expression::Apply(Operator::Equal, vec![left, right])
 }
 
 fn bind(slot: usize, value: Expression, body: Expression) -> Expression {
@@ -397,7 +397,7 @@ fn bind(slot: usize, value: Expression, body: Expression) -> Expression {
 }
 
 fn some_of(expression: Expression) -> Expression {
-    Expression::Apply(Op::SomeOf, vec![expression])
+    Expression::Apply(Operator::SomeOf, vec![expression])
 }
 
 fn lone_value() -> Vec<Value> {

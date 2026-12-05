@@ -3,7 +3,7 @@
 //! each state, each answer, each fault and the note of a number beyond 32 bits that the
 //! reference walk gives in that state, also where a part repeats from an earlier state.
 
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Shelf, Spare, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Shelf, Spare, eval};
 use earnest_value::Value;
 
 const FIRST_INPUT: usize = 0;
@@ -23,7 +23,7 @@ fn int(number: i64) -> Expression {
 }
 
 fn math(math: Math, left: Expression, right: Expression) -> Expression {
-    Expression::Apply(Op::Math(math), vec![left, right])
+    Expression::Apply(Operator::Math(math), vec![left, right])
 }
 
 fn fold_of(source: Expression, scale: Expression) -> Expression {
@@ -249,7 +249,7 @@ fn an_update_that_read_a_part_another_update_worked_out_notes_its_number_beyond_
     let total = fold_of(Expression::Field(LEFT), int(1));
     let when_asked = Expression::Choose(
         Box::new(Expression::Apply(
-            Op::Equal,
+            Operator::Equal,
             vec![Expression::Field(NUMBER), int(1)],
         )),
         Box::new(math(Math::Multiply, total.clone(), int(2))),

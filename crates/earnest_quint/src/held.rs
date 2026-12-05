@@ -1,4 +1,4 @@
-use earnest_ir::{Expression, MapOp, Math, Op, SeqOp};
+use earnest_ir::{Expression, MapOperator, Math, Operator, SeqOperator};
 use earnest_value::Value;
 
 pub(crate) const MOST_NODES_COPIED: usize = 64;
@@ -153,7 +153,7 @@ fn both(first: Expression, second: Expression) -> Expression {
 }
 
 fn negated(expression: Expression) -> Expression {
-    Expression::Apply(Op::Not, vec![expression])
+    Expression::Apply(Operator::Not, vec![expression])
 }
 
 fn chosen(test: &Expression, then: Expression, otherwise: Expression) -> Expression {
@@ -203,30 +203,35 @@ fn then_faults(reached: &Reached) -> Reached {
     }
 }
 
-fn never_faults(op: Op) -> bool {
+fn never_faults(operator: Operator) -> bool {
     matches!(
-        op,
-        Op::Not
-            | Op::Negate
-            | Op::SomeOf
-            | Op::Equal
-            | Op::Differ
-            | Op::Order(_)
-            | Op::Math(Math::Add | Math::Subtract | Math::Multiply)
-            | Op::Set(_)
-            | Op::Map(
-                MapOp::Has | MapOp::Get | MapOp::Set | MapOp::Delete | MapOp::Size | MapOp::Keys
+        operator,
+        Operator::Not
+            | Operator::Negate
+            | Operator::SomeOf
+            | Operator::Equal
+            | Operator::Differ
+            | Operator::Order(_)
+            | Operator::Math(Math::Add | Math::Subtract | Math::Multiply)
+            | Operator::Set(_)
+            | Operator::Map(
+                MapOperator::Has
+                    | MapOperator::Get
+                    | MapOperator::Set
+                    | MapOperator::Delete
+                    | MapOperator::Size
+                    | MapOperator::Keys
             )
-            | Op::Seq(
-                SeqOp::Size
-                    | SeqOp::Get
-                    | SeqOp::First
-                    | SeqOp::Last
-                    | SeqOp::Push
-                    | SeqOp::Shift
-                    | SeqOp::Pop
-                    | SeqOp::Includes
-                    | SeqOp::Concat
+            | Operator::Seq(
+                SeqOperator::Size
+                    | SeqOperator::Get
+                    | SeqOperator::First
+                    | SeqOperator::Last
+                    | SeqOperator::Push
+                    | SeqOperator::Shift
+                    | SeqOperator::Pop
+                    | SeqOperator::Includes
+                    | SeqOperator::Concat
             )
     )
 }
@@ -236,7 +241,7 @@ fn reached(expression: &Expression, slot: usize, faulting: &[usize]) -> Reached 
         Expression::Local(read) if *read == slot => Reached::First,
         Expression::Local(read) if faulting.contains(read) => Reached::Unsure,
         Expression::Const(_) | Expression::Field(_) | Expression::Local(_) => Reached::Clean,
-        Expression::Apply(op, arguments) if never_faults(*op) => {
+        Expression::Apply(operator, arguments) if never_faults(*operator) => {
             in_order(arguments, slot, faulting)
         }
         Expression::Apply(_, arguments) => then_faults(&in_order(arguments, slot, faulting)),

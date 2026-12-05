@@ -1,6 +1,6 @@
 use crate::held::placed;
 use crate::read;
-use earnest_ir::{Action, Code, Expression, Fault, Math, Model, Op, Rule};
+use earnest_ir::{Action, Code, Expression, Fault, Math, Model, Operator, Rule};
 use earnest_value::{Symbols, Value};
 
 const HELD: &str = include_str!("../fixtures/held.json");
@@ -85,7 +85,7 @@ fn of_two_values_that_fault_the_one_quint_reads_first_gives_the_fault() {
 
 fn added(parts: impl Iterator<Item = Expression>) -> Expression {
     parts
-        .reduce(|sum, part| Expression::Apply(Op::Math(Math::Add), vec![sum, part]))
+        .reduce(|sum, part| Expression::Apply(Operator::Math(Math::Add), vec![sum, part]))
         .unwrap_or(Expression::Const(Value::Int(0)))
 }
 
@@ -94,7 +94,7 @@ fn a_held_value_is_bound_inside_the_binder_of_a_slot_it_reads() {
     let (bound, held) = (0, 1);
     let value = added((2..8).map(|by| {
         Expression::Apply(
-            Op::Math(Math::Multiply),
+            Operator::Math(Math::Multiply),
             vec![Expression::Local(bound), Expression::Const(Value::Int(by))],
         )
     }));
@@ -105,7 +105,7 @@ fn a_held_value_is_bound_inside_the_binder_of_a_slot_it_reads() {
             slot: bound,
             value: Box::new(Expression::Const(Value::Int(5))),
             body: Box::new(Expression::Apply(
-                Op::Equal,
+                Operator::Equal,
                 vec![read_six_times, Expression::Const(Value::Int(6 * 5 * 27))],
             )),
         }),
@@ -119,7 +119,7 @@ fn a_held_value_read_in_a_change_faults_after_the_base_of_the_change() {
     let held = 0;
     let by_zero = added((1..8).map(|number| {
         Expression::Apply(
-            Op::Math(Math::Divide),
+            Operator::Math(Math::Divide),
             vec![
                 Expression::Const(Value::Int(number)),
                 Expression::Const(Value::Int(0)),

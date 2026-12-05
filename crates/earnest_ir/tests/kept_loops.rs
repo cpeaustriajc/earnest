@@ -4,7 +4,9 @@
 //! each depth of loops it is read at, and one that reads the item of a loop around it is worked
 //! out again for each item. Each answer is the one the reference walk gives.
 
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Order, Shelf, Sweep, eval, truth};
+use earnest_ir::{
+    Code, Expression, Fault, Frame, Math, Operator, Order, Shelf, Sweep, eval, truth,
+};
 use earnest_value::Value;
 use std::time::Instant;
 
@@ -22,16 +24,16 @@ fn int(number: i64) -> Expression {
     Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 fn plus(left: Expression, right: Expression) -> Expression {
-    apply(Op::Math(Math::Add), vec![left, right])
+    apply(Operator::Math(Math::Add), vec![left, right])
 }
 
 fn below(left: Expression, right: Expression) -> Expression {
-    apply(Op::Order(Order::Less), vec![left, right])
+    apply(Operator::Order(Order::Less), vec![left, right])
 }
 
 fn sum_from(start: Expression, list: Expression) -> Expression {

@@ -1,4 +1,4 @@
-use earnest_ir::{Action, Code, End, Expression, Field, Input, Model, Op, Rule, View};
+use earnest_ir::{Action, Code, End, Expression, Field, Input, Model, Operator, Rule, View};
 use earnest_tla::{Files, write};
 use earnest_value::{Domain, Sym, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -219,12 +219,12 @@ pub(crate) fn constant(value: Value) -> Expression {
     Expression::Const(value)
 }
 
-pub(crate) fn one(op: Op, on: &Expression) -> Expression {
-    Expression::Apply(op, vec![on.clone()])
+pub(crate) fn one(operator: Operator, on: &Expression) -> Expression {
+    Expression::Apply(operator, vec![on.clone()])
 }
 
-pub(crate) fn two(op: Op, left: &Expression, right: Expression) -> Expression {
-    Expression::Apply(op, vec![left.clone(), right])
+pub(crate) fn two(operator: Operator, left: &Expression, right: Expression) -> Expression {
+    Expression::Apply(operator, vec![left.clone(), right])
 }
 
 pub(crate) fn both(left: Expression, right: Expression) -> Expression {

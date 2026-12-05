@@ -1,6 +1,7 @@
 use earnest_check::{Limits, Named, Outcome, Path, explore};
 use earnest_ir::{
-    Action, Code, End, Expression, Field, Input, Math, Model, Op, Order, Rule, SeqOp, View,
+    Action, Code, End, Expression, Field, Input, Math, Model, Operator, Order, Rule, SeqOperator,
+    View,
 };
 use earnest_value::{Domain, Symbols, Value};
 
@@ -145,28 +146,28 @@ pub(crate) fn yes() -> Expression {
     Expression::Const(Value::Bool(true))
 }
 
-pub(crate) fn apply(op: Op, left: &Expression, right: Expression) -> Expression {
-    Expression::Apply(op, vec![left.clone(), right])
+pub(crate) fn apply(operator: Operator, left: &Expression, right: Expression) -> Expression {
+    Expression::Apply(operator, vec![left.clone(), right])
 }
 
 pub(crate) fn plus(left: &Expression, right: i64) -> Expression {
-    apply(Op::Math(Math::Add), left, int(right))
+    apply(Operator::Math(Math::Add), left, int(right))
 }
 
 pub(crate) fn below(left: &Expression, right: i64) -> Expression {
-    apply(Op::Order(Order::Less), left, int(right))
+    apply(Operator::Order(Order::Less), left, int(right))
 }
 
 pub(crate) fn is(left: &Expression, right: i64) -> Expression {
-    apply(Op::Equal, left, int(right))
+    apply(Operator::Equal, left, int(right))
 }
 
 pub(crate) fn is_not(left: &Expression, right: i64) -> Expression {
-    apply(Op::Differ, left, int(right))
+    apply(Operator::Differ, left, int(right))
 }
 
 pub(crate) fn not(inner: &Expression) -> Expression {
-    Expression::Apply(Op::Not, vec![inner.clone()])
+    Expression::Apply(Operator::Not, vec![inner.clone()])
 }
 
 pub(crate) fn both(left: Expression, right: Expression) -> Expression {
@@ -181,7 +182,7 @@ pub(crate) fn counter(top: i64) -> (Sketch, Expression) {
 }
 
 pub(crate) fn size_of(queue: &Expression) -> Expression {
-    Expression::Apply(Op::Seq(SeqOp::Size), vec![queue.clone()])
+    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![queue.clone()])
 }
 
 pub(crate) fn message_queue(sketch: &mut Sketch, max: usize) -> (Expression, Vec<Value>) {

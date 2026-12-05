@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, counter, int, is, is_not, steps, texts, yes};
 use earnest_check::{Limits, Outcome, Status, Verdict, explore};
-use earnest_ir::{Expression, Math, Op};
+use earnest_ir::{Expression, Math, Operator};
 use earnest_value::Value;
 use serde_json::json;
 
@@ -132,7 +132,7 @@ fn an_action_with_two_inputs_is_tried_with_every_pair() {
     let tens = vec![Value::Int(10), Value::Int(20), Value::Int(30)];
     let ones = vec![Value::Int(1), Value::Int(2)];
     let sum = Expression::Apply(
-        Op::Math(Math::Add),
+        Operator::Math(Math::Add),
         vec![Expression::Local(0), Expression::Local(1)],
     );
     sketch.action_with(
@@ -208,7 +208,7 @@ fn a_rule_that_is_left_out_is_not_evaluated() {
 fn an_action_of_one_input_reads_its_own_input_after_an_action_of_many() {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 20, &[0]);
-    let add = |slot: usize| apply(Op::Math(Math::Add), &number, Expression::Local(slot));
+    let add = |slot: usize| apply(Operator::Math(Math::Add), &number, Expression::Local(slot));
     sketch.action_with(
         "many",
         &[("a", vec![Value::Int(1), Value::Int(2)])],

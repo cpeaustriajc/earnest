@@ -1,4 +1,4 @@
-use earnest_ir::{Expression, Op};
+use earnest_ir::{Expression, Operator};
 use earnest_value::{IntType, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,10 +247,12 @@ pub(crate) fn fitted(expression: Expression, ty: IntType) -> Expression {
         Expression::Const(Value::Int(number)) if ty.holds(number) => {
             Expression::Const(Value::Int(number))
         }
-        Expression::Apply(Op::Fit(known), inner) => Expression::Apply(Op::Fit(known), inner),
-        Expression::Apply(op @ (Op::Math(_) | Op::Negate), operands) => {
+        Expression::Apply(Operator::Fit(known), inner) => {
+            Expression::Apply(Operator::Fit(known), inner)
+        }
+        Expression::Apply(operator @ (Operator::Math(_) | Operator::Negate), operands) => {
             let within = operands.into_iter().map(|each| fitted(each, ty)).collect();
-            Expression::Apply(Op::Fit(ty), vec![Expression::Apply(op, within)])
+            Expression::Apply(Operator::Fit(ty), vec![Expression::Apply(operator, within)])
         }
         Expression::Choose(test, yes, no) => {
             Expression::Choose(test, Box::new(fitted(*yes, ty)), Box::new(fitted(*no, ty)))
@@ -260,14 +262,14 @@ pub(crate) fn fitted(expression: Expression, ty: IntType) -> Expression {
             value,
             body: Box::new(fitted(*body, ty)),
         },
-        other => Expression::Apply(Op::Fit(ty), vec![other]),
+        other => Expression::Apply(Operator::Fit(ty), vec![other]),
     }
 }
 
 pub(crate) fn fitted_when_present(expression: Expression, ty: IntType) -> Expression {
     match expression {
-        Expression::Apply(Op::SomeOf, inner) => Expression::Apply(
-            Op::SomeOf,
+        Expression::Apply(Operator::SomeOf, inner) => Expression::Apply(
+            Operator::SomeOf,
             inner.into_iter().map(|each| fitted(each, ty)).collect(),
         ),
         Expression::Choose(test, yes, no) => Expression::Choose(

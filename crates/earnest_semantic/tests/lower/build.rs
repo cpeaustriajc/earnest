@@ -95,8 +95,8 @@ pub(crate) fn negate(inner: Term) -> Term {
     term(TermKind::Unary(Unary::Negate, Box::new(inner)))
 }
 
-pub(crate) fn binary(op: Binary, left: Term, right: Term) -> Term {
-    term(TermKind::Binary(op, Box::new(left), Box::new(right)))
+pub(crate) fn binary(operator: Binary, left: Term, right: Term) -> Term {
+    term(TermKind::Binary(operator, Box::new(left), Box::new(right)))
 }
 
 pub(crate) fn equal(left: Term, right: Term) -> Term {

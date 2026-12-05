@@ -1,5 +1,5 @@
 use crate::build::{Sketch, body_of, int, two};
-use earnest_ir::{Expression, Math, Op, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 use std::collections::BTreeSet;
 
@@ -7,8 +7,8 @@ fn sweeping_in(mut sketch: Sketch, items: Domain, start: Value, reach: Sweep) ->
     let number = sketch.number("n", 0, 1, 0);
     let seen = sketch.field("seen", Domain::Set(Box::new(items)), vec![start]);
     let divides = two(
-        Op::Equal,
-        &two(Op::Math(Math::Remainder), &int(6), number),
+        Operator::Equal,
+        &two(Operator::Math(Math::Remainder), &int(6), number),
         int(0),
     );
     sketch.rule(

@@ -3,7 +3,7 @@
 //! state and each value of the inputs it reads, and every action that reads it with that value
 //! reads the answer back. Each answer is the one the reference walk gives.
 
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Shelf, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Shelf, eval};
 use earnest_value::Value;
 use std::time::Instant;
 
@@ -25,12 +25,12 @@ fn int(number: i64) -> Expression {
     Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 fn math(math: Math, left: Expression, right: Expression) -> Expression {
-    apply(Op::Math(math), vec![left, right])
+    apply(Operator::Math(math), vec![left, right])
 }
 
 fn scaled_total(input: usize) -> Expression {

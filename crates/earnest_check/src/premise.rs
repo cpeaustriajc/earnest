@@ -1,5 +1,5 @@
 use crate::limits::asked;
-use earnest_ir::{Code, Expression, Frame, Model, Op};
+use earnest_ir::{Code, Expression, Frame, Model, Operator};
 use earnest_value::Value;
 use std::borrow::Cow;
 
@@ -45,7 +45,7 @@ fn or_operands<'e>(expression: &'e Expression, operands: &mut Vec<&'e Expression
 
 fn negated(expression: &Expression) -> Option<&Expression> {
     match expression {
-        Expression::Apply(Op::Not, arguments) => match arguments.as_slice() {
+        Expression::Apply(Operator::Not, arguments) => match arguments.as_slice() {
             [inner] => Some(inner),
             _ => None,
         },
@@ -150,7 +150,7 @@ impl<'m> Premises<'m> {
 #[cfg(test)]
 mod tests {
     use super::implies;
-    use earnest_ir::{Expression, Op};
+    use earnest_ir::{Expression, Operator};
     use earnest_value::Value;
 
     fn field(position: usize) -> Expression {
@@ -158,7 +158,7 @@ mod tests {
     }
 
     fn not(expression: Expression) -> Expression {
-        Expression::Apply(Op::Not, vec![expression])
+        Expression::Apply(Operator::Not, vec![expression])
     }
 
     fn or(first: Expression, second: Expression) -> Expression {

@@ -5,7 +5,7 @@ use crate::build::{
 use earnest_check::{
     FindingKind, Limits, Outcome, RuleKind, RuleOutcome, Status, Verdict, explore,
 };
-use earnest_ir::{Code, Eventually, Expression, Math, Model, Op};
+use earnest_ir::{Code, Eventually, Expression, Math, Model, Operator};
 use earnest_value::Value;
 use std::time::Duration;
 
@@ -128,7 +128,7 @@ fn worker(finish: Finish) -> Worker {
 }
 
 fn divided(left: &Expression, right: &Expression) -> Expression {
-    apply(Op::Math(Math::Divide), left, right.clone())
+    apply(Operator::Math(Math::Divide), left, right.clone())
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn a_fair_action_with_inputs_is_fair_as_a_whole() {
         vec![Value::Null],
     );
     let tick = sketch.boolean("tick", &[false]);
-    let waiting = Expression::Apply(Op::Equal, vec![desk.clone(), nowhere]);
+    let waiting = Expression::Apply(Operator::Equal, vec![desk.clone(), nowhere]);
     sketch.action("idle", waiting.clone(), &[(&tick, not(&tick))]);
     sketch.action_with(
         "route",
@@ -382,7 +382,7 @@ fn a_fair_action_with_inputs_is_fair_as_a_whole() {
         &[(&desk, Expression::Local(0))],
     );
     sketch.end("sent", not(&waiting));
-    let at_back = Expression::Apply(Op::Equal, vec![desk, Expression::Const(back)]);
+    let at_back = Expression::Apply(Operator::Equal, vec![desk, Expression::Const(back)]);
     let outcome = searched(
         sketch,
         &[1],

@@ -4,11 +4,11 @@ use earnest_ast::{
     Binary, HelperKind, Language, MOST_NESTING, Reach, Shape, TOO_DEEP, Term, TermKind, Unary,
 };
 use earnest_diagnostics::Place;
-use earnest_ir::{Expression, Math, Op, Order, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Order, Shelf, Sweep};
 use earnest_value::{IntType, Sym, Value};
 
-pub(super) fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
-    Expression::Apply(op, arguments)
+pub(super) fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
 fn snake_case(name: &str) -> String {
@@ -29,7 +29,10 @@ fn can_be_null(ty: &Type) -> bool {
 }
 
 fn is_null(expression: Expression) -> Expression {
-    apply(Op::Equal, vec![expression, Expression::Const(Value::Null)])
+    apply(
+        Operator::Equal,
+        vec![expression, Expression::Const(Value::Null)],
+    )
 }
 
 impl Lowerer<'_> {
@@ -117,7 +120,7 @@ impl Lowerer<'_> {
                     ));
                 }
                 Ok(Typed::new(
-                    apply(Op::SomeOf, vec![lowered.expression]),
+                    apply(Operator::SomeOf, vec![lowered.expression]),
                     Type::optional(lowered.ty),
                 ))
             }
@@ -222,7 +225,7 @@ impl Lowerer<'_> {
             Box::new(no_expression),
             Box::new(Expression::Bind {
                 slot,
-                value: Box::new(apply(Op::Unwrap, vec![Expression::Local(held)])),
+                value: Box::new(apply(Operator::Unwrap, vec![Expression::Local(held)])),
                 body: Box::new(yes_expression),
             }),
         );
@@ -269,7 +272,7 @@ impl Lowerer<'_> {
                 (yes_expression, no_expression) => {
                     let present_branch = Expression::Bind {
                         slot,
-                        value: Box::new(apply(Op::Unwrap, vec![Expression::Local(held)])),
+                        value: Box::new(apply(Operator::Unwrap, vec![Expression::Local(held)])),
                         body: Box::new(yes_expression.unwrap_or(Expression::Field(index))),
                     };
                     let looked = Expression::Choose(
@@ -503,7 +506,7 @@ impl Lowerer<'_> {
         let lowered = self.term(inner, scope)?;
         match lowered.ty {
             Type::Optional(inside) => Ok(Typed::new(
-                apply(Op::Unwrap, vec![lowered.expression]),
+                apply(Operator::Unwrap, vec![lowered.expression]),
                 *inside,
             )),
             Type::Null => Err(self.stop(
@@ -541,7 +544,9 @@ impl Lowerer<'_> {
         let (base, fields) = match on.ty {
             Type::Record { fields, .. } => (on.expression, fields),
             Type::Optional(inner) => match *inner {
-                Type::Record { fields, .. } => (apply(Op::Unwrap, vec![on.expression]), fields),
+                Type::Record { fields, .. } => {
+                    (apply(Operator::Unwrap, vec![on.expression]), fields)
+                }
                 other => {
                     let unwrapped = Typed::new(on.expression, Type::optional(other));
                     return self.method(unwrapped, &snake_case(name), &[], place, scope);
@@ -649,14 +654,18 @@ impl Lowerer<'_> {
         match unary {
             Unary::Not => {
                 let lowered = self.truth(inner, scope)?;
-                Ok(Typed::new(apply(Op::Not, vec![lowered]), Type::Bool))
+                Ok(Typed::new(apply(Operator::Not, vec![lowered]), Type::Bool))
             }
             Unary::Negate => {
                 let lowered = self.term(inner, scope)?;
                 let ty = lowered.ty.int_type();
                 let number = self.coerce(lowered, &Type::Int(ty), inner.place)?;
                 Ok(Typed::new(
-                    in_type(apply(Op::Negate, vec![number]), ty, self.number_kind()),
+                    in_type(
+                        apply(Operator::Negate, vec![number]),
+                        ty,
+                        self.number_kind(),
+                    ),
                     Type::Int(ty),
                 ))
             }
@@ -672,7 +681,7 @@ impl Lowerer<'_> {
         place: Place,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
-        let op = match binary {
+        let operator = match binary {
             Binary::And | Binary::Or => {
                 let first = Box::new(self.truth(left, scope)?);
                 let second = Box::new(self.truth(right, scope)?);
@@ -686,12 +695,12 @@ impl Lowerer<'_> {
             Binary::Equal | Binary::Differ => {
                 let first = self.term(left, scope)?;
                 let second = self.term(right, scope)?;
-                let op = if binary == Binary::Equal {
-                    Op::Equal
+                let operator = if binary == Binary::Equal {
+                    Operator::Equal
                 } else {
-                    Op::Differ
+                    Operator::Differ
                 };
-                return self.equality(op, first, second, place);
+                return self.equality(operator, first, second, place);
             }
             Binary::Less => return self.order(Order::Less, left, right, place, scope),
             Binary::LessOrEqual => {
@@ -701,22 +710,24 @@ impl Lowerer<'_> {
             Binary::GreaterOrEqual => {
                 return self.order(Order::GreaterOrEqual, left, right, place, scope);
             }
-            Binary::Add => Op::Math(Math::Add),
-            Binary::Subtract => Op::Math(Math::Subtract),
-            Binary::Multiply => Op::Math(Math::Multiply),
-            Binary::Remainder => Op::Math(Math::TruncatedRemainder(None)),
-            Binary::Divide => Op::Math(Math::TruncatedDivide),
+            Binary::Add => Operator::Math(Math::Add),
+            Binary::Subtract => Operator::Math(Math::Subtract),
+            Binary::Multiply => Operator::Math(Math::Multiply),
+            Binary::Remainder => Operator::Math(Math::TruncatedRemainder(None)),
+            Binary::Divide => Operator::Math(Math::TruncatedDivide),
             _ => return Err(self.unknown_syntax(place, "an operator")),
         };
         let first = self.term(left, scope)?;
         let second = self.term(right, scope)?;
         let (lower, upper, ty) = self.numbers((left, first), (right, second), place, None)?;
-        let op = match op {
-            Op::Math(Math::TruncatedRemainder(_)) => Op::Math(Math::TruncatedRemainder(ty)),
+        let operator = match operator {
+            Operator::Math(Math::TruncatedRemainder(_)) => {
+                Operator::Math(Math::TruncatedRemainder(ty))
+            }
             other => other,
         };
         Ok(Typed::new(
-            in_type(apply(op, vec![lower, upper]), ty, self.number_kind()),
+            in_type(apply(operator, vec![lower, upper]), ty, self.number_kind()),
             Type::Int(ty),
         ))
     }
@@ -743,14 +754,14 @@ impl Lowerer<'_> {
         let fallback = self.default_int_type();
         let (lower, upper, _) = self.numbers((left, first), (right, second), place, fallback)?;
         Ok(Typed::new(
-            apply(Op::Order(order), vec![lower, upper]),
+            apply(Operator::Order(order), vec![lower, upper]),
             Type::Bool,
         ))
     }
 
     pub(super) fn equality(
         &mut self,
-        op: Op,
+        operator: Operator,
         left: Typed,
         right: Typed,
         place: Place,
@@ -775,7 +786,7 @@ impl Lowerer<'_> {
         };
         let first = self.coerce(left, &ty, place)?;
         let second = self.coerce(right, &ty, place)?;
-        Ok(Typed::new(apply(op, vec![first, second]), Type::Bool))
+        Ok(Typed::new(apply(operator, vec![first, second]), Type::Bool))
     }
 
     fn choose(
@@ -861,7 +872,7 @@ impl Lowerer<'_> {
         let spread_in = self.term(spread, scope)?;
         let on = match spread_in.ty {
             Type::Optional(inner) if matches!(*inner, Type::Record { .. }) => {
-                Typed::new(apply(Op::Unwrap, vec![spread_in.expression]), *inner)
+                Typed::new(apply(Operator::Unwrap, vec![spread_in.expression]), *inner)
             }
             other => Typed::new(spread_in.expression, other),
         };
@@ -1005,22 +1016,22 @@ impl Lowerer<'_> {
         match (have.expression, have.ty, want) {
             (expression, Type::Optional(inner), wanted) if !matches!(wanted, Type::Optional(_)) => {
                 self.coerce(
-                    Typed::new(apply(Op::Unwrap, vec![expression]), *inner),
+                    Typed::new(apply(Operator::Unwrap, vec![expression]), *inner),
                     wanted,
                     place,
                 )
             }
             (expression, ty, Type::Optional(inner)) if !matches!(ty, Type::Optional(_)) => {
                 let coerced = self.coerce(Typed::new(expression, ty), inner, place)?;
-                Ok(apply(Op::SomeOf, vec![coerced]))
+                Ok(apply(Operator::SomeOf, vec![coerced]))
             }
             (expression, Type::Optional(inner), Type::Optional(wanted)) => {
-                let present = Typed::new(apply(Op::Unwrap, vec![expression.clone()]), *inner);
+                let present = Typed::new(apply(Operator::Unwrap, vec![expression.clone()]), *inner);
                 let coerced = self.coerce(present, wanted, place)?;
                 Ok(Expression::Choose(
                     Box::new(is_null(expression)),
                     Box::new(Expression::Const(Value::Null)),
-                    Box::new(apply(Op::SomeOf, vec![coerced])),
+                    Box::new(apply(Operator::SomeOf, vec![coerced])),
                 ))
             }
             (
@@ -1288,8 +1299,8 @@ enum Numbers {
 
 fn in_type(expression: Expression, ty: Option<IntType>, numbers: Numbers) -> Expression {
     match (ty, numbers) {
-        (Some(known), _) => apply(Op::Fit(known), vec![expression]),
+        (Some(known), _) => apply(Operator::Fit(known), vec![expression]),
         (None, Numbers::Wide) => expression,
-        (None, Numbers::Javascript) => apply(Op::Safe, vec![expression]),
+        (None, Numbers::Javascript) => apply(Operator::Safe, vec![expression]),
     }
 }

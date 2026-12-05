@@ -352,7 +352,7 @@ impl Walk<'_, '_> {
 mod tests {
     use super::{Shared, Val};
     use crate::code::Code;
-    use crate::{Expression, Frame, Math, Op, Order};
+    use crate::{Expression, Frame, Math, Operator, Order};
     use earnest_value::Value;
     use std::sync::Arc;
 
@@ -368,7 +368,7 @@ mod tests {
 
     fn compared(order: Order, number: i64) -> Expression {
         Expression::Apply(
-            Op::Order(order),
+            Operator::Order(order),
             vec![
                 Expression::Local(SLOT),
                 Expression::Const(Value::Int(number)),
@@ -378,7 +378,7 @@ mod tests {
 
     fn equal(number: i64) -> Expression {
         Expression::Apply(
-            Op::Equal,
+            Operator::Equal,
             vec![
                 Expression::Local(SLOT),
                 Expression::Const(Value::Int(number)),
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn a_slot_bound_to_one_value_at_two_places_has_one_prepared_value() {
         let value = Expression::Apply(
-            Op::Math(Math::Add),
+            Operator::Math(Math::Add),
             vec![Expression::Field(0), Expression::Const(Value::Int(1))],
         );
         let twice = Expression::And(
@@ -433,7 +433,7 @@ mod tests {
                 slot: other,
                 value: Box::new(Expression::Const(Value::Int(7))),
                 body: Box::new(Expression::Apply(
-                    Op::Equal,
+                    Operator::Equal,
                     vec![Expression::Local(other), Expression::Const(Value::Int(7))],
                 )),
             }),
@@ -463,7 +463,7 @@ mod tests {
         let of_input = |input: usize| Expression::Bind {
             slot: SLOT,
             value: Box::new(Expression::Apply(
-                Op::Math(Math::Add),
+                Operator::Math(Math::Add),
                 vec![Expression::Local(input), Expression::Const(Value::Int(1))],
             )),
             body: Box::new(equal(2)),

@@ -2,7 +2,7 @@
 //! TLC's order, a map built from pairs that must not give one key two values, and ranges too
 //! wide to build. Each case is evaluated by the reference walk and by the prepared [`Code`].
 
-use earnest_ir::{Code, Expression, Fault, Frame, MOST_RANGE_VALUES, MapOp, Op, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, MOST_RANGE_VALUES, MapOperator, Operator, eval};
 use earnest_value::{Symbols, Value};
 
 struct Agreed(Result<Value, Fault>);
@@ -43,14 +43,14 @@ fn map(pairs: &[(Value, Value)]) -> Value {
 
 fn in_tlc_order(items: &[Value]) -> Result<Value, Fault> {
     both(&Expression::Apply(
-        Op::InTlcOrder,
+        Operator::InTlcOrder,
         vec![Expression::Const(set(items))],
     ))
 }
 
-fn apply(op: Op, arguments: &[Value]) -> Result<Value, Fault> {
+fn apply(operator: Operator, arguments: &[Value]) -> Result<Value, Fault> {
     both(&Expression::Apply(
-        op,
+        operator,
         arguments.iter().cloned().map(Expression::Const).collect(),
     ))
 }
@@ -128,15 +128,21 @@ fn records_compare_their_fields_by_name() {
 fn a_key_given_its_value_again_is_kept_and_another_value_is_a_fault() {
     let start = map(&[(int(1), int(2))]);
     assert_eq!(
-        apply(Op::Map(MapOp::Once), &[start.clone(), int(1), int(2)]),
+        apply(
+            Operator::Map(MapOperator::Once),
+            &[start.clone(), int(1), int(2)]
+        ),
         Ok(start.clone())
     );
     assert_eq!(
-        apply(Op::Map(MapOp::Once), &[start.clone(), int(2), int(3)]),
+        apply(
+            Operator::Map(MapOperator::Once),
+            &[start.clone(), int(2), int(3)]
+        ),
         Ok(map(&[(int(1), int(2)), (int(2), int(3))]))
     );
     assert_eq!(
-        apply(Op::Map(MapOp::Once), &[start, int(1), int(3)]),
+        apply(Operator::Map(MapOperator::Once), &[start, int(1), int(3)]),
         Err(Fault::KeyTwice)
     );
     assert!(Fault::KeyTwice.describe().contains("`setToMap`"));
@@ -145,22 +151,22 @@ fn a_key_given_its_value_again_is_kept_and_another_value_is_a_fault() {
 #[test]
 fn a_range_of_the_most_numbers_is_built_and_a_wider_one_is_a_fault() {
     let most = i64::try_from(MOST_RANGE_VALUES).expect("the limit fits");
-    let built = apply(Op::Interval, &[int(1), int(most)]);
+    let built = apply(Operator::Interval, &[int(1), int(most)]);
     assert!(matches!(built, Ok(Value::Set(items)) if items.len() == 1_000_000));
     assert_eq!(
-        apply(Op::Interval, &[int(0), int(most)]),
+        apply(Operator::Interval, &[int(0), int(most)]),
         Err(Fault::TooWide)
     );
     assert_eq!(
-        apply(Op::Interval, &[int(0), int(i64::MAX)]),
+        apply(Operator::Interval, &[int(0), int(i64::MAX)]),
         Err(Fault::TooWide)
     );
     assert_eq!(
-        apply(Op::Interval, &[int(5), int(-5_000_000)]),
+        apply(Operator::Interval, &[int(5), int(-5_000_000)]),
         Ok(set(&[]))
     );
     assert_eq!(
-        apply(Op::Ascending, &[int(-1), int(most)]),
+        apply(Operator::Ascending, &[int(-1), int(most)]),
         Err(Fault::TooWide)
     );
     assert!(
@@ -194,7 +200,7 @@ fn a_tuple_given_its_item_names_compares_its_items_by_position() {
     let positions = seq(&names.iter().copied().map(Value::Str).collect::<Vec<_>>());
     assert_eq!(
         both(&Expression::Apply(
-            Op::InTlcOrder,
+            Operator::InTlcOrder,
             vec![
                 Expression::Const(items.clone()),
                 Expression::Const(positions)
@@ -205,7 +211,7 @@ fn a_tuple_given_its_item_names_compares_its_items_by_position() {
     );
     assert_eq!(
         both(&Expression::Apply(
-            Op::InTlcOrder,
+            Operator::InTlcOrder,
             vec![Expression::Const(items)]
         )),
         Ok(seq(&[second, tenth])),

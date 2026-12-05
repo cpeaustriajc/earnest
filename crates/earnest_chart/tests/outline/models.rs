@@ -1,5 +1,5 @@
 use earnest_ir::{
-    Action, Code, End, Expression, Field, Label, Math, Model, Op, Order, Piece, Rule, View,
+    Action, Code, End, Expression, Field, Label, Math, Model, Operator, Order, Piece, Rule, View,
 };
 use earnest_value::{Domain, Symbols, Value};
 
@@ -33,8 +33,8 @@ fn int(number: i64) -> Expression {
     Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, left: Expression, right: Expression) -> Expression {
-    Expression::Apply(op, vec![left, right])
+fn apply(operator: Operator, left: Expression, right: Expression) -> Expression {
+    Expression::Apply(operator, vec![left, right])
 }
 
 fn number(value: usize) -> i64 {
@@ -56,16 +56,16 @@ fn action(dice: &mut Dice, id: usize, tops: &[usize]) -> Action {
     let top = number(tops[field]);
     let (guard, update) = match dice.below(4) {
         0 => (
-            apply(Op::Order(Order::Less), here.clone(), int(top)),
-            apply(Op::Math(Math::Add), here, int(1)),
+            apply(Operator::Order(Order::Less), here.clone(), int(top)),
+            apply(Operator::Math(Math::Add), here, int(1)),
         ),
         1 => (
-            apply(Op::Differ, here.clone(), int(0)),
-            apply(Op::Math(Math::Add), here, int(-1)),
+            apply(Operator::Differ, here.clone(), int(0)),
+            apply(Operator::Math(Math::Add), here, int(-1)),
         ),
         2 => (
             Expression::Const(Value::Bool(true)),
-            apply(Op::Math(Math::Add), here, int(1)),
+            apply(Operator::Math(Math::Add), here, int(1)),
         ),
         _ => (
             Expression::Const(Value::Bool(true)),
@@ -152,7 +152,7 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
                 says: "a rule".to_owned(),
                 line: 1,
                 text: String::new(),
-                holds: apply(Op::Differ, Expression::Field(field), int(value)).into(),
+                holds: apply(Operator::Differ, Expression::Field(field), int(value)).into(),
                 slots: 0,
             }
         })
@@ -164,7 +164,7 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
                 id: format!("e{id}"),
                 says: "an end".to_owned(),
                 when: apply(
-                    Op::Equal,
+                    Operator::Equal,
                     Expression::Field(field),
                     int(number(tops[field])),
                 )

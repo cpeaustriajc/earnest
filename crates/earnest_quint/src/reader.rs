@@ -4,7 +4,7 @@ use crate::held::{Holds, can_fault, copied_while_read, placed};
 use crate::json::{Compiled, Declaration, Def, Entry, Expression as Quint, Param, Scheme};
 use crate::names::shortest;
 use crate::reach::variables_reached;
-use earnest_ir::{Expression, Fault, Op, eval};
+use earnest_ir::{Expression, Fault, Operator, eval};
 use earnest_value::{Domain, MOST_VALUES_LISTED, Symbols, Value};
 use std::collections::{BTreeSet, HashMap};
 
@@ -951,7 +951,9 @@ impl<'a> Reader<'a> {
         }
         let mut arguments = self.arguments(args)?;
         let built = match (found, arguments.len()) {
-            (Builtin::Unary(op), 1) | (Builtin::Binary(op), 2) => Expression::Apply(op, arguments),
+            (Builtin::Unary(operator), 1) | (Builtin::Binary(operator), 2) => {
+                Expression::Apply(operator, arguments)
+            }
             (Builtin::And | Builtin::ActionAll, _) => all_of(arguments),
             (Builtin::Or | Builtin::ActionAny, _) => {
                 fold(arguments, Value::Bool(false), Expression::Or)
@@ -964,11 +966,11 @@ impl<'a> Reader<'a> {
                     .pop()
                     .unwrap_or(Expression::Const(Value::Bool(true)));
                 Expression::Or(
-                    Box::new(Expression::Apply(Op::Not, vec![first])),
+                    Box::new(Expression::Apply(Operator::Not, vec![first])),
                     Box::new(second),
                 )
             }
-            (Builtin::Iff, 2) => Expression::Apply(Op::Equal, arguments),
+            (Builtin::Iff, 2) => Expression::Apply(Operator::Equal, arguments),
             (Builtin::Ite, 3) => {
                 let otherwise = arguments.pop().unwrap_or(Expression::Const(Value::Null));
                 let then = arguments.pop().unwrap_or(Expression::Const(Value::Null));
@@ -1244,7 +1246,7 @@ impl<'a> Reader<'a> {
         let mut all = Vec::new();
         for (branch, holds) in [
             (then, test.clone()),
-            (otherwise, Expression::Apply(Op::Not, vec![test])),
+            (otherwise, Expression::Apply(Operator::Not, vec![test])),
         ] {
             for mut path in self.paths(branch)? {
                 path.behind(&holds);
@@ -1284,7 +1286,7 @@ impl<'a> Reader<'a> {
             };
             let others_fail = earlier
                 .iter()
-                .map(|each| Expression::Apply(Op::Differ, vec![tag.clone(), each.clone()]))
+                .map(|each| Expression::Apply(Operator::Differ, vec![tag.clone(), each.clone()]))
                 .collect();
             let holds = if name == ANY_OTHER_TAG {
                 all_of(others_fail)
@@ -1294,7 +1296,7 @@ impl<'a> Reader<'a> {
                     continue;
                 }
                 earlier.push(this.clone());
-                Expression::Apply(Op::Equal, vec![tag.clone(), this])
+                Expression::Apply(Operator::Equal, vec![tag.clone(), this])
             };
             let never = self.constant(&holds)? == Some(Value::Bool(false));
             let paths = if never {
@@ -1328,7 +1330,7 @@ impl<'a> Reader<'a> {
         } else {
             vec![set, Expression::Const(Value::seq(tuple_items))]
         };
-        Expression::Apply(Op::InTlcOrder, arguments)
+        Expression::Apply(Operator::InTlcOrder, arguments)
     }
 
     pub(crate) fn picked_from(&mut self, opdef: &'a Def) -> Read<Picked> {
@@ -1383,7 +1385,10 @@ impl<'a> Reader<'a> {
                     Some(Value::Int(number)) => numbers.push(number),
                     Some(Value::Big(_)) => past_64_bits = true,
                     None => {
-                        return Ok(Picked::Computed(Expression::Apply(Op::Interval, ends)));
+                        return Ok(Picked::Computed(Expression::Apply(
+                            Operator::Interval,
+                            ends,
+                        )));
                     }
                     Some(_) => {
                         return self.refuse("`to`", "a range whose ends are not integers");

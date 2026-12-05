@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, int, is, not, plus, steps, texts, yes};
 use earnest_check::{Limits, Outcome, RuleKind, RuleOutcome, Status, Verdict, explore};
-use earnest_ir::{Code, Expression, Math, Model, Op, Order, Played, Witness};
+use earnest_ir::{Code, Expression, Math, Model, Operator, Order, Played, Witness};
 use earnest_value::{Domain, Value};
 
 const UP: usize = 0;
@@ -28,7 +28,7 @@ fn lift() -> Lift {
         "down",
         Expression::And(
             Box::new(closed.clone()),
-            Box::new(apply(Op::Order(Order::Greater), &floor, int(0))),
+            Box::new(apply(Operator::Order(Order::Greater), &floor, int(0))),
         ),
         &[(&floor, plus(&floor, -1))],
     );
@@ -267,8 +267,8 @@ fn a_fault_in_the_condition_of_a_step_breaks_the_witness() {
     let number = sketch.number("n", -1, 1, &[0]);
     sketch.action("drop", yes(), &[(&number, plus(&number, -1))]);
     let even = apply(
-        Op::Equal,
-        &apply(Op::Math(Math::Remainder), &number, int(2)),
+        Operator::Equal,
+        &apply(Operator::Math(Math::Remainder), &number, int(2)),
         int(0),
     );
     sketch.action("fill", even, &[(&number, plus(&number, 1))]);
@@ -307,8 +307,8 @@ fn a_fault_in_what_the_witness_expects_breaks_it() {
     let number = sketch.number("n", -1, 1, &[0]);
     sketch.action("drop", below(&number, 1), &[(&number, plus(&number, -1))]);
     let even = apply(
-        Op::Equal,
-        &apply(Op::Math(Math::Remainder), &number, int(2)),
+        Operator::Equal,
+        &apply(Operator::Math(Math::Remainder), &number, int(2)),
         int(0),
     );
     let drops = witness("drops", vec![played(0)], even);
