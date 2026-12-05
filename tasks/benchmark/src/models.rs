@@ -85,7 +85,7 @@ pub(crate) const MIXED_SMALL: [&str; 10] = [
 
 pub(crate) const MIXED_LARGE: [&str; 2] = ["ledger", "wide"];
 
-pub(crate) const EXPECTED_STATES: [(&str, u64); 20] = [
+pub(crate) const EXPECTED_STATES: [(&str, u64); 21] = [
     ("Grid1k", 1_000),
     ("Grid100k", 100_000),
     ("Grid1m", 1_000_000),
@@ -96,6 +96,7 @@ pub(crate) const EXPECTED_STATES: [(&str, u64); 20] = [
     ("Dials", 100_000),
     ("Meters", 390_625),
     ("Tides", 27_000),
+    ("Orchard", 3_771),
     ("Counter", 100),
     ("Traffic", 30),
     ("Plane", 400),

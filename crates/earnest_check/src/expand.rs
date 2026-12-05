@@ -12,8 +12,10 @@ use std::hash::BuildHasher;
 use std::time::Instant;
 
 mod flat;
+mod remember;
 
 use flat::{FlatScratch, OnFlat};
+use remember::{Answers, every_pick_remembering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Whence {
@@ -121,6 +123,14 @@ pub(crate) trait Successors {
     fn offer_row(&mut self, action: usize, input: usize, row: &[u64], hash: u64) -> bool;
 
     fn done(&self) -> bool {
+        false
+    }
+
+    fn takes_rows(&self) -> bool {
+        false
+    }
+
+    fn encode(&self, _: Base<'_>, _: &[(usize, Value)], _: &mut Vec<u64>) -> bool {
         false
     }
 }
@@ -366,30 +376,58 @@ type Walk =
 struct Picking {
     sets: Box<[Option<Code>]>,
     walk: Walk,
+    answers: Option<Answers>,
 }
 
 impl<'a> Move<'a> {
     pub(crate) fn all(model: &'a Model, layout: &RowLayout, slots: &[Option<Slot>]) -> Vec<Self> {
-        model
+        let mut moves: Vec<Self> = model
             .actions
             .iter()
             .enumerate()
             .map(|(position, action)| {
                 let planned = Self::of(action, model.fields.len(), layout, slots);
                 match sets_of(model, position) {
-                    Some(sets) => planned.picking(sets),
+                    Some(sets) => planned.picking(sets, layout),
                     None => planned,
                 }
             })
-            .collect()
+            .collect();
+        let remembering = moves
+            .iter()
+            .filter(|planned| {
+                planned
+                    .picked
+                    .as_ref()
+                    .is_some_and(|picking| picking.answers.is_some())
+            })
+            .count();
+        if remembering > 1 {
+            for answers in moves.iter_mut().filter_map(|planned| {
+                planned
+                    .picked
+                    .as_mut()
+                    .and_then(|picking| picking.answers.as_mut())
+            }) {
+                answers.share(remembering);
+            }
+        }
+        moves
     }
 
-    fn picking(self, sets: Box<[Option<Code>]>) -> Self {
+    fn picking(self, sets: Box<[Option<Code>]>, layout: &RowLayout) -> Self {
+        let answers = Answers::of(&self, &sets, layout);
+        let walk: Walk = if answers.is_some() {
+            every_pick_remembering
+        } else {
+            every_pick
+        };
         Self {
             from_row: FromRow::Not,
             picked: Some(Box::new(Picking {
                 sets,
-                walk: every_pick,
+                walk,
+                answers,
             })),
             ..self
         }

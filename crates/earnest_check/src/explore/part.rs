@@ -400,6 +400,14 @@ impl Successors for PartSink<'_> {
         self.counted += usize::from(counted);
         counted
     }
+
+    fn takes_rows(&self) -> bool {
+        true
+    }
+
+    fn encode(&self, base: Base<'_>, updates: &[(usize, Value)], row: &mut Vec<u64>) -> bool {
+        base.row.is_some() && encode_next(self.store, base.row, row, base.values, updates)
+    }
 }
 
 impl Part {
