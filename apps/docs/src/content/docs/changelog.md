@@ -5,6 +5,13 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.9
+
+- **A value that a check binds at many places is prepared once:** when a check hands one worked-out value to a definition at many places, as in an action that passes the same list to a helper nine times, earnest prepared that value again at each place and kept every copy. It now prepares the value once for the actions that are prepared together. A project folder of 53 Quint checks peaks at 107 to 116 MiB for a first run in a Linux container with 2 CPUs, where the code of 0.3.8 peaked at 151 MiB. A newer folder of 51 checks stays at 137 to 144 MiB, because its peak is reached while its files are typechecked. A made-up model of 768 states whose 48 actions each hand one list to a helper at nine places counts 1.12 billion instructions, where it counted 1.16 billion (macOS, 1 worker). A model that binds several values inside a loop can count 0.3% more.
+- **A correction to the entry for 0.3.8:** that entry says "No cost where answers do not repeat". Measured after the release, a large action that reads no answer back counts 0.4% more instructions on a model of 3,771 states, and 0.06% more on a model of 102,249 states.
+
+Every check of both folders prints the same verdict and state count as under 0.3.8.
+
 ## December 2026: 0.3.8
 
 - **A large action with picked inputs remembers what it offers:** an action of at least 4,096 expression parts whose inputs are picked from sets that depend on the state, as in `nondet t = Trees.filter(u => fruit.get(u) > 0).oneOf()`, no longer runs its guard and its updates again in every state. It remembers what it offers for the values of the fields it reads, and reads that back in a state where those fields hold the same values. A check keeps at most 4 MiB of such answers. A made-up model of 3,771 states with one such action counts 1.24 billion instructions, where it counted 3.02 billion (macOS, 1 worker).
