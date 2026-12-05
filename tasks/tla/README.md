@@ -45,6 +45,25 @@ The two `SEMANTIC` copies earnest refuses are the known difference in
 `crates/earnest_tla_syntax/README.md`: an infix operator written before a bulleted list. The
 parse of all 1,272 files takes 0.4 s in a release build.
 
+## Configuration files
+
+The script also runs TLC's own configuration reader (`tlc2.tool.impl.ModelConfig`) through
+`ConfigDump.java` on every `.cfg` file of the examples and on 3 broken copies of each, with edits
+such as a dropped `=`, a repeated `INIT`, a number past 32 bits or an escape in a string. It
+writes one line per file to `tlc_config.tsv`: every section, constant, replacement and list as
+TLC read them, or `ERROR`.
+
+```sh
+EARNEST_TLA_CONFIG=target/sany/tlc_config.tsv cargo test -p earnest_tla_syntax --test tlc_config -- --ignored
+```
+
+| Files | TLC | Earnest agrees |
+|---|---|---:|
+| Examples | reads 243, refuses 2 | 245 of 245 |
+| Broken copies | reads 224, refuses 357 | 581 of 581 |
+
+## What is compared
+
 This compares only whether a module parses. Whether earnest's tree groups each expression as
 SANY's does is checked by the tests in `crates/earnest_tla_syntax/tests/parse.rs`, each case
 checked against SANY by hand; a comparison with SANY's whole tree comes with the semantic phase.

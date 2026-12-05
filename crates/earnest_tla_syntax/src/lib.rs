@@ -7,10 +7,13 @@
 //! and the proof language of TLAPS, which a model checker skips but must still read. Each name
 //! keeps the place it is written at.
 //!
+//! [`parse_config`] reads a TLC configuration file (`.cfg`) as TLC 1.8.0 reads it.
+//!
 //! It does not resolve names, read the modules named by `EXTENDS` and `INSTANCE`, or check
 //! levels and arities: those are later phases.
 
 mod ast;
+mod config;
 mod lexer;
 mod ops;
 mod parser;
@@ -21,6 +24,7 @@ pub use ast::{
     Level, Module, Name, Place, Proof, ProofStep, Quantifier, Segment, Selector, Statement,
     StepBody, Theorem, Unit, Usage,
 };
+pub use config::{Config, ConfigValue, Constant, Override, parse_config};
 pub use parser::MOST_NESTING;
 pub use problem::Problem;
 

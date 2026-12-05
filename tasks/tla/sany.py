@@ -10,7 +10,13 @@ it imports is missing. Then
 
     EARNEST_TLA_SANY=<workdir>/sany.tsv cargo test -p earnest_tla_syntax --test sany -- --ignored
 
-fails on every file that earnest's parser reads differently. Needs Java, git and 4 cores.
+fails on every file that earnest's parser reads differently. It also writes `tlc_config.tsv`:
+for each `.cfg` file of the examples and broken copies of them, what TLC's own reader takes from
+it (`ConfigDump.java`), and
+
+    EARNEST_TLA_CONFIG=<workdir>/tlc_config.tsv cargo test -p earnest_tla_syntax --test tlc_config -- --ignored
+
+compares earnest's reader with it. Needs Java, git and 4 cores.
 """
 
 import concurrent.futures
@@ -30,6 +36,32 @@ COMMUNITY = (
     "https://github.com/tlaplus/CommunityModules/releases/download/202612012002/"
     "CommunityModules-deps.jar"
 )
+CONFIG_EDITS = [
+    ("=", ""),
+    ("=", "<-"),
+    ("<-", "="),
+    ("<-", "<- ["),
+    ("{", ""),
+    ("}", ""),
+    (",", ""),
+    (",", ", ,"),
+    ("\n", "\nINIT Init\n"),
+    ("\n", "\nCHECK_DEADLOCK FALSE\n"),
+    ("\n", "\nCHECK_DEADLOCK maybe\n"),
+    ("\n", "\nCONSTANT F(1, \"a\") = {TRUE, {}}\n"),
+    ("\n", "\nCONSTANT N = [Other] 3 M <- [Other] Def\n"),
+    ("\n", "\nCONSTANT N = -1\n"),
+    ("\n", "\nCONSTANT N = 99999999999\n"),
+    ("\n", "\nCONSTANT N = \"a\\nb\"\n"),
+    ("\n", "\nINVARIANT A, B\n"),
+    ("\n", "\nSPECIFICATION\n"),
+    ("\n", "\n(* a comment *) \\* and another\n"),
+    ("INVARIANT", "INVARIANTS"),
+    ("INVARIANT", "INVARIENT"),
+    ("SPECIFICATION", "SPECIFICATION Spec SPECIFICATION"),
+    ("CONSTANTS", "CONSTANT"),
+    ("CONSTANT", ""),
+]
 SEED = 11
 COPIES_PER_FILE = 3
 EDITS = [
@@ -133,6 +165,40 @@ def broken_copies(files, out):
     return copies
 
 
+def broken_configurations(files, out):
+    chooser = random.Random(SEED)
+    copies = []
+    for index, original in enumerate(files):
+        text = original.read_text(encoding="utf-8", errors="replace")
+        for copy in range(COPIES_PER_FILE):
+            old, new = chooser.choice(CONFIG_EDITS)
+            places = [found.start() for found in re.finditer(re.escape(old), text)]
+            if not places:
+                continue
+            place = chooser.choice(places)
+            path = out / f"{index}-{copy}.cfg"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text[:place] + new + text[place + len(old):], encoding="utf-8")
+            copies.append(path)
+    return copies
+
+
+def configurations(jar, work, files):
+    classes = work / "classes"
+    classes.mkdir(exist_ok=True)
+    source = pathlib.Path(__file__).with_name("ConfigDump.java")
+    subprocess.run(["javac", "-d", str(classes), "-cp", str(jar), str(source)], check=True)
+    result = subprocess.run(
+        ["java", "-cp", f"{jar}:{classes}", "ConfigDump", *map(str, files)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    (work / "tlc_config.tsv").write_text(result.stdout, encoding="utf-8")
+    lines = result.stdout.splitlines()
+    print("configurations", len(lines), "TLC refuses", sum(line.endswith("\tERROR") for line in lines))
+
+
 def main():
     work = pathlib.Path(sys.argv[1]).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -163,6 +229,8 @@ def main():
     (work / "sany.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for verdict in ["OK", "FAIL", "SEMANTIC", "SKIP"]:
         print(verdict, sum(line.startswith(verdict + "\t") for line in lines))
+    written = sorted(examples.rglob("*.cfg"))
+    configurations(jar, work, written + broken_configurations(written, work / "broken-cfg"))
 
 
 main()

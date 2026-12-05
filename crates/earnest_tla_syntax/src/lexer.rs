@@ -164,6 +164,7 @@ const TAB_STOP: usize = 8;
 
 struct Cursor {
     chars: Vec<char>,
+    escapes: bool,
     at: usize,
     line: usize,
     column: usize,
@@ -249,6 +250,7 @@ pub(crate) fn tokens(text: &str) -> Vec<Token> {
     let start = module_start(&chars, 0);
     let mut cursor = Cursor {
         chars,
+        escapes: true,
         at: 0,
         line: 1,
         column: 1,
@@ -267,8 +269,9 @@ pub(crate) fn tokens(text: &str) -> Vec<Token> {
             return out;
         };
         let kind = next_kind(&mut cursor, first);
-        let opens = matches!(&kind, Kind::Word(word) if word == "MODULE")
-            && out.last().is_some_and(|last| last.kind == Kind::Dashes);
+        let is_module_word = matches!(&kind, Kind::Word(word) if word == "MODULE");
+        let after_dashes = out.last().is_some_and(|last| last.kind == Kind::Dashes);
+        let opens = is_module_word && after_dashes;
         let closes = kind == Kind::ModuleEnd;
         out.push(Token { kind, place });
         if opens {
@@ -343,7 +346,7 @@ fn next_kind(cursor: &mut Cursor, first: char) -> Kind {
         cursor.bump_many(2);
         return Kind::Op("]_");
     }
-    if first == '>' && cursor.peek(1) == Some('>') && cursor.peek(2) == Some('_') {
+    if first == '>' && cursor.starts_with(">>_") {
         cursor.bump_many(3);
         return Kind::Op(">>_");
     }
@@ -366,6 +369,9 @@ fn text(cursor: &mut Cursor) -> Kind {
         match cursor.bump() {
             None | Some('\n') => return Kind::Bad("a string has no closing quote".to_owned()),
             Some('"') => return Kind::Text(value),
+            Some('\\') if !cursor.escapes => {
+                return Kind::Bad("a string in a configuration has no escapes".to_owned());
+            }
             Some('\\') => match cursor.bump() {
                 Some('"') => value.push('"'),
                 Some('\\') => value.push('\\'),
@@ -383,7 +389,8 @@ fn text(cursor: &mut Cursor) -> Kind {
 fn word(cursor: &mut Cursor) -> Kind {
     let mut value = String::new();
     while let Some(next) = cursor.peek(0).filter(|next| is_word_char(*next)) {
-        if (value == "WF" || value == "SF") && next == '_' {
+        let fairness = value == "WF" || value == "SF";
+        if fairness && next == '_' {
             cursor.bump();
             value.push('_');
             return Kind::Word(value);
@@ -397,7 +404,9 @@ fn word(cursor: &mut Cursor) -> Kind {
         return Kind::Op("_");
     }
     if value.chars().all(|next| next.is_ascii_digit()) {
-        if cursor.peek(0) == Some('.') && cursor.peek(1).is_some_and(|next| next.is_ascii_digit()) {
+        let point = cursor.peek(0) == Some('.');
+        let digit_after_point = cursor.peek(1).is_some_and(|next| next.is_ascii_digit());
+        if point && digit_after_point {
             cursor.bump();
             value.push('.');
             while let Some(next) = cursor.peek(0).filter(char::is_ascii_digit) {
@@ -433,9 +442,11 @@ fn backslash(cursor: &mut Cursor) -> Kind {
         count
     };
     for (prefix, radix) in [('b', 2), ('o', 8), ('h', 16)] {
-        if name.starts_with(prefix) || name.starts_with(prefix.to_ascii_uppercase()) {
+        let has_prefix = name.starts_with(prefix) || name.starts_with(prefix.to_ascii_uppercase());
+        if has_prefix {
             let count = digits_after(cursor, radix);
-            if count > 0 && !cursor.peek(2 + count).is_some_and(is_word_char) {
+            let word_goes_on = cursor.peek(2 + count).is_some_and(is_word_char);
+            if count > 0 && !word_goes_on {
                 let value: String = (0..count).filter_map(|at| cursor.peek(2 + at)).collect();
                 cursor.bump_many(2 + count);
                 return Kind::Number(format!("\\{prefix}{value}"));
@@ -493,4 +504,30 @@ fn step(cursor: &mut Cursor) -> Option<Kind> {
     }
     cursor.bump_many(at);
     Some(Kind::Step(Step { level, name, dot }))
+}
+
+/// Splits a TLC configuration file into tokens, as TLC reads it: the whole file, with TLA+'s
+/// tokens and comments, and strings without escapes.
+pub(crate) fn config_tokens(text: &str) -> Vec<Token> {
+    let mut cursor = Cursor {
+        chars: text.chars().collect(),
+        escapes: false,
+        at: 0,
+        line: 1,
+        column: 1,
+    };
+    let mut out = Vec::new();
+    loop {
+        skip_blank(&mut cursor);
+        let place = cursor.place();
+        let Some(first) = cursor.peek(0) else {
+            out.push(Token {
+                kind: Kind::End,
+                place,
+            });
+            return out;
+        };
+        let kind = next_kind(&mut cursor, first);
+        out.push(Token { kind, place });
+    }
 }
