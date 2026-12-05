@@ -1,4 +1,4 @@
-use earnest_value::{Domain, Sym, Value};
+use earnest_value::{Domain, Symbol, Value};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -71,7 +71,7 @@ pub(crate) enum Shape {
         codes: FxHashMap<Value, u64>,
     },
     Optional(Box<Layout>),
-    Record(Vec<(Sym, Layout)>),
+    Record(Vec<(Symbol, Layout)>),
     Set(Arc<Keys>),
     Map {
         key: Arc<Keys>,
@@ -155,10 +155,10 @@ impl Layout {
     fn shaped(domain: &Domain) -> Option<Self> {
         let (shape, bits) = match domain {
             Domain::Bool => (Shape::Truth, 1),
-            Domain::Int { lo, hi } if lo <= hi => (
+            Domain::Int { low, high } if low <= high => (
                 Shape::Whole {
-                    lowest: *lo,
-                    highest: *hi,
+                    lowest: *low,
+                    highest: *high,
                 },
                 bits_for(domain.count()),
             ),
@@ -417,8 +417,8 @@ mod tests {
             .collect();
         let pick = Domain::OneOf(names);
         let proc = Domain::Record(vec![
-            (symbols.intern("pc"), Domain::Int { lo: 0, hi: 3 }),
-            (symbols.intern("ticket"), Domain::Int { lo: -2, hi: 4 }),
+            (symbols.intern("pc"), Domain::Int { low: 0, high: 3 }),
+            (symbols.intern("ticket"), Domain::Int { low: -2, high: 4 }),
             (
                 symbols.intern("unread"),
                 Domain::Set(Box::new(pick.clone())),
@@ -437,7 +437,7 @@ mod tests {
             },
             Domain::Set(Box::new(Domain::Optional(Box::new(pick.clone())))),
             Domain::Map(
-                Box::new(Domain::Int { lo: 0, hi: 2 }),
+                Box::new(Domain::Int { low: 0, high: 2 }),
                 Box::new(Domain::Seq {
                     item: Box::new(Domain::Bool),
                     max: 2,
@@ -446,7 +446,7 @@ mod tests {
             Domain::Map(
                 Box::new(pick),
                 Box::new(Domain::Seq {
-                    item: Box::new(Domain::Int { lo: 0, hi: 1000 }),
+                    item: Box::new(Domain::Int { low: 0, high: 1000 }),
                     max: 4,
                 }),
             ),
@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn a_value_outside_the_domain_is_not_written() {
         let flat = Layout::of(&Domain::Seq {
-            item: Box::new(Domain::Int { lo: 0, hi: 2 }),
+            item: Box::new(Domain::Int { low: 0, high: 2 }),
             max: 2,
         })
         .expect("fits");

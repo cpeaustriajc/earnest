@@ -4,7 +4,7 @@ use crate::names::Names;
 use earnest_ir::{
     Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
 };
-use earnest_value::{Domain, IntType, Notation, Sym, Symbols, Value};
+use earnest_value::{Domain, IntType, Notation, Symbol, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const NULL: &str = "<<>>";
@@ -145,10 +145,10 @@ fn record_text(fields: &[(String, String)]) -> String {
 pub(crate) struct Scribe<'a> {
     symbols: &'a Symbols,
     variables: Vec<Variable>,
-    labels: BTreeMap<Sym, String>,
+    labels: BTreeMap<Symbol, String>,
     label_names: Names,
     in_tlc_order: bool,
-    tuple_items: Vec<Sym>,
+    tuple_items: Vec<Symbol>,
 }
 
 impl<'a> Scribe<'a> {
@@ -172,7 +172,7 @@ impl<'a> Scribe<'a> {
         self.labels.get(&name).cloned()
     }
 
-    fn label(&mut self, name: Sym) -> String {
+    fn label(&mut self, name: Symbol) -> String {
         if let Some(known) = self.labels.get(&name) {
             return known.clone();
         }
@@ -228,7 +228,9 @@ impl<'a> Scribe<'a> {
     pub(crate) fn within(&mut self, subject: &str, domain: &Domain, scope: &mut Scope) -> String {
         match domain {
             Domain::Bool => format!("({subject} \\in BOOLEAN)"),
-            Domain::Int { lo, hi } => format!("({subject} \\in {}..{})", number(*lo), number(*hi)),
+            Domain::Int { low, high } => {
+                format!("({subject} \\in {}..{})", number(*low), number(*high))
+            }
             Domain::OneOf(values) => {
                 let kind = Kind::of_values(values.iter());
                 let all = self.values(values.iter(), &kind);
@@ -414,14 +416,18 @@ impl<'a> Scribe<'a> {
             .collect()
     }
 
-    fn named(&mut self, fields: &[(Sym, Expression)], scope: &mut Scope) -> Vec<(Sym, Written)> {
+    fn named(
+        &mut self,
+        fields: &[(Symbol, Expression)],
+        scope: &mut Scope,
+    ) -> Vec<(Symbol, Written)> {
         fields
             .iter()
             .map(|(name, inner)| (*name, self.expression(inner, scope)))
             .collect()
     }
 
-    fn labelled(&mut self, fields: &[(Sym, Written)]) -> Vec<(String, String)> {
+    fn labelled(&mut self, fields: &[(Symbol, Written)]) -> Vec<(String, String)> {
         fields
             .iter()
             .map(|(name, written)| (self.label(*name), written.text.clone()))
@@ -431,7 +437,7 @@ impl<'a> Scribe<'a> {
     fn with(
         &mut self,
         base: &Expression,
-        changes: &[(Sym, Expression)],
+        changes: &[(Symbol, Expression)],
         scope: &mut Scope,
     ) -> Written {
         let on = self.expression(base, scope);
@@ -466,7 +472,7 @@ impl<'a> Scribe<'a> {
                 .needing(needed);
         }
         let old = scope.claim("local");
-        let mut fields: Vec<(Sym, Written)> = Vec::new();
+        let mut fields: Vec<(Symbol, Written)> = Vec::new();
         for (name, _) in known.iter().flatten() {
             let label = self.label(*name);
             let kept = Written::new(format!("{old}.{label}"), Kind::Unknown);
@@ -750,19 +756,19 @@ impl<'a> Scribe<'a> {
 
     fn before_fields(
         &mut self,
-        fields: &[(Sym, Kind)],
+        fields: &[(Symbol, Kind)],
         left: &str,
         right: &str,
         scope: &mut Scope,
     ) -> Option<String> {
-        let mut named: Vec<&(Sym, Kind)> = fields.iter().collect();
+        let mut named: Vec<&(Symbol, Kind)> = fields.iter().collect();
         named.sort_by(|first, second| self.symbols.name(first.0).cmp(self.symbols.name(second.0)));
         let positions: Option<Vec<usize>> = named
             .iter()
             .map(|(name, _)| self.tuple_items.iter().position(|item| item == name))
             .collect();
         if let Some(positions) = positions {
-            let mut by_position: Vec<(usize, &(Sym, Kind))> =
+            let mut by_position: Vec<(usize, &(Symbol, Kind))> =
                 positions.into_iter().zip(named).collect();
             by_position.sort_by_key(|(position, _)| *position);
             named = by_position.into_iter().map(|(_, field)| field).collect();
@@ -1144,9 +1150,9 @@ fn inside(ty: IntType, text: &str) -> Option<String> {
     let lowest = Some(ty.lowest()).filter(|bound| *bound > i64::from(i32::MIN));
     let highest = Some(ty.highest()).filter(|bound| *bound < i64::from(i32::MAX));
     match (lowest, highest) {
-        (Some(lo), Some(hi)) => Some(format!("({text} \\in {}..{})", number(lo), number(hi))),
-        (Some(lo), None) => Some(format!("({text} >= {})", number(lo))),
-        (None, Some(hi)) => Some(format!("({text} <= {})", number(hi))),
+        (Some(low), Some(high)) => Some(format!("({text} \\in {}..{})", number(low), number(high))),
+        (Some(low), None) => Some(format!("({text} >= {})", number(low))),
+        (None, Some(high)) => Some(format!("({text} <= {})", number(high))),
         (None, None) => None,
     }
 }
@@ -1171,7 +1177,7 @@ fn texts_of(written: &[Written]) -> Vec<String> {
     written.iter().map(|each| each.text.clone()).collect()
 }
 
-fn kinds_of(fields: &[(Sym, Written)]) -> Vec<(Sym, Kind)> {
+fn kinds_of(fields: &[(Symbol, Written)]) -> Vec<(Symbol, Kind)> {
     fields
         .iter()
         .map(|(name, written)| (*name, written.kind.clone()))

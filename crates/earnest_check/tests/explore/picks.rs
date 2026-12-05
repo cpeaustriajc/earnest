@@ -424,10 +424,10 @@ fn over_a_wide_field(wide: Wide, padding: usize) -> Model {
         "wide",
         Domain::Map(
             Box::new(Domain::Int {
-                lo: 0,
-                hi: WIDE_KEYS - 1,
+                low: 0,
+                high: WIDE_KEYS - 1,
             }),
-            Box::new(Domain::Int { lo: 0, hi: 255 }),
+            Box::new(Domain::Int { low: 0, high: 255 }),
         ),
         vec![wide_map(0)],
     );

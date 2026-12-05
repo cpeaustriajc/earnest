@@ -1419,7 +1419,7 @@ fn own_fields(run: &mut Run<'_, '_>, touched: &[&(u64, String, Domain)]) -> Vec<
             values.dedup();
             Field {
                 name: name.clone(),
-                sym: run.reader.symbols.intern(name),
+                symbol: run.reader.symbols.intern(name),
                 domain: domain.clone(),
                 starts: values,
                 guess: None,

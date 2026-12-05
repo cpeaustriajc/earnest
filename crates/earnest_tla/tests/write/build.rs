@@ -1,6 +1,6 @@
 use earnest_ir::{Action, Code, End, Expression, Field, Input, Model, Operator, Rule, View};
 use earnest_tla::{Files, write};
-use earnest_value::{Domain, Sym, Symbols, Value};
+use earnest_value::{Domain, Symbol, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Sketch {
@@ -24,12 +24,12 @@ impl Sketch {
         }
     }
 
-    pub(crate) fn sym(&mut self, name: &str) -> Sym {
+    pub(crate) fn symbol(&mut self, name: &str) -> Symbol {
         self.symbols.intern(name)
     }
 
     pub(crate) fn text(&mut self, value: &str) -> Value {
-        Value::Str(self.sym(value))
+        Value::Str(self.symbol(value))
     }
 
     pub(crate) fn texts(&mut self, values: &[&str]) -> Vec<Value> {
@@ -41,19 +41,19 @@ impl Sketch {
     }
 
     pub(crate) fn record(&mut self, fields: &[(&str, Domain)]) -> Domain {
-        let mut all: Vec<(Sym, Domain)> = fields
+        let mut all: Vec<(Symbol, Domain)> = fields
             .iter()
-            .map(|(name, domain)| (self.sym(name), domain.clone()))
+            .map(|(name, domain)| (self.symbol(name), domain.clone()))
             .collect();
         all.sort_by_key(|(name, _)| *name);
         Domain::Record(all)
     }
 
     pub(crate) fn field(&mut self, name: &str, domain: Domain, starts: Vec<Value>) -> Expression {
-        let sym = self.sym(name);
+        let symbol = self.symbol(name);
         self.fields.push(Field {
             name: name.to_owned(),
-            sym,
+            symbol,
             domain,
             starts,
             guess: None,
@@ -61,8 +61,8 @@ impl Sketch {
         Expression::Field(self.fields.len() - 1)
     }
 
-    pub(crate) fn number(&mut self, name: &str, lo: i64, hi: i64, start: i64) -> Expression {
-        self.field(name, Domain::Int { lo, hi }, vec![Value::Int(start)])
+    pub(crate) fn number(&mut self, name: &str, low: i64, high: i64, start: i64) -> Expression {
+        self.field(name, Domain::Int { low, high }, vec![Value::Int(start)])
     }
 
     pub(crate) fn action(
@@ -259,4 +259,4 @@ pub(crate) fn boxed(domain: Domain) -> Box<Domain> {
     Box::new(domain)
 }
 
-pub(crate) const SMALL: Domain = Domain::Int { lo: 0, hi: 2 };
+pub(crate) const SMALL: Domain = Domain::Int { low: 0, high: 2 };

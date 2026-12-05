@@ -2,7 +2,7 @@ use earnest_ir::{
     Action, Expression, Guess, MapOperator, Math, Operator, Order, Pick, SeqOperator, SetOperator,
     Shelf, Sweep,
 };
-use earnest_value::{Domain, Sym, Value};
+use earnest_value::{Domain, Symbol, Value};
 use std::collections::HashMap;
 
 const MAX_ONE_OF: usize = 256;
@@ -67,11 +67,11 @@ impl Thresholds {
         self.int.len().max(self.seq.len())
     }
 
-    fn next_int_hi(&self, value: i64) -> Option<i64> {
+    fn next_int_high(&self, value: i64) -> Option<i64> {
         self.int.iter().copied().find(|bound| *bound >= value)
     }
 
-    fn next_int_lo(&self, value: i64) -> Option<i64> {
+    fn next_int_low(&self, value: i64) -> Option<i64> {
         self.int.iter().rev().copied().find(|bound| *bound <= value)
     }
 
@@ -84,9 +84,9 @@ impl Thresholds {
 enum Abs {
     Bottom,
     Bool,
-    Int { lo: Option<i64>, hi: Option<i64> },
+    Int { low: Option<i64>, high: Option<i64> },
     OneOf(Vec<Value>),
-    Record(Vec<(Sym, Self)>),
+    Record(Vec<(Symbol, Self)>),
     Set(Box<Self>),
     Map { key: Box<Self>, value: Box<Self> },
     Seq { item: Box<Self>, max: Option<usize> },
@@ -99,10 +99,10 @@ impl Abs {
             Self::Bottom => Some(0),
             Self::Bool => Some(2),
             Self::Int {
-                lo: Some(lo),
-                hi: Some(hi),
-            } if lo <= hi => {
-                let count = hi.abs_diff(*lo).checked_add(1)?;
+                low: Some(low),
+                high: Some(high),
+            } if low <= high => {
+                let count = high.abs_diff(*low).checked_add(1)?;
                 usize::try_from(count).ok()
             }
             Self::OneOf(values) => Some(values.len()),
@@ -121,12 +121,12 @@ impl Abs {
         match value {
             Value::Bool(_) => Self::Bool,
             Value::Int(number) => Self::Int {
-                lo: Some(*number),
-                hi: Some(*number),
+                low: Some(*number),
+                high: Some(*number),
             },
             Value::Str(_) | Value::Null => Self::OneOf(vec![value.clone()]),
             Value::Record(fields) => {
-                let mut pairs: Vec<(Sym, Self)> = fields
+                let mut pairs: Vec<(Symbol, Self)> = fields
                     .iter()
                     .map(|(name, inner)| (*name, Self::of_value(inner)))
                     .collect();
@@ -134,18 +134,18 @@ impl Abs {
                 Self::Record(pairs)
             }
             Value::Set(items) => {
-                let elem = items
-                    .iter()
-                    .fold(Self::Bottom, |acc, item| acc.join(&Self::of_value(item)));
-                Self::Set(Box::new(elem))
+                let element = items.iter().fold(Self::Bottom, |accumulator, item| {
+                    accumulator.join(&Self::of_value(item))
+                });
+                Self::Set(Box::new(element))
             }
             Value::Map(entries) => {
                 let (key, val) = entries.iter().fold(
                     (Self::Bottom, Self::Bottom),
-                    |(acc_k, acc_v), (each_k, each_v)| {
+                    |(accumulator_k, accumulator_v), (each_k, each_v)| {
                         (
-                            acc_k.join(&Self::of_value(each_k)),
-                            acc_v.join(&Self::of_value(each_v)),
+                            accumulator_k.join(&Self::of_value(each_k)),
+                            accumulator_v.join(&Self::of_value(each_v)),
                         )
                     },
                 );
@@ -155,9 +155,9 @@ impl Abs {
                 }
             }
             Value::Seq(items) => {
-                let item = items
-                    .iter()
-                    .fold(Self::Bottom, |acc, each| acc.join(&Self::of_value(each)));
+                let item = items.iter().fold(Self::Bottom, |accumulator, each| {
+                    accumulator.join(&Self::of_value(each))
+                });
                 Self::Seq {
                     item: Box::new(item),
                     max: Some(items.len()),
@@ -170,16 +170,16 @@ impl Abs {
     fn of_domain(domain: &Domain) -> Self {
         match domain {
             Domain::Bool => Self::Bool,
-            Domain::Int { lo, hi } if lo <= hi => Self::Int {
-                lo: Some(*lo),
-                hi: Some(*hi),
+            Domain::Int { low, high } if low <= high => Self::Int {
+                low: Some(*low),
+                high: Some(*high),
             },
             Domain::Int { .. } => Self::Bottom,
-            Domain::OneOf(values) => values
-                .iter()
-                .fold(Self::Bottom, |acc, value| acc.join(&Self::of_value(value))),
+            Domain::OneOf(values) => values.iter().fold(Self::Bottom, |accumulator, value| {
+                accumulator.join(&Self::of_value(value))
+            }),
             Domain::Record(fields) => {
-                let mut pairs: Vec<(Sym, Self)> = fields
+                let mut pairs: Vec<(Symbol, Self)> = fields
                     .iter()
                     .map(|(name, inner)| (*name, Self::of_domain(inner)))
                     .collect();
@@ -204,9 +204,9 @@ impl Abs {
             (Self::Bottom, right) => right.clone(),
             (left, Self::Bottom) => left.clone(),
             (Self::Bool, Self::Bool) => Self::Bool,
-            (Self::Int { lo: l1, hi: h1 }, Self::Int { lo: l2, hi: h2 }) => Self::Int {
-                lo: min_lo(*l1, *l2),
-                hi: max_hi(*h1, *h2),
+            (Self::Int { low: l1, high: h1 }, Self::Int { low: l2, high: h2 }) => Self::Int {
+                low: min_low(*l1, *l2),
+                high: max_high(*h1, *h2),
             },
             (Self::OneOf(left), Self::OneOf(right)) => {
                 let mut merged = left.clone();
@@ -248,18 +248,18 @@ impl Abs {
             (Self::Bottom, right) => right.clone(),
             (left, Self::Bottom) => left.clone(),
             (Self::Bool, Self::Bool) => Self::Bool,
-            (Self::Int { lo: l1, hi: h1 }, Self::Int { lo: l2, hi: h2 }) => {
-                let lo = match (*l1, *l2) {
-                    (Some(old), Some(new)) if new < old => thresholds.next_int_lo(new),
+            (Self::Int { low: l1, high: h1 }, Self::Int { low: l2, high: h2 }) => {
+                let low = match (*l1, *l2) {
+                    (Some(old), Some(new)) if new < old => thresholds.next_int_low(new),
                     (None, _) | (_, None) => None,
                     (Some(old), Some(_)) => Some(old),
                 };
-                let hi = match (*h1, *h2) {
-                    (Some(old), Some(new)) if new > old => thresholds.next_int_hi(new),
+                let high = match (*h1, *h2) {
+                    (Some(old), Some(new)) if new > old => thresholds.next_int_high(new),
                     (None, _) | (_, None) => None,
                     (Some(old), Some(_)) => Some(old),
                 };
-                Self::Int { lo, hi }
+                Self::Int { low, high }
             }
             (Self::OneOf(_), Self::OneOf(_)) => self.join(other),
             (Self::Record(left), Self::Record(right))
@@ -298,18 +298,18 @@ impl Abs {
     fn subset_of(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Bottom, _) | (_, Self::Top) | (Self::Bool, Self::Bool) => true,
-            (Self::Int { lo: l1, hi: h1 }, Self::Int { lo: l2, hi: h2 }) => {
-                let lo_ok = match (*l1, *l2) {
+            (Self::Int { low: l1, high: h1 }, Self::Int { low: l2, high: h2 }) => {
+                let low_ok = match (*l1, *l2) {
                     (_, None) => true,
                     (None, Some(_)) => false,
                     (Some(left), Some(right)) => left >= right,
                 };
-                let hi_ok = match (*h1, *h2) {
+                let high_ok = match (*h1, *h2) {
                     (_, None) => true,
                     (None, Some(_)) => false,
                     (Some(left), Some(right)) => left <= right,
                 };
-                lo_ok && hi_ok
+                low_ok && high_ok
             }
             (Self::OneOf(left), Self::OneOf(right)) => {
                 left.iter().all(|value| right.binary_search(value).is_ok())
@@ -341,10 +341,13 @@ impl Abs {
         match self {
             Self::Bool => Some(Domain::Bool),
             Self::Int {
-                lo: Some(lo),
-                hi: Some(hi),
-            } if lo <= hi => Some(Domain::Int { lo: *lo, hi: *hi }),
-            Self::Int { lo, hi } if bounds == Bounds::Guessed => guessed_range(*lo, *hi),
+                low: Some(low),
+                high: Some(high),
+            } if low <= high => Some(Domain::Int {
+                low: *low,
+                high: *high,
+            }),
+            Self::Int { low, high } if bounds == Bounds::Guessed => guessed_range(*low, *high),
             Self::OneOf(values) => Some(Domain::OneOf(values.clone())),
             Self::Record(fields) => {
                 let mut out = Vec::with_capacity(fields.len());
@@ -379,22 +382,25 @@ impl Abs {
     fn capped(&self) -> Self {
         match self {
             Self::Int {
-                lo: Some(lo),
-                hi: None,
+                low: Some(low),
+                high: None,
             } => Self::Int {
-                lo: Some(*lo),
-                hi: Some(lo.saturating_add(NAMING_HEADROOM)),
+                low: Some(*low),
+                high: Some(low.saturating_add(NAMING_HEADROOM)),
             },
             Self::Int {
-                lo: None,
-                hi: Some(hi),
+                low: None,
+                high: Some(high),
             } => Self::Int {
-                lo: Some(hi.saturating_sub(NAMING_HEADROOM)),
-                hi: Some(*hi),
+                low: Some(high.saturating_sub(NAMING_HEADROOM)),
+                high: Some(*high),
             },
-            Self::Int { lo: None, hi: None } => Self::Int {
-                lo: Some(-NAMING_HEADROOM),
-                hi: Some(NAMING_HEADROOM),
+            Self::Int {
+                low: None,
+                high: None,
+            } => Self::Int {
+                low: Some(-NAMING_HEADROOM),
+                high: Some(NAMING_HEADROOM),
             },
             Self::Record(fields) => Self::Record(
                 fields
@@ -416,25 +422,25 @@ impl Abs {
     }
 }
 
-fn guessed_range(lo: Option<i64>, hi: Option<i64>) -> Option<Domain> {
+fn guessed_range(low: Option<i64>, high: Option<i64>) -> Option<Domain> {
     let span = GUESSED_VALUES.checked_sub(1)?;
-    let (lo, hi) = match (lo, hi) {
-        (Some(lo), None) => (lo, lo.checked_add(span)?),
-        (None, Some(hi)) => (hi.checked_sub(span)?, hi),
+    let (low, high) = match (low, high) {
+        (Some(low), None) => (low, low.checked_add(span)?),
+        (None, Some(high)) => (high.checked_sub(span)?, high),
         (None, None) => {
             let below = GUESSED_VALUES.checked_div(2)?;
             (below.checked_neg()?, span.checked_sub(below)?)
         }
         (Some(_), Some(_)) => return None,
     };
-    Some(Domain::Int { lo, hi })
+    Some(Domain::Int { low, high })
 }
 
-fn min_lo(left: Option<i64>, right: Option<i64>) -> Option<i64> {
+fn min_low(left: Option<i64>, right: Option<i64>) -> Option<i64> {
     Some(left?.min(right?))
 }
 
-fn max_hi(left: Option<i64>, right: Option<i64>) -> Option<i64> {
+fn max_high(left: Option<i64>, right: Option<i64>) -> Option<i64> {
     Some(left?.max(right?))
 }
 
@@ -443,27 +449,27 @@ fn max_len(left: Option<usize>, right: Option<usize>) -> Option<usize> {
 }
 
 fn clamp_int(
-    lo: Option<i64>,
-    hi: Option<i64>,
-    bound_lo: Option<i64>,
-    bound_hi: Option<i64>,
+    low: Option<i64>,
+    high: Option<i64>,
+    bound_low: Option<i64>,
+    bound_high: Option<i64>,
 ) -> Abs {
-    let lo = match (lo, bound_lo) {
+    let low = match (low, bound_low) {
         (Some(left), Some(right)) => Some(left.max(right)),
         (Some(left), None) | (None, Some(left)) => Some(left),
         (None, None) => None,
     };
-    let hi = match (hi, bound_hi) {
+    let high = match (high, bound_high) {
         (Some(left), Some(right)) => Some(left.min(right)),
         (Some(left), None) | (None, Some(left)) => Some(left),
         (None, None) => None,
     };
-    if let (Some(left), Some(right)) = (lo, hi)
+    if let (Some(left), Some(right)) = (low, high)
         && left > right
     {
         return Abs::Bottom;
     }
-    Abs::Int { lo, hi }
+    Abs::Int { low, high }
 }
 
 #[derive(Default)]
@@ -516,14 +522,14 @@ impl Facts {
             && self.in_set.is_empty()
     }
 
-    fn add_int_bound(&mut self, expression: Expression, lo: Option<i64>, hi: Option<i64>) {
+    fn add_int_bound(&mut self, expression: Expression, low: Option<i64>, high: Option<i64>) {
         if let Expression::Apply(Operator::Seq(SeqOperator::Size), args) = &expression
             && let [seq_expression] = args.as_slice()
-            && let Some(max) = hi.and_then(|bound| usize::try_from(bound).ok())
+            && let Some(max) = high.and_then(|bound| usize::try_from(bound).ok())
         {
             self.seq_max.push((seq_expression.clone(), max));
         }
-        self.int_bounds.push((expression, lo, hi));
+        self.int_bounds.push((expression, low, high));
     }
 
     fn add_int_ne(&mut self, expression: Expression, value: i64) {
@@ -537,22 +543,22 @@ impl Facts {
     }
 
     fn int_bound(&self, target: &Expression) -> (Option<i64>, Option<i64>) {
-        let mut lo: Option<i64> = None;
-        let mut hi: Option<i64> = None;
-        for (expression, bound_lo, bound_hi) in &self.int_bounds {
+        let mut low: Option<i64> = None;
+        let mut high: Option<i64> = None;
+        for (expression, bound_low, bound_high) in &self.int_bounds {
             if expression == target {
-                if let Some(bound) = bound_lo {
-                    lo = Some(lo.map_or(*bound, |have| have.max(*bound)));
+                if let Some(bound) = bound_low {
+                    low = Some(low.map_or(*bound, |have| have.max(*bound)));
                 }
-                if let Some(bound) = bound_hi {
-                    hi = Some(hi.map_or(*bound, |have| have.min(*bound)));
+                if let Some(bound) = bound_high {
+                    high = Some(high.map_or(*bound, |have| have.min(*bound)));
                 }
             }
         }
-        (lo, hi)
+        (low, high)
     }
 
-    fn tighten_int(&self, target: &Expression, mut lo: Option<i64>, mut hi: Option<i64>) -> Abs {
+    fn tighten_int(&self, target: &Expression, mut low: Option<i64>, mut high: Option<i64>) -> Abs {
         let mut changed = true;
         while changed {
             changed = false;
@@ -560,22 +566,22 @@ impl Facts {
                 if expression != target {
                     continue;
                 }
-                if lo == Some(*excluded) {
-                    lo = excluded.checked_add(1);
+                if low == Some(*excluded) {
+                    low = excluded.checked_add(1);
                     changed = true;
                 }
-                if hi == Some(*excluded) {
-                    hi = excluded.checked_sub(1);
+                if high == Some(*excluded) {
+                    high = excluded.checked_sub(1);
                     changed = true;
                 }
             }
-            if let (Some(left), Some(right)) = (lo, hi)
+            if let (Some(left), Some(right)) = (low, high)
                 && left > right
             {
                 return Abs::Bottom;
             }
         }
-        Abs::Int { lo, hi }
+        Abs::Int { low, high }
     }
 
     fn tighten_seq(&self, target: &Expression, item: Box<Abs>, mut max: Option<usize>) -> Abs {
@@ -736,14 +742,14 @@ fn swap_order(order: Order) -> Option<Order> {
 fn record_order_const(facts: &mut Facts, expression: Expression, order: Order, constant: i64) {
     match order {
         Order::Less => {
-            if let Some(hi) = constant.checked_sub(1) {
-                facts.add_int_bound(expression, None, Some(hi));
+            if let Some(high) = constant.checked_sub(1) {
+                facts.add_int_bound(expression, None, Some(high));
             }
         }
         Order::LessOrEqual => facts.add_int_bound(expression, None, Some(constant)),
         Order::Greater => {
-            if let Some(lo) = constant.checked_add(1) {
-                facts.add_int_bound(expression, Some(lo), None);
+            if let Some(low) = constant.checked_add(1) {
+                facts.add_int_bound(expression, Some(low), None);
             }
         }
         Order::GreaterOrEqual => facts.add_int_bound(expression, Some(constant), None),
@@ -808,21 +814,27 @@ fn extract_facts<'e>(
                 return;
             };
             if let Some(constant) = const_int(right, binds)
-                && let Some(lhs) = norm(left, binds)
+                && let Some(normalized_left) = norm(left, binds)
             {
-                record_order_const(facts, lhs, order, constant);
+                record_order_const(facts, normalized_left, order, constant);
             } else if let Some(constant) = const_int(left, binds)
-                && let Some(rhs) = norm(right, binds)
+                && let Some(normalized_right) = norm(right, binds)
                 && let Some(swapped) = swap_order(order)
             {
-                record_order_const(facts, rhs, swapped, constant);
+                record_order_const(facts, normalized_right, swapped, constant);
             }
-            if let (Some(lhs), Some(rhs)) = (norm(left, binds), norm(right, binds)) {
+            if let (Some(normalized_left), Some(normalized_right)) =
+                (norm(left, binds), norm(right, binds))
+            {
                 match order {
-                    Order::GreaterOrEqual => facts.diff_ge.push((lhs, rhs, 0)),
-                    Order::Greater => facts.diff_ge.push((lhs, rhs, 1)),
-                    Order::LessOrEqual => facts.diff_ge.push((rhs, lhs, 0)),
-                    Order::Less => facts.diff_ge.push((rhs, lhs, 1)),
+                    Order::GreaterOrEqual => {
+                        facts.diff_ge.push((normalized_left, normalized_right, 0));
+                    }
+                    Order::Greater => facts.diff_ge.push((normalized_left, normalized_right, 1)),
+                    Order::LessOrEqual => {
+                        facts.diff_ge.push((normalized_right, normalized_left, 0));
+                    }
+                    Order::Less => facts.diff_ge.push((normalized_right, normalized_left, 1)),
                     _ => {}
                 }
             }
@@ -853,30 +865,30 @@ fn record_differ(args: &[Expression], binds: &[(usize, Option<&Expression>)], fa
         return;
     };
     if let Some(constant) = const_int(right, binds)
-        && let Some(lhs) = norm(left, binds)
+        && let Some(normalized_left) = norm(left, binds)
     {
-        facts.add_int_ne(lhs, constant);
+        facts.add_int_ne(normalized_left, constant);
     } else if let Some(constant) = const_int(left, binds)
-        && let Some(rhs) = norm(right, binds)
+        && let Some(normalized_right) = norm(right, binds)
     {
-        facts.add_int_ne(rhs, constant);
+        facts.add_int_ne(normalized_right, constant);
     }
 }
 
 fn record_set_has(args: &[Expression], binds: &[(usize, Option<&Expression>)], facts: &mut Facts) {
-    let [set_expression, elem_expression] = args else {
+    let [set_expression, element_expression] = args else {
         return;
     };
-    let Some(elem) = norm(elem_expression, binds) else {
+    let Some(element) = norm(element_expression, binds) else {
         return;
     };
     match set_expression {
         Expression::Apply(Operator::Interval, bounds) => {
-            if let [lo_expression, hi_expression] = bounds.as_slice() {
-                let lo = const_int(lo_expression, binds);
-                let hi = const_int(hi_expression, binds);
-                if lo.is_some() || hi.is_some() {
-                    facts.add_int_bound(elem, lo, hi);
+            if let [low_expression, high_expression] = bounds.as_slice() {
+                let low = const_int(low_expression, binds);
+                let high = const_int(high_expression, binds);
+                if low.is_some() || high.is_some() {
+                    facts.add_int_bound(element, low, high);
                 }
             }
         }
@@ -889,11 +901,13 @@ fn record_set_has(args: &[Expression], binds: &[(usize, Option<&Expression>)], f
                 })
                 .collect();
             if let Some(numbers) = all_ints {
-                if let (Some(&lo), Some(&hi)) = (numbers.iter().min(), numbers.iter().max()) {
-                    facts.add_int_bound(elem, Some(lo), Some(hi));
+                if let (Some(&low), Some(&high)) = (numbers.iter().min(), numbers.iter().max()) {
+                    facts.add_int_bound(element, Some(low), Some(high));
                 }
             } else {
-                facts.in_set.push((elem, items.iter().cloned().collect()));
+                facts
+                    .in_set
+                    .push((element, items.iter().cloned().collect()));
             }
         }
         _ => {}
@@ -905,25 +919,28 @@ fn record_equal(args: &[Expression], binds: &[(usize, Option<&Expression>)], fac
         return;
     };
     if let Some(constant) = const_int(right, binds)
-        && let Some(lhs) = norm(left, binds)
+        && let Some(normalized_left) = norm(left, binds)
     {
-        facts.add_int_bound(lhs, Some(constant), Some(constant));
+        facts.add_int_bound(normalized_left, Some(constant), Some(constant));
     } else if let Some(constant) = const_int(left, binds)
-        && let Some(rhs) = norm(right, binds)
+        && let Some(normalized_right) = norm(right, binds)
     {
-        facts.add_int_bound(rhs, Some(constant), Some(constant));
+        facts.add_int_bound(normalized_right, Some(constant), Some(constant));
     } else if let Expression::Const(value) = right
-        && let Some(lhs) = norm(left, binds)
+        && let Some(normalized_left) = norm(left, binds)
     {
-        facts.in_set.push((lhs, vec![value.clone()]));
+        facts.in_set.push((normalized_left, vec![value.clone()]));
     } else if let Expression::Const(value) = left
-        && let Some(rhs) = norm(right, binds)
+        && let Some(normalized_right) = norm(right, binds)
     {
-        facts.in_set.push((rhs, vec![value.clone()]));
+        facts.in_set.push((normalized_right, vec![value.clone()]));
     }
-    if let (Some(lhs), Some(rhs)) = (norm(left, binds), norm(right, binds)) {
-        facts.diff_ge.push((lhs.clone(), rhs.clone(), 0));
-        facts.diff_ge.push((rhs, lhs, 0));
+    if let (Some(normalized_left), Some(normalized_right)) = (norm(left, binds), norm(right, binds))
+    {
+        facts
+            .diff_ge
+            .push((normalized_left.clone(), normalized_right.clone(), 0));
+        facts.diff_ge.push((normalized_right, normalized_left, 0));
     }
 }
 
@@ -943,15 +960,15 @@ impl<'e> Env<'e> {
             return value;
         };
         match value {
-            Abs::Int { lo, hi } => {
-                let (bound_lo, bound_hi) = self.facts.int_bound(&key);
-                let clamped = if bound_lo.is_some() || bound_hi.is_some() {
-                    clamp_int(lo, hi, bound_lo, bound_hi)
+            Abs::Int { low, high } => {
+                let (bound_low, bound_high) = self.facts.int_bound(&key);
+                let clamped = if bound_low.is_some() || bound_high.is_some() {
+                    clamp_int(low, high, bound_low, bound_high)
                 } else {
-                    Abs::Int { lo, hi }
+                    Abs::Int { low, high }
                 };
                 match clamped {
-                    Abs::Int { lo, hi } => self.facts.tighten_int(&key, lo, hi),
+                    Abs::Int { low, high } => self.facts.tighten_int(&key, low, high),
                     other => other,
                 }
             }
@@ -964,17 +981,17 @@ impl<'e> Env<'e> {
                 self.facts.tighten_seq(&key, item, max)
             }
             Abs::Top => {
-                let (bound_lo, bound_hi) = self.facts.int_bound(&key);
-                if bound_lo.is_some() || bound_hi.is_some() {
-                    return match clamp_int(None, None, bound_lo, bound_hi) {
-                        Abs::Int { lo, hi } => self.facts.tighten_int(&key, lo, hi),
+                let (bound_low, bound_high) = self.facts.int_bound(&key);
+                if bound_low.is_some() || bound_high.is_some() {
+                    return match clamp_int(None, None, bound_low, bound_high) {
+                        Abs::Int { low, high } => self.facts.tighten_int(&key, low, high),
                         other => other,
                     };
                 }
                 if let Some(values) = self.facts.set_values(&key) {
-                    return values
-                        .iter()
-                        .fold(Abs::Bottom, |acc, each| acc.join(&Abs::of_value(each)));
+                    return values.iter().fold(Abs::Bottom, |accumulator, each| {
+                        accumulator.join(&Abs::of_value(each))
+                    });
                 }
                 Abs::Top
             }
@@ -1062,7 +1079,7 @@ impl<'e> Env<'e> {
         self.refine(expression, raw)
     }
 
-    fn eval_record(&mut self, fields: &'e [(Sym, Expression)]) -> Abs {
+    fn eval_record(&mut self, fields: &'e [(Symbol, Expression)]) -> Abs {
         let mut pairs = Vec::with_capacity(fields.len());
         for (name, inner) in fields {
             let value = self.eval(inner);
@@ -1095,7 +1112,7 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_get(&mut self, inner: &'e Expression, name: Sym) -> Abs {
+    fn eval_get(&mut self, inner: &'e Expression, name: Symbol) -> Abs {
         if let Some(Abs::Record(fields)) = self.held(inner) {
             return fields
                 .iter()
@@ -1108,20 +1125,20 @@ impl<'e> Env<'e> {
                 .into_iter()
                 .find(|(field, _)| *field == name)
                 .map_or(Abs::Bottom, |(_, value)| value),
-            Abs::OneOf(values) => values.into_iter().fold(Abs::Bottom, |acc, value| {
+            Abs::OneOf(values) => values.into_iter().fold(Abs::Bottom, |accumulator, value| {
                 if let Value::Record(fields) = value
                     && let Some((_, found)) = fields.iter().find(|(field, _)| *field == name)
                 {
-                    acc.join(&Abs::of_value(found))
+                    accumulator.join(&Abs::of_value(found))
                 } else {
-                    acc
+                    accumulator
                 }
             }),
             _ => Abs::Top,
         }
     }
 
-    fn eval_with(&mut self, base: &'e Expression, changes: &'e [(Sym, Expression)]) -> Abs {
+    fn eval_with(&mut self, base: &'e Expression, changes: &'e [(Symbol, Expression)]) -> Abs {
         let base_val = self.eval(base);
         let mut updates = Vec::with_capacity(changes.len());
         for (name, inner) in changes {
@@ -1150,15 +1167,15 @@ impl<'e> Env<'e> {
     }
 
     fn eval_items(&mut self, items: &'e [Expression]) -> Option<Abs> {
-        let mut elem = Abs::Bottom;
+        let mut element = Abs::Bottom;
         for item in items {
             let value = self.eval(item);
             if matches!(value, Abs::Bottom) {
                 return None;
             }
-            elem = elem.join(&value);
+            element = element.join(&value);
         }
-        Some(elem)
+        Some(element)
     }
 
     fn eval_map_of(&mut self, entries: &'e [(Expression, Expression)]) -> Abs {
@@ -1182,12 +1199,12 @@ impl<'e> Env<'e> {
     fn eval_fold_step(
         &mut self,
         (total_slot, item_slot): (usize, usize),
-        acc: &Abs,
-        elem: &Abs,
+        accumulator: &Abs,
+        element: &Abs,
         body: &'e Expression,
     ) -> Abs {
-        self.locals.push((total_slot, acc.clone()));
-        self.locals.push((item_slot, elem.clone()));
+        self.locals.push((total_slot, accumulator.clone()));
+        self.locals.push((item_slot, element.clone()));
         self.binds.push((total_slot, None));
         self.binds.push((item_slot, None));
         let next = self.eval(body);
@@ -1206,52 +1223,56 @@ impl<'e> Env<'e> {
         slots: (usize, usize),
         body: &'e Expression,
     ) -> Abs {
-        let src = self.eval(source);
+        let source_value = self.eval(source);
         let init = self.eval(start);
-        if matches!(src, Abs::Bottom) || matches!(init, Abs::Bottom) {
+        if matches!(source_value, Abs::Bottom) || matches!(init, Abs::Bottom) {
             return Abs::Bottom;
         }
-        let (elem, max_steps) = match (kind, src) {
-            (Shelf::Set, Abs::Set(elem)) => {
-                let bound = elem.cardinality();
-                (*elem, bound)
+        let (element, max_steps) = match (kind, source_value) {
+            (Shelf::Set, Abs::Set(element)) => {
+                let bound = element.cardinality();
+                (*element, bound)
             }
             (Shelf::Seq, Abs::Seq { item, max }) => (*item, max),
             _ => return Abs::Top,
         };
-        if matches!(elem, Abs::Bottom) || max_steps == Some(0) {
+        if matches!(element, Abs::Bottom) || max_steps == Some(0) {
             return init;
         }
         if let Some(limit) = max_steps
             && limit <= MAX_FOLD_UNROLL
         {
-            let mut acc = init;
+            let mut accumulator = init;
             for _ in 0..limit {
-                let next = self.eval_fold_step(slots, &acc, &elem, body);
-                let joined = acc.join(&next);
-                if joined == acc {
+                let next = self.eval_fold_step(slots, &accumulator, &element, body);
+                let joined = accumulator.join(&next);
+                if joined == accumulator {
                     break;
                 }
-                acc = joined;
+                accumulator = joined;
             }
-            return acc;
+            return accumulator;
         }
         let empty = Thresholds::default();
-        let mut acc = init;
+        let mut accumulator = init;
         for step in 0..FOLD_STEPS {
-            let next = self.eval_fold_step(slots, &acc, &elem, body);
-            let joined = acc.join(&next);
-            if joined == acc {
-                return acc;
+            let next = self.eval_fold_step(slots, &accumulator, &element, body);
+            let joined = accumulator.join(&next);
+            if joined == accumulator {
+                return accumulator;
             }
-            acc = if step + 2 < FOLD_STEPS {
+            accumulator = if step + 2 < FOLD_STEPS {
                 joined
             } else {
-                acc.widen(&joined, &empty)
+                accumulator.widen(&joined, &empty)
             };
         }
-        let check = self.eval_fold_step(slots, &acc, &elem, body);
-        if check.subset_of(&acc) { acc } else { Abs::Top }
+        let check = self.eval_fold_step(slots, &accumulator, &element, body);
+        if check.subset_of(&accumulator) {
+            accumulator
+        } else {
+            Abs::Top
+        }
     }
 
     fn eval_apply(&mut self, operator: Operator, args: &'e [Expression]) -> Abs {
@@ -1266,22 +1287,25 @@ impl<'e> Env<'e> {
             }
             Operator::Negate => match args.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
-                Some(Abs::Int { lo, hi }) => Abs::Int {
-                    lo: hi.and_then(i64::checked_neg),
-                    hi: lo.and_then(i64::checked_neg),
+                Some(Abs::Int { low, high }) => Abs::Int {
+                    low: high.and_then(i64::checked_neg),
+                    high: low.and_then(i64::checked_neg),
                 },
                 _ => Abs::Top,
             },
             Operator::Math(math) => self.eval_math(math, args),
-            Operator::Power => Abs::Int { lo: None, hi: None },
+            Operator::Power => Abs::Int {
+                low: None,
+                high: None,
+            },
             Operator::Interval => {
                 let [left, right] = args else {
                     return Abs::Top;
                 };
                 match (self.eval(left), self.eval(right)) {
                     (Abs::Bottom, _) | (_, Abs::Bottom) => Abs::Bottom,
-                    (Abs::Int { lo, .. }, Abs::Int { hi, .. }) => {
-                        Abs::Set(Box::new(Abs::Int { lo, hi }))
+                    (Abs::Int { low, .. }, Abs::Int { high, .. }) => {
+                        Abs::Set(Box::new(Abs::Int { low, high }))
                     }
                     _ => Abs::Set(Box::new(Abs::Top)),
                 }
@@ -1292,15 +1316,15 @@ impl<'e> Env<'e> {
                 };
                 match (self.eval(left), self.eval(right)) {
                     (Abs::Bottom, _) | (_, Abs::Bottom) => Abs::Bottom,
-                    (Abs::Int { lo: Some(l1), .. }, Abs::Int { hi: Some(h2), .. }) => {
+                    (Abs::Int { low: Some(l1), .. }, Abs::Int { high: Some(h2), .. }) => {
                         let max = h2
                             .checked_sub(l1)
                             .map(|diff| diff.max(0))
                             .and_then(|diff| usize::try_from(diff).ok());
                         Abs::Seq {
                             item: Box::new(Abs::Int {
-                                lo: Some(l1),
-                                hi: h2.checked_sub(1),
+                                low: Some(l1),
+                                high: h2.checked_sub(1),
                             }),
                             max,
                         }
@@ -1310,9 +1334,9 @@ impl<'e> Env<'e> {
             }
             Operator::InTlcOrder => match args.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
-                Some(Abs::Set(elem)) => {
-                    let max = elem.cardinality();
-                    Abs::Seq { item: elem, max }
+                Some(Abs::Set(element)) => {
+                    let max = element.cardinality();
+                    Abs::Seq { item: element, max }
                 }
                 _ => Abs::Top,
             },
@@ -1332,26 +1356,26 @@ impl<'e> Env<'e> {
         if matches!(left, Abs::Bottom) || matches!(right, Abs::Bottom) {
             return Abs::Bottom;
         }
-        let (Abs::Int { lo: l1, hi: h1 }, Abs::Int { lo: l2, hi: h2 }) = (left, right) else {
+        let (Abs::Int { low: l1, high: h1 }, Abs::Int { low: l2, high: h2 }) = (left, right) else {
             return Abs::Top;
         };
         match math {
             Math::Add => Abs::Int {
-                lo: l1
+                low: l1
                     .zip(l2)
                     .and_then(|(left_bound, right_bound)| left_bound.checked_add(right_bound)),
-                hi: h1
+                high: h1
                     .zip(h2)
                     .and_then(|(left_bound, right_bound)| left_bound.checked_add(right_bound)),
             },
             Math::Subtract => {
-                let lo = l1
+                let low = l1
                     .zip(h2)
                     .and_then(|(left_bound, right_bound)| left_bound.checked_sub(right_bound));
-                let hi = h1
+                let high = h1
                     .zip(l2)
                     .and_then(|(left_bound, right_bound)| left_bound.checked_sub(right_bound));
-                let guard_lo = if self.facts.diff_ge.is_empty() {
+                let guard_low = if self.facts.diff_ge.is_empty() {
                     None
                 } else {
                     norm(left_expression, &self.binds)
@@ -1360,7 +1384,7 @@ impl<'e> Env<'e> {
                             self.facts.diff_lower(&left_normal, &right_normal)
                         })
                 };
-                clamp_int(lo, hi, guard_lo, None)
+                clamp_int(low, high, guard_low, None)
             }
             Math::Multiply => {
                 if let (Some(left_low), Some(left_high), Some(right_low), Some(right_high)) =
@@ -1373,23 +1397,29 @@ impl<'e> Env<'e> {
                         left_high.checked_mul(right_high),
                     ];
                     if products.iter().all(Option::is_some) {
-                        let lo = products.into_iter().flatten().min();
-                        let hi = products.into_iter().flatten().max();
-                        return Abs::Int { lo, hi };
+                        let low = products.into_iter().flatten().min();
+                        let high = products.into_iter().flatten().max();
+                        return Abs::Int { low, high };
                     }
                 }
-                Abs::Int { lo: None, hi: None }
+                Abs::Int {
+                    low: None,
+                    high: None,
+                }
             }
             Math::Remainder => {
                 if let (Some(lb), Some(hb)) = (l2, h2)
                     && lb >= 1
                 {
                     Abs::Int {
-                        lo: Some(0),
-                        hi: hb.checked_sub(1),
+                        low: Some(0),
+                        high: hb.checked_sub(1),
                     }
                 } else {
-                    Abs::Int { lo: None, hi: None }
+                    Abs::Int {
+                        low: None,
+                        high: None,
+                    }
                 }
             }
             Math::Divide => {
@@ -1397,14 +1427,20 @@ impl<'e> Env<'e> {
                     && la >= 0
                     && lb >= 1
                 {
-                    let lo = h2.map(|hb| la / hb);
-                    let hi = h1.map(|ha| ha / lb);
-                    Abs::Int { lo, hi }
+                    let low = h2.map(|hb| la / hb);
+                    let high = h1.map(|ha| ha / lb);
+                    Abs::Int { low, high }
                 } else {
-                    Abs::Int { lo: None, hi: None }
+                    Abs::Int {
+                        low: None,
+                        high: None,
+                    }
                 }
             }
-            _ => Abs::Int { lo: None, hi: None },
+            _ => Abs::Int {
+                low: None,
+                high: None,
+            },
         }
     }
 
@@ -1413,20 +1449,20 @@ impl<'e> Env<'e> {
             (SetOperator::Has | SetOperator::IsSubset, _) => Abs::Bool,
             (SetOperator::Size, [set_expression]) => match self.eval(set_expression) {
                 Abs::Bottom => Abs::Bottom,
-                Abs::Set(elem) => Abs::Int {
-                    lo: Some(0),
-                    hi: elem
+                Abs::Set(element) => Abs::Int {
+                    low: Some(0),
+                    high: element
                         .cardinality()
                         .and_then(|limit| i64::try_from(limit).ok()),
                 },
                 _ => Abs::Int {
-                    lo: Some(0),
-                    hi: None,
+                    low: Some(0),
+                    high: None,
                 },
             },
             (SetOperator::Size, _) => Abs::Int {
-                lo: Some(0),
-                hi: None,
+                low: Some(0),
+                high: None,
             },
             (SetOperator::Add, [set_expression, item_expression]) => {
                 let set = self.eval(set_expression);
@@ -1435,7 +1471,7 @@ impl<'e> Env<'e> {
                     return Abs::Bottom;
                 }
                 match set {
-                    Abs::Set(elem) => Abs::Set(Box::new(elem.join(&item))),
+                    Abs::Set(element) => Abs::Set(Box::new(element.join(&item))),
                     _ => Abs::Top,
                 }
             }
@@ -1476,19 +1512,19 @@ impl<'e> Env<'e> {
             (MapOperator::Size, [map_expression]) => match self.eval(map_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Map { key, .. } => Abs::Int {
-                    lo: Some(0),
-                    hi: key
+                    low: Some(0),
+                    high: key
                         .cardinality()
                         .and_then(|limit| i64::try_from(limit).ok()),
                 },
                 _ => Abs::Int {
-                    lo: Some(0),
-                    hi: None,
+                    low: Some(0),
+                    high: None,
                 },
             },
             (MapOperator::Size, _) => Abs::Int {
-                lo: Some(0),
-                hi: None,
+                low: Some(0),
+                high: None,
             },
             (MapOperator::Keys, [map_expression]) => match self.eval(map_expression) {
                 Abs::Bottom => Abs::Bottom,
@@ -1548,12 +1584,12 @@ impl<'e> Env<'e> {
             (SeqOperator::Size, [seq_expression]) => match self.eval(seq_expression) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Seq { max, .. } => Abs::Int {
-                    lo: Some(0),
-                    hi: max.and_then(|limit| i64::try_from(limit).ok()),
+                    low: Some(0),
+                    high: max.and_then(|limit| i64::try_from(limit).ok()),
                 },
                 _ => Abs::Int {
-                    lo: Some(0),
-                    hi: None,
+                    low: Some(0),
+                    high: None,
                 },
             },
             (SeqOperator::Head, [seq_expression]) => match self.eval(seq_expression) {
@@ -1665,14 +1701,13 @@ fn step_one(
         let value = if let Some(from) = picks.get(&(action_idx, input_idx)) {
             match env.eval(from) {
                 Abs::Bottom => Abs::Bottom,
-                Abs::Set(elem) => *elem,
+                Abs::Set(element) => *element,
                 _ => Abs::Top,
             }
         } else if !input.values.is_empty() {
-            input
-                .values
-                .iter()
-                .fold(Abs::Bottom, |acc, each| acc.join(&Abs::of_value(each)))
+            input.values.iter().fold(Abs::Bottom, |accumulator, each| {
+                accumulator.join(&Abs::of_value(each))
+            })
         } else {
             Abs::of_domain(&input.domain)
         };
@@ -2009,8 +2044,8 @@ mod tests {
 
     fn shelves_order(
         items: &[Value],
-        item_sym: earnest_value::Sym,
-        qty_sym: earnest_value::Sym,
+        item_symbol: earnest_value::Symbol,
+        qty_symbol: earnest_value::Symbol,
     ) -> Action {
         action(
             vec![
@@ -2023,7 +2058,7 @@ mod tests {
                 Input {
                     name: "q".to_owned(),
                     slot: 1,
-                    domain: Domain::Int { lo: 1, hi: 2 },
+                    domain: Domain::Int { low: 1, high: 2 },
                     values: vec![Value::Int(1), Value::Int(2)],
                 },
             ],
@@ -2041,8 +2076,8 @@ mod tests {
                     vec![
                         Expression::Field(1),
                         Expression::Record(vec![
-                            (item_sym, Expression::Local(0)),
-                            (qty_sym, Expression::Local(1)),
+                            (item_symbol, Expression::Local(0)),
+                            (qty_symbol, Expression::Local(1)),
                         ]),
                     ],
                 )),
@@ -2052,16 +2087,19 @@ mod tests {
         )
     }
 
-    fn shelves_ship(item_sym: earnest_value::Sym, qty_sym: earnest_value::Sym) -> Action {
+    fn shelves_ship(
+        item_symbol: earnest_value::Symbol,
+        qty_symbol: earnest_value::Symbol,
+    ) -> Action {
         let head = Expression::Apply(Operator::Seq(SeqOperator::Head), vec![Expression::Field(1)]);
         let stock_of_o = Expression::Apply(
             Operator::Map(MapOperator::MustGet),
             vec![
                 Expression::Field(0),
-                Expression::Get(Box::new(Expression::Local(2)), item_sym),
+                Expression::Get(Box::new(Expression::Local(2)), item_symbol),
             ],
         );
-        let qty_of_o = Expression::Get(Box::new(Expression::Local(2)), qty_sym);
+        let qty_of_o = Expression::Get(Box::new(Expression::Local(2)), qty_symbol);
         action(
             Vec::new(),
             Expression::And(
@@ -2092,7 +2130,7 @@ mod tests {
                         Operator::Map(MapOperator::Set),
                         vec![
                             Expression::Field(0),
-                            Expression::Get(Box::new(Expression::Local(2)), item_sym),
+                            Expression::Get(Box::new(Expression::Local(2)), item_symbol),
                             Expression::Apply(
                                 Operator::Math(Math::Subtract),
                                 vec![stock_of_o, qty_of_o],
@@ -2169,8 +2207,8 @@ mod tests {
         let text_a = Value::Str(symbols.intern("a"));
         let text_b = Value::Str(symbols.intern("b"));
         let text_c = Value::Str(symbols.intern("c"));
-        let item_sym = symbols.intern("item");
-        let qty_sym = symbols.intern("qty");
+        let item_symbol = symbols.intern("item");
+        let qty_symbol = symbols.intern("qty");
 
         let mut init_stock = BTreeMap::new();
         init_stock.insert(text_a.clone(), Value::Int(6));
@@ -2187,8 +2225,8 @@ mod tests {
             &[Domain::Any, Domain::Any, Domain::Any, Domain::Any],
             &starts,
             &[
-                shelves_order(&items, item_sym, qty_sym),
-                shelves_ship(item_sym, qty_sym),
+                shelves_order(&items, item_symbol, qty_symbol),
+                shelves_ship(item_symbol, qty_symbol),
                 shelves_restock(&items),
             ],
             &[],
@@ -2197,7 +2235,7 @@ mod tests {
             domains[0],
             Domain::Map(
                 Box::new(Domain::OneOf(items.clone())),
-                Box::new(Domain::Int { lo: 0, hi: 6 }),
+                Box::new(Domain::Int { low: 0, high: 6 }),
             ),
             "stock is a map from a, b, c to 0..=6"
         );
@@ -2205,8 +2243,8 @@ mod tests {
             domains[1],
             Domain::Seq {
                 item: Box::new(Domain::Record(vec![
-                    (item_sym, Domain::OneOf(items)),
-                    (qty_sym, Domain::Int { lo: 1, hi: 2 }),
+                    (item_symbol, Domain::OneOf(items)),
+                    (qty_symbol, Domain::Int { low: 1, high: 2 }),
                 ])),
                 max: 3,
             },
@@ -2214,10 +2252,10 @@ mod tests {
         );
         assert_eq!(
             domains[2],
-            Domain::Set(Box::new(Domain::Int { lo: 0, hi: 7 })),
+            Domain::Set(Box::new(Domain::Int { low: 0, high: 7 })),
             "shipped holds ticks 0..=7"
         );
-        assert_eq!(domains[3], Domain::Int { lo: 0, hi: 7 }, "tick is 0..=7");
+        assert_eq!(domains[3], Domain::Int { low: 0, high: 7 }, "tick is 0..=7");
         for domain in &domains {
             assert!(
                 Layout::of(domain).is_some(),
@@ -2243,7 +2281,7 @@ mod tests {
         let domains = infer(&[Domain::Any], &starts, &[step], &[]);
         assert_eq!(
             domains,
-            [Domain::Int { lo: 0, hi: 100 }],
+            [Domain::Int { low: 0, high: 100 }],
             "narrowing recovers 0..=100 after widening"
         );
     }
@@ -2276,7 +2314,7 @@ mod tests {
             })],
         );
         let domains = infer(&[Domain::Any], &[vec![Value::Int(0)]], &[step], &[]);
-        assert_eq!(domains, [Domain::Int { lo: 0, hi: 5 }]);
+        assert_eq!(domains, [Domain::Int { low: 0, high: 5 }]);
     }
 
     #[test]
@@ -2332,7 +2370,10 @@ mod tests {
             inferred.guesses,
             [
                 Some(Guess {
-                    domain: Domain::Int { lo: 0, hi: 65_535 },
+                    domain: Domain::Int {
+                        low: 0,
+                        high: 65_535
+                    },
                     unbounded_in: Some(1),
                 }),
                 None,
@@ -2366,7 +2407,7 @@ mod tests {
         let domains = infer(&[Domain::Any, Domain::Any], &starts, &[step], &picks);
         assert_eq!(
             domains[1],
-            Domain::Int { lo: 0, hi: 3 },
+            Domain::Int { low: 0, high: 3 },
             "picking from a set of 1..=3 bounds the written field to 0..=3"
         );
     }
@@ -2386,7 +2427,10 @@ mod tests {
         );
         assert_eq!(
             infer(&[Domain::Any], &[vec![Value::Int(0)]], &[up], &[]),
-            [Domain::Int { lo: 0, hi: 999_999 }],
+            [Domain::Int {
+                low: 0,
+                high: 999_999
+            }],
             "x != 999999 with x' = x + 1 from 0 closes at 0..=999999"
         );
 
@@ -2403,7 +2447,10 @@ mod tests {
         );
         assert_eq!(
             infer(&[Domain::Any], &[vec![Value::Int(999_999)]], &[down], &[]),
-            [Domain::Int { lo: 0, hi: 999_999 }],
+            [Domain::Int {
+                low: 0,
+                high: 999_999
+            }],
             "x != 0 with x' = x - 1 from 999999 closes at 0..=999999"
         );
     }
@@ -2452,7 +2499,7 @@ mod tests {
                 &[]
             ),
             [Domain::Seq {
-                item: Box::new(Domain::Int { lo: 1, hi: 1 }),
+                item: Box::new(Domain::Int { low: 1, high: 1 }),
                 max: 20,
             }],
             "xs.length() != 20 with append closes at max length 20"
@@ -2502,14 +2549,14 @@ mod tests {
         assert_eq!(
             domains[0],
             Domain::Seq {
-                item: Box::new(Domain::Int { lo: 0, hi: 3 }),
+                item: Box::new(Domain::Int { low: 0, high: 3 }),
                 max: 4,
             },
             "foldl rebuilding a 4-element list keeps max length 4"
         );
         assert_eq!(
             domains[1],
-            Domain::Int { lo: 0, hi: 4 },
+            Domain::Int { low: 0, high: 4 },
             "foldl counting a 4-element list closes at 0..=4"
         );
     }
@@ -2556,7 +2603,7 @@ mod tests {
         assert_eq!(
             domains[1],
             Domain::Seq {
-                item: Box::new(Domain::Int { lo: 1, hi: 3 }),
+                item: Box::new(Domain::Int { low: 1, high: 3 }),
                 max: 3,
             },
             "folding a set of 1..=3 into a list keeps max length 3"
@@ -2564,7 +2611,7 @@ mod tests {
         assert_eq!(
             domains[2],
             Domain::Seq {
-                item: Box::new(Domain::Int { lo: 1, hi: 3 }),
+                item: Box::new(Domain::Int { low: 1, high: 3 }),
                 max: 3,
             },
             "inTlcOrder on a set of 1..=3 keeps max length 3"

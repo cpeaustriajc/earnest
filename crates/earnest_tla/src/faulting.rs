@@ -85,12 +85,12 @@ pub(crate) fn definition(helper: Helper, names: &mut Names) -> String {
             )
         }
         _ => {
-            let lo = names.claim("lo");
-            let hi = names.claim("hi");
+            let low = names.claim("lo");
+            let high = names.claim("hi");
             let index = names.claim("index");
-            let head = format!("{name}({lo}, {hi})");
-            let then = format!("[{index} \\in 1..({hi} - {lo}) |-> {lo} + {index} - 1]");
-            guarded(&head, &format!("{lo} <= {hi}"), &then, UNDEFINED_FAULT)
+            let head = format!("{name}({low}, {high})");
+            let then = format!("[{index} \\in 1..({high} - {low}) |-> {low} + {index} - 1]");
+            guarded(&head, &format!("{low} <= {high}"), &then, UNDEFINED_FAULT)
         }
     }
 }

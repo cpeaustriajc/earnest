@@ -152,7 +152,7 @@ pub fn packing(model: &Model) -> Packing {
 fn format_domain(domain: &Domain, symbols: &Symbols) -> String {
     match domain {
         Domain::Bool => "bool".to_owned(),
-        Domain::Int { lo, hi } => format!("int({lo}..={hi})"),
+        Domain::Int { low, high } => format!("int({low}..={high})"),
         Domain::OneOf(values) => format!("oneOf({})", values.len()),
         Domain::Optional(inner) => format!("optional({})", format_domain(inner, symbols)),
         Domain::Record(fields) => {
@@ -355,7 +355,7 @@ mod tests {
 
     fn counter_model(domain: Domain, guard: Expression) -> Model {
         let mut symbols = Symbols::default();
-        let sym = symbols.intern("x");
+        let symbol = symbols.intern("x");
         Model {
             name: "Counter".to_owned(),
             file: "counter.qnt".to_owned(),
@@ -363,7 +363,7 @@ mod tests {
             symbols,
             fields: vec![Field {
                 name: "x".to_owned(),
-                sym,
+                symbol,
                 domain,
                 starts: vec![Value::Int(0)],
                 guess: None,
@@ -390,7 +390,10 @@ mod tests {
     #[test]
     fn packed_int_model_reports_packed_storage_and_actions() {
         let model = counter_model(
-            Domain::Int { lo: 0, hi: 999_999 },
+            Domain::Int {
+                low: 0,
+                high: 999_999,
+            },
             Expression::Apply(
                 Operator::Order(Order::Less),
                 vec![Expression::Field(0), Expression::Const(Value::Int(999_999))],

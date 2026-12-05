@@ -3,7 +3,7 @@ use crate::reader::{Read, Reader, endless};
 use earnest_ir::{
     Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
 };
-use earnest_value::{MOST_VALUES_LISTED, Sym, Value};
+use earnest_value::{MOST_VALUES_LISTED, Symbol, Value};
 use std::collections::BTreeSet;
 
 pub(crate) const TAG: &str = "tag";
@@ -179,7 +179,7 @@ impl Carried {
 }
 
 impl<'a> Reader<'a> {
-    pub(crate) fn text(&mut self, text: &str) -> Sym {
+    pub(crate) fn text(&mut self, text: &str) -> Symbol {
         self.symbols.intern(text)
     }
 
@@ -189,7 +189,7 @@ impl<'a> Reader<'a> {
         slot
     }
 
-    fn label(&mut self, arg: &Quint, opcode: &str) -> Read<Sym> {
+    fn label(&mut self, arg: &Quint, opcode: &str) -> Read<Symbol> {
         match arg {
             Quint::Str { value } => Ok(self.text(value)),
             _ => self.refuse(
@@ -199,7 +199,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn position(&mut self, number: usize) -> Sym {
+    fn position(&mut self, number: usize) -> Symbol {
         self.text(&format!("_{number}"))
     }
 
@@ -512,15 +512,15 @@ impl<'a> Reader<'a> {
     }
 
     fn within(ends: [usize; 2], item: Expression) -> Expression {
-        let [lo, hi] = ends;
+        let [low, high] = ends;
         let order = |order, left, right| apply(Operator::Order(order), vec![left, right]);
         Expression::And(
             boxed(order(
                 Order::LessOrEqual,
-                Expression::Local(lo),
+                Expression::Local(low),
                 item.clone(),
             )),
-            boxed(order(Order::LessOrEqual, item, Expression::Local(hi))),
+            boxed(order(Order::LessOrEqual, item, Expression::Local(high))),
         )
     }
 
@@ -573,11 +573,14 @@ impl<'a> Reader<'a> {
     fn up_to(&mut self, start: &'a Quint, end: &'a Quint) -> Read<Expression> {
         let values = vec![self.pure(start)?, self.pure(end)?];
         let ends = [self.fresh(), self.fresh()];
-        let [lo, hi] = ends.map(Expression::Local);
-        let counts_up = apply(Operator::Order(Order::Less), vec![lo.clone(), hi.clone()]);
+        let [low, high] = ends.map(Expression::Local);
+        let counts_up = apply(
+            Operator::Order(Order::Less),
+            vec![low.clone(), high.clone()],
+        );
         let chosen = Expression::Choose(
             boxed(counts_up),
-            boxed(apply(Operator::Ascending, vec![lo, hi])),
+            boxed(apply(Operator::Ascending, vec![low, high])),
             boxed(Expression::SeqOf(Vec::new())),
         );
         Ok(Self::bound(ends, values, chosen))
@@ -675,7 +678,7 @@ impl<'a> Reader<'a> {
         )))
     }
 
-    fn read_field_names(&mut self, record: &'a Quint) -> Read<Vec<Sym>> {
+    fn read_field_names(&mut self, record: &'a Quint) -> Read<Vec<Symbol>> {
         let read = self.pure(record)?;
         let read = self.settled(&read);
         let typed = match &read {

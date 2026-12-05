@@ -1,7 +1,7 @@
 use crate::{
     Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
 };
-use earnest_value::{BigInt, IntType, MOST_SAFE_INTEGER, Notation, Sym, Value};
+use earnest_value::{BigInt, IntType, MOST_SAFE_INTEGER, Notation, Symbol, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -580,10 +580,10 @@ pub(crate) fn each<T>(
 }
 
 pub(crate) fn named<T>(
-    fields: &[(Sym, T)],
+    fields: &[(Symbol, T)],
     frame: &mut Frame<'_>,
     evaluate: impl Fn(&T, &mut Frame<'_>) -> Evaluated,
-) -> Result<Vec<(Sym, Value)>, Fault> {
+) -> Result<Vec<(Symbol, Value)>, Fault> {
     let mut built = Vec::with_capacity(fields.len());
     for (name, inner) in fields {
         built.push((*name, evaluate(inner, frame)?));
@@ -603,21 +603,21 @@ pub(crate) fn mapped<T>(
     Ok(Value::map(built))
 }
 
-pub(crate) fn field_of(record: &Value, name: Sym) -> Evaluated {
+pub(crate) fn field_of(record: &Value, name: Symbol) -> Evaluated {
     record
         .field(name)
         .cloned()
         .ok_or_else(|| wrong_or_null(record))
 }
 
-pub(crate) fn fields_of(record: Value) -> Result<Vec<(Sym, Value)>, Fault> {
+pub(crate) fn fields_of(record: Value) -> Result<Vec<(Symbol, Value)>, Fault> {
     match record {
         Value::Record(fields) => Ok(Arc::unwrap_or_clone(fields)),
         other => Err(wrong_or_null(&other)),
     }
 }
 
-pub(crate) fn changed(mut fields: Vec<(Sym, Value)>, changes: Vec<(Sym, Value)>) -> Value {
+pub(crate) fn changed(mut fields: Vec<(Symbol, Value)>, changes: Vec<(Symbol, Value)>) -> Value {
     for (name, value) in changes {
         match fields.iter_mut().find(|(key, _)| *key == name) {
             Some((_, place)) => *place = value,
@@ -744,22 +744,22 @@ pub(crate) fn applied<T>(
                 .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame))
         }
         Operator::Interval => int_pair(&first, second.as_ref())
-            .and_then(|(lo, hi)| {
-                narrow(lo, hi.saturating_add(1))?;
-                Ok(Value::set((lo..=hi).map(Value::Int).collect()))
+            .and_then(|(low, high)| {
+                narrow(low, high.saturating_add(1))?;
+                Ok(Value::set((low..=high).map(Value::Int).collect()))
             })
             .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame)),
         Operator::Ascending => int_pair(&first, second.as_ref())
-            .and_then(|(lo, hi)| {
-                if lo > hi {
+            .and_then(|(low, high)| {
+                if low > high {
                     return Err(Fault::Undefined);
                 }
-                narrow(lo, hi)?;
-                Ok(Value::seq((lo..hi).map(Value::Int).collect()))
+                narrow(low, high)?;
+                Ok(Value::seq((low..high).map(Value::Int).collect()))
             })
             .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame)),
         Operator::InTlcOrder => {
-            let tuple_items: Vec<Sym> = match &second {
+            let tuple_items: Vec<Symbol> = match &second {
                 Some(Value::Seq(items)) => items
                     .iter()
                     .filter_map(|item| match item {
@@ -779,8 +779,8 @@ pub(crate) fn applied<T>(
     }
 }
 
-fn narrow(lo: i64, end: i64) -> Result<(), Fault> {
-    if lo < end && end.abs_diff(lo) > MOST_RANGE_VALUES {
+fn narrow(low: i64, end: i64) -> Result<(), Fault> {
+    if low < end && end.abs_diff(low) > MOST_RANGE_VALUES {
         return Err(Fault::TooWide);
     }
     Ok(())
@@ -816,16 +816,16 @@ fn beyond(
             answer
         }
         Operator::Interval => {
-            let (lo, hi) = whole_pair(first, second)?;
-            let end = &hi + 1;
-            Ok(Value::set(whole_range(lo, &end)?.collect()))
+            let (low, high) = whole_pair(first, second)?;
+            let end = &high + 1;
+            Ok(Value::set(whole_range(low, &end)?.collect()))
         }
         Operator::Ascending => {
-            let (lo, hi) = whole_pair(first, second)?;
-            if lo > hi {
+            let (low, high) = whole_pair(first, second)?;
+            if low > high {
                 return Err(Fault::Undefined);
             }
-            Ok(Value::seq(whole_range(lo, &hi)?.collect()))
+            Ok(Value::seq(whole_range(low, &high)?.collect()))
         }
         _ => Err(fault),
     }
@@ -854,16 +854,16 @@ fn bound_fault(operator: Operator) -> Fault {
     }
 }
 
-fn whole_range(lo: BigInt, end: &BigInt) -> Result<impl Iterator<Item = Value>, Fault> {
-    let count = if lo < *end {
-        u64::try_from(end - &lo).map_err(|_| Fault::TooWide)?
+fn whole_range(low: BigInt, end: &BigInt) -> Result<impl Iterator<Item = Value>, Fault> {
+    let count = if low < *end {
+        u64::try_from(end - &low).map_err(|_| Fault::TooWide)?
     } else {
         0
     };
     if count > MOST_RANGE_VALUES {
         return Err(Fault::TooWide);
     }
-    Ok((0..count).map(move |step| Value::whole(&lo + step)))
+    Ok((0..count).map(move |step| Value::whole(&low + step)))
 }
 
 fn whole_of(value: &Value) -> Result<BigInt, Fault> {

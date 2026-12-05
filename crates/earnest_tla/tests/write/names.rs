@@ -3,7 +3,7 @@ use earnest_ir::{Expression, Math, Operator, Order, SeqOperator, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 
 fn small() -> Domain {
-    Domain::Int { lo: 0, hi: 1 }
+    Domain::Int { low: 0, high: 1 }
 }
 
 fn variables_of(module: &str) -> String {
@@ -241,9 +241,9 @@ fn a_field_named_like_its_model_leaves_the_name_to_the_module() {
 fn a_record_field_keeps_its_name_unless_the_language_owns_the_word() {
     let mut sketch = Sketch::new("Labels");
     let domain = sketch.record(&[("x", small()), ("IF", small()), ("a b", small())]);
-    let symbol_x = sketch.sym("x");
-    let keyword = sketch.sym("IF");
-    let spaced = sketch.sym("a b");
+    let symbol_x = sketch.symbol("x");
+    let keyword = sketch.symbol("IF");
+    let spaced = sketch.symbol("a b");
     let start = Value::record(vec![
         (symbol_x, Value::Int(0)),
         (keyword, Value::Int(1)),
@@ -294,8 +294,8 @@ fn a_text_value_that_reads_like_a_helper_call_defines_no_helper() {
 fn a_record_field_named_like_a_helper_or_a_definition_gets_a_number() {
     let mut sketch = Sketch::new("Labels");
     let domain = sketch.record(&[("Fault", small()), ("Init", small())]);
-    let fault = sketch.sym("Fault");
-    let init = sketch.sym("Init");
+    let fault = sketch.symbol("Fault");
+    let init = sketch.symbol("Init");
     let start = Value::record(vec![(fault, Value::Int(0)), (init, Value::Int(1))]);
     sketch.field("held", domain, vec![start]);
     let module = sketch.written().module;

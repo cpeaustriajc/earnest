@@ -1050,7 +1050,7 @@ fn queues(letters: &[Value], longest: usize) -> Vec<Value> {
     all.into_iter().map(Value::seq).collect()
 }
 
-fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Sym, earnest_value::Sym) {
+fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Symbol, earnest_value::Symbol) {
     let (first, second) = (symbols.intern("a"), symbols.intern("b"));
     let all = (0..4)
         .flat_map(|first_count| {
@@ -1076,8 +1076,8 @@ fn bind(slot: usize, value: Expression, body: Expression) -> Expression {
 struct Tabled {
     fields: Vec<Field>,
     letters: Vec<Value>,
-    first: earnest_value::Sym,
-    second: earnest_value::Sym,
+    first: earnest_value::Symbol,
+    second: earnest_value::Symbol,
 }
 
 fn tabled_fields() -> Tabled {

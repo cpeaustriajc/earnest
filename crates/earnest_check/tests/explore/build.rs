@@ -29,7 +29,7 @@ impl Sketch {
     pub(crate) fn field(&mut self, name: &str, domain: Domain, starts: Vec<Value>) -> Expression {
         self.fields.push(Field {
             name: name.to_owned(),
-            sym: self.symbols.intern(name),
+            symbol: self.symbols.intern(name),
             domain,
             starts,
             guess: None,
@@ -37,9 +37,9 @@ impl Sketch {
         Expression::Field(self.fields.len() - 1)
     }
 
-    pub(crate) fn number(&mut self, name: &str, lo: i64, hi: i64, starts: &[i64]) -> Expression {
+    pub(crate) fn number(&mut self, name: &str, low: i64, high: i64, starts: &[i64]) -> Expression {
         let all = starts.iter().copied().map(Value::Int).collect();
-        self.field(name, Domain::Int { lo, hi }, all)
+        self.field(name, Domain::Int { low, high }, all)
     }
 
     pub(crate) fn boolean(&mut self, name: &str, starts: &[bool]) -> Expression {

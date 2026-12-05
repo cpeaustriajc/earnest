@@ -1,5 +1,5 @@
 use super::cond::Cond;
-use super::num::{Num, Stop};
+use super::number::{Number, Stop};
 use super::shared::{Recall, Shared};
 use crate::eval::{
     Folding, OWN_SLOT, Test, applied, changed, each, field_of, fields_of, mapped, named,
@@ -8,7 +8,7 @@ use crate::eval::{
 use crate::{
     Expression, Fault, Frame, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep,
 };
-use earnest_value::{Sym, Value};
+use earnest_value::{Symbol, Value};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -16,7 +16,7 @@ pub(super) enum Place {
     Field(usize),
     Local(usize),
     Own(usize),
-    Get(Box<Self>, Sym),
+    Get(Box<Self>, Symbol),
 }
 
 impl Place {
@@ -145,13 +145,13 @@ enum Step {
 pub(super) enum Val {
     Const(Value),
     Read(Place),
-    Num(Num),
+    Number(Number),
     Cond(Cond),
     Choose(Box<(Cond, Self, Self)>),
     Bind(Box<Binding<Self>>),
-    Get(Box<Self>, Sym),
-    Record(Box<[(Sym, Self)]>),
-    With(Box<Self>, Box<[(Sym, Self)]>),
+    Get(Box<Self>, Symbol),
+    Record(Box<[(Symbol, Self)]>),
+    With(Box<Self>, Box<[(Symbol, Self)]>),
     Apply(Operator, Box<[Self]>),
     SetOf(Box<[Self]>),
     SeqOf(Box<[Self]>),
@@ -169,7 +169,7 @@ fn constants(items: &[Val]) -> Option<Vec<Value>> {
     items.iter().map(Val::constant).collect()
 }
 
-fn all_named(fields: &[(Sym, Expression)], shared: &Shared) -> Box<[(Sym, Val)]> {
+fn all_named(fields: &[(Symbol, Expression)], shared: &Shared) -> Box<[(Symbol, Val)]> {
     fields
         .iter()
         .map(|(name, inner)| (*name, Val::of(inner, shared)))
@@ -255,8 +255,8 @@ impl Val {
             } => Self::folded(*shelf, [source, start, body], [*total, *item], shared),
             Expression::And(..) | Expression::Or(..) => Self::Cond(Cond::of(expression, shared)),
             Expression::Apply(operator, arguments) => {
-                if let Some(num) = Num::shaped(expression, shared) {
-                    Self::Num(num)
+                if let Some(number) = Number::shaped(expression, shared) {
+                    Self::Number(number)
                 } else if let Some(cond) = Cond::shaped(expression, shared) {
                     Self::Cond(cond)
                 } else {
@@ -308,7 +308,7 @@ impl Val {
         match self {
             Self::Const(value) => Ok(value.clone()),
             Self::Read(place) => place.find(frame).cloned(),
-            Self::Num(num) => num.eval(frame).map(Value::Int).map_err(Stop::fault),
+            Self::Number(number) => number.eval(frame).map(Value::Int).map_err(Stop::fault),
             Self::Cond(cond) => cond.eval(frame).map(Value::Bool),
             Self::Choose(branches) => {
                 if branches.0.eval(frame)? {

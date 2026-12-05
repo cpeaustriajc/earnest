@@ -1,7 +1,7 @@
 use crate::eval::OWN_SLOT;
 use crate::parts::Binders;
 use crate::{Expression, Operator, Shelf, Sweep};
-use earnest_value::{Sym, Value};
+use earnest_value::{Symbol, Value};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 
@@ -25,9 +25,9 @@ enum Shape {
     Or(Id, Id),
     Choose(Id, Id, Id),
     Bind(usize, Id, Id),
-    Record(Vec<(Sym, Id)>),
-    Get(Id, Sym),
-    With(Id, Vec<(Sym, Id)>),
+    Record(Vec<(Symbol, Id)>),
+    Get(Id, Symbol),
+    With(Id, Vec<(Symbol, Id)>),
     SetOf(Vec<Id>),
     SeqOf(Vec<Id>),
     MapOf(Vec<(Id, Id)>),
@@ -275,7 +275,7 @@ impl Sketch {
         }
     }
 
-    fn named(mut sketched: Sketched, names: impl Iterator<Item = Sym>) -> Sketched {
+    fn named(mut sketched: Sketched, names: impl Iterator<Item = Symbol>) -> Sketched {
         for name in names {
             sketched.hash = hash_of((sketched.hash, name));
         }
@@ -551,7 +551,7 @@ impl Canon {
         items.iter().map(|item| self.visit(item)).collect()
     }
 
-    fn all_named(&mut self, fields: &[(Sym, Expression)]) -> Vec<(Sym, Id)> {
+    fn all_named(&mut self, fields: &[(Symbol, Expression)]) -> Vec<(Symbol, Id)> {
         fields
             .iter()
             .map(|(name, inner)| (*name, self.visit(inner)))
@@ -719,7 +719,7 @@ impl Canon {
         let all = |items: &[Id]| -> Vec<Expression> {
             items.iter().map(|item| self.build(*item, counts)).collect()
         };
-        let all_named = |fields: &[(Sym, Id)]| -> Vec<(Sym, Expression)> {
+        let all_named = |fields: &[(Symbol, Id)]| -> Vec<(Symbol, Expression)> {
             fields
                 .iter()
                 .map(|(name, inner)| (*name, self.build(*inner, counts)))

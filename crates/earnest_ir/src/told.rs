@@ -1,7 +1,7 @@
 use crate::eval::field_of;
 use crate::parts::{Binder, Binders, Scope};
 use crate::{Action, Code, Expression, Fault};
-use earnest_value::{Sym, Value};
+use earnest_value::{Symbol, Value};
 use rustc_hash::FxHashSet;
 
 impl Action {
@@ -116,7 +116,7 @@ impl Binders<'_> {
         copy
     }
 
-    fn fields_read(&self, expressions: &[&Expression], input: usize) -> Option<Vec<Sym>> {
+    fn fields_read(&self, expressions: &[&Expression], input: usize) -> Option<Vec<Symbol>> {
         if self.bound(input) {
             return None;
         }
@@ -137,7 +137,7 @@ impl Binders<'_> {
 fn reads_fields_only(
     expression: &Expression,
     holds_input: &impl Fn(usize) -> bool,
-    names: &mut Vec<Sym>,
+    names: &mut Vec<Symbol>,
 ) -> bool {
     match expression {
         Expression::Get(inner, name) if matches!(inner.plain(), Expression::Local(slot) if holds_input(*slot)) =>
@@ -157,7 +157,7 @@ fn reads_fields_only(
     }
 }
 
-fn first_of_each(values: &[Value], names: &[Sym]) -> Vec<bool> {
+fn first_of_each(values: &[Value], names: &[Symbol]) -> Vec<bool> {
     let mut seen: FxHashSet<Vec<Result<Value, Fault>>> = FxHashSet::default();
     values
         .iter()

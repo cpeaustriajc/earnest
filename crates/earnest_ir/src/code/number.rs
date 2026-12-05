@@ -49,11 +49,11 @@ pub(super) enum Operand {
     Int(i64),
     Field(usize),
     Local(usize),
-    Num(Box<Num>),
+    Number(Box<Number>),
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum Num {
+pub(super) enum Number {
     Math {
         math: Math,
         bound: Bound,
@@ -78,10 +78,10 @@ impl Operand {
             Expression::Const(Value::Int(number)) => Self::Int(*number),
             Expression::Field(index) => Self::Field(*index),
             Expression::Local(slot) if slot & OWN_SLOT != 0 => {
-                Self::Num(Box::new(Num::of(expression, shared)))
+                Self::Number(Box::new(Number::of(expression, shared)))
             }
             Expression::Local(slot) => Self::Local(*slot),
-            _ => Self::Num(Box::new(Num::of(expression, shared))),
+            _ => Self::Number(Box::new(Number::of(expression, shared))),
         }
     }
 
@@ -91,7 +91,7 @@ impl Operand {
             Self::Int(number) => Ok(*number),
             Self::Field(index) => int_at(frame.state, *index),
             Self::Local(slot) => int_at(&frame.locals, *slot),
-            Self::Num(num) => num.eval(frame),
+            Self::Number(number) => number.eval(frame),
         }
     }
 }
@@ -121,7 +121,7 @@ pub(super) fn pair(
     }
 }
 
-impl Num {
+impl Number {
     fn of(expression: &Expression, shared: &Shared) -> Self {
         Self::shaped(expression, shared)
             .unwrap_or_else(|| Self::Value(Box::new(Val::of(expression, shared))))
@@ -192,7 +192,7 @@ impl Num {
                 field,
                 number,
             },
-            Some(other) => Self::Bounded(bound, Operand::Num(Box::new(other))),
+            Some(other) => Self::Bounded(bound, Operand::Number(Box::new(other))),
             None => Self::Bounded(bound, Operand::of(inner, shared)),
         }
     }

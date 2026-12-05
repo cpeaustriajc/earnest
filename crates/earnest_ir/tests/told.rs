@@ -7,7 +7,7 @@
 use earnest_ir::{
     Action, Code, Expression, Fault, Frame, Input, Math, Operator, Order, SetOperator, Shelf, Sweep,
 };
-use earnest_value::{Domain, Sym, Symbols, Value};
+use earnest_value::{Domain, Symbol, Symbols, Value};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
@@ -16,7 +16,7 @@ const SLOTS: usize = 5;
 const NAMES: usize = 3;
 const FIELDS: usize = 3;
 
-fn name(position: usize) -> Sym {
+fn name(position: usize) -> Symbol {
     let mut symbols = Symbols::default();
     let mut named = symbols.intern("a");
     for text in ["b", "c"].iter().take(position) {
@@ -25,7 +25,7 @@ fn name(position: usize) -> Sym {
     named
 }
 
-fn any_name() -> impl Strategy<Value = Sym> {
+fn any_name() -> impl Strategy<Value = Symbol> {
     (0..NAMES).prop_map(name)
 }
 

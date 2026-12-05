@@ -12,7 +12,7 @@ fn the_finding(outcome: &Outcome) -> &Finding {
 }
 
 fn optional_number(sketch: &mut Sketch) -> Expression {
-    let domain = Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 1 }));
+    let domain = Domain::Optional(Box::new(Domain::Int { low: 0, high: 1 }));
     sketch.field("picked", domain, vec![Value::Null])
 }
 

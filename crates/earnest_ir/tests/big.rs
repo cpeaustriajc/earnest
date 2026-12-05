@@ -346,9 +346,12 @@ fn a_plain_code_still_faults_on_a_negative_division() {
 
 #[test]
 fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
-    let lo = number("18446744073709551616");
-    let hi = number("18446744073709551618");
-    let range = apply(Operator::Interval, vec![constant(lo.clone()), constant(hi)]);
+    let low = number("18446744073709551616");
+    let high = number("18446744073709551618");
+    let range = apply(
+        Operator::Interval,
+        vec![constant(low.clone()), constant(high)],
+    );
     let expected: BTreeSet<Value> = [
         "18446744073709551616",
         "18446744073709551617",
@@ -360,7 +363,7 @@ fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
     assert_eq!(both(&range, &[]).0, Ok(Value::set(expected)));
     let wide = apply(
         Operator::Interval,
-        vec![constant(lo), constant(number("18446744073709551616000"))],
+        vec![constant(low), constant(number("18446744073709551616000"))],
     );
     assert_eq!(both(&wide, &[]).0, Err(Fault::TooWide));
     let across = apply(

@@ -3,7 +3,7 @@ use super::run::{Bound, Inst, SetBin};
 use super::ty::{Atoms, Space, Ty, explode, guess};
 use crate::eval::OWN_SLOT;
 use crate::{Expression, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep};
-use earnest_value::{Sym, Value};
+use earnest_value::{Symbol, Value};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -47,7 +47,7 @@ impl Registers {
         match ty {
             Ty::Bool | Ty::Int | Ty::Atom | Ty::Bag(_) => return,
             Ty::Opt(inner) | Ty::Seq(inner, _) => self.know(inner),
-            Ty::Rec(fields) => {
+            Ty::Record(fields) => {
                 for (_, inner) in fields {
                     self.know(inner);
                 }
@@ -63,9 +63,9 @@ impl Registers {
         }
     }
 
-    fn record_named(&self, names: &[Sym]) -> Option<Ty> {
+    fn record_named(&self, names: &[Symbol]) -> Option<Ty> {
         let mut found = self.known.iter().filter(|ty| match ty {
-            Ty::Rec(fields) => {
+            Ty::Record(fields) => {
                 fields.len() == names.len() && fields.iter().all(|(name, _)| names.contains(name))
             }
             _ => false,
@@ -322,7 +322,7 @@ impl<'c> Compiler<'c> {
     fn with(
         &mut self,
         base: &Expression,
-        changes: &[(Sym, Expression)],
+        changes: &[(Symbol, Expression)],
         want: Option<&Ty>,
     ) -> Option<Span> {
         let base = self.expression(base, want)?;
@@ -546,12 +546,12 @@ impl<'c> Compiler<'c> {
         })
     }
 
-    fn record(&mut self, fields: &[(Sym, Expression)], want: Option<&Ty>) -> Option<Span> {
+    fn record(&mut self, fields: &[(Symbol, Expression)], want: Option<&Ty>) -> Option<Span> {
         let by_names;
         let want = match want {
             Some(ty) => Some(ty),
             None if fields.iter().any(|(_, inner)| self.peek(inner).is_none()) => {
-                let names: Vec<Sym> = fields.iter().map(|(name, _)| *name).collect();
+                let names: Vec<Symbol> = fields.iter().map(|(name, _)| *name).collect();
                 by_names = self.regs.record_named(&names)?;
                 Some(&by_names)
             }
@@ -569,7 +569,7 @@ impl<'c> Compiler<'c> {
             parts.push((*name, part));
         }
         parts.sort_by_key(|(name, _)| *name);
-        let ty = Ty::Rec(
+        let ty = Ty::Record(
             parts
                 .iter()
                 .map(|(name, part)| (*name, part.ty.clone()))
@@ -1396,15 +1396,15 @@ impl<'c> Compiler<'c> {
                 ty?
             }
             Expression::Record(fields) => {
-                let typed: Option<Vec<(Sym, Ty)>> = fields
+                let typed: Option<Vec<(Symbol, Ty)>> = fields
                     .iter()
                     .map(|(name, inner)| Some((*name, self.peek(inner)?)))
                     .collect();
                 if let Some(mut typed) = typed {
                     typed.sort_by_key(|(name, _)| *name);
-                    Ty::Rec(typed)
+                    Ty::Record(typed)
                 } else {
-                    let names: Vec<Sym> = fields.iter().map(|(name, _)| *name).collect();
+                    let names: Vec<Symbol> = fields.iter().map(|(name, _)| *name).collect();
                     self.regs.record_named(&names)?
                 }
             }

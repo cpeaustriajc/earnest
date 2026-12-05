@@ -1,5 +1,5 @@
 use super::Code;
-use super::num::Bound;
+use super::number::Bound;
 use crate::eval::{arithmetic, compare};
 use crate::{Expression, Frame, Math, Operator, Order};
 use earnest_value::Value;
@@ -974,7 +974,7 @@ pub struct PackedTest {
 
 fn given(expression: &Expression, inputs: &[(usize, Value)]) -> Expression {
     let each = |all: &[Expression]| all.iter().map(|part| given(part, inputs)).collect();
-    let named = |all: &[(earnest_value::Sym, Expression)]| {
+    let named = |all: &[(earnest_value::Symbol, Expression)]| {
         all.iter()
             .map(|(name, part)| (*name, given(part, inputs)))
             .collect()

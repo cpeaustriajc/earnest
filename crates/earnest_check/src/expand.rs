@@ -1784,8 +1784,8 @@ mod tests {
             .iter()
             .map(|name| Field {
                 name: (*name).to_owned(),
-                sym: symbols.intern(name),
-                domain: Domain::Int { lo: 0, hi: 99 },
+                symbol: symbols.intern(name),
+                domain: Domain::Int { low: 0, high: 99 },
                 starts: vec![Value::Int(0)],
                 guess: None,
             })
@@ -2259,7 +2259,10 @@ mod tests {
     fn wide_wheels_model_of(actions: Vec<Action>) -> Model {
         let mut model = model_of(actions);
         for field in &mut model.fields {
-            field.domain = Domain::Int { lo: 0, hi: 999_999 };
+            field.domain = Domain::Int {
+                low: 0,
+                high: 999_999,
+            };
         }
         model
     }
@@ -2542,26 +2545,29 @@ mod tests {
                 max: 2,
             },
             1 => Domain::OneOf(colours.to_vec()),
-            2 => Domain::Int { lo: -5, hi: 5 },
+            2 => Domain::Int { low: -5, high: 5 },
             3 => Domain::Int {
-                lo: WIDE,
-                hi: WIDE + 9,
+                low: WIDE,
+                high: WIDE + 9,
             },
             4 => Domain::Int {
-                lo: i64::MAX - 4,
-                hi: i64::MAX,
+                low: i64::MAX - 4,
+                high: i64::MAX,
             },
-            5 => Domain::Int { lo: 0, hi: 1 << 33 },
-            _ => Domain::Int { lo: 0, hi: 3 },
+            5 => Domain::Int {
+                low: 0,
+                high: 1 << 33,
+            },
+            _ => Domain::Int { low: 0, high: 3 },
         }
     }
 
     fn samples(domain: &Domain) -> Vec<Value> {
         match domain {
-            Domain::Int { lo, hi } if hi.abs_diff(*lo) < 12 => {
-                (*lo..=*hi).map(Value::Int).collect()
+            Domain::Int { low, high } if high.abs_diff(*low) < 12 => {
+                (*low..=*high).map(Value::Int).collect()
             }
-            Domain::Int { lo, hi } => [*lo, *lo + 1, *hi - 1, *hi]
+            Domain::Int { low, high } => [*low, *low + 1, *high - 1, *high]
                 .into_iter()
                 .map(Value::Int)
                 .collect(),
@@ -2588,14 +2594,14 @@ mod tests {
         }
 
         fn constant(&mut self, field: usize) -> i64 {
-            let Domain::Int { lo, hi } = self.fields[field].domain else {
+            let Domain::Int { low, high } = self.fields[field].domain else {
                 return 0;
             };
             let near = [
-                lo,
-                hi,
-                lo.saturating_sub(1),
-                hi.saturating_add(1),
+                low,
+                high,
+                low.saturating_sub(1),
+                high.saturating_add(1),
                 0,
                 1,
                 -1,
@@ -2782,7 +2788,7 @@ mod tests {
                 let domain = random_domain(&mut seed, &colours);
                 let name = format!("f{at}");
                 Field {
-                    sym: symbols.intern(&name),
+                    symbol: symbols.intern(&name),
                     name,
                     starts: vec![samples(&domain)[0].clone()],
                     domain,

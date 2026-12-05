@@ -915,7 +915,7 @@ fn build_fields(
             values.sort();
             values.dedup();
             Field {
-                sym: symbols.intern(&name),
+                symbol: symbols.intern(&name),
                 name,
                 domain,
                 starts: values,

@@ -1396,10 +1396,13 @@ impl<'a> Reader<'a> {
                 }
             }
             if !past_64_bits {
-                let [lo, hi] = numbers.as_slice() else {
+                let [low, high] = numbers.as_slice() else {
                     return self.refuse("`to`", "a range without both ends");
                 };
-                let domain = Domain::Int { lo: *lo, hi: *hi };
+                let domain = Domain::Int {
+                    low: *low,
+                    high: *high,
+                };
                 if domain.count() > MOST_VALUES_LISTED {
                     return self.refuse(
                         &feature,

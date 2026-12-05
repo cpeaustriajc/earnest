@@ -129,11 +129,11 @@ pub(crate) fn random_model(dice: &mut Dice) -> Model {
                 starts.push(Value::Int(1));
             }
             Field {
-                sym: symbols.intern(&name),
+                symbol: symbols.intern(&name),
                 name,
                 domain: Domain::Int {
-                    lo: 0,
-                    hi: number(*top),
+                    low: 0,
+                    high: number(*top),
                 },
                 starts,
                 guess: None,

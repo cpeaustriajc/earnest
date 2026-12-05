@@ -30,7 +30,7 @@ fn sweep(
 
 fn pair(stage: &mut Stage) -> Expression {
     let domain = stage.sketch.record(&[
-        ("x", Domain::Int { lo: 0, hi: 1 }),
+        ("x", Domain::Int { low: 0, high: 1 }),
         ("y", Domain::Optional(boxed(Domain::Bool))),
     ]);
     stage.sketch.field("pair", domain, Vec::new())
@@ -118,8 +118,8 @@ fn a_constant_map_is_built_key_by_key_from_the_empty_map() {
 #[test]
 fn a_constant_record_names_each_field() {
     let mut stage = stage();
-    let symbol_x = stage.sketch.sym("x");
-    let symbol_y = stage.sketch.sym("y");
+    let symbol_x = stage.sketch.symbol("x");
+    let symbol_y = stage.sketch.symbol("y");
     let record = Value::record(vec![(symbol_x, Value::Int(1)), (symbol_y, Value::Null)]);
     assert_eq!(
         stage.sketch.shown(constant(record)),
@@ -267,8 +267,8 @@ fn a_binding_is_a_let_and_each_one_in_a_definition_has_its_own_name() {
 #[test]
 fn a_record_names_each_field_and_a_read_is_a_dot() {
     let mut stage = stage();
-    let symbol_x = stage.sketch.sym("x");
-    let symbol_y = stage.sketch.sym("y");
+    let symbol_x = stage.sketch.symbol("x");
+    let symbol_y = stage.sketch.symbol("y");
     let record = Expression::Record(vec![(symbol_x, stage.number.clone()), (symbol_y, null())]);
     assert_eq!(stage.sketch.shown(record), "[x |-> n, y |-> <<>>]");
     let mut second = self::stage();
@@ -288,10 +288,10 @@ fn a_record_names_each_field_and_a_read_is_a_dot() {
 #[test]
 fn a_field_of_an_optional_record_is_read_from_inside_the_tuple() {
     let mut stage = stage();
-    let qty = stage.sketch.sym("qty");
+    let qty = stage.sketch.symbol("qty");
     let item = stage
         .sketch
-        .record(&[("qty", Domain::Int { lo: 1, hi: 2 })]);
+        .record(&[("qty", Domain::Int { low: 1, high: 2 })]);
     let chosen = stage
         .sketch
         .field("chosen", Domain::Optional(boxed(item)), Vec::new());
@@ -303,8 +303,8 @@ fn a_field_of_an_optional_record_is_read_from_inside_the_tuple() {
 fn a_record_with_fields_replaced_is_an_except() {
     let mut first = stage();
     let pair = pair(&mut first);
-    let symbol_x = first.sketch.sym("x");
-    let symbol_y = first.sketch.sym("y");
+    let symbol_x = first.sketch.symbol("x");
+    let symbol_y = first.sketch.symbol("y");
     let one_change = Expression::With(Box::new(pair.clone()), vec![(symbol_x, int(1))]);
     let two_changes = Expression::With(
         Box::new(pair.clone()),
@@ -333,8 +333,8 @@ fn a_record_with_fields_replaced_is_an_except() {
 fn a_record_given_a_new_field_is_built_again_from_the_old_one() {
     let mut stage = stage();
     let pair = pair(&mut stage);
-    let symbol_x = stage.sketch.sym("x");
-    let symbol_z = stage.sketch.sym("z");
+    let symbol_x = stage.sketch.symbol("x");
+    let symbol_z = stage.sketch.symbol("z");
     let wider = Expression::With(Box::new(pair), vec![(symbol_z, yes()), (symbol_x, int(1))]);
     assert_eq!(
         stage.sketch.shown(wider),

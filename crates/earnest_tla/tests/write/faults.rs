@@ -211,7 +211,7 @@ fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
 #[test]
 fn the_parts_of_a_built_value_are_asked_about() {
     let mut stage = stage();
-    let symbol_x = stage.sketch.sym("x");
+    let symbol_x = stage.sketch.symbol("x");
     let record = Expression::Record(vec![(symbol_x, present(&stage))]);
     let read = Expression::Get(Box::new(record), symbol_x);
     let listed = Expression::SeqOf(vec![read, halves(&stage.number)]);

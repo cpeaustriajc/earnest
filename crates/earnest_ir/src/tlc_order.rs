@@ -1,8 +1,8 @@
-use earnest_value::{Sym, Value};
+use earnest_value::{Symbol, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn listed(items: &BTreeSet<Value>, tuple_items: &[Sym]) -> Vec<Value> {
+pub(crate) fn listed(items: &BTreeSet<Value>, tuple_items: &[Symbol]) -> Vec<Value> {
     Order { tuple_items }
         .sorted(items.iter())
         .into_iter()
@@ -18,7 +18,7 @@ fn is_collection(value: &Value) -> bool {
 }
 
 struct Order<'n> {
-    tuple_items: &'n [Sym],
+    tuple_items: &'n [Symbol],
 }
 
 impl Order<'_> {
@@ -49,7 +49,7 @@ impl Order<'_> {
         all
     }
 
-    fn by_position<'v>(&self, fields: &'v [(Sym, Value)]) -> Option<Vec<(usize, &'v Value)>> {
+    fn by_position<'v>(&self, fields: &'v [(Symbol, Value)]) -> Option<Vec<(usize, &'v Value)>> {
         let mut items = fields
             .iter()
             .map(|(name, value)| {
@@ -61,7 +61,7 @@ impl Order<'_> {
         Some(items)
     }
 
-    fn records(&self, one: &[(Sym, Value)], other: &[(Sym, Value)]) -> Ordering {
+    fn records(&self, one: &[(Symbol, Value)], other: &[(Symbol, Value)]) -> Ordering {
         let sized = one.len().cmp(&other.len());
         if let (Some(one), Some(other)) = (self.by_position(one), self.by_position(other)) {
             return sized

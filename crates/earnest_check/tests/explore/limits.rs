@@ -582,7 +582,7 @@ fn a_model_with_a_fault_found_before_the_state_limit_is_fail_and_says_it_stopped
     let mut sketch = Sketch::new();
     let o_variable = sketch.field(
         "o",
-        Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 1 })),
+        Domain::Optional(Box::new(Domain::Int { low: 0, high: 1 })),
         vec![Value::Null],
     );
     let j = sketch.number("j", 0, 99, &[0]);

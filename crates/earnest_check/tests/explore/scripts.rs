@@ -322,8 +322,8 @@ fn wide_run() -> Model {
     let m_variable = sketch.field(
         "m",
         Domain::Int {
-            lo: 0,
-            hi: 10_000_000,
+            low: 0,
+            high: 10_000_000,
         },
         numbers(&[0]),
     );
@@ -476,12 +476,12 @@ fn a_witness_with_more_start_states_than_the_limit_leaves_the_model_unfinished()
 }
 
 fn with_own_field(mut model: Model, starts: &[i64]) -> Model {
-    let sym = model.symbols.intern("m");
+    let symbol = model.symbols.intern("m");
     let domain = model.fields[0].domain.clone();
     for script in &mut model.runs.scripts {
         script.fields = vec![Field {
             name: "m".to_owned(),
-            sym,
+            symbol,
             domain: domain.clone(),
             starts: numbers(starts),
             guess: None,

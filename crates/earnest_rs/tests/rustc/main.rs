@@ -67,9 +67,9 @@ fn repository() -> PathBuf {
 fn codes_by_module(group: Group, members: &[(usize, &Case)]) -> BTreeMap<String, BTreeSet<String>> {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rustc-cases");
     let root = base.join(group.folder());
-    let src = root.join("src");
-    let _ = fs::remove_dir_all(&src);
-    fs::create_dir_all(&src).expect("the crate's source folder can be made");
+    let source = root.join("src");
+    let _ = fs::remove_dir_all(&source);
+    fs::create_dir_all(&source).expect("the crate's source folder can be made");
     let manifest = format!(
         "[package]\nname = \"cases_{}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          [dependencies]\nearnest = {{ path = \"{}\" }}\n\n[workspace]\n",
@@ -82,10 +82,11 @@ fn codes_by_module(group: Group, members: &[(usize, &Case)]) -> BTreeMap<String,
     let mut library = String::new();
     for (index, case) in members {
         let module = Case::module(*index);
-        fs::write(src.join(format!("{module}.rs")), case.source()).expect("a case can be written");
+        fs::write(source.join(format!("{module}.rs")), case.source())
+            .expect("a case can be written");
         let _ = writeln!(library, "mod {module};");
     }
-    fs::write(src.join("lib.rs"), library).expect("the library file can be written");
+    fs::write(source.join("lib.rs"), library).expect("the library file can be written");
     let program = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(program)
         .current_dir(&root)

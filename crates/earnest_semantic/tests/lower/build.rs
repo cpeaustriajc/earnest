@@ -186,14 +186,18 @@ pub(crate) fn boolean() -> Shape {
     shape(ShapeKind::Bool)
 }
 
-pub(crate) fn range(lo: i64, hi: i64) -> Shape {
-    shape(ShapeKind::Int { lo, hi, ty: None })
+pub(crate) fn range(low: i64, high: i64) -> Shape {
+    shape(ShapeKind::Int {
+        low,
+        high,
+        ty: None,
+    })
 }
 
-pub(crate) fn typed_range(ty: IntType, lo: i64, hi: i64) -> Shape {
+pub(crate) fn typed_range(ty: IntType, low: i64, high: i64) -> Shape {
     shape(ShapeKind::Int {
-        lo,
-        hi,
+        low,
+        high,
         ty: Some(ty),
     })
 }

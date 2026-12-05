@@ -286,14 +286,14 @@ fn a_power_beyond_32_bits_is_noted() {
 
 #[test]
 fn an_interval_holds_both_ends_and_is_empty_when_it_counts_down() {
-    let interval = |lo, hi| both(&apply(Operator::Interval, &[int(lo), int(hi)]));
+    let interval = |low, high| both(&apply(Operator::Interval, &[int(low), int(high)]));
     assert_eq!(interval(1, 3), Ok(set_value(&[1, 2, 3])), "1, 2 and 3");
     assert_eq!(interval(3, 1), Ok(set_value(&[])), "nothing from 3 up to 1");
 }
 
 #[test]
 fn an_ascending_run_leaves_out_its_end_and_faults_when_it_counts_down() {
-    let run = |lo, hi| both(&apply(Operator::Ascending, &[int(lo), int(hi)]));
+    let run = |low, high| both(&apply(Operator::Ascending, &[int(low), int(high)]));
     assert_eq!(run(-2, 1), Ok(seq_value(&[-2, -1, 0])), "up to 1, not 1");
     assert_eq!(run(3, 3), Ok(seq_value(&[])), "empty");
     assert_eq!(run(5, 1), Err(Fault::Undefined), "it counts down");

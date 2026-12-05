@@ -27,7 +27,7 @@ pub use library::{declares_a_model, uses_library};
 /// `file` is the path the problems and the drafts carry; nothing is read from disk. A byte
 /// order mark at the start of `source` is skipped, as `rustc` skips it. A model
 /// is a struct that derives `Model` together with its `#[model]` block. In the drafts, a
-/// field's shape comes from its Rust type, `#[range(lo, hi)]` and `#[initial(value)]`; an
+/// field's shape comes from its Rust type, `#[range(low, high)]` and `#[initial(value)]`; an
 /// enum that derives `Domain` is known by its variant names, so `Gate::Locked` is the text
 /// `"Locked"`; ids are method names; the state is named `self`; and a rule's `text` is the
 /// source of its body with each run of white space as one space. `x.clone()` and `&x` are

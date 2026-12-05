@@ -346,7 +346,7 @@ impl Lowerer<'_> {
         };
         let field = Field {
             name: draft.name.clone(),
-            sym: self.symbols.intern(&draft.name),
+            symbol: self.symbols.intern(&draft.name),
             domain: shaped.domain,
             starts,
             guess: None,
@@ -877,15 +877,21 @@ impl Lowerer<'_> {
         match &shape.kind {
             ShapeKind::Bool => Ok(plain(Domain::Bool, Type::Bool)),
             ShapeKind::Text => Ok(plain(Domain::OneOf(Vec::new()), Type::Text)),
-            ShapeKind::Int { lo, hi, ty } => {
-                if lo > hi {
+            ShapeKind::Int { low, high, ty } => {
+                if low > high {
                     return Err(self.stop(
                         shape.place,
-                        &format!("a number range from {lo} to {hi}"),
+                        &format!("a number range from {low} to {high}"),
                         "the lower bound is above the upper bound",
                     ));
                 }
-                Ok(plain(Domain::Int { lo: *lo, hi: *hi }, Type::Int(*ty)))
+                Ok(plain(
+                    Domain::Int {
+                        low: *low,
+                        high: *high,
+                    },
+                    Type::Int(*ty),
+                ))
             }
             ShapeKind::OneOf(options) => self.one_of(options, shape.place),
             ShapeKind::Optional(inner) => {
@@ -956,7 +962,7 @@ impl Lowerer<'_> {
                     ));
                 }
                 Ok(Shaped {
-                    domain: Domain::Int { lo: 0, hi: *max },
+                    domain: Domain::Int { low: 0, high: *max },
                     ty: Type::Retry(*max),
                     start: Some(Value::Int(0)),
                 })

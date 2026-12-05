@@ -1,7 +1,7 @@
 pub(crate) mod canon;
 mod chain;
 mod cond;
-mod num;
+mod number;
 mod packed;
 mod shared;
 mod val;
@@ -10,7 +10,7 @@ use crate::eval::as_bool;
 use crate::{Expression, Fault, Frame};
 use cond::Cond;
 use earnest_value::Value;
-use num::Stop;
+use number::Stop;
 pub use packed::{Coding, PackedTest, PackedUpdate, Slot};
 use shared::Shared;
 use std::fmt;
@@ -208,7 +208,9 @@ impl Code {
     /// A [`Fault`] when the expression has no value in this state.
     pub fn eval(&self, frame: &mut Frame<'_>) -> Result<Value, Fault> {
         let found = match &self.form {
-            Form::Value(Val::Num(num)) => num.eval(frame).map(Value::Int).map_err(Stop::fault),
+            Form::Value(Val::Number(number)) => {
+                number.eval(frame).map(Value::Int).map_err(Stop::fault)
+            }
             Form::Value(other) => other.eval(frame),
             Form::Test(test) => test.eval(frame).map(Value::Bool),
         };
@@ -230,8 +232,8 @@ impl Code {
     #[inline]
     pub fn scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
         match &self.form {
-            Form::Value(Val::Num(num)) if !self.any_size => {
-                num.rest(frame).map(Scalar::Int).map_err(Stop::fault)
+            Form::Value(Val::Number(number)) if !self.any_size => {
+                number.rest(frame).map(Scalar::Int).map_err(Stop::fault)
             }
             _ => self.other_scalar(frame),
         }
@@ -240,7 +242,9 @@ impl Code {
     #[inline(never)]
     fn other_scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
         let found = match &self.form {
-            Form::Value(Val::Num(num)) => num.rest(frame).map(Scalar::Int).map_err(Stop::fault),
+            Form::Value(Val::Number(number)) => {
+                number.rest(frame).map(Scalar::Int).map_err(Stop::fault)
+            }
             Form::Test(cond) => cond.eval(frame).map(Scalar::Bool),
             Form::Value(other) => other.eval(frame).map(|value| scalar_of(&value)),
         };

@@ -5,7 +5,7 @@ use earnest_ast::{
 };
 use earnest_diagnostics::Place;
 use earnest_ir::{Expression, Math, Operator, Order, Shelf, Sweep};
-use earnest_value::{IntType, Sym, Value};
+use earnest_value::{IntType, Symbol, Value};
 
 pub(super) fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
     Expression::Apply(operator, arguments)
@@ -564,8 +564,11 @@ impl Lowerer<'_> {
                 "the record has no field with this name",
             ));
         };
-        let sym = self.symbols.intern(name);
-        Ok(Typed::new(Expression::Get(Box::new(base), sym), ty.clone()))
+        let symbol = self.symbols.intern(name);
+        Ok(Typed::new(
+            Expression::Get(Box::new(base), symbol),
+            ty.clone(),
+        ))
     }
 
     fn helper(
@@ -863,7 +866,7 @@ impl Lowerer<'_> {
             types.push((name.clone(), lowered.ty));
         }
         let Some(spread) = base else {
-            expressions.sort_by_key(|(sym, _)| *sym);
+            expressions.sort_by_key(|(symbol, _)| *symbol);
             return Ok(Typed::new(
                 Expression::Record(expressions),
                 Type::named(owner.map(str::to_owned), types),
@@ -898,17 +901,17 @@ impl Lowerer<'_> {
             ));
         }
         let mut changes = Vec::with_capacity(expressions.len());
-        for ((sym, expression), (name, ty)) in expressions.into_iter().zip(types) {
+        for ((symbol, expression), (name, ty)) in expressions.into_iter().zip(types) {
             let wanted = known
                 .iter()
                 .find(|(have, _)| *have == name)
                 .map(|(_, wanted)| wanted.clone());
             if let Some(wanted_type) = wanted {
                 let coerced = self.coerce(Typed::new(expression, ty), &wanted_type, place)?;
-                changes.push((sym, coerced));
+                changes.push((symbol, coerced));
             } else {
                 known.push((name, ty));
-                changes.push((sym, expression));
+                changes.push((symbol, expression));
             }
         }
         Ok(Typed::new(
@@ -1131,15 +1134,15 @@ impl Lowerer<'_> {
                     "the record given here has no field with this name",
                 ));
             };
-            let sym = self.symbols.intern(name);
-            let read = Expression::Get(Box::new(record.clone()), sym);
+            let symbol = self.symbols.intern(name);
+            let read = Expression::Get(Box::new(record.clone()), symbol);
             let coerced = self.coerce(
                 Typed::new(read.clone(), had_type.clone()),
                 wanted_type,
                 place,
             )?;
             if coerced != read {
-                changes.push((sym, coerced));
+                changes.push((symbol, coerced));
             }
         }
         Ok(if changes.is_empty() {
@@ -1165,14 +1168,14 @@ impl Lowerer<'_> {
 
     fn coerce_record(
         &mut self,
-        fields: Vec<(Sym, Expression)>,
+        fields: Vec<(Symbol, Expression)>,
         have: &[(String, Type)],
         want: &[(String, Type)],
         place: Place,
     ) -> Lowering<Expression> {
         let mut coerced = Vec::with_capacity(fields.len());
-        for (sym, expression) in fields {
-            let name = self.symbols.name(sym).to_owned();
+        for (symbol, expression) in fields {
+            let name = self.symbols.name(symbol).to_owned();
             let had = have.iter().find(|(known, _)| *known == name);
             let wanted = want.iter().find(|(known, _)| *known == name);
             let (Some((_, had_type)), Some((_, wanted_type))) = (had, wanted) else {
@@ -1183,7 +1186,7 @@ impl Lowerer<'_> {
                 ));
             };
             let typed = Typed::new(expression, had_type.clone());
-            coerced.push((sym, self.coerce(typed, wanted_type, place)?));
+            coerced.push((symbol, self.coerce(typed, wanted_type, place)?));
         }
         Ok(Expression::Record(coerced))
     }

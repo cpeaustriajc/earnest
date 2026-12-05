@@ -1,4 +1,4 @@
-use super::num::{Operand, Stop, int_at, pair};
+use super::number::{Operand, Stop, int_at, pair};
 use super::shared::Shared;
 use super::val::{Binding, Place, Val};
 use crate::eval::{as_bool, compare};

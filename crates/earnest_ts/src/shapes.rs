@@ -243,8 +243,8 @@ impl Reader<'_> {
         match declaration {
             "boolean" => ShapeKind::Bool,
             "int" => ShapeKind::Int {
-                lo: self.number_argument(call, 0),
-                hi: self.number_argument(call, 1),
+                low: self.number_argument(call, 0),
+                high: self.number_argument(call, 1),
                 ty: None,
             },
             "enum" | "oneOf" => ShapeKind::OneOf(self.choices(call)),

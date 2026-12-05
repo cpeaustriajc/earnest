@@ -9,7 +9,7 @@ use earnest_ir::{
     Code, Expression, Fault, Frame, MapOperator, Math, Operator, Order, SeqOperator, SetOperator,
     Shelf, Sweep, eval, truth,
 };
-use earnest_value::{IntType, MOST_SAFE_INTEGER, Sym, Symbols, Value};
+use earnest_value::{IntType, MOST_SAFE_INTEGER, Symbol, Symbols, Value};
 use earnest_value::{Notation, Quint};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1310,7 +1310,7 @@ fn edge_number() -> impl Strategy<Value = i64> {
 
 const NAMES: usize = 3;
 
-fn any_name() -> impl Strategy<Value = Sym> {
+fn any_name() -> impl Strategy<Value = Symbol> {
     (0..NAMES).prop_map(|position| {
         let mut symbols = Symbols::default();
         let mut named = symbols.intern("a");
@@ -1726,7 +1726,7 @@ const IN_PLACE: [usize; SLOTS] = [0, 1, 2, 3];
 fn reading(expression: &Expression, order: &[usize]) -> Expression {
     let boxed = |inner: &Expression| Box::new(reading(inner, order));
     let all = |items: &[Expression]| items.iter().map(|item| reading(item, order)).collect();
-    let named = |fields: &[(Sym, Expression)]| {
+    let named = |fields: &[(Symbol, Expression)]| {
         fields
             .iter()
             .map(|(name, inner)| (*name, reading(inner, order)))

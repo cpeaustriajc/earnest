@@ -1349,8 +1349,8 @@ mod tests {
         let mut symbols = Symbols::default();
         let fields = [Field {
             name: "n".to_owned(),
-            sym: symbols.intern("n"),
-            domain: Domain::Int { lo: 0, hi: 99 },
+            symbol: symbols.intern("n"),
+            domain: Domain::Int { low: 0, high: 99 },
             starts: Vec::new(),
             guess: None,
         }];

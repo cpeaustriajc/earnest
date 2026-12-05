@@ -224,8 +224,8 @@ impl Reader<'_> {
                 let shape = Shape {
                     place: plain.place,
                     kind: ShapeKind::Int {
-                        lo: ty.lowest(),
-                        hi: ty.highest(),
+                        low: ty.lowest(),
+                        high: ty.highest(),
                         ty: Some(ty),
                     },
                     initial: None,

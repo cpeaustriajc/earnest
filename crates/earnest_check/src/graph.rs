@@ -85,7 +85,7 @@ impl Search<'_> {
             Value::Int(number) => {
                 let _ = write!(text, "{number}");
             }
-            Value::Str(sym) => text.push_str(self.model.symbols.name(*sym)),
+            Value::Str(symbol) => text.push_str(self.model.symbols.name(*symbol)),
             _ => text.push_str(&self.model.symbols.plain(value)),
         }
     }

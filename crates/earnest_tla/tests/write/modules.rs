@@ -181,8 +181,8 @@ Rule_bills ==
 #[test]
 fn a_model_with_an_optional_record_is_this_module() {
     let mut sketch = Sketch::new("Basket");
-    let qty = sketch.sym("qty");
-    let item = sketch.record(&[("qty", Domain::Int { lo: 1, hi: 2 })]);
+    let qty = sketch.symbol("qty");
+    let item = sketch.record(&[("qty", Domain::Int { low: 1, high: 2 })]);
     let chosen = sketch.field(
         "chosen",
         Domain::Optional(boxed(item)),
@@ -385,7 +385,7 @@ fn an_action_with_two_inputs_tries_every_pair_of_their_values() {
     sketch.action_with(
         "set",
         vec![
-            input("to", 0, Domain::Int { lo: 0, hi: 1 }),
+            input("to", 0, Domain::Int { low: 0, high: 1 }),
             input("on", 1, Domain::Bool),
         ],
         two(Operator::Differ, &x_variable, Expression::Local(0)),

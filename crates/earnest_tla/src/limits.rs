@@ -24,8 +24,8 @@ impl Found {
         }
     }
 
-    fn name(&mut self, symbols: &Symbols, sym: earnest_value::Sym) {
-        let text = symbols.name(sym);
+    fn name(&mut self, symbols: &Symbols, symbol: earnest_value::Symbol) {
+        let text = symbols.name(symbol);
         if !text.is_ascii() && self.text.is_none() {
             self.text = Some(text.to_owned());
         }
@@ -35,7 +35,7 @@ impl Found {
         match value {
             Value::Int(number) => self.number(*number),
             Value::Big(big) => self.wide(big.number()),
-            Value::Str(sym) => self.name(symbols, *sym),
+            Value::Str(symbol) => self.name(symbols, *symbol),
             Value::Record(fields) => {
                 for (name, inner) in fields.iter() {
                     self.name(symbols, *name);
@@ -64,9 +64,9 @@ impl Found {
 
     fn domain(&mut self, symbols: &Symbols, domain: &Domain) {
         match domain {
-            Domain::Int { lo, hi } => {
-                self.number(*lo);
-                self.number(*hi);
+            Domain::Int { low, high } => {
+                self.number(*low);
+                self.number(*high);
             }
             Domain::OneOf(values) => {
                 for value in values {

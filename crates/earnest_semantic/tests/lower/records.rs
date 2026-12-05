@@ -35,7 +35,7 @@ fn chosen_by(model: &Model, guest: &str) -> String {
 
 fn wrapped(expression: &Expression) -> usize {
     let inside = |all: &[Expression]| all.iter().map(wrapped).sum::<usize>();
-    let named = |all: &[(earnest_value::Sym, Expression)]| -> usize {
+    let named = |all: &[(earnest_value::Symbol, Expression)]| -> usize {
         all.iter().map(|(_, each)| wrapped(each)).sum()
     };
     match expression {

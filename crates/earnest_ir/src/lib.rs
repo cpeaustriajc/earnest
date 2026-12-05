@@ -18,7 +18,7 @@ pub use eval::{Fault, Frame, MOST_RANGE_VALUES, Spare, eval, truth};
 pub use flat::{BagLayout, Bags, Flat, Machine, Placed, Wanted};
 pub use layout::Layout;
 
-use earnest_value::{Domain, IntType, Sym, Symbols, Value};
+use earnest_value::{Domain, IntType, Symbol, Symbols, Value};
 
 /// A comparison of two numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -269,11 +269,11 @@ pub enum Expression {
         body: Box<Self>,
     },
     /// A record of these fields.
-    Record(Vec<(Sym, Self)>),
+    Record(Vec<(Symbol, Self)>),
     /// The named field of a record.
-    Get(Box<Self>, Sym),
+    Get(Box<Self>, Symbol),
     /// A record with some fields replaced or added.
-    With(Box<Self>, Vec<(Sym, Self)>),
+    With(Box<Self>, Vec<(Symbol, Self)>),
     /// A set of these items.
     SetOf(Vec<Self>),
     /// A sequence of these items, in order.
@@ -318,7 +318,7 @@ pub struct Field {
     /// The name printed in paths and charts.
     pub name: String,
     /// The same name, interned in the model's [`Symbols`].
-    pub sym: Sym,
+    pub symbol: Symbol,
     /// Every value the field declares. A state that holds another value is out of range.
     pub domain: Domain,
     /// The values the field can start at. The start states are every combination across the
@@ -759,7 +759,7 @@ pub struct Model {
     pub file: String,
     /// The line it is declared on, counted from 1.
     pub line: u32,
-    /// The names behind every [`Sym`] in the model. Print the model's values with it.
+    /// The names behind every [`Symbol`] in the model. Print the model's values with it.
     pub symbols: Symbols,
     /// The state fields. A state is one value per field, in this order.
     pub fields: Vec<Field>,

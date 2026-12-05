@@ -94,7 +94,7 @@ fn an_int_variable_infers_its_bounded_range_and_a_bool_variable_holds_true_and_f
     assert_eq!(
         domains,
         [
-            ("count", &Domain::Int { lo: 0, hi: 5 }),
+            ("count", &Domain::Int { low: 0, high: 5 }),
             ("on", &Domain::Bool)
         ],
         "the variables are fields in the order the module declares them"
@@ -271,7 +271,7 @@ fn a_set_variable_infers_its_element_domain_and_its_step_is_read() {
     let sets = model(SET_VARIABLE);
     assert_eq!(
         sets.fields[0].domain,
-        Domain::Set(Box::new(Domain::Int { lo: 1, hi: 1 })),
+        Domain::Set(Box::new(Domain::Int { low: 1, high: 1 })),
         "s only ever holds 1"
     );
     assert_eq!(
@@ -306,7 +306,7 @@ fn bounded_variables_of_the_bank_infer_their_domain_and_unbounded_ones_stay_any(
         fields,
         [
             ("log", &Domain::Any),
-            ("total", &Domain::Int { lo: 0, hi: 59 }),
+            ("total", &Domain::Int { low: 0, high: 59 }),
             ("byName", &Domain::Any)
         ],
         "a list, an int and a map, in the order of the compiled file"
