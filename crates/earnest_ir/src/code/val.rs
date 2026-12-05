@@ -53,7 +53,7 @@ pub(super) struct Binding<T> {
     slot: usize,
     unit: u64,
     keeps: bool,
-    value: Val,
+    value: Arc<Val>,
     recalled_by: Option<Recall>,
     pub(super) body: T,
 }
@@ -64,7 +64,7 @@ impl<T> Binding<T> {
             slot,
             unit: shared.unit(),
             keeps: shared.keeps(slot),
-            value: Val::of(value, shared),
+            value: shared.form_of(slot, value),
             recalled_by: shared.recalled_by(slot),
             body,
         }
