@@ -4,14 +4,14 @@
 mod build;
 mod configs;
 mod domains;
-mod exprs;
+mod expressions;
 mod faults;
 mod floored;
 mod limits;
 mod listed;
 mod modules;
 mod names;
-mod ops;
+mod operators;
 mod runs;
 mod shape;
 mod walks;

@@ -1,9 +1,9 @@
 use crate::build::{Sketch, int, two, yes};
-use earnest_ir::{Code, Eventually, Expr, Math, Model, Op, Order, Setup};
+use earnest_ir::{Code, Eventually, Expression, Math, Model, Operator, Order, Setup};
 use earnest_tla::{Files, Property, write};
 use earnest_value::Value;
 
-fn rule(id: &str, after: Option<Expr>, reaches: Expr) -> Eventually {
+fn rule(id: &str, after: Option<Expression>, reaches: Expression) -> Eventually {
     Eventually {
         id: id.to_owned(),
         says: format!("{id} comes"),
@@ -15,36 +15,39 @@ fn rule(id: &str, after: Option<Expr>, reaches: Expr) -> Eventually {
     }
 }
 
-fn kettle() -> (Sketch, Expr, Expr) {
+fn kettle() -> (Sketch, Expression, Expression) {
     let mut sketch = Sketch::new("Kettle");
     let heat = sketch.number("heat", 0, 2, 0);
     let on = sketch.field("on", earnest_value::Domain::Bool, vec![Value::Bool(false)]);
     sketch.action(
         "press",
-        Expr::Apply(Op::Not, vec![on.clone()]),
+        Expression::Apply(Operator::Not, vec![on.clone()]),
         &[(&on, yes())],
     );
     sketch.action(
         "warm",
-        Expr::And(
+        Expression::And(
             Box::new(on.clone()),
-            Box::new(two(Op::Order(Order::Less), &heat, int(2))),
+            Box::new(two(Operator::Order(Order::Less), &heat, int(2))),
         ),
-        &[(&heat, two(Op::Math(Math::Add), &heat, int(1)))],
+        &[(&heat, two(Operator::Math(Math::Add), &heat, int(1)))],
     );
-    sketch.rule("cool", two(Op::Order(Order::LessOrEqual), &heat, int(2)));
+    sketch.rule(
+        "cool",
+        two(Operator::Order(Order::LessOrEqual), &heat, int(2)),
+    );
     (sketch, heat, on)
 }
 
-fn with_runs(sketch: Sketch, heat: &Expr, on: &Expr) -> Model {
+fn with_runs(sketch: Sketch, heat: &Expression, on: &Expression) -> Model {
     let mut model = sketch.model();
     model.runs.fair = vec![1];
     model.runs.eventually = vec![
-        rule("boils", None, two(Op::Equal, heat, int(2))),
+        rule("boils", None, two(Operator::Equal, heat, int(2))),
         rule(
             "warms",
             Some(on.clone()),
-            two(Op::Order(Order::Greater), heat, int(0)),
+            two(Operator::Order(Order::Greater), heat, int(0)),
         ),
         rule("always", None, yes()),
     ];
@@ -256,7 +259,7 @@ fn a_model_in_a_setup_is_a_module_of_its_own_with_the_setup_values_in_init() {
 fn a_rule_id_tla_can_not_spell_is_respelled_in_its_property() {
     let (sketch, heat, on) = kettle();
     let mut model = with_runs(sketch, &heat, &on);
-    model.runs.eventually = vec![rule("$boils", None, two(Op::Equal, &heat, int(2)))];
+    model.runs.eventually = vec![rule("$boils", None, two(Operator::Equal, &heat, int(2)))];
     let files = write(&model);
     let property = files.eventually.first().expect("one property");
     assert_eq!(property.rule, "$boils", "the rule's id as the model has it");

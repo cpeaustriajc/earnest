@@ -213,14 +213,14 @@ impl Writer {
     }
 }
 
-fn def(writer: &mut Writer, name: &str, qualifier: &str, expr: Value) -> (Value, u64) {
+fn def(writer: &mut Writer, name: &str, qualifier: &str, expression: Value) -> (Value, u64) {
     let id = writer.id();
     let mut made = Map::new();
     made.insert("id".to_owned(), json!(id));
     made.insert("kind".to_owned(), json!("def"));
     made.insert("name".to_owned(), json!(name));
     made.insert("qualifier".to_owned(), json!(qualifier));
-    made.insert("expr".to_owned(), expr);
+    made.insert("expr".to_owned(), expression);
     (Value::Object(made), id)
 }
 

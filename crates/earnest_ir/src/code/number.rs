@@ -2,7 +2,7 @@ use super::chain::Chain;
 use super::shared::Shared;
 use super::val::Val;
 use crate::eval::{OWN_SLOT, arithmetic, is_safe, wrong_or_null};
-use crate::{Expr, Fault, Frame, Math, Op};
+use crate::{Expression, Fault, Frame, Math, Operator};
 use earnest_value::{IntType, Value};
 
 #[derive(Clone, Copy, Debug)]
@@ -49,11 +49,11 @@ pub(super) enum Operand {
     Int(i64),
     Field(usize),
     Local(usize),
-    Num(Box<Num>),
+    Number(Box<Number>),
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum Num {
+pub(super) enum Number {
     Math {
         math: Math,
         bound: Bound,
@@ -73,13 +73,15 @@ pub(super) enum Num {
 }
 
 impl Operand {
-    pub(super) fn of(expr: &Expr, shared: &Shared) -> Self {
-        match expr {
-            Expr::Const(Value::Int(number)) => Self::Int(*number),
-            Expr::Field(index) => Self::Field(*index),
-            Expr::Local(slot) if slot & OWN_SLOT != 0 => Self::Num(Box::new(Num::of(expr, shared))),
-            Expr::Local(slot) => Self::Local(*slot),
-            _ => Self::Num(Box::new(Num::of(expr, shared))),
+    pub(super) fn of(expression: &Expression, shared: &Shared) -> Self {
+        match expression {
+            Expression::Const(Value::Int(number)) => Self::Int(*number),
+            Expression::Field(index) => Self::Field(*index),
+            Expression::Local(slot) if slot & OWN_SLOT != 0 => {
+                Self::Number(Box::new(Number::of(expression, shared)))
+            }
+            Expression::Local(slot) => Self::Local(*slot),
+            _ => Self::Number(Box::new(Number::of(expression, shared))),
         }
     }
 
@@ -89,7 +91,7 @@ impl Operand {
             Self::Int(number) => Ok(*number),
             Self::Field(index) => int_at(frame.state, *index),
             Self::Local(slot) => int_at(&frame.locals, *slot),
-            Self::Num(num) => num.eval(frame),
+            Self::Number(number) => number.eval(frame),
         }
     }
 }
@@ -119,49 +121,54 @@ pub(super) fn pair(
     }
 }
 
-impl Num {
-    fn of(expr: &Expr, shared: &Shared) -> Self {
-        Self::shaped(expr, shared).unwrap_or_else(|| Self::Value(Box::new(Val::of(expr, shared))))
+impl Number {
+    fn of(expression: &Expression, shared: &Shared) -> Self {
+        Self::shaped(expression, shared)
+            .unwrap_or_else(|| Self::Value(Box::new(Val::of(expression, shared))))
     }
 
-    pub(super) fn shaped(expr: &Expr, shared: &Shared) -> Option<Self> {
-        let tree = Self::tree(expr, shared)?;
+    pub(super) fn shaped(expression: &Expression, shared: &Shared) -> Option<Self> {
+        let tree = Self::tree(expression, shared)?;
         if matches!(tree, Self::FieldMath { .. }) {
             return Some(tree);
         }
-        Some(match Chain::of(expr) {
+        Some(match Chain::of(expression) {
             Some(chain) => Self::Chain(Box::new((chain, tree))),
             None => tree,
         })
     }
 
-    fn tree(expr: &Expr, shared: &Shared) -> Option<Self> {
-        let Expr::Apply(op, arguments) = expr else {
+    fn tree(expression: &Expression, shared: &Shared) -> Option<Self> {
+        let Expression::Apply(operator, arguments) = expression else {
             return None;
         };
-        Some(match (op, arguments.as_slice()) {
-            (Op::Math(math), [Expr::Field(field), Expr::Const(Value::Int(number))]) => {
-                Self::FieldMath {
-                    math: *math,
-                    bound: Bound::Any,
-                    field: *field,
-                    number: *number,
-                }
-            }
-            (Op::Math(math), [left, right]) => Self::Math {
+        Some(match (operator, arguments.as_slice()) {
+            (
+                Operator::Math(math),
+                [
+                    Expression::Field(field),
+                    Expression::Const(Value::Int(number)),
+                ],
+            ) => Self::FieldMath {
+                math: *math,
+                bound: Bound::Any,
+                field: *field,
+                number: *number,
+            },
+            (Operator::Math(math), [left, right]) => Self::Math {
                 math: *math,
                 bound: Bound::Any,
                 left: Operand::of(left, shared),
                 right: Operand::of(right, shared),
             },
-            (Op::Safe, [inner]) => Self::bounded(Bound::Safe, inner, shared),
-            (Op::Fit(ty), [inner]) => Self::bounded(Bound::Fit(*ty), inner, shared),
-            (Op::Negate, [inner]) => Self::Negate(Operand::of(inner, shared)),
+            (Operator::Safe, [inner]) => Self::bounded(Bound::Safe, inner, shared),
+            (Operator::Fit(ty), [inner]) => Self::bounded(Bound::Fit(*ty), inner, shared),
+            (Operator::Negate, [inner]) => Self::Negate(Operand::of(inner, shared)),
             _ => return None,
         })
     }
 
-    fn bounded(bound: Bound, inner: &Expr, shared: &Shared) -> Self {
+    fn bounded(bound: Bound, inner: &Expression, shared: &Shared) -> Self {
         match Self::tree(inner, shared) {
             Some(Self::Math {
                 math,
@@ -185,7 +192,7 @@ impl Num {
                 field,
                 number,
             },
-            Some(other) => Self::Bounded(bound, Operand::Num(Box::new(other))),
+            Some(other) => Self::Bounded(bound, Operand::Number(Box::new(other))),
             None => Self::Bounded(bound, Operand::of(inner, shared)),
         }
     }

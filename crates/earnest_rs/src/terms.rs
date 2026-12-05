@@ -109,8 +109,8 @@ const PRINTING: [&str; 7] = [
     "println", "print", "eprintln", "eprint", "dbg", "write", "writeln",
 ];
 
-fn attributes_of(expr: &Expr) -> &[Attribute] {
-    match expr {
+fn attributes_of(expression: &Expr) -> &[Attribute] {
+    match expression {
         Expr::Binary(found) => &found.attrs,
         Expr::Block(found) => &found.attrs,
         Expr::Call(found) => &found.attrs,
@@ -130,12 +130,12 @@ fn attributes_of(expr: &Expr) -> &[Attribute] {
     }
 }
 
-fn is_state(expr: &Expr) -> bool {
-    matches!(unwrapped(expr), Expr::Path(name) if name.path.is_ident("self"))
+fn is_state(expression: &Expr) -> bool {
+    matches!(unwrapped(expression), Expr::Path(name) if name.path.is_ident("self"))
 }
 
-fn operator(op: &BinOp) -> Option<Binary> {
-    Some(match op {
+fn operator(operator: &BinOp) -> Option<Binary> {
+    Some(match operator {
         BinOp::And(_) => Binary::And,
         BinOp::Or(_) => Binary::Or,
         BinOp::Eq(_) => Binary::Equal,
@@ -153,9 +153,9 @@ fn operator(op: &BinOp) -> Option<Binary> {
     })
 }
 
-fn changes_in_place(op: &BinOp) -> bool {
+fn changes_in_place(operator: &BinOp) -> bool {
     matches!(
-        op,
+        operator,
         BinOp::AddAssign(_)
             | BinOp::SubAssign(_)
             | BinOp::MulAssign(_)
@@ -170,19 +170,19 @@ fn changes_in_place(op: &BinOp) -> bool {
 }
 
 impl Reader<'_> {
-    pub(crate) fn term(&mut self, expr: &Expr) -> Term {
-        if let Some(refused) = self.too_deep(|| start_of(expr)) {
+    pub(crate) fn term(&mut self, expression: &Expr) -> Term {
+        if let Some(refused) = self.too_deep(|| start_of(expression)) {
             return refused;
         }
         self.depth = self.depth.saturating_add(1);
-        let read = self.term_inside(expr);
+        let read = self.term_inside(expression);
         self.depth = self.depth.saturating_sub(1);
         read
     }
 
-    fn term_inside(&mut self, expr: &Expr) -> Term {
-        self.refuse_conditional(attributes_of(expr));
-        match expr {
+    fn term_inside(&mut self, expression: &Expr) -> Term {
+        self.refuse_conditional(attributes_of(expression));
+        match expression {
             Expr::Paren(inner) => self.term(&inner.expr),
             Expr::Group(inner) => self.term(&inner.expr),
             Expr::Lit(literal) => self.literal(literal, Sign::Plus, literal.span()),
@@ -224,8 +224,8 @@ impl Reader<'_> {
                 let shape = Shape {
                     place: plain.place,
                     kind: ShapeKind::Int {
-                        lo: ty.lowest(),
-                        hi: ty.highest(),
+                        low: ty.lowest(),
+                        high: ty.highest(),
                         ty: Some(ty),
                     },
                     initial: None,
@@ -625,7 +625,7 @@ impl Reader<'_> {
     }
 
     fn unary(&mut self, unary: &ExprUnary) -> Term {
-        let op = match unary.op {
+        let operator = match unary.op {
             UnOp::Not(_) => Unary::Not,
             UnOp::Neg(_) => {
                 if let Expr::Lit(literal) = unwrapped(&unary.expr)
@@ -647,16 +647,16 @@ impl Reader<'_> {
             }
         };
         let inner = self.term(&unary.expr);
-        at(unary.op.span(), TermKind::Unary(op, Box::new(inner)))
+        at(unary.op.span(), TermKind::Unary(operator, Box::new(inner)))
     }
 
     fn binary(&mut self, binary: &ExprBinary) -> Term {
         let left = self.term(&binary.left);
         let right = self.term(&binary.right);
-        if let Some(op) = operator(&binary.op) {
+        if let Some(operator) = operator(&binary.op) {
             return at(
                 start_of(&binary.left),
-                TermKind::Binary(op, Box::new(left), Box::new(right)),
+                TermKind::Binary(operator, Box::new(left), Box::new(right)),
             );
         }
         let feature = self.text(binary.op.span());
@@ -741,8 +741,8 @@ impl Reader<'_> {
         self.nothing(called.path.span(), &format!("{name}!"), message)
     }
 
-    fn outside(&mut self, expr: &Expr) -> Term {
-        let (span, feature, message): (Span, &str, &str) = match expr {
+    fn outside(&mut self, expression: &Expr) -> Term {
+        let (span, feature, message): (Span, &str, &str) = match expression {
             Expr::ForLoop(repeated) => {
                 self.scan(&repeated.body);
                 (repeated.for_token.span, "for", LOOP)

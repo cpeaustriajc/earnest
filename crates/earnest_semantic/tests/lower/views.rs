@@ -30,8 +30,8 @@ fn rendered(model: &Model, label: &Label) -> String {
         .iter()
         .map(|piece| match piece {
             Piece::Text(plain) => plain.clone(),
-            Piece::Shown(expr) => {
-                let value = expr.eval(&mut frame).expect("the label has a value");
+            Piece::Shown(expression) => {
+                let value = expression.eval(&mut frame).expect("the label has a value");
                 model.symbols.plain(&value)
             }
             _ => panic!("a label piece this test does not know"),

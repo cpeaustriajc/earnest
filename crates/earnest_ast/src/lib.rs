@@ -315,13 +315,13 @@ pub enum ShapeKind {
     /// A Rust `&'static str` where the file writes only its type: a helper's parameter or
     /// result, a `let` or a constant. It lists no values, so it is never a field or an input.
     Text,
-    /// `m.int(lo, hi)` or `#[range(lo, hi)]`: the whole numbers from `lo` to `hi`, both
+    /// `m.int(low, high)` or `#[range(low, high)]`: the whole numbers from `low` to `high`, both
     /// included.
     Int {
         /// The smallest number.
-        lo: i64,
+        low: i64,
         /// The largest number.
-        hi: i64,
+        high: i64,
         /// The integer type the file gives the number, which every result computed from it
         /// must stay inside. `None` in TypeScript.
         ty: Option<IntType>,

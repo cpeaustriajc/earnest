@@ -24,7 +24,7 @@ fn finish(expanded: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
 ///
 /// On an enum, every variant must be a plain name; the values are the variants in source
 /// order. On a struct with named fields, every field must itself have a `Domain`, or be an
-/// integer with `#[range(lo, hi)]` (both bounds included), or an integer or a `&'static str`
+/// integer with `#[range(low, high)]` (both bounds included), or an integer or a `&'static str`
 /// with `#[one_of(a, b)]`, which lists the values the field takes, in that order; the values
 /// are every combination of the fields' values. The type must also be `Clone`.
 ///
@@ -41,14 +41,14 @@ pub fn derive_domain(input: TokenStream) -> TokenStream {
 ///
 /// Put it on the struct that holds the model's state. A field with `#[initial(value)]` starts
 /// at that value, and one with `#[initial(a, b)]` starts at each value listed, in that order,
-/// which is how to start an enum or a record at some of its values only. An integer field needs `#[range(lo, hi)]` (both bounds included) and
+/// which is how to start an enum or a record at some of its values only. An integer field needs `#[range(low, high)]` (both bounds included) and
 /// without `#[initial]` starts at every number in the range. Any other field without
 /// `#[initial]` starts where its type says: at every value for a `bool`, an `Option` and a
 /// type that derives `Domain`, and empty, free, idle or at zero for the library's collections
 /// and parts. `#[one_of(a, b)]` lists the values of an integer or of a `&'static str` field,
 /// also inside an `Option`, in place of `#[range]`; a text always needs it. A model's type
 /// needs no `pub`: the derive uses it where `rustc` looks for dead code, so a model that
-/// only `earnest verify` reads draws no warning. `#[range(lo, hi)]` on a field whose type
+/// only `earnest verify` reads draws no warning. `#[range(low, high)]` on a field whose type
 /// holds an integer, such as
 /// `Option<u8>` or `Map<Item, u8>`, is the range of that integer. Every field type must be
 /// `Clone`.
@@ -74,7 +74,7 @@ pub fn derive_model(input: TokenStream) -> TokenStream {
 /// takes `&self` and returns `bool`. The methods stay as written, so a test can call them.
 /// The macro also implements `earnest::model::Behavior` for the type, which tries every
 /// action with every input value; for that, each input type must have a `Domain` and be
-/// `Clone` and `Debug`, and an integer input needs `#[range(lo, hi)]` on the parameter.
+/// `Clone` and `Debug`, and an integer input needs `#[range(low, high)]` on the parameter.
 /// An action that nothing can stop returns `Self` in place of `Option<Self>`, so `clippy`'s
 /// `unnecessary_wraps` has nothing to say about it; it can't use `require!`. An input may be
 /// listed with `#[one_of(a, b)]` in place of `#[range]`.

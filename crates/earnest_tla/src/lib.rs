@@ -39,7 +39,7 @@ mod limits;
 mod names;
 mod scribe;
 
-use earnest_ir::{Action, Alone, Expr, Fairness, Model, Pick};
+use earnest_ir::{Action, Alone, Expression, Fairness, Model, Pick};
 use earnest_value::{Domain, Value};
 use helper::{EVERY_HELPER, Helper};
 use kind::Kind;
@@ -276,7 +276,7 @@ pub fn write_apart_from(model: &Model, modules: &[&str]) -> Files {
         blocks.push(writer.action(position, action, defined));
     }
     for (end, defined) in model.ends.iter().zip(&ends) {
-        let when = writer.condition(end.when.expr());
+        let when = writer.condition(end.when.expression());
         let marked = match when.sound {
             Some(sound) => format!("((~{sound}) \\/ {})", when.text),
             None => when.text,
@@ -287,7 +287,7 @@ pub fn write_apart_from(model: &Model, modules: &[&str]) -> Files {
     blocks.push(steps(&actions));
     let mut exported = Vec::with_capacity(model.rules.len());
     for (rule, defined) in model.rules.iter().zip(rules) {
-        let holds = writer.condition(rule.holds.expr());
+        let holds = writer.condition(rule.holds.expression());
         let judged = holds.sound.map(|sound| {
             let judged = writer.names.claim(&format!("Judged_{}", rule.id));
             (judged, sound)
@@ -443,10 +443,10 @@ impl Writer<'_> {
         let mut properties = Vec::with_capacity(model.runs.eventually.len());
         for rule in &model.runs.eventually {
             let name = self.names.claim(&format!("Eventually_{}", rule.id));
-            let reaches = self.of_the_state(rule.reaches.expr());
+            let reaches = self.of_the_state(rule.reaches.expression());
             let body = match &rule.after {
                 Some(after) => {
-                    let after = self.of_the_state(after.expr());
+                    let after = self.of_the_state(after.expression());
                     format!("({after}) ~> ({reaches})")
                 }
                 None => format!("<>({reaches})"),
@@ -474,9 +474,9 @@ impl Writer<'_> {
         (Some(specification), properties)
     }
 
-    fn of_the_state(&mut self, expr: &Expr) -> String {
-        let text = self.condition(expr).text;
-        if reads_the_state(expr) {
+    fn of_the_state(&mut self, expression: &Expression) -> String {
+        let text = self.condition(expression).text;
+        if reads_the_state(expression) {
             return text;
         }
         format!("{EVERY_VARIABLE} = {EVERY_VARIABLE} /\\ {text}")
@@ -547,9 +547,9 @@ impl Writer<'_> {
         definition(STARTS, &lines)
     }
 
-    fn condition(&mut self, expr: &Expr) -> Written {
+    fn condition(&mut self, expression: &Expression) -> Written {
         let mut scope = Scope::new(&self.names);
-        self.scribe.expr(expr, &mut scope)
+        self.scribe.expression(expression, &mut scope)
     }
 
     fn subscript(&self, over: &[usize]) -> Option<String> {
@@ -605,7 +605,7 @@ impl Writer<'_> {
         let mut needed = vec![IN_RANGE.to_owned()];
         for (at, input) in action.inputs.iter().enumerate() {
             let (set, kind) = if let Some(pick) = picks.iter().find(|pick| pick.input == at) {
-                let written = self.scribe.expr(pick.from.expr(), &mut scope);
+                let written = self.scribe.expression(pick.from.expression(), &mut scope);
                 needed.extend(written.sound);
                 (written.text, written.kind.item())
             } else {
@@ -617,8 +617,13 @@ impl Writer<'_> {
             choices.push(format!("{name} \\in {set}"));
         }
         let joined = if picks.is_empty() { ", " } else { " : \\E " };
-        if !matches!(action.guard.expr(), Expr::Const(Value::Bool(true))) {
-            let allowed = self.scribe.expr(action.guard.expr(), &mut scope);
+        if !matches!(
+            action.guard.expression(),
+            Expression::Const(Value::Bool(true))
+        ) {
+            let allowed = self
+                .scribe
+                .expression(action.guard.expression(), &mut scope);
             needed.extend(allowed.sound);
             needed.push(allowed.text);
         }
@@ -626,7 +631,7 @@ impl Writer<'_> {
         let mut kept = Vec::new();
         for (position, variable) in self.scribe.variables().to_vec().iter().enumerate() {
             if let Some(Some(update)) = action.updates.get(position) {
-                let next = self.scribe.expr(update.expr(), &mut scope);
+                let next = self.scribe.expression(update.expression(), &mut scope);
                 needed.extend(next.sound);
                 primed.push(format!("/\\ {}' = {}", variable.name, next.text));
             } else {
@@ -661,29 +666,29 @@ enum Rest {
     Free,
 }
 
-fn reads_the_state(expr: &Expr) -> bool {
-    let any = |parts: &[Expr]| parts.iter().any(reads_the_state);
-    match expr {
-        Expr::Field(_) => true,
-        Expr::Apply(_, arguments) | Expr::SetOf(arguments) | Expr::SeqOf(arguments) => {
-            any(arguments)
-        }
-        Expr::And(left, right) | Expr::Or(left, right) => {
+fn reads_the_state(expression: &Expression) -> bool {
+    let any = |parts: &[Expression]| parts.iter().any(reads_the_state);
+    match expression {
+        Expression::Field(_) => true,
+        Expression::Apply(_, arguments)
+        | Expression::SetOf(arguments)
+        | Expression::SeqOf(arguments) => any(arguments),
+        Expression::And(left, right) | Expression::Or(left, right) => {
             reads_the_state(left) || reads_the_state(right)
         }
-        Expr::Choose(test, yes, no) => {
+        Expression::Choose(test, yes, no) => {
             reads_the_state(test) || reads_the_state(yes) || reads_the_state(no)
         }
-        Expr::Bind { value, body, .. } => reads_the_state(value) || reads_the_state(body),
-        Expr::Record(fields) => fields.iter().any(|(_, value)| reads_the_state(value)),
-        Expr::Get(record, _) => reads_the_state(record),
-        Expr::With(record, fields) => {
+        Expression::Bind { value, body, .. } => reads_the_state(value) || reads_the_state(body),
+        Expression::Record(fields) => fields.iter().any(|(_, value)| reads_the_state(value)),
+        Expression::Get(record, _) => reads_the_state(record),
+        Expression::With(record, fields) => {
             reads_the_state(record) || fields.iter().any(|(_, value)| reads_the_state(value))
         }
-        Expr::MapOf(pairs) => pairs
+        Expression::MapOf(pairs) => pairs
             .iter()
             .any(|(key, value)| reads_the_state(key) || reads_the_state(value)),
-        Expr::Sweep { source, body, .. } => reads_the_state(source) || reads_the_state(body),
+        Expression::Sweep { source, body, .. } => reads_the_state(source) || reads_the_state(body),
         _ => false,
     }
 }

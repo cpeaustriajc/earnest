@@ -1,5 +1,5 @@
 use crate::layout::Keys;
-use earnest_value::{Domain, Sym, Value};
+use earnest_value::{Domain, Symbol, Value};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ pub(super) enum Ty {
     Int,
     Atom,
     Opt(Box<Ty>),
-    Rec(Vec<(Sym, Ty)>),
+    Record(Vec<(Symbol, Ty)>),
     Set(Arc<Space>),
     Map(Arc<Space>, Box<Ty>),
     Seq(Box<Ty>, usize),
@@ -41,7 +41,7 @@ impl Ty {
         match self {
             Self::Bool | Self::Int | Self::Atom | Self::Set(_) | Self::Bag(_) => 1,
             Self::Opt(inner) => inner.width().saturating_add(1),
-            Self::Rec(fields) => fields
+            Self::Record(fields) => fields
                 .iter()
                 .fold(0_usize, |sum, (_, inner)| sum.saturating_add(inner.width())),
             Self::Map(space, value) => space
@@ -53,8 +53,8 @@ impl Ty {
         }
     }
 
-    pub(super) fn field(&self, name: Sym) -> Option<(usize, &Self)> {
-        let Self::Rec(fields) = self else {
+    pub(super) fn field(&self, name: Symbol) -> Option<(usize, &Self)> {
+        let Self::Record(fields) = self else {
             return None;
         };
         let mut at = 0_usize;
@@ -70,27 +70,27 @@ impl Ty {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Atoms {
-    of_sym: FxHashMap<Sym, i64>,
-    syms: Vec<Sym>,
+    of_symbol: FxHashMap<Symbol, i64>,
+    symbols: Vec<Symbol>,
 }
 
 impl Atoms {
-    pub(super) fn of(&mut self, sym: Sym) -> i64 {
-        if let Some(found) = self.of_sym.get(&sym) {
+    pub(super) fn of(&mut self, symbol: Symbol) -> i64 {
+        if let Some(found) = self.of_symbol.get(&symbol) {
             return *found;
         }
-        let next = i64::try_from(self.syms.len()).unwrap_or(i64::MAX);
-        self.of_sym.insert(sym, next);
-        self.syms.push(sym);
+        let next = i64::try_from(self.symbols.len()).unwrap_or(i64::MAX);
+        self.of_symbol.insert(symbol, next);
+        self.symbols.push(symbol);
         next
     }
 
-    fn known(&self, sym: Sym) -> Option<i64> {
-        self.of_sym.get(&sym).copied()
+    fn known(&self, symbol: Symbol) -> Option<i64> {
+        self.of_symbol.get(&symbol).copied()
     }
 
-    fn sym(&self, atom: i64) -> Option<Sym> {
-        self.syms.get(usize::try_from(atom).ok()?).copied()
+    fn symbol(&self, atom: i64) -> Option<Symbol> {
+        self.symbols.get(usize::try_from(atom).ok()?).copied()
     }
 }
 
@@ -103,13 +103,13 @@ pub(super) fn explode_known(
     match (ty, value) {
         (Ty::Bool, Value::Bool(flag)) => out.push(i64::from(*flag)),
         (Ty::Int, Value::Int(number)) => out.push(*number),
-        (Ty::Atom, Value::Str(sym)) => out.push(atoms.known(*sym)?),
+        (Ty::Atom, Value::Str(symbol)) => out.push(atoms.known(*symbol)?),
         (Ty::Opt(_), Value::Null) => out.resize(out.len().saturating_add(ty.width()), 0),
         (Ty::Opt(inner), found) => {
             out.push(1);
             explode_known(inner, found, atoms, out)?;
         }
-        (Ty::Rec(fields), Value::Record(found)) => {
+        (Ty::Record(fields), Value::Record(found)) => {
             if fields.len() != found.len() {
                 return None;
             }
@@ -130,7 +130,7 @@ pub(super) fn implode(ty: &Ty, regs: &[i64], at: usize, atoms: &Atoms) -> Option
     Some(match ty {
         Ty::Bool => Value::Bool(found != 0),
         Ty::Int => Value::Int(found),
-        Ty::Atom => Value::Str(atoms.sym(found)?),
+        Ty::Atom => Value::Str(atoms.symbol(found)?),
         Ty::Opt(inner) => {
             if found == 0 {
                 Value::Null
@@ -138,7 +138,7 @@ pub(super) fn implode(ty: &Ty, regs: &[i64], at: usize, atoms: &Atoms) -> Option
                 implode(inner, regs, at.checked_add(1)?, atoms)?
             }
         }
-        Ty::Rec(fields) => {
+        Ty::Record(fields) => {
             let mut built = Vec::with_capacity(fields.len());
             let mut offset = at;
             for (name, inner) in fields {
@@ -219,8 +219,8 @@ impl Recipe {
 pub(super) fn recipe(domain: &Domain, ty: &Ty, atoms: &mut Atoms) -> Option<Recipe> {
     Some(match (domain, ty) {
         (Domain::Bool, Ty::Bool) => Recipe::Truth,
-        (Domain::Int { lo, hi }, Ty::Int) if lo <= hi => Recipe::Whole {
-            lowest: *lo,
+        (Domain::Int { low, high }, Ty::Int) if low <= high => Recipe::Whole {
+            lowest: *low,
             count: u32::try_from(domain.count()).ok()?,
         },
         (Domain::OneOf(values), _) => {
@@ -239,7 +239,7 @@ pub(super) fn recipe(domain: &Domain, ty: &Ty, atoms: &mut Atoms) -> Option<Reci
         (Domain::Optional(inner), Ty::Opt(inner_ty)) => {
             Recipe::Optional(Box::new(recipe(inner, inner_ty, atoms)?), ty.width())
         }
-        (Domain::Record(fields), Ty::Rec(typed)) => {
+        (Domain::Record(fields), Ty::Record(typed)) => {
             if fields.len() != typed.len() {
                 return None;
             }
@@ -279,7 +279,7 @@ fn scalar(ty: &Ty, value: &Value, atoms: &mut Atoms) -> Option<i64> {
     match (ty, value) {
         (Ty::Bool, Value::Bool(flag)) => Some(i64::from(*flag)),
         (Ty::Int, Value::Int(number)) => Some(*number),
-        (Ty::Atom, Value::Str(sym)) => Some(atoms.of(*sym)),
+        (Ty::Atom, Value::Str(symbol)) => Some(atoms.of(*symbol)),
         _ => None,
     }
 }
@@ -322,7 +322,7 @@ pub(super) fn space(domain: &Domain, most: usize, atoms: &mut Atoms) -> Option<A
 pub(super) fn ty_of(domain: &Domain, atoms: &mut Atoms) -> Option<Ty> {
     Some(match domain {
         Domain::Bool => Ty::Bool,
-        Domain::Int { lo, hi } if lo <= hi => Ty::Int,
+        Domain::Int { low, high } if low <= high => Ty::Int,
         Domain::OneOf(values) => {
             let ty = listed_ty(values)?;
             for value in values {
@@ -332,12 +332,12 @@ pub(super) fn ty_of(domain: &Domain, atoms: &mut Atoms) -> Option<Ty> {
         }
         Domain::Optional(inner) => Ty::Opt(Box::new(ty_of(inner, atoms)?)),
         Domain::Record(fields) => {
-            let mut typed: Vec<(Sym, Ty)> = fields
+            let mut typed: Vec<(Symbol, Ty)> = fields
                 .iter()
                 .map(|(name, inner)| Some((*name, ty_of(inner, atoms)?)))
                 .collect::<Option<_>>()?;
             typed.sort_by_key(|(name, _)| *name);
-            Ty::Rec(typed)
+            Ty::Record(typed)
         }
         Domain::Set(item) => Ty::Set(space(item, MOST_SET_ITEMS, atoms)?),
         Domain::Map(key, value) => Ty::Map(
@@ -354,7 +354,7 @@ pub(super) fn guess(value: &Value) -> Option<Ty> {
         Value::Bool(_) => Ty::Bool,
         Value::Int(_) => Ty::Int,
         Value::Str(_) => Ty::Atom,
-        Value::Record(fields) => Ty::Rec(
+        Value::Record(fields) => Ty::Record(
             fields
                 .iter()
                 .map(|(name, inner)| Some((*name, guess(inner)?)))
@@ -372,7 +372,7 @@ pub(super) fn explode(ty: &Ty, value: &Value, atoms: &mut Atoms, out: &mut Vec<i
             out.push(1);
             explode(inner, found, atoms, out)?;
         }
-        (Ty::Rec(fields), Value::Record(found)) => {
+        (Ty::Record(fields), Value::Record(found)) => {
             if fields.len() != found.len() {
                 return None;
             }

@@ -1,9 +1,9 @@
 use crate::build::{Sketch, bind, body_of, helpers_of, input, int, no, one, two, yes};
-use earnest_ir::{Expr, Math, Op, Order, SeqOp, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Order, SeqOperator, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 
 fn small() -> Domain {
-    Domain::Int { lo: 0, hi: 1 }
+    Domain::Int { low: 0, high: 1 }
 }
 
 fn variables_of(module: &str) -> String {
@@ -25,7 +25,7 @@ fn a_field_named_like_a_word_of_the_language_or_of_the_export_gets_a_number() {
     sketch.action(
         "bump",
         yes(),
-        &[(&keyword, two(Op::Math(Math::Add), &keyword, int(1)))],
+        &[(&keyword, two(Operator::Math(Math::Add), &keyword, int(1)))],
     );
     let module = sketch.written().module;
     assert_eq!(
@@ -77,7 +77,7 @@ fn a_helper_parameter_steps_aside_for_a_field_with_its_name() {
         },
         vec![Value::seq(Vec::new())],
     );
-    sketch.rule("shorter", one(Op::Seq(SeqOp::Shift), &seq));
+    sketch.rule("shorter", one(Operator::Seq(SeqOperator::Shift), &seq));
     let module = sketch.written().module;
     assert_eq!(
         helpers_of(&module),
@@ -96,25 +96,33 @@ fn an_input_or_a_local_named_like_a_field_gets_a_number() {
     let item = sketch.field("item", Domain::Set(Box::new(small())), Vec::new());
     sketch.number("local", 0, 1, 0);
     sketch.number("Keep", 0, 1, 0);
-    let tested = Expr::Sweep {
+    let tested = Expression::Sweep {
         sweep: Sweep::Every,
         shelf: Shelf::Set,
         slot: 1,
         source: Box::new(item),
-        body: Box::new(two(Op::Equal, &Expr::Local(1), Expr::Local(0))),
+        body: Box::new(two(
+            Operator::Equal,
+            &Expression::Local(1),
+            Expression::Local(0),
+        )),
     };
     sketch.action_with(
         "pick",
         vec![input("who", 0, small())],
         tested,
-        &[(&who, bind(2, int(1), Expr::Local(2)))],
+        &[(&who, bind(2, int(1), Expression::Local(2)))],
     );
-    let kept = Expr::Sweep {
+    let kept = Expression::Sweep {
         sweep: Sweep::Filter,
         shelf: Shelf::Seq,
         slot: 0,
-        source: Box::new(Expr::SeqOf(vec![int(1)])),
-        body: Box::new(two(Op::Order(Order::Less), &Expr::Local(0), int(1))),
+        source: Box::new(Expression::SeqOf(vec![int(1)])),
+        body: Box::new(two(
+            Operator::Order(Order::Less),
+            &Expression::Local(0),
+            int(1),
+        )),
     };
     sketch.rule("kept", kept);
     let module = sketch.written().module;
@@ -143,7 +151,7 @@ fn the_same_input_name_is_free_again_in_the_next_action() {
             id,
             vec![input("to", 0, small())],
             yes(),
-            &[(&number, Expr::Local(0))],
+            &[(&number, Expression::Local(0))],
         );
     }
     let module = sketch.written().module;
@@ -233,17 +241,17 @@ fn a_field_named_like_its_model_leaves_the_name_to_the_module() {
 fn a_record_field_keeps_its_name_unless_the_language_owns_the_word() {
     let mut sketch = Sketch::new("Labels");
     let domain = sketch.record(&[("x", small()), ("IF", small()), ("a b", small())]);
-    let symbol_x = sketch.sym("x");
-    let keyword = sketch.sym("IF");
-    let spaced = sketch.sym("a b");
+    let symbol_x = sketch.symbol("x");
+    let keyword = sketch.symbol("IF");
+    let spaced = sketch.symbol("a b");
     let start = Value::record(vec![
         (symbol_x, Value::Int(0)),
         (keyword, Value::Int(1)),
         (spaced, Value::Int(0)),
     ]);
     let field = sketch.field("x", domain, vec![start]);
-    sketch.rule("read", Expr::Get(Box::new(field.clone()), symbol_x));
-    sketch.rule("word", Expr::Get(Box::new(field), keyword));
+    sketch.rule("read", Expression::Get(Box::new(field.clone()), symbol_x));
+    sketch.rule("word", Expression::Get(Box::new(field), keyword));
     let module = sketch.written().module;
     assert_eq!(
         body_of(&module, "Init"),
@@ -286,8 +294,8 @@ fn a_text_value_that_reads_like_a_helper_call_defines_no_helper() {
 fn a_record_field_named_like_a_helper_or_a_definition_gets_a_number() {
     let mut sketch = Sketch::new("Labels");
     let domain = sketch.record(&[("Fault", small()), ("Init", small())]);
-    let fault = sketch.sym("Fault");
-    let init = sketch.sym("Init");
+    let fault = sketch.symbol("Fault");
+    let init = sketch.symbol("Init");
     let start = Value::record(vec![(fault, Value::Int(0)), (init, Value::Int(1))]);
     sketch.field("held", domain, vec![start]);
     let module = sketch.written().module;

@@ -1,5 +1,5 @@
 use crate::build::{Sketch, helpers_of, int, two};
-use earnest_ir::{Math, Op};
+use earnest_ir::{Math, Operator};
 use earnest_value::{Notation, Quint};
 
 const FAULT: &str = "Fault(message) == Assert(FALSE, message)";
@@ -15,7 +15,7 @@ fn quint(math: Math) -> String {
     sketch.symbols =
         std::mem::take(&mut sketch.symbols).written_in(Notation::Quint(Quint::default()));
     let number = sketch.number("n", -3, 3, 0);
-    sketch.rule("part", two(Op::Math(math), &number, int(-2)));
+    sketch.rule("part", two(Operator::Math(math), &number, int(-2)));
     sketch.written().module
 }
 

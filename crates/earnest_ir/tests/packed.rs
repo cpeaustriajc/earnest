@@ -6,7 +6,8 @@
 //! end of a word and in a second word.
 
 use earnest_ir::{
-    Code, Coding, Expr, Frame, Math, Op, Order, SeqOp, Shelf, Slot, Sweep, eval, truth,
+    Code, Coding, Expression, Frame, Math, Operator, Order, SeqOperator, Shelf, Slot, Sweep, eval,
+    truth,
 };
 use earnest_value::{IntType, Symbols, Value};
 
@@ -224,15 +225,21 @@ struct Tally {
     not_prepared: usize,
 }
 
-fn walked_truth(expr: &Expr, state: &[Value]) -> (Result<bool, earnest_ir::Fault>, bool) {
+fn walked_truth(
+    expression: &Expression,
+    state: &[Value],
+) -> (Result<bool, earnest_ir::Fault>, bool) {
     let mut frame = Frame::new(state, LOCAL_SLOTS);
-    let answer = truth(expr, &mut frame);
+    let answer = truth(expression, &mut frame);
     (answer, frame.computed_beyond_32_bits())
 }
 
-fn walked_value(expr: &Expr, state: &[Value]) -> (Result<Value, earnest_ir::Fault>, bool) {
+fn walked_value(
+    expression: &Expression,
+    state: &[Value],
+) -> (Result<Value, earnest_ir::Fault>, bool) {
     let mut frame = Frame::new(state, LOCAL_SLOTS);
-    let answer = eval(expr, &mut frame);
+    let answer = eval(expression, &mut frame);
     (answer, frame.computed_beyond_32_bits())
 }
 
@@ -249,29 +256,29 @@ fn layouts(fields: &[Field]) -> Vec<Vec<Option<Slot>>> {
         .collect()
 }
 
-fn check_tests(fields: &[Field], exprs: &[Expr], tally: &mut Tally) {
+fn check_tests(fields: &[Field], expressions: &[Expression], tally: &mut Tally) {
     let mut seed = Seed(0x9E37_79B9_7F4A_7C15);
     let all = states(fields, &mut seed);
     for slots in layouts(fields) {
-        for expr in exprs {
-            let test = Code::new(expr.clone())
+        for expression in expressions {
+            let test = Code::new(expression.clone())
                 .packed_test(&slots, &[])
-                .unwrap_or_else(|| panic!("a packed test for {expr:?}"));
+                .unwrap_or_else(|| panic!("a packed test for {expression:?}"));
             for state in &all {
                 let row = packed(&slots, state, seed.next());
-                let (answer, noted) = walked_truth(expr, state);
+                let (answer, noted) = walked_truth(expression, state);
                 if let Some(found) = test.holds(&row) {
                     tally.answered += 1;
-                    assert_eq!(answer, Ok(found), "{expr:?} in {state:?}");
+                    assert_eq!(answer, Ok(found), "{expression:?} in {state:?}");
                     assert!(
                         !noted,
-                        "{expr:?} in {state:?} notes a number beyond 32 bits"
+                        "{expression:?} in {state:?} notes a number beyond 32 bits"
                     );
                 } else {
                     tally.left += 1;
                     assert!(
                         answer.is_err() || noted,
-                        "{expr:?} in {state:?} gives {answer:?} plainly, and the row gave nothing"
+                        "{expression:?} in {state:?} gives {answer:?} plainly, and the row gave nothing"
                     );
                 }
             }
@@ -279,15 +286,16 @@ fn check_tests(fields: &[Field], exprs: &[Expr], tally: &mut Tally) {
     }
 }
 
-fn check_updates(fields: &[Field], updates: &[(usize, Expr)], tally: &mut Tally) {
+fn check_updates(fields: &[Field], updates: &[(usize, Expression)], tally: &mut Tally) {
     let mut seed = Seed(0x2545_F491_4F6C_DD1D);
     let all = states(fields, &mut seed);
     for slots in layouts(fields) {
-        for (into, expr) in updates {
+        for (into, expression) in updates {
             let slot = slots[*into].as_ref().expect("a slot");
-            let Some(update) = Code::new(expr.clone()).packed_update(&slots, *into, &[]) else {
-                let Expr::Const(constant) = expr else {
-                    panic!("a packed update of field {into} for {expr:?}");
+            let Some(update) = Code::new(expression.clone()).packed_update(&slots, *into, &[])
+            else {
+                let Expression::Const(constant) = expression else {
+                    panic!("a packed update of field {into} for {expression:?}");
                 };
                 assert!(
                     !in_domain(slot, constant),
@@ -299,26 +307,26 @@ fn check_updates(fields: &[Field], updates: &[(usize, Expr)], tally: &mut Tally)
             for state in &all {
                 let row = packed(&slots, state, seed.next());
                 let mut next = row.clone();
-                let (answer, noted) = walked_value(expr, state);
+                let (answer, noted) = walked_value(expression, state);
                 let fits = !noted && answer.as_ref().is_ok_and(|value| in_domain(slot, value));
                 let written = update.write(&row, &mut next);
                 if let [word] = row.as_slice() {
                     assert_eq!(
                         update.write_word(&row, *word),
                         (written && slot.word == 0).then(|| next[0]),
-                        "a row of one word: {expr:?} in {state:?}"
+                        "a row of one word: {expression:?} in {state:?}"
                     );
                 }
                 if written {
                     tally.answered += 1;
                     assert!(
                         fits,
-                        "{expr:?} in {state:?} gives {answer:?}, and the row took it"
+                        "{expression:?} in {state:?} gives {answer:?}, and the row took it"
                     );
                     assert_eq!(
                         Ok(unpacked(slot, &next)),
                         answer,
-                        "{expr:?} into field {into} in {state:?}"
+                        "{expression:?} into field {into} in {state:?}"
                     );
                     let mut expected = row;
                     let mask = if slot.width == 0 {
@@ -334,7 +342,7 @@ fn check_updates(fields: &[Field], updates: &[(usize, Expr)], tally: &mut Tally)
                     tally.left += 1;
                     assert!(
                         !fits,
-                        "{expr:?} in {state:?} gives {answer:?} plainly, and the row gave nothing"
+                        "{expression:?} in {state:?} gives {answer:?} plainly, and the row gave nothing"
                     );
                 }
             }
@@ -353,22 +361,22 @@ fn in_domain(slot: &Slot, value: &Value) -> bool {
     }
 }
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expr>) -> Expr {
-    Expr::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
-fn math(how: Math, left: Expr, right: Expr) -> Expr {
-    apply(Op::Math(how), vec![left, right])
+fn math(how: Math, left: Expression, right: Expression) -> Expression {
+    apply(Operator::Math(how), vec![left, right])
 }
 
-fn bounded(bound: Option<IntType>, inner: Expr) -> Expr {
+fn bounded(bound: Option<IntType>, inner: Expression) -> Expression {
     match bound {
-        None => apply(Op::Safe, vec![inner]),
-        Some(ty) => apply(Op::Fit(ty), vec![inner]),
+        None => apply(Operator::Safe, vec![inner]),
+        Some(ty) => apply(Operator::Fit(ty), vec![inner]),
     }
 }
 
@@ -407,22 +415,22 @@ fn whole_fields() -> Vec<Field> {
     ]
 }
 
-fn comparisons(field: usize, of: &Field) -> Vec<Expr> {
+fn comparisons(field: usize, of: &Field) -> Vec<Expression> {
     let mut all = Vec::new();
     for number in constants_near(of) {
         for order in ORDERS {
             all.push(apply(
-                Op::Order(order),
-                vec![Expr::Field(field), int(number)],
+                Operator::Order(order),
+                vec![Expression::Field(field), int(number)],
             ));
             all.push(apply(
-                Op::Order(order),
-                vec![int(number), Expr::Field(field)],
+                Operator::Order(order),
+                vec![int(number), Expression::Field(field)],
             ));
         }
-        for op in [Op::Equal, Op::Differ] {
-            all.push(apply(op, vec![Expr::Field(field), int(number)]));
-            all.push(apply(op, vec![int(number), Expr::Field(field)]));
+        for operator in [Operator::Equal, Operator::Differ] {
+            all.push(apply(operator, vec![Expression::Field(field), int(number)]));
+            all.push(apply(operator, vec![int(number), Expression::Field(field)]));
         }
     }
     all
@@ -446,38 +454,47 @@ fn a_comparison_of_a_whole_number_field_with_a_constant_tells_what_the_walk_tell
 fn an_and_an_or_a_not_and_a_choice_of_comparisons_tell_what_the_walk_tells() {
     let fields = vec![whole(0, 9), whole(-5, 5), whole(WIDE, WIDE + 20)];
     let parts = [
-        apply(Op::Order(Order::Less), vec![Expr::Field(0), int(9)]),
         apply(
-            Op::Order(Order::GreaterOrEqual),
-            vec![Expr::Field(1), int(0)],
+            Operator::Order(Order::Less),
+            vec![Expression::Field(0), int(9)],
         ),
-        apply(Op::Equal, vec![Expr::Field(2), int(WIDE + 3)]),
-        apply(Op::Differ, vec![int(4), Expr::Field(0)]),
+        apply(
+            Operator::Order(Order::GreaterOrEqual),
+            vec![Expression::Field(1), int(0)],
+        ),
+        apply(Operator::Equal, vec![Expression::Field(2), int(WIDE + 3)]),
+        apply(Operator::Differ, vec![int(4), Expression::Field(0)]),
     ];
-    let mut exprs = Vec::new();
+    let mut expressions = Vec::new();
     for first in &parts {
         for second in &parts {
             let pair = (Box::new(first.clone()), Box::new(second.clone()));
-            exprs.push(Expr::And(pair.0.clone(), pair.1.clone()));
-            exprs.push(Expr::Or(pair.0.clone(), pair.1.clone()));
-            exprs.push(apply(Op::Not, vec![Expr::And(pair.0.clone(), pair.1)]));
+            expressions.push(Expression::And(pair.0.clone(), pair.1.clone()));
+            expressions.push(Expression::Or(pair.0.clone(), pair.1.clone()));
+            expressions.push(apply(
+                Operator::Not,
+                vec![Expression::And(pair.0.clone(), pair.1)],
+            ));
             for third in &parts {
-                exprs.push(Expr::Choose(
+                expressions.push(Expression::Choose(
                     Box::new(first.clone()),
                     Box::new(second.clone()),
                     Box::new(third.clone()),
                 ));
-                exprs.push(Expr::And(
-                    Box::new(Expr::Or(Box::new(first.clone()), Box::new(second.clone()))),
+                expressions.push(Expression::And(
+                    Box::new(Expression::Or(
+                        Box::new(first.clone()),
+                        Box::new(second.clone()),
+                    )),
                     Box::new(third.clone()),
                 ));
             }
         }
     }
-    exprs.push(Expr::Const(Value::Bool(true)));
-    exprs.push(Expr::Const(Value::Bool(false)));
+    expressions.push(Expression::Const(Value::Bool(true)));
+    expressions.push(Expression::Const(Value::Bool(false)));
     let mut tally = Tally::default();
-    check_tests(&fields, &exprs, &mut tally);
+    check_tests(&fields, &expressions, &mut tally);
     assert_eq!(tally.left, 0, "none of these needs the walk");
 }
 
@@ -485,13 +502,16 @@ fn an_and_an_or_a_not_and_a_choice_of_comparisons_tell_what_the_walk_tells() {
 fn a_constant_in_an_and_an_or_a_not_or_a_choice_stops_only_where_the_walk_stops() {
     let fields = vec![whole(0, 3), whole(0, 9)];
     let faulting = apply(
-        Op::Order(Order::Less),
-        vec![math(Math::Divide, int(10), Expr::Field(0)), int(5)],
+        Operator::Order(Order::Less),
+        vec![math(Math::Divide, int(10), Expression::Field(0)), int(5)],
     );
-    let plain = apply(Op::Order(Order::Less), vec![Expr::Field(1), int(5)]);
-    let mut exprs = Vec::new();
+    let plain = apply(
+        Operator::Order(Order::Less),
+        vec![Expression::Field(1), int(5)],
+    );
+    let mut expressions = Vec::new();
     for flag in [true, false] {
-        let constant = Expr::Const(Value::Bool(flag));
+        let constant = Expression::Const(Value::Bool(flag));
         for (first, second) in [
             (faulting.clone(), constant.clone()),
             (constant.clone(), faulting.clone()),
@@ -499,27 +519,31 @@ fn a_constant_in_an_and_an_or_a_not_or_a_choice_stops_only_where_the_walk_stops(
             (constant.clone(), plain.clone()),
         ] {
             let (first, second) = (Box::new(first), Box::new(second));
-            exprs.push(Expr::And(first.clone(), second.clone()));
-            exprs.push(Expr::Or(first.clone(), second.clone()));
-            exprs.push(Expr::And(
-                Box::new(Expr::And(first.clone(), second.clone())),
+            expressions.push(Expression::And(first.clone(), second.clone()));
+            expressions.push(Expression::Or(first.clone(), second.clone()));
+            expressions.push(Expression::And(
+                Box::new(Expression::And(first.clone(), second.clone())),
                 Box::new(faulting.clone()),
             ));
-            exprs.push(Expr::Or(
-                Box::new(Expr::Or(first.clone(), second.clone())),
+            expressions.push(Expression::Or(
+                Box::new(Expression::Or(first.clone(), second.clone())),
                 Box::new(plain.clone()),
             ));
-            exprs.push(Expr::Choose(first, second, Box::new(faulting.clone())));
+            expressions.push(Expression::Choose(
+                first,
+                second,
+                Box::new(faulting.clone()),
+            ));
         }
-        exprs.push(apply(Op::Not, vec![constant.clone()]));
-        exprs.push(Expr::Choose(
+        expressions.push(apply(Operator::Not, vec![constant.clone()]));
+        expressions.push(Expression::Choose(
             Box::new(constant),
             Box::new(faulting.clone()),
             Box::new(plain.clone()),
         ));
     }
     let mut tally = Tally::default();
-    check_tests(&fields, &exprs, &mut tally);
+    check_tests(&fields, &expressions, &mut tally);
     assert!(
         tally.answered > 0 && tally.left > 0,
         "both kinds of case are met"
@@ -534,38 +558,41 @@ fn a_comparison_of_two_fields_and_of_arithmetic_tells_what_the_walk_tells() {
         whole(PAST_32_BITS - 3, PAST_32_BITS + 2),
         whole(i64::MAX - 6, i64::MAX),
     ];
-    let mut exprs = Vec::new();
+    let mut expressions = Vec::new();
     for first in 0..fields.len() {
         for second in 0..fields.len() {
             for order in ORDERS {
-                exprs.push(apply(
-                    Op::Order(order),
-                    vec![Expr::Field(first), Expr::Field(second)],
+                expressions.push(apply(
+                    Operator::Order(order),
+                    vec![Expression::Field(first), Expression::Field(second)],
                 ));
             }
-            for op in [Op::Equal, Op::Differ] {
-                exprs.push(apply(op, vec![Expr::Field(first), Expr::Field(second)]));
+            for operator in [Operator::Equal, Operator::Differ] {
+                expressions.push(apply(
+                    operator,
+                    vec![Expression::Field(first), Expression::Field(second)],
+                ));
             }
             for how in MATHS {
                 for number in [0, 1, 3, -2, PAST_32_BITS] {
-                    exprs.push(apply(
-                        Op::Order(Order::Less),
+                    expressions.push(apply(
+                        Operator::Order(Order::Less),
                         vec![
-                            math(how, Expr::Field(first), int(number)),
-                            Expr::Field(second),
+                            math(how, Expression::Field(first), int(number)),
+                            Expression::Field(second),
                         ],
                     ));
-                    exprs.push(apply(
-                        Op::Equal,
-                        vec![math(how, int(number), Expr::Field(first)), int(4)],
+                    expressions.push(apply(
+                        Operator::Equal,
+                        vec![math(how, int(number), Expression::Field(first)), int(4)],
                     ));
                 }
-                exprs.push(apply(
-                    Op::Order(Order::GreaterOrEqual),
+                expressions.push(apply(
+                    Operator::Order(Order::GreaterOrEqual),
                     vec![
                         bounded(
                             Some(IntType::I8),
-                            math(how, Expr::Field(first), Expr::Field(second)),
+                            math(how, Expression::Field(first), Expression::Field(second)),
                         ),
                         int(0),
                     ],
@@ -574,7 +601,7 @@ fn a_comparison_of_two_fields_and_of_arithmetic_tells_what_the_walk_tells() {
         }
     }
     let mut tally = Tally::default();
-    check_tests(&fields, &exprs, &mut tally);
+    check_tests(&fields, &expressions, &mut tally);
     assert!(
         tally.answered > 0 && tally.left > 0,
         "both kinds of case are met"
@@ -593,12 +620,21 @@ fn a_field_of_true_or_false_and_a_field_of_listed_values_tell_what_the_walk_tell
         truth_field(),
         listed(vec![Value::Null, Value::Int(3), Value::Bool(true)]),
     ];
-    let mut exprs = vec![
-        Expr::Field(0),
-        apply(Op::Not, vec![Expr::Field(3)]),
-        apply(Op::Equal, vec![Expr::Field(1), Expr::Field(2)]),
-        apply(Op::Differ, vec![Expr::Field(2), Expr::Field(1)]),
-        apply(Op::Equal, vec![Expr::Field(0), Expr::Field(3)]),
+    let mut expressions = vec![
+        Expression::Field(0),
+        apply(Operator::Not, vec![Expression::Field(3)]),
+        apply(
+            Operator::Equal,
+            vec![Expression::Field(1), Expression::Field(2)],
+        ),
+        apply(
+            Operator::Differ,
+            vec![Expression::Field(2), Expression::Field(1)],
+        ),
+        apply(
+            Operator::Equal,
+            vec![Expression::Field(0), Expression::Field(3)],
+        ),
     ];
     let mut constants: Vec<Value> = colours;
     constants.extend([
@@ -611,20 +647,26 @@ fn a_field_of_true_or_false_and_a_field_of_listed_values_tell_what_the_walk_tell
     ]);
     for field in 0..fields.len() {
         for constant in &constants {
-            for op in [Op::Equal, Op::Differ] {
-                exprs.push(apply(
-                    op,
-                    vec![Expr::Field(field), Expr::Const(constant.clone())],
+            for operator in [Operator::Equal, Operator::Differ] {
+                expressions.push(apply(
+                    operator,
+                    vec![
+                        Expression::Field(field),
+                        Expression::Const(constant.clone()),
+                    ],
                 ));
-                exprs.push(apply(
-                    op,
-                    vec![Expr::Const(constant.clone()), Expr::Field(field)],
+                expressions.push(apply(
+                    operator,
+                    vec![
+                        Expression::Const(constant.clone()),
+                        Expression::Field(field),
+                    ],
                 ));
             }
         }
     }
     let mut tally = Tally::default();
-    check_tests(&fields, &exprs, &mut tally);
+    check_tests(&fields, &expressions, &mut tally);
     assert_eq!(tally.left, 0, "none of these needs the walk");
 }
 
@@ -637,56 +679,76 @@ fn a_test_the_row_cannot_judge_is_not_prepared() {
     ];
     let slots = laid_out(&fields, 0);
     let not_packed = [
-        Expr::Field(0),
-        Expr::Field(2),
-        Expr::Local(0),
-        apply(Op::Order(Order::Less), vec![Expr::Field(1), int(1)]),
-        apply(Op::Order(Order::Less), vec![Expr::Field(0), Expr::Local(0)]),
-        apply(Op::Equal, vec![Expr::Field(0), Expr::Field(1)]),
-        apply(Op::Equal, vec![Expr::Field(5), int(1)]),
-        apply(Op::Negate, vec![Expr::Field(0)]),
-        Expr::Const(Value::Int(1)),
+        Expression::Field(0),
+        Expression::Field(2),
+        Expression::Local(0),
+        apply(
+            Operator::Order(Order::Less),
+            vec![Expression::Field(1), int(1)],
+        ),
+        apply(
+            Operator::Order(Order::Less),
+            vec![Expression::Field(0), Expression::Local(0)],
+        ),
+        apply(
+            Operator::Equal,
+            vec![Expression::Field(0), Expression::Field(1)],
+        ),
+        apply(Operator::Equal, vec![Expression::Field(5), int(1)]),
+        apply(Operator::Negate, vec![Expression::Field(0)]),
+        Expression::Const(Value::Int(1)),
     ];
-    for expr in not_packed {
+    for expression in not_packed {
         assert!(
-            Code::new(expr.clone()).packed_test(&slots, &[]).is_none(),
-            "no packed test for {expr:?}"
+            Code::new(expression.clone())
+                .packed_test(&slots, &[])
+                .is_none(),
+            "no packed test for {expression:?}"
         );
     }
 }
 
-fn whole_updates(into: usize, from: usize, of: &Field) -> Vec<(usize, Expr)> {
+fn whole_updates(into: usize, from: usize, of: &Field) -> Vec<(usize, Expression)> {
     let mut all = Vec::new();
     for number in constants_near(of) {
         all.push((into, int(number)));
-        all.push((into, math(Math::Add, Expr::Field(from), int(number))));
-        all.push((into, math(Math::Add, int(number), Expr::Field(from))));
-        all.push((into, math(Math::Subtract, Expr::Field(from), int(number))));
-        all.push((into, math(Math::Subtract, int(number), Expr::Field(from))));
+        all.push((into, math(Math::Add, Expression::Field(from), int(number))));
+        all.push((into, math(Math::Add, int(number), Expression::Field(from))));
+        all.push((
+            into,
+            math(Math::Subtract, Expression::Field(from), int(number)),
+        ));
+        all.push((
+            into,
+            math(Math::Subtract, int(number), Expression::Field(from)),
+        ));
         for bound in BOUNDS {
             all.push((
                 into,
-                bounded(bound, math(Math::Add, Expr::Field(from), int(number))),
+                bounded(bound, math(Math::Add, Expression::Field(from), int(number))),
             ));
         }
     }
     for how in MATHS {
         for number in [0, 1, 2, 3, -1] {
-            all.push((into, math(how, Expr::Field(from), int(number))));
+            all.push((into, math(how, Expression::Field(from), int(number))));
         }
-        all.push((into, math(how, Expr::Field(from), Expr::Field(into))));
+        all.push((
+            into,
+            math(how, Expression::Field(from), Expression::Field(into)),
+        ));
     }
-    all.push((into, Expr::Field(from)));
-    all.push((into, bounded(None, Expr::Field(from))));
+    all.push((into, Expression::Field(from)));
+    all.push((into, bounded(None, Expression::Field(from))));
     all.push((
         into,
-        Expr::Choose(
+        Expression::Choose(
             Box::new(apply(
-                Op::Order(Order::Less),
-                vec![Expr::Field(from), int(2)],
+                Operator::Order(Order::Less),
+                vec![Expression::Field(from), int(2)],
             )),
             Box::new(int(0)),
-            Box::new(math(Math::Subtract, Expr::Field(from), int(1))),
+            Box::new(math(Math::Subtract, Expression::Field(from), int(1))),
         ),
     ));
     all
@@ -717,20 +779,20 @@ fn an_update_of_a_whole_number_field_writes_what_the_walk_gives() {
 fn an_update_that_reads_the_field_it_writes_and_another_writes_what_the_walk_gives() {
     let fields = vec![whole(0, 9), whole(0, 9)];
     let updates = [
-        (0, math(Math::Add, Expr::Field(1), int(1))),
-        (1, math(Math::Add, Expr::Field(0), int(1))),
-        (0, math(Math::Subtract, Expr::Field(0), int(1))),
-        (1, Expr::Field(0)),
-        (0, Expr::Field(1)),
+        (0, math(Math::Add, Expression::Field(1), int(1))),
+        (1, math(Math::Add, Expression::Field(0), int(1))),
+        (0, math(Math::Subtract, Expression::Field(0), int(1))),
+        (1, Expression::Field(0)),
+        (0, Expression::Field(1)),
     ];
     let mut tally = Tally::default();
     check_updates(&fields, &updates, &mut tally);
     let slots = laid_out(&fields, 60);
     let swap = [
-        Code::new(Expr::Field(1))
+        Code::new(Expression::Field(1))
             .packed_update(&slots, 0, &[])
             .expect("a copy"),
-        Code::new(Expr::Field(0))
+        Code::new(Expression::Field(0))
             .packed_update(&slots, 1, &[])
             .expect("a copy"),
     ];
@@ -758,65 +820,68 @@ fn an_update_of_a_field_of_true_or_false_or_of_listed_values_writes_what_the_wal
     ];
     let is = |field: usize, value: &Value| {
         apply(
-            Op::Equal,
-            vec![Expr::Field(field), Expr::Const(value.clone())],
+            Operator::Equal,
+            vec![Expression::Field(field), Expression::Const(value.clone())],
         )
     };
     let mut updates = vec![
-        (0, Expr::Const(Value::Bool(true))),
-        (0, Expr::Const(Value::Bool(false))),
-        (0, Expr::Field(0)),
-        (0, apply(Op::Not, vec![Expr::Field(0)])),
+        (0, Expression::Const(Value::Bool(true))),
+        (0, Expression::Const(Value::Bool(false))),
+        (0, Expression::Field(0)),
+        (0, apply(Operator::Not, vec![Expression::Field(0)])),
         (
             0,
-            apply(Op::Order(Order::Less), vec![Expr::Field(3), int(5)]),
+            apply(
+                Operator::Order(Order::Less),
+                vec![Expression::Field(3), int(5)],
+            ),
         ),
         (0, is(1, &colours[1])),
-        (1, Expr::Field(2)),
-        (2, Expr::Field(1)),
+        (1, Expression::Field(2)),
+        (2, Expression::Field(1)),
         (
             1,
-            Expr::Choose(
+            Expression::Choose(
                 Box::new(is(1, &colours[0])),
-                Box::new(Expr::Const(colours[1].clone())),
-                Box::new(Expr::Choose(
+                Box::new(Expression::Const(colours[1].clone())),
+                Box::new(Expression::Choose(
                     Box::new(is(1, &colours[1])),
-                    Box::new(Expr::Const(colours[2].clone())),
-                    Box::new(Expr::Const(colours[0].clone())),
+                    Box::new(Expression::Const(colours[2].clone())),
+                    Box::new(Expression::Const(colours[0].clone())),
                 )),
             ),
         ),
         (
             3,
-            Expr::Choose(
-                Box::new(Expr::Field(0)),
-                Box::new(math(Math::Add, Expr::Field(3), int(1))),
+            Expression::Choose(
+                Box::new(Expression::Field(0)),
+                Box::new(math(Math::Add, Expression::Field(3), int(1))),
                 Box::new(int(0)),
             ),
         ),
     ];
     for colour in &colours {
-        updates.push((2, Expr::Const(colour.clone())));
+        updates.push((2, Expression::Const(colour.clone())));
     }
     let mut tally = Tally::default();
     check_updates(&fields, &updates, &mut tally);
     let slots = laid_out(&fields, 0);
-    for (into, expr) in [
-        (1, Expr::Const(other)),
-        (1, Expr::Field(0)),
-        (0, Expr::Field(1)),
+    for (into, expression) in [
+        (1, Expression::Const(other)),
+        (1, Expression::Field(0)),
+        (0, Expression::Field(1)),
         (1, int(1)),
-        (3, Expr::Const(Value::Bool(true))),
+        (3, Expression::Const(Value::Bool(true))),
         (3, int(10)),
         (0, int(1)),
         (5, int(1)),
-        (3, Expr::Local(0)),
+        (3, Expression::Local(0)),
     ] {
         assert!(
-            Code::new(expr.clone())
+            Code::new(expression.clone())
                 .packed_update(&slots, into, &[])
                 .is_none(),
-            "no packed update of field {into} for {expr:?}"
+            "no packed update of field {into} for {expression:?}"
         );
     }
 }
@@ -839,14 +904,14 @@ fn random_tests_and_updates_over_mixed_fields_give_what_the_walk_gives() {
             })
             .collect();
         fields.push(whole(-3, 3));
-        let exprs: Vec<Expr> = (0..12)
+        let expressions: Vec<Expression> = (0..12)
             .map(|_| random_test(&fields, &mut seed, 3))
             .collect();
-        check_tests(&fields, &exprs, &mut tally);
-        let updates: Vec<(usize, Expr)> = (0..12)
+        check_tests(&fields, &expressions, &mut tally);
+        let updates: Vec<(usize, Expression)> = (0..12)
             .filter_map(|_| {
                 let into = seed.below(fields.len());
-                random_update(&fields, into, &mut seed, 2).map(|expr| (into, expr))
+                random_update(&fields, into, &mut seed, 2).map(|expression| (into, expression))
             })
             .collect();
         check_updates(&fields, &updates, &mut tally);
@@ -867,11 +932,11 @@ fn pick<T: Clone>(all: &[T], seed: &mut Seed) -> Option<T> {
     (!all.is_empty()).then(|| all[seed.below(all.len())].clone())
 }
 
-fn random_number(fields: &[Field], seed: &mut Seed, depth: usize) -> Expr {
+fn random_number(fields: &[Field], seed: &mut Seed, depth: usize) -> Expression {
     let wholes = fields_with(fields, |coding| matches!(coding, Coding::Whole { .. }));
     let field = pick(&wholes, seed).expect("a whole-number field");
     match (depth, seed.below(4)) {
-        (0, _) | (_, 0) => Expr::Field(field),
+        (0, _) | (_, 0) => Expression::Field(field),
         (_, 1) => {
             let near = constants_near(&fields[field]);
             int(near[seed.below(near.len())])
@@ -888,7 +953,7 @@ fn random_number(fields: &[Field], seed: &mut Seed, depth: usize) -> Expr {
     }
 }
 
-fn random_test(fields: &[Field], seed: &mut Seed, depth: usize) -> Expr {
+fn random_test(fields: &[Field], seed: &mut Seed, depth: usize) -> Expression {
     let truths = fields_with(fields, |coding| matches!(coding, Coding::Truth));
     let lists = fields_with(fields, |coding| matches!(coding, Coding::Listed(_)));
     let choice = if depth == 0 {
@@ -898,22 +963,22 @@ fn random_test(fields: &[Field], seed: &mut Seed, depth: usize) -> Expr {
     };
     match choice {
         0 => apply(
-            Op::Order(ORDERS[seed.below(ORDERS.len())]),
+            Operator::Order(ORDERS[seed.below(ORDERS.len())]),
             vec![
                 random_number(fields, seed, 1),
                 random_number(fields, seed, 1),
             ],
         ),
         1 => apply(
-            [Op::Equal, Op::Differ][seed.below(2)],
+            [Operator::Equal, Operator::Differ][seed.below(2)],
             vec![
                 random_number(fields, seed, 1),
                 random_number(fields, seed, 1),
             ],
         ),
         2 => match pick(&truths, seed) {
-            Some(field) => Expr::Field(field),
-            None => Expr::Const(Value::Bool(seed.below(2) == 0)),
+            Some(field) => Expression::Field(field),
+            None => Expression::Const(Value::Bool(seed.below(2) == 0)),
         },
         3 => match pick(&lists, seed) {
             Some(field) => {
@@ -922,22 +987,22 @@ fn random_test(fields: &[Field], seed: &mut Seed, depth: usize) -> Expr {
                 };
                 let value = values[seed.below(values.len())].clone();
                 apply(
-                    [Op::Equal, Op::Differ][seed.below(2)],
-                    vec![Expr::Field(field), Expr::Const(value)],
+                    [Operator::Equal, Operator::Differ][seed.below(2)],
+                    vec![Expression::Field(field), Expression::Const(value)],
                 )
             }
-            None => Expr::Const(Value::Bool(false)),
+            None => Expression::Const(Value::Bool(false)),
         },
-        4 => Expr::And(
+        4 => Expression::And(
             Box::new(random_test(fields, seed, depth - 1)),
             Box::new(random_test(fields, seed, depth - 1)),
         ),
-        5 => Expr::Or(
+        5 => Expression::Or(
             Box::new(random_test(fields, seed, depth - 1)),
             Box::new(random_test(fields, seed, depth - 1)),
         ),
-        6 => apply(Op::Not, vec![random_test(fields, seed, depth - 1)]),
-        _ => Expr::Choose(
+        6 => apply(Operator::Not, vec![random_test(fields, seed, depth - 1)]),
+        _ => Expression::Choose(
             Box::new(random_test(fields, seed, depth - 1)),
             Box::new(random_test(fields, seed, depth - 1)),
             Box::new(random_test(fields, seed, depth - 1)),
@@ -945,9 +1010,14 @@ fn random_test(fields: &[Field], seed: &mut Seed, depth: usize) -> Expr {
     }
 }
 
-fn random_update(fields: &[Field], into: usize, seed: &mut Seed, depth: usize) -> Option<Expr> {
+fn random_update(
+    fields: &[Field],
+    into: usize,
+    seed: &mut Seed,
+    depth: usize,
+) -> Option<Expression> {
     if depth > 0 && seed.below(4) == 0 {
-        return Some(Expr::Choose(
+        return Some(Expression::Choose(
             Box::new(random_test(fields, seed, 1)),
             Box::new(random_update(fields, into, seed, depth - 1)?),
             Box::new(random_update(fields, into, seed, depth - 1)?),
@@ -956,7 +1026,7 @@ fn random_update(fields: &[Field], into: usize, seed: &mut Seed, depth: usize) -
     match &fields[into].coding {
         Coding::Whole { .. } => Some(random_number(fields, seed, 2)),
         Coding::Truth => Some(random_test(fields, seed, 1)),
-        Coding::Listed(values) => Some(Expr::Const(values[seed.below(values.len())].clone())),
+        Coding::Listed(values) => Some(Expression::Const(values[seed.below(values.len())].clone())),
         _ => None,
     }
 }
@@ -980,7 +1050,7 @@ fn queues(letters: &[Value], longest: usize) -> Vec<Value> {
     all.into_iter().map(Value::seq).collect()
 }
 
-fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Sym, earnest_value::Sym) {
+fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Symbol, earnest_value::Symbol) {
     let (first, second) = (symbols.intern("a"), symbols.intern("b"));
     let all = (0..4)
         .flat_map(|first_count| {
@@ -995,8 +1065,8 @@ fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Sym, earnest_va
     (all, first, second)
 }
 
-fn bind(slot: usize, value: Expr, body: Expr) -> Expr {
-    Expr::Bind {
+fn bind(slot: usize, value: Expression, body: Expression) -> Expression {
+    Expression::Bind {
         slot,
         value: Box::new(value),
         body: Box::new(body),
@@ -1006,8 +1076,8 @@ fn bind(slot: usize, value: Expr, body: Expr) -> Expr {
 struct Tabled {
     fields: Vec<Field>,
     letters: Vec<Value>,
-    first: earnest_value::Sym,
-    second: earnest_value::Sym,
+    first: earnest_value::Symbol,
+    second: earnest_value::Symbol,
 }
 
 fn tabled_fields() -> Tabled {
@@ -1029,17 +1099,20 @@ fn tabled_fields() -> Tabled {
     }
 }
 
-fn raised() -> Expr {
+fn raised() -> Expression {
     bind(
         0,
-        apply(Op::Safe, vec![math(Math::Add, Expr::Field(2), int(1))]),
-        Expr::Choose(
+        apply(
+            Operator::Safe,
+            vec![math(Math::Add, Expression::Field(2), int(1))],
+        ),
+        Expression::Choose(
             Box::new(apply(
-                Op::Order(Order::Greater),
-                vec![Expr::Local(0), int(4)],
+                Operator::Order(Order::Greater),
+                vec![Expression::Local(0), int(4)],
             )),
             Box::new(int(4)),
-            Box::new(Expr::Local(0)),
+            Box::new(Expression::Local(0)),
         ),
     )
 }
@@ -1052,15 +1125,15 @@ fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_cod
         first,
         second,
     } = tabled_fields();
-    let size = apply(Op::Seq(SeqOp::Size), vec![Expr::Field(0)]);
-    let get = |name| Expr::Get(Box::new(Expr::Field(1)), name);
+    let size = apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(0)]);
+    let get = |name| Expression::Get(Box::new(Expression::Field(1)), name);
     let faulting = apply(
-        Op::Order(Order::Less),
+        Operator::Order(Order::Less),
         vec![
             math(
                 Math::Divide,
                 int(10),
-                math(Math::Subtract, Expr::Field(2), int(2)),
+                math(Math::Subtract, Expression::Field(2), int(2)),
             ),
             int(4),
         ],
@@ -1070,57 +1143,72 @@ fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_cod
         math(
             Math::Divide,
             int(10),
-            math(Math::Subtract, Expr::Field(2), int(2)),
+            math(Math::Subtract, Expression::Field(2), int(2)),
         ),
-        apply(Op::Order(Order::Less), vec![Expr::Local(4), int(4)]),
+        apply(
+            Operator::Order(Order::Less),
+            vec![Expression::Local(4), int(4)],
+        ),
     );
-    let every_letter_red = Expr::Sweep {
+    let every_letter_red = Expression::Sweep {
         sweep: Sweep::Every,
         shelf: Shelf::Seq,
         slot: 1,
-        source: Box::new(Expr::Field(0)),
+        source: Box::new(Expression::Field(0)),
         body: Box::new(apply(
-            Op::Equal,
-            vec![Expr::Local(1), Expr::Const(letters[0].clone())],
+            Operator::Equal,
+            vec![Expression::Local(1), Expression::Const(letters[0].clone())],
         )),
     };
     let tests = vec![
-        apply(Op::Equal, vec![size.clone(), int(0)]),
-        apply(Op::Order(Order::Less), vec![size.clone(), int(3)]),
-        apply(Op::Not, vec![apply(Op::Equal, vec![size.clone(), int(2)])]),
-        apply(Op::Order(Order::Less), vec![get(first), int(3)]),
-        Expr::And(
-            Box::new(apply(Op::Order(Order::Less), vec![get(second), int(2)])),
-            Box::new(apply(Op::Equal, vec![size, int(1)])),
+        apply(Operator::Equal, vec![size.clone(), int(0)]),
+        apply(Operator::Order(Order::Less), vec![size.clone(), int(3)]),
+        apply(
+            Operator::Not,
+            vec![apply(Operator::Equal, vec![size.clone(), int(2)])],
         ),
-        apply(Op::Order(Order::Less), vec![Expr::Field(3), int(2)]),
+        apply(Operator::Order(Order::Less), vec![get(first), int(3)]),
+        Expression::And(
+            Box::new(apply(
+                Operator::Order(Order::Less),
+                vec![get(second), int(2)],
+            )),
+            Box::new(apply(Operator::Equal, vec![size, int(1)])),
+        ),
+        apply(
+            Operator::Order(Order::Less),
+            vec![Expression::Field(3), int(2)],
+        ),
         bind(
             2,
-            Expr::Field(2),
+            Expression::Field(2),
             apply(
-                Op::Order(Order::GreaterOrEqual),
-                vec![Expr::Local(2), int(2)],
+                Operator::Order(Order::GreaterOrEqual),
+                vec![Expression::Local(2), int(2)],
             ),
         ),
-        apply(Op::Order(Order::Less), vec![raised(), int(4)]),
+        apply(Operator::Order(Order::Less), vec![raised(), int(4)]),
         faulting,
         faulting_let,
         every_letter_red,
-        Expr::Sweep {
+        Expression::Sweep {
             sweep: Sweep::Some,
             shelf: Shelf::Seq,
             slot: 3,
-            source: Box::new(Expr::Const(Value::seq(letters))),
+            source: Box::new(Expression::Const(Value::seq(letters))),
             body: Box::new(apply(
-                Op::Seq(SeqOp::Includes),
-                vec![Expr::Field(0), Expr::Local(3)],
+                Operator::Seq(SeqOperator::Includes),
+                vec![Expression::Field(0), Expression::Local(3)],
             )),
         },
-        Expr::Or(
-            Box::new(apply(Op::Order(Order::Less), vec![Expr::Field(4), int(0)])),
+        Expression::Or(
             Box::new(apply(
-                Op::Order(Order::Less),
-                vec![math(Math::Remainder, Expr::Field(4), int(3)), int(1)],
+                Operator::Order(Order::Less),
+                vec![Expression::Field(4), int(0)],
+            )),
+            Box::new(apply(
+                Operator::Order(Order::Less),
+                vec![math(Math::Remainder, Expression::Field(4), int(3)), int(1)],
             )),
         ),
     ];
@@ -1140,41 +1228,50 @@ fn an_update_that_reads_one_field_of_few_values_is_written_from_a_table_of_its_c
         first,
         second,
     } = tabled_fields();
-    let size = apply(Op::Seq(SeqOp::Size), vec![Expr::Field(0)]);
-    let get = |name| Expr::Get(Box::new(Expr::Field(1)), name);
+    let size = apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(0)]);
+    let get = |name| Expression::Get(Box::new(Expression::Field(1)), name);
     let mut tally = Tally::default();
-    let with = |name, change: Expr| {
+    let with = |name, change: Expression| {
         (
             1,
-            Expr::With(Box::new(Expr::Field(1)), vec![(name, change)]),
+            Expression::With(Box::new(Expression::Field(1)), vec![(name, change)]),
         )
     };
     let updates = vec![
-        (0, apply(Op::Seq(SeqOp::Shift), vec![Expr::Field(0)])),
         (
             0,
             apply(
-                Op::Seq(SeqOp::Push),
-                vec![Expr::Field(0), Expr::Const(letters[1].clone())],
+                Operator::Seq(SeqOperator::Shift),
+                vec![Expression::Field(0)],
+            ),
+        ),
+        (
+            0,
+            apply(
+                Operator::Seq(SeqOperator::Push),
+                vec![Expression::Field(0), Expression::Const(letters[1].clone())],
             ),
         ),
         with(
             first,
-            apply(Op::Safe, vec![math(Math::Add, get(first), int(1))]),
+            apply(Operator::Safe, vec![math(Math::Add, get(first), int(1))]),
         ),
         with(second, math(Math::Subtract, get(second), int(1))),
         (2, raised()),
         (2, size),
-        (4, Expr::Field(3)),
-        (0, Expr::SeqOf(Vec::new())),
-        (0, Expr::SeqOf(vec![Expr::Const(letters[2].clone())])),
+        (4, Expression::Field(3)),
+        (0, Expression::SeqOf(Vec::new())),
+        (
+            0,
+            Expression::SeqOf(vec![Expression::Const(letters[2].clone())]),
+        ),
         (4, math(Math::Add, int(2), int(3))),
         (
             2,
             bind(
                 3,
-                math(Math::Multiply, Expr::Field(2), int(2)),
-                Expr::Local(3),
+                math(Math::Multiply, Expression::Field(2), int(2)),
+                Expression::Local(3),
             ),
         ),
     ];
@@ -1188,7 +1285,7 @@ fn a_value_listed_twice_in_a_long_list_is_written_with_its_first_code() {
     values.push(twice.clone());
     let fields = vec![listed(values), whole(0, 16)];
     let slots = laid_out(&fields, 0);
-    let update = Code::new(Expr::Field(1))
+    let update = Code::new(Expression::Field(1))
         .packed_update(&slots, 0, &[])
         .expect("a packed update");
     let row = packed(&slots, &[Value::Int(0), twice.clone()], 0);
@@ -1207,40 +1304,44 @@ fn an_expression_of_no_field_of_two_fields_or_of_a_constant_sweep_is_not_tabled(
         whole(0, (1 << 20) - 1),
     ];
     let slots = laid_out(&fields, 0);
-    let size = |of: Expr| apply(Op::Seq(SeqOp::Size), vec![of]);
-    let below = |left: Expr, right: Expr| apply(Op::Order(Order::Less), vec![left, right]);
-    let constant = Expr::Const(Value::seq(vec![Value::Int(1), Value::Int(2)]));
-    let many = Expr::Const(Value::seq((0..17).map(Value::Int).collect()));
+    let size = |of: Expression| apply(Operator::Seq(SeqOperator::Size), vec![of]);
+    let below = |left: Expression, right: Expression| {
+        apply(Operator::Order(Order::Less), vec![left, right])
+    };
+    let constant = Expression::Const(Value::seq(vec![Value::Int(1), Value::Int(2)]));
+    let many = Expression::Const(Value::seq((0..17).map(Value::Int).collect()));
     let not_tabled = [
-        below(size(Expr::Field(0)), size(Expr::Field(1))),
-        bind(0, Expr::Field(2), below(Expr::Local(0), int(3))),
+        below(size(Expression::Field(0)), size(Expression::Field(1))),
+        bind(0, Expression::Field(2), below(Expression::Local(0), int(3))),
         below(size(constant.clone()), int(2)),
-        below(size(Expr::Field(0)), Expr::Local(5)),
-        Expr::Sweep {
+        below(size(Expression::Field(0)), Expression::Local(5)),
+        Expression::Sweep {
             sweep: Sweep::Every,
             shelf: Shelf::Seq,
             slot: 0,
             source: Box::new(many),
-            body: Box::new(below(size(Expr::Field(0)), Expr::Local(0))),
+            body: Box::new(below(size(Expression::Field(0)), Expression::Local(0))),
         },
-        Expr::Sweep {
+        Expression::Sweep {
             sweep: Sweep::Every,
             shelf: Shelf::Seq,
             slot: 0,
             source: Box::new(constant.clone()),
-            body: Box::new(Expr::Sweep {
+            body: Box::new(Expression::Sweep {
                 sweep: Sweep::Some,
                 shelf: Shelf::Seq,
                 slot: 1,
                 source: Box::new(constant),
-                body: Box::new(below(size(Expr::Field(0)), Expr::Local(1))),
+                body: Box::new(below(size(Expression::Field(0)), Expression::Local(1))),
             }),
         },
     ];
-    for expr in not_tabled {
+    for expression in not_tabled {
         assert!(
-            Code::new(expr.clone()).packed_test(&slots, &[]).is_none(),
-            "no packed test for {expr:?}"
+            Code::new(expression.clone())
+                .packed_test(&slots, &[])
+                .is_none(),
+            "no packed test for {expression:?}"
         );
     }
 }

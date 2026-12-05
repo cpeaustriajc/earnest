@@ -14,3 +14,8 @@ Names and statements should read clearly at first glance.
 - Prefer clear statements spread over several lines to compressed one-liners.
 - Clippy (`min_ident_chars`) and oxlint (`id-length`) enforce the single-letter rule; fix the
   name rather than silencing the lint.
+- Abbreviations count as violations even though no lint catches them: write `Expression`, not
+  `Expr`; `Declaration`, not `Decl`; `Operator`, not `Op`; `Identifier`, not `Ident`;
+  `context`, `environment`, `value`, `argument`, `parameter`, not `ctx`, `env`, `val`, `arg`,
+  `param`. Names that come from another crate or language, such as `syn::Expr`, a macro's
+  `$name:expr` or a key in Quint's JSON, keep their spelling.

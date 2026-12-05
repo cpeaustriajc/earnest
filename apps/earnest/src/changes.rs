@@ -8,7 +8,7 @@ use crate::select::Target;
 use earnest_ast::{ConditionDraft, Draft, RuleDraft};
 use earnest_chart::{ChangeKind, ChangedPart, NotCompared, RuleChange, RuleText};
 use earnest_check::{Limits, Verdict, explore};
-use earnest_ir::{Code, Eventually, Expr, Model, Op, Played, Rule, Setup, Witness};
+use earnest_ir::{Code, Eventually, Expression, Model, Operator, Played, Rule, Setup, Witness};
 use earnest_semantic::{EarlierParts, lower_with_earlier_parts};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -256,9 +256,12 @@ fn implies(first: &Rule, second: &Rule, id: String) -> Rule {
         says: String::new(),
         line: second.line,
         text: String::new(),
-        holds: Code::new(Expr::Or(
-            Box::new(Expr::Apply(Op::Not, vec![first.holds.expr().clone()])),
-            Box::new(second.holds.expr().clone()),
+        holds: Code::new(Expression::Or(
+            Box::new(Expression::Apply(
+                Operator::Not,
+                vec![first.holds.expression().clone()],
+            )),
+            Box::new(second.holds.expression().clone()),
         )),
         slots: first.slots.max(second.slots),
     }
@@ -372,8 +375,8 @@ fn fair_actions(draft: &Draft) -> BTreeSet<&str> {
 }
 
 fn same_rule_about_runs(old: &Draft, before: &Eventually, after: &Eventually, new: &Draft) -> bool {
-    before.after.as_ref().map(Code::expr) == after.after.as_ref().map(Code::expr)
-        && before.reaches.expr() == after.reaches.expr()
+    before.after.as_ref().map(Code::expression) == after.after.as_ref().map(Code::expression)
+        && before.reaches.expression() == after.reaches.expression()
         && fair_actions(old) == fair_actions(new)
 }
 
@@ -411,7 +414,7 @@ fn setup_id(draft: &Draft, position: Option<usize>) -> Option<&str> {
 fn same_witness(old: &Draft, before: &Witness, after: &Witness, new: &Draft) -> bool {
     setup_id(old, before.setup) == setup_id(new, after.setup)
         && same_steps(old, &before.steps, new, &after.steps)
-        && before.expect.expr() == after.expect.expr()
+        && before.expect.expression() == after.expect.expression()
 }
 
 fn same_starts(before: &Setup, after: &Setup) -> bool {

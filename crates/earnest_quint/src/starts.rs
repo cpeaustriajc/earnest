@@ -97,9 +97,9 @@ fn start_of(
         }
     }
     let mut state = Vec::with_capacity(fields.len());
-    for expr in assigned(path, fields, what.trim_matches('`'))? {
+    for expression in assigned(path, fields, what.trim_matches('`'))? {
         let given = fault(what, &format!("a value {what} gives"));
-        state.push(eval(&expr, &mut frame).map_err(given)?);
+        state.push(eval(&expression, &mut frame).map_err(given)?);
     }
     Ok(Start::State(state))
 }

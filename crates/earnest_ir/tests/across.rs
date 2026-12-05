@@ -3,7 +3,7 @@
 //! state and each value of the inputs it reads, and every action that reads it with that value
 //! reads the answer back. Each answer is the one the reference walk gives.
 
-use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, Shelf, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Shelf, eval};
 use earnest_value::Value;
 use std::time::Instant;
 
@@ -21,41 +21,49 @@ const ONE_FOLD_OF_EACH_KIND_FITS_AND_FOUR_DO_NOT: () = assert!(
     "one fold of each kind fits before the deadline is read, four do not"
 );
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expr>) -> Expr {
-    Expr::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
-fn math(math: Math, left: Expr, right: Expr) -> Expr {
-    apply(Op::Math(math), vec![left, right])
+fn math(math: Math, left: Expression, right: Expression) -> Expression {
+    apply(Operator::Math(math), vec![left, right])
 }
 
-fn scaled_total(input: usize) -> Expr {
-    Expr::Fold {
+fn scaled_total(input: usize) -> Expression {
+    Expression::Fold {
         shelf: Shelf::Seq,
-        source: Box::new(Expr::Field(0)),
+        source: Box::new(Expression::Field(0)),
         start: Box::new(int(0)),
         total: TOTAL,
         item: STEP,
         body: Box::new(math(
             Math::Add,
-            Expr::Local(TOTAL),
-            math(Math::Multiply, Expr::Local(STEP), Expr::Local(input)),
+            Expression::Local(TOTAL),
+            math(
+                Math::Multiply,
+                Expression::Local(STEP),
+                Expression::Local(input),
+            ),
         )),
     }
 }
 
-fn plain_total() -> Expr {
-    Expr::Fold {
+fn plain_total() -> Expression {
+    Expression::Fold {
         shelf: Shelf::Seq,
-        source: Box::new(Expr::Field(0)),
+        source: Box::new(Expression::Field(0)),
         start: Box::new(int(0)),
         total: TOTAL,
         item: STEP,
-        body: Box::new(math(Math::Add, Expr::Local(TOTAL), Expr::Local(STEP))),
+        body: Box::new(math(
+            Math::Add,
+            Expression::Local(TOTAL),
+            Expression::Local(STEP),
+        )),
     }
 }
 
@@ -64,20 +72,20 @@ fn list(last: i64) -> Value {
 }
 
 struct Actions {
-    groups: Vec<(Vec<Expr>, Vec<usize>)>,
+    groups: Vec<(Vec<Expression>, Vec<usize>)>,
 }
 
 fn three_actions() -> Actions {
     let first = vec![
         math(Math::Add, scaled_total(FIRST_INPUT), int(1)),
-        math(Math::Add, plain_total(), Expr::Local(FIRST_INPUT)),
+        math(Math::Add, plain_total(), Expression::Local(FIRST_INPUT)),
     ];
     let second = vec![math(Math::Multiply, scaled_total(SECOND_INPUT), int(2))];
     let third = vec![
         math(
             Math::Subtract,
             scaled_total(THIRD_INPUT),
-            Expr::Local(SECOND_INPUT),
+            Expression::Local(SECOND_INPUT),
         ),
         plain_total(),
     ];
@@ -102,8 +110,8 @@ fn reference(actions: &Actions, state: &[Value], inputs: &[(usize, i64)]) -> Ans
         actions
             .groups
             .iter()
-            .flat_map(|(exprs, _)| exprs.iter())
-            .map(|expr| eval(expr, &mut frame))
+            .flat_map(|(expressions, _)| expressions.iter())
+            .map(|expression| eval(expression, &mut frame))
             .collect(),
     )
 }
@@ -246,22 +254,26 @@ fn a_part_that_faults_for_one_value_faults_for_every_action_that_reads_it_so() {
     );
 }
 
-fn squared_total() -> Expr {
-    Expr::Fold {
+fn squared_total() -> Expression {
+    Expression::Fold {
         shelf: Shelf::Seq,
-        source: Box::new(Expr::Field(0)),
+        source: Box::new(Expression::Field(0)),
         start: Box::new(int(0)),
         total: TOTAL,
         item: STEP,
         body: Box::new(math(
             Math::Add,
-            Expr::Local(TOTAL),
-            math(Math::Multiply, Expr::Local(STEP), Expr::Local(STEP)),
+            Expression::Local(TOTAL),
+            math(
+                Math::Multiply,
+                Expression::Local(STEP),
+                Expression::Local(STEP),
+            ),
         )),
     }
 }
 
-fn twice(total: &Expr) -> Actions {
+fn twice(total: &Expression) -> Actions {
     Actions {
         groups: vec![
             (vec![total.clone()], Vec::new()),
@@ -297,7 +309,7 @@ fn codes_prepared_in_two_calls_and_read_in_one_frame_keep_their_own_answers() {
 
 #[test]
 fn a_part_read_again_after_another_code_binds_its_input_slot_reads_the_slot_anew() {
-    let rebound = Expr::Bind {
+    let rebound = Expression::Bind {
         slot: FIRST_INPUT,
         value: Box::new(int(7)),
         body: Box::new(int(0)),
@@ -338,12 +350,12 @@ fn a_part_that_reads_one_input_of_its_action_is_worked_out_once_for_each_value_o
                 math(
                     Math::Add,
                     scaled_total(FIRST_INPUT),
-                    Expr::Local(SECOND_INPUT),
+                    Expression::Local(SECOND_INPUT),
                 ),
                 math(
                     Math::Subtract,
                     scaled_total(FIRST_INPUT),
-                    Expr::Local(SECOND_INPUT),
+                    Expression::Local(SECOND_INPUT),
                 ),
             ],
             vec![FIRST_INPUT, SECOND_INPUT],
@@ -372,7 +384,7 @@ fn a_part_that_reads_one_input_of_its_action_is_worked_out_once_for_each_value_o
             actions.groups[0]
                 .0
                 .iter()
-                .map(|expr| eval(expr, &mut walked))
+                .map(|expression| eval(expression, &mut walked))
                 .collect::<Vec<_>>()
         })
         .collect();

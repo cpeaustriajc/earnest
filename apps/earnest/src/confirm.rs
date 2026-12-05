@@ -333,10 +333,13 @@ impl Checker<'_> {
         let workers = workers.max(1).to_string();
         match self.tool {
             Tool::Tlc => {
-                let java_tmp = Path::new(JAVA_TEMPORARY_FILES).join(config_name);
+                let java_temporary = Path::new(JAVA_TEMPORARY_FILES).join(config_name);
                 let mut command = Command::new("java");
                 command
-                    .arg(format!("-Djava.io.tmpdir={}", java_tmp.to_string_lossy()))
+                    .arg(format!(
+                        "-Djava.io.tmpdir={}",
+                        java_temporary.to_string_lossy()
+                    ))
                     .arg("-cp")
                     .arg(self.program)
                     .args(["tlc2.TLC", "-continue", "-workers"])
@@ -370,8 +373,8 @@ impl Checker<'_> {
             format!("{what} in {}: {error}", self.folder.to_string_lossy())
         };
         if self.tool == Tool::Tlc {
-            let java_tmp = self.folder.join(JAVA_TEMPORARY_FILES).join(config_name);
-            fs::create_dir_all(&java_tmp)
+            let java_temporary = self.folder.join(JAVA_TEMPORARY_FILES).join(config_name);
+            fs::create_dir_all(&java_temporary)
                 .map_err(|error| failed("a temporary folder can't be made", error))?;
         }
         fs::write(self.folder.join(config_name), config)

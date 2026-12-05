@@ -82,8 +82,8 @@ fn only_the_domain_of_every_value_holds_a_number_past_64_bits() {
     assert!(Domain::Any.contains(&wide));
     assert!(
         !Domain::Int {
-            lo: i64::MIN,
-            hi: i64::MAX
+            low: i64::MIN,
+            high: i64::MAX
         }
         .contains(&wide)
     );

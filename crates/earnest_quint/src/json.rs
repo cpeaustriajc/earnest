@@ -91,7 +91,7 @@ pub(crate) enum Declaration {
     Def(Def),
     Assume {
         name: String,
-        assumption: Expr,
+        assumption: Expression,
     },
     Typedef {},
     #[serde(other)]
@@ -103,7 +103,8 @@ pub(crate) struct Def {
     pub(crate) id: u64,
     pub(crate) name: String,
     pub(crate) qualifier: String,
-    pub(crate) expr: Expr,
+    #[serde(rename = "expr")]
+    pub(crate) expression: Expression,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,7 +115,7 @@ pub(crate) struct Param {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub(crate) enum Expr {
+pub(crate) enum Expression {
     Int {
         value: Literal,
     },
@@ -131,15 +132,17 @@ pub(crate) enum Expr {
     App {
         id: u64,
         opcode: String,
-        args: Vec<Expr>,
+        args: Vec<Expression>,
     },
     Lambda {
         params: Vec<Param>,
-        expr: Box<Expr>,
+        #[serde(rename = "expr")]
+        expression: Box<Expression>,
     },
     Let {
         opdef: Box<Def>,
-        expr: Box<Expr>,
+        #[serde(rename = "expr")]
+        expression: Box<Expression>,
     },
 }
 

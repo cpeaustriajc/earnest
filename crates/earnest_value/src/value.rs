@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// interned, so a `Symbols` made by [`Symbols::alphabetical`] sorts them by their text, in the
 /// order of the code points, which is how a set, a map and a record are ordered everywhere.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub struct Sym(u32);
+pub struct Symbol(u32);
 
 /// What one field of a model holds in one state.
 ///
@@ -32,9 +32,9 @@ pub enum Value {
     /// A whole number that fits in 64 bits.
     Int(i64),
     /// A text value or an enum value.
-    Str(Sym),
+    Str(Symbol),
     /// Named fields, sorted by name. Build one with [`Value::record`] to keep them sorted.
-    Record(Arc<Vec<(Sym, Value)>>),
+    Record(Arc<Vec<(Symbol, Value)>>),
     /// Distinct items in sorted order.
     Set(Arc<BTreeSet<Value>>),
     /// Keys in sorted order, each with one value.
@@ -142,7 +142,7 @@ impl Value {
     /// A record of `fields`, in any order. Two records with the same fields are equal however
     /// they were listed.
     #[must_use]
-    pub fn record(mut fields: Vec<(Sym, Self)>) -> Self {
+    pub fn record(mut fields: Vec<(Symbol, Self)>) -> Self {
         fields.sort_by_key(|(name, _)| *name);
         Self::Record(Arc::new(fields))
     }
@@ -168,7 +168,7 @@ impl Value {
     /// The value of the record field `name`. `None` when this is not a record or the record has
     /// no such field.
     #[must_use]
-    pub fn field(&self, name: Sym) -> Option<&Self> {
+    pub fn field(&self, name: Symbol) -> Option<&Self> {
         match self {
             Self::Record(fields) => fields
                 .iter()
@@ -188,12 +188,12 @@ impl Value {
 
 /// Every name one model uses, and the way its values are printed.
 ///
-/// A [`Sym`] means something only to the `Symbols` that made it. Keep one per model and pass it
+/// A [`Symbol`] means something only to the `Symbols` that made it. Keep one per model and pass it
 /// along with the model's values.
 #[derive(Clone, Debug, Default)]
 pub struct Symbols {
     names: Vec<String>,
-    ids: FxHashMap<String, Sym>,
+    ids: FxHashMap<String, Symbol>,
     notation: Notation,
 }
 
@@ -224,7 +224,7 @@ pub struct Quint {
 
 enum Shape<'v> {
     Tuple(Vec<&'v Value>),
-    Variant(Sym, &'v Value),
+    Variant(Symbol, &'v Value),
 }
 
 const TUPLE_ITEMS_START_WITH: char = '_';
@@ -235,14 +235,14 @@ const ITF_BIG: &str = "#bigint";
 
 impl Symbols {
     /// The name for `text`. Interning the same text again gives the same name back.
-    pub fn intern(&mut self, text: &str) -> Sym {
+    pub fn intern(&mut self, text: &str) -> Symbol {
         if let Some(found) = self.ids.get(text) {
             return *found;
         }
-        let sym = Sym(u32::try_from(self.names.len()).unwrap_or(u32::MAX));
+        let symbol = Symbol(u32::try_from(self.names.len()).unwrap_or(u32::MAX));
         self.names.push(text.to_owned());
-        self.ids.insert(text.to_owned(), sym);
-        sym
+        self.ids.insert(text.to_owned(), symbol);
+        symbol
     }
 
     /// A `Symbols` that holds the same texts with the names handed out in the order of their
@@ -279,7 +279,7 @@ impl Symbols {
         self.notation
     }
 
-    fn shape<'v>(&self, fields: &'v [(Sym, Value)]) -> Option<Shape<'v>> {
+    fn shape<'v>(&self, fields: &'v [(Symbol, Value)]) -> Option<Shape<'v>> {
         let Notation::Quint(quint) = self.notation else {
             return None;
         };
@@ -318,15 +318,15 @@ impl Symbols {
     /// The name for `text` if it was interned before. Unlike [`Symbols::intern`], it adds
     /// nothing.
     #[must_use]
-    pub fn find(&self, text: &str) -> Option<Sym> {
+    pub fn find(&self, text: &str) -> Option<Symbol> {
         self.ids.get(text).copied()
     }
 
-    /// The text behind `sym`. Empty when `sym` came from a different `Symbols` that holds more
+    /// The text behind `symbol`. Empty when `symbol` came from a different `Symbols` that holds more
     /// names than this one.
     #[must_use]
-    pub fn name(&self, sym: Sym) -> &str {
-        usize::try_from(sym.0)
+    pub fn name(&self, symbol: Symbol) -> &str {
+        usize::try_from(symbol.0)
             .ok()
             .and_then(|index| self.names.get(index))
             .map_or("", String::as_str)
@@ -351,7 +351,7 @@ impl Symbols {
     #[must_use]
     pub fn plain(&self, value: &Value) -> String {
         match value {
-            Value::Str(sym) => self.name(*sym).to_owned(),
+            Value::Str(symbol) => self.name(*symbol).to_owned(),
             Value::Null
             | Value::Bool(_)
             | Value::Int(_)
@@ -369,7 +369,7 @@ impl Symbols {
             Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
             Value::Int(number) => out.push_str(&number.to_string()),
             Value::Big(big) => out.push_str(&big.number().to_string()),
-            Value::Str(sym) => write_quoted(self.name(*sym), out),
+            Value::Str(symbol) => write_quoted(self.name(*symbol), out),
             Value::Record(fields) => match self.shape(fields) {
                 Some(Shape::Tuple(items)) => {
                     write_listed(out, "(", items.into_iter().map(|item| self.show(item)), ")");
@@ -425,7 +425,7 @@ impl Symbols {
                     .into_iter()
                     .collect(),
             ),
-            Value::Str(sym) => Json::String(self.name(*sym).to_owned()),
+            Value::Str(symbol) => Json::String(self.name(*symbol).to_owned()),
             Value::Record(fields) => match self.shape(fields) {
                 Some(Shape::Tuple(items)) => Json::Object(
                     [(

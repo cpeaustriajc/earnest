@@ -94,12 +94,12 @@ impl RowLayout {
                 mask: mask_of(*width),
             });
             numbers.push(match domain {
-                Domain::Int { lo, hi } => Some(RangeSlot {
+                Domain::Int { low, high } => Some(RangeSlot {
                     word,
                     shift: used,
                     width: *width,
-                    offset: *lo,
-                    highest: *hi,
+                    offset: *low,
+                    highest: *high,
                 }),
                 _ => None,
             });
@@ -194,7 +194,10 @@ mod tests {
 
     #[test]
     fn a_number_field_is_written_as_its_distance_from_the_lowest_value() {
-        let digits = layout(&[Domain::Int { lo: 0, hi: 9 }, Domain::Int { lo: -3, hi: 3 }]);
+        let digits = layout(&[
+            Domain::Int { low: 0, high: 9 },
+            Domain::Int { low: -3, high: 3 },
+        ]);
         let second = digits.number(1).expect("a number field");
         assert_eq!(
             (second.word, second.shift, second.width),
@@ -211,8 +214,14 @@ mod tests {
     #[test]
     fn a_field_that_does_not_fit_in_the_word_starts_the_next_one() {
         let wide = layout(&[
-            Domain::Int { lo: 0, hi: 1 << 40 },
-            Domain::Int { lo: 0, hi: 1 << 40 },
+            Domain::Int {
+                low: 0,
+                high: 1 << 40,
+            },
+            Domain::Int {
+                low: 0,
+                high: 1 << 40,
+            },
         ]);
         let second = wide.number(1).expect("a number field");
         assert_eq!(
@@ -225,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_boolean_field_is_a_slot_of_one_bit_that_holds_one_for_true() {
-        let mixed = layout(&[Domain::Int { lo: 0, hi: 9 }, Domain::Bool]);
+        let mixed = layout(&[Domain::Int { low: 0, high: 9 }, Domain::Bool]);
         assert!(mixed.truth(0).is_none(), "a number is no boolean");
         assert!(mixed.number(1).is_none(), "a boolean is no number");
         let flag = mixed.truth(1).expect("a boolean field");
