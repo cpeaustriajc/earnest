@@ -91,35 +91,41 @@ fn booleans_combine_with_and_or_not_and_equality() {
 
 #[test]
 fn numbers_add_subtract_multiply_and_take_remainders() {
-    let n = || field("n");
-    assert!(is_true(equal(binary(Binary::Add, n(), int(1)), int(8))));
+    let number = || field("n");
     assert!(is_true(equal(
-        binary(Binary::Subtract, n(), int(10)),
+        binary(Binary::Add, number(), int(1)),
+        int(8)
+    )));
+    assert!(is_true(equal(
+        binary(Binary::Subtract, number(), int(10)),
         int(-3)
     )));
     assert!(is_true(equal(
-        binary(Binary::Multiply, n(), int(2)),
+        binary(Binary::Multiply, number(), int(2)),
         int(14)
     )));
     assert!(is_true(equal(
-        binary(Binary::Remainder, n(), int(4)),
+        binary(Binary::Remainder, number(), int(4)),
         int(3)
     )));
-    assert!(is_true(equal(negate(n()), int(-7))));
-    assert!(is_false(equal(binary(Binary::Add, n(), int(1)), int(7))));
+    assert!(is_true(equal(negate(number()), int(-7))));
+    assert!(is_false(equal(
+        binary(Binary::Add, number(), int(1)),
+        int(7)
+    )));
 }
 
 #[test]
 fn numbers_compare_in_all_four_orders() {
-    let n = || field("n");
-    assert!(is_true(binary(Binary::Less, n(), int(8))));
-    assert!(is_false(binary(Binary::Less, n(), int(7))));
-    assert!(is_true(binary(Binary::LessOrEqual, n(), int(7))));
-    assert!(is_false(binary(Binary::LessOrEqual, n(), int(6))));
-    assert!(is_true(binary(Binary::Greater, n(), int(6))));
-    assert!(is_false(binary(Binary::Greater, n(), int(7))));
-    assert!(is_true(binary(Binary::GreaterOrEqual, n(), int(7))));
-    assert!(is_false(binary(Binary::GreaterOrEqual, n(), int(8))));
+    let number = || field("n");
+    assert!(is_true(binary(Binary::Less, number(), int(8))));
+    assert!(is_false(binary(Binary::Less, number(), int(7))));
+    assert!(is_true(binary(Binary::LessOrEqual, number(), int(7))));
+    assert!(is_false(binary(Binary::LessOrEqual, number(), int(6))));
+    assert!(is_true(binary(Binary::Greater, number(), int(6))));
+    assert!(is_false(binary(Binary::Greater, number(), int(7))));
+    assert!(is_true(binary(Binary::GreaterOrEqual, number(), int(7))));
+    assert!(is_false(binary(Binary::GreaterOrEqual, number(), int(8))));
 }
 
 #[test]

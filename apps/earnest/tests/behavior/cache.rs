@@ -42,8 +42,8 @@ fn r11_an_unchanged_model_comes_from_the_cache_and_a_changed_one_is_checked_agai
 
     let smaller = sandbox
         .read("models/counter.model.ts")
-        .replace("s.count < 3", "s.count < 2")
-        .replace("s.count === 3", "s.count === 2");
+        .replace("state.count < 3", "state.count < 2")
+        .replace("state.count === 3", "state.count === 2");
     sandbox.write("models/counter.model.ts", &smaller);
     let third = sandbox.earnest(&["verify"]);
     third.exits(0);

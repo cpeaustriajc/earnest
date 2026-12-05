@@ -32,17 +32,17 @@ export const MOST_VALUES_LISTED = 1_000_000;
  * expression that builds it. `fields` is a record's declaration of each field, and `inner` the
  * declaration an optional adds `null` to; other kinds leave both out.
  */
-export interface Shape<T, In = T> {
+export interface Shape<Value, In = Value> {
   readonly kind: string;
   readonly source: string;
   readonly count: number;
   readonly libraryKind: string | null;
   readonly fields?: Fields;
   readonly inner?: Declaration<unknown, never>;
-  readonly rest: { readonly value: T } | null;
-  values(): readonly T[];
-  has(value: unknown): value is T;
-  adopt(value: In): T;
+  readonly rest: { readonly value: Value } | null;
+  values(): readonly Value[];
+  has(value: unknown): value is Value;
+  adopt(value: In): Value;
   decode(json: Json): unknown;
 }
 
@@ -54,10 +54,10 @@ const shown = (value: unknown): string =>
 const unreadable = (kind: string, json: Json): Error =>
   new Error(`${JSON.stringify(json)} can't be read as a ${kind}`);
 
-const optionalOf = <T, In>(
-  inner: Shape<T, In>,
+const optionalOf = <Value, In>(
+  inner: Shape<Value, In>,
   declared: Declaration<unknown, never>,
-): Shape<T | null, In | null> => ({
+): Shape<Value | null, In | null> => ({
   kind: "optional",
   source: `${inner.source}.optional()`,
   count: inner.count + 1,
@@ -65,7 +65,7 @@ const optionalOf = <T, In>(
   inner: declared,
   rest: null,
   values: () => [null, ...inner.values()],
-  has: (value): value is T | null => value === null || inner.has(value),
+  has: (value): value is Value | null => value === null || inner.has(value),
   adopt: (value) => (value === null ? null : inner.adopt(value)),
   decode: (json) => (json === null ? null : inner.decode(json)),
 });
@@ -76,12 +76,12 @@ const optionalOf = <T, In>(
  * can be shared by several fields and models. `.optional()` and `.initial(value)` give back a
  * new declaration and leave this one as it was.
  */
-export class Declaration<T, In = T> {
-  readonly #shape: Shape<T, In>;
-  readonly #initial: { readonly value: T } | null;
+export class Declaration<Value, In = Value> {
+  readonly #shape: Shape<Value, In>;
+  readonly #initial: { readonly value: Value } | null;
 
   /** Model files use the `m` builders instead of calling this. */
-  constructor(shape: Shape<T, In>, initial: { readonly value: T } | null = null) {
+  constructor(shape: Shape<Value, In>, initial: { readonly value: Value } | null = null) {
     this.#shape = shape;
     this.#initial = initial;
   }
@@ -140,7 +140,7 @@ export class Declaration<T, In = T> {
    * order declared with the first one changing slowest. Throws when there are more than
    * `MOST_VALUES_LISTED`.
    */
-  values(): readonly T[] {
+  values(): readonly Value[] {
     if (this.#shape.count > MOST_VALUES_LISTED) {
       throw new Error(
         `this ${this.kind} has ${this.#shape.count} values, too many to list; declare a smaller one`,
@@ -150,7 +150,7 @@ export class Declaration<T, In = T> {
   }
 
   /** Whether `value` is one of the declared values. Any value may be asked about. */
-  has(value: unknown): value is T {
+  has(value: unknown): value is Value {
     return this.#shape.has(value);
   }
 
@@ -159,7 +159,7 @@ export class Declaration<T, In = T> {
    * otherwise the empty, free, idle or zero value of a collection, lock, timer, request or
    * retry; otherwise every value.
    */
-  starts(): readonly T[] {
+  starts(): readonly Value[] {
     if (this.#initial !== null) {
       return [this.#initial.value];
     }
@@ -176,7 +176,7 @@ export class Declaration<T, In = T> {
   }
 
   /** The same declaration, starting at `value`. Throws when `value` is not a declared value. */
-  initial(value: In): Declaration<T, In> {
+  initial(value: In): Declaration<Value, In> {
     const adopted = frozen(this.#shape.adopt(value));
     if (!this.#shape.has(adopted)) {
       throw new Error(`${shown(adopted)} is not a value of this ${this.kind}`);
@@ -189,12 +189,12 @@ export class Declaration<T, In = T> {
    * every value, `null` included. Throws for a declaration that is already optional and for a
    * lock with an owner, whose free state is already `null`.
    */
-  optional(): Declaration<T | null, In | null> {
+  optional(): Declaration<Value | null, In | null> {
     if (this.kind === "optional" || this.kind === "owned lock") {
       throw new Error(`an ${this.kind} can't be made optional: it already has a null value`);
     }
     return new Declaration(
-      optionalOf(this.#shape, new Declaration<T, In>(this.#shape)),
+      optionalOf(this.#shape, new Declaration<Value, In>(this.#shape)),
       this.#initial,
     );
   }
@@ -247,10 +247,13 @@ export const combinationsOf = (fields: Fields): readonly Row[] => {
 };
 
 /** The type of the values a declaration has. */
-export type ValueOf<D> = D extends Declaration<infer T, infer _In> ? T : never;
+export type ValueOf<Declared> =
+  Declared extends Declaration<infer Value, infer _In> ? Value : never;
 
 /** The object type with one read-only property per declared name. */
-export type StateOf<F extends Fields> = { readonly [Name in keyof F]: ValueOf<F[Name]> };
+export type StateOf<DeclaredFields extends Fields> = {
+  readonly [Name in keyof DeclaredFields]: ValueOf<DeclaredFields[Name]>;
+};
 
 const plain = (kind: string, json: Json): Json => {
   if (typeof json === "object") {
@@ -259,7 +262,7 @@ const plain = (kind: string, json: Json): Json => {
   return json;
 };
 
-const same = <T>(value: T): T => value;
+const same = <Value>(value: Value): Value => value;
 
 /** Declares a field that is `true` or `false`. */
 export const booleanOf = (): Declaration<boolean> =>
@@ -298,10 +301,10 @@ export const int = (lo: number, hi: number): Declaration<number> => {
   });
 };
 
-const choice = <T extends string | number | boolean>(
+const choice = <Value extends string | number | boolean>(
   builder: string,
-  options: readonly T[],
-): Declaration<T> => {
+  options: readonly Value[],
+): Declaration<Value> => {
   const listed = [...options];
   if (listed.length === 0 || new Set(listed).size !== listed.length) {
     throw new Error(`${builder} needs a list of one or more different values`);
@@ -319,38 +322,42 @@ const choice = <T extends string | number | boolean>(
     count: listed.length,
     rest: null,
     values: () => listed,
-    has: (value): value is T => listed.some((option) => option === value),
+    has: (value): value is Value => listed.some((option) => option === value),
     adopt: same,
     decode: (json) => plain("enum", json),
   });
 };
 
 /** Declares a field that is one of the listed texts. Its type is the union of those literals. */
-export const enumOf = <const T extends string>(options: readonly T[]): Declaration<T> =>
+export const enumOf = <const Value extends string>(options: readonly Value[]): Declaration<Value> =>
   choice("m.enum", options);
 
 /**
  * Declares a field that is one of the listed values, which are all text, all numbers or all
  * booleans. Its type is the union of those literals.
  */
-export const oneOf = <const T extends string | number | boolean>(
-  options: readonly T[],
-): Declaration<T> => choice("m.oneOf", options);
+export const oneOf = <const Value extends string | number | boolean>(
+  options: readonly Value[],
+): Declaration<Value> => choice("m.oneOf", options);
 
 const propertyName = (name: string): string =>
   /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
 
-const product = <T>(prefixes: readonly (readonly T[])[], options: readonly T[]): T[][] =>
-  prefixes.flatMap((prefix) => options.map((option) => [...prefix, option]));
+const product = <Value>(
+  prefixes: readonly (readonly Value[])[],
+  options: readonly Value[],
+): Value[][] => prefixes.flatMap((prefix) => options.map((option) => [...prefix, option]));
 
 /**
  * Declares a record: an object with exactly the given fields. Read a field with `r.field` and
  * change one with `{ ...r, field: value }`. Compare records field by field: `===` on two records
  * compares the objects, not their content.
  */
-export const record = <F extends Fields>(fields: F): Declaration<StateOf<F>> => {
+export const record = <DeclaredFields extends Fields>(
+  fields: DeclaredFields,
+): Declaration<StateOf<DeclaredFields>> => {
   const entries = Object.entries(fields);
-  const has = (value: unknown): value is StateOf<F> =>
+  const has = (value: unknown): value is StateOf<DeclaredFields> =>
     isRecord(value) &&
     Object.keys(value).length === entries.length &&
     entries.every(([name, declared]) => declared.has(value[name]));
@@ -402,37 +409,43 @@ const listOf = (kind: string, json: Json): readonly Json[] => {
   return json;
 };
 
-const subsets = <T>(items: readonly T[]): SetValue<T>[] =>
+const subsets = <Value>(items: readonly Value[]): SetValue<Value>[] =>
   items.reduce(
     (smaller, item) => [...smaller, ...smaller.map((subset) => subset.add(item))],
-    [SetValue.of<T>([])],
+    [SetValue.of<Value>([])],
   );
 
-const mapsOver = <K, V>(keys: readonly K[], values: readonly V[]): MapValue<K, V>[] =>
+const mapsOver = <Key, Item>(
+  keys: readonly Key[],
+  values: readonly Item[],
+): MapValue<Key, Item>[] =>
   keys.reduce(
     (smaller, key) => [
       ...smaller,
       ...smaller.flatMap((known) => values.map((value) => known.set(key, value))),
     ],
-    [MapValue.of<K, V>([])],
+    [MapValue.of<Key, Item>([])],
   );
 
 /** Declares a set of values of `item`. Without `.initial` it starts empty. */
-export const set = <T>(item: Declaration<T, never>): Declaration<SetValue<T>> =>
+export const set = <Value>(item: Declaration<Value, never>): Declaration<SetValue<Value>> =>
   new Declaration({
     kind: "set",
     source: `m.set(${item.source})`,
     libraryKind: "set",
     count: 2 ** item.count,
-    rest: { value: SetValue.of<T>([]) },
+    rest: { value: SetValue.of<Value>([]) },
     values: () => subsets(item.values()),
-    has: (value): value is SetValue<T> =>
+    has: (value): value is SetValue<Value> =>
       value instanceof SetValue && value.every((each) => item.has(each)),
     adopt: same,
     decode: (json) => SetValue.of(listOf("set", json).map((each) => item.fromJson(each))),
   });
 
-const holdable = <T>(builder: string, inside: Declaration<T, never>): Declaration<T, never> => {
+const holdable = <Value>(
+  builder: string,
+  inside: Declaration<Value, never>,
+): Declaration<Value, never> => {
   if (inside.kind === "owned lock") {
     throw new Error(
       `${builder} can't hold a lock with an owner: a free lock is already null, so reading it could not be told from reading nothing`,
@@ -445,19 +458,19 @@ const holdable = <T>(builder: string, inside: Declaration<T, never>): Declaratio
  * Declares a map from values of `key` to values of `value`. Without `.initial` it starts empty.
  * Throws when `value` is a lock with an owner.
  */
-export const map = <K, V>(
-  key: Declaration<K, never>,
-  valueDeclared: Declaration<V, never>,
-): Declaration<MapValue<K, V>> => {
+export const map = <Key, Item>(
+  key: Declaration<Key, never>,
+  valueDeclared: Declaration<Item, never>,
+): Declaration<MapValue<Key, Item>> => {
   const value = holdable("m.map", valueDeclared);
   return new Declaration({
     kind: "map",
     source: `m.map(${key.source}, ${value.source})`,
     libraryKind: "map",
     count: (value.count + 1) ** key.count,
-    rest: { value: MapValue.of<K, V>([]) },
+    rest: { value: MapValue.of<Key, Item>([]) },
     values: () => mapsOver(key.values(), value.values()),
-    has: (found): found is MapValue<K, V> =>
+    has: (found): found is MapValue<Key, Item> =>
       found instanceof MapValue &&
       [...found].every(([each, held]) => key.has(each) && value.has(held)),
     adopt: same,
@@ -474,9 +487,9 @@ export const map = <K, V>(
   });
 };
 
-const lists = <T>(items: readonly T[], longest: number): T[][] => {
-  const all: T[][] = [[]];
-  let last: T[][] = [[]];
+const lists = <Value>(items: readonly Value[], longest: number): Value[][] => {
+  const all: Value[][] = [[]];
+  let last: Value[][] = [[]];
   for (let length = 0; length < longest; length += 1) {
     last = product(last, items);
     all.push(...last);
@@ -502,10 +515,10 @@ const wholeLimit = (builder: string, limit: number): number => {
  * Pushing past `max` is not an error in the action: the checker reports the state as out of
  * range. Throws when `item` is a lock with an owner.
  */
-export const seq = <T>(
-  itemDeclared: Declaration<T, never>,
+export const seq = <Value>(
+  itemDeclared: Declaration<Value, never>,
   limit: { readonly max: number },
-): Declaration<SeqValue<T>> => {
+): Declaration<SeqValue<Value>> => {
   const item = holdable("m.seq", itemDeclared);
   const max = wholeLimit("m.seq's max", limit.max);
   return new Declaration({
@@ -513,9 +526,9 @@ export const seq = <T>(
     source: `m.seq(${item.source}, { max: ${max} })`,
     libraryKind: "sequence",
     count: listCount(item.count, max),
-    rest: { value: SeqValue.of<T>([]) },
+    rest: { value: SeqValue.of<Value>([]) },
     values: () => lists(item.values(), max).map((items) => SeqValue.of(items)),
-    has: (value): value is SeqValue<T> =>
+    has: (value): value is SeqValue<Value> =>
       value instanceof SeqValue && value.size <= max && value.every((each) => item.has(each)),
     adopt: same,
     decode: (json) => SeqValue.of(listOf("sequence", json).map((each) => item.fromJson(each))),
@@ -528,10 +541,10 @@ export const seq = <T>(
  * to a full queue is not an error in the action: the checker reports the state as out of range.
  * Throws when `item` is a lock with an owner.
  */
-export const queue = <T>(
-  itemDeclared: Declaration<T, never>,
+export const queue = <Value>(
+  itemDeclared: Declaration<Value, never>,
   limit: { readonly capacity: number },
-): Declaration<QueueValue<T>, QueueValue<T> | SeqValue<T>> => {
+): Declaration<QueueValue<Value>, QueueValue<Value> | SeqValue<Value>> => {
   const item = holdable("m.queue", itemDeclared);
   const capacity = wholeLimit("m.queue's capacity", limit.capacity);
   return new Declaration({
@@ -539,9 +552,9 @@ export const queue = <T>(
     source: `m.queue(${item.source}, { capacity: ${capacity} })`,
     libraryKind: "queue",
     count: listCount(item.count, capacity),
-    rest: { value: QueueValue.of<T>(capacity, []) },
+    rest: { value: QueueValue.of<Value>(capacity, []) },
     values: () => lists(item.values(), capacity).map((items) => QueueValue.of(capacity, items)),
-    has: (value): value is QueueValue<T> =>
+    has: (value): value is QueueValue<Value> =>
       value instanceof QueueValue &&
       value.capacity === capacity &&
       value.size <= capacity &&
@@ -606,12 +619,12 @@ export function lock(
   return owner === undefined ? plainLock() : ownedLock(owner);
 }
 
-const staged = <Stage extends string, T extends ModelValue>(
+const staged = <Stage extends string, Value extends ModelValue>(
   kind: string,
   stages: readonly Stage[],
-  at: (stage: Stage) => T,
-  has: (value: unknown) => value is T,
-): Declaration<T> => {
+  at: (stage: Stage) => Value,
+  has: (value: unknown) => value is Value,
+): Declaration<Value> => {
   const values = stages.map(at);
   return new Declaration({
     kind,
@@ -679,7 +692,7 @@ export const retry = (limit: { readonly max: number }): Declaration<RetryValue> 
   });
 };
 
-const itemsOf = <T>(over: Declaration<T, never> | Iterable<T>): readonly T[] =>
+const itemsOf = <Value>(over: Declaration<Value, never> | Iterable<Value>): readonly Value[] =>
   over instanceof Declaration ? over.values() : [...over];
 
 /**
@@ -687,16 +700,16 @@ const itemsOf = <T>(over: Declaration<T, never> | Iterable<T>): readonly T[] =>
  * sequence or queue. Over a map it is given `[key, value]` pairs. True when there is nothing to
  * test.
  */
-export const forall = <T>(
-  over: Declaration<T, never> | Iterable<T>,
-  test: (item: T) => boolean,
+export const forall = <Value>(
+  over: Declaration<Value, never> | Iterable<Value>,
+  test: (item: Value) => boolean,
 ): boolean => itemsOf(over).every((item) => test(item));
 
 /**
  * Whether `test` is true for some value of a declaration, or for some member of a set, sequence
  * or queue. Over a map it is given `[key, value]` pairs. False when there is nothing to test.
  */
-export const exists = <T>(
-  over: Declaration<T, never> | Iterable<T>,
-  test: (item: T) => boolean,
+export const exists = <Value>(
+  over: Declaration<Value, never> | Iterable<Value>,
+  test: (item: Value) => boolean,
 ): boolean => itemsOf(over).some((item) => test(item));

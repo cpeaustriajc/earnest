@@ -51,19 +51,19 @@ fn plain_values_print_as_the_report_shows_them() {
 #[test]
 fn collections_print_as_the_report_shows_them() {
     let mut symbols = Symbols::default();
-    let a = text(&mut symbols, "a");
-    let b = text(&mut symbols, "b");
-    let set = Value::set(BTreeSet::from([b.clone(), a.clone()]));
+    let first = text(&mut symbols, "a");
+    let second = text(&mut symbols, "b");
+    let set = Value::set(BTreeSet::from([second.clone(), first.clone()]));
     assert_eq!(symbols.show(&set), "{\"a\", \"b\"}");
-    let sequence = Value::seq(vec![b.clone(), a.clone()]);
+    let sequence = Value::seq(vec![second.clone(), first.clone()]);
     assert_eq!(symbols.show(&sequence), "[\"b\", \"a\"]");
     let map = Value::map(BTreeMap::from([
-        (a.clone(), Value::Int(1)),
-        (b, Value::Int(2)),
+        (first.clone(), Value::Int(1)),
+        (second, Value::Int(2)),
     ]));
     assert_eq!(symbols.show(&map), "{\"a\" -> 1, \"b\" -> 2}");
     let record = Value::record(vec![
-        (symbols.intern("name"), a),
+        (symbols.intern("name"), first),
         (symbols.intern("count"), Value::Int(3)),
     ]);
     assert_eq!(symbols.show(&record), "{name: \"a\", count: 3}");
@@ -91,22 +91,22 @@ fn a_label_drops_the_quotes_of_a_text_value_only_at_the_top() {
 #[test]
 fn values_become_the_json_the_output_documents() {
     let mut symbols = Symbols::default();
-    let a = text(&mut symbols, "a");
-    let b = text(&mut symbols, "b");
-    assert_eq!(symbols.json(&a), json!("a"));
+    let first = text(&mut symbols, "a");
+    let second = text(&mut symbols, "b");
+    assert_eq!(symbols.json(&first), json!("a"));
     assert_eq!(symbols.json(&Value::Int(12)), json!(12));
     assert_eq!(symbols.json(&Value::Bool(false)), json!(false));
     assert_eq!(symbols.json(&Value::Null), json!(null));
-    let set = Value::set(BTreeSet::from([a.clone(), b.clone()]));
+    let set = Value::set(BTreeSet::from([first.clone(), second.clone()]));
     assert_eq!(symbols.json(&set), json!(["a", "b"]));
-    let sequence = Value::seq(vec![b.clone(), a.clone()]);
+    let sequence = Value::seq(vec![second.clone(), first.clone()]);
     assert_eq!(symbols.json(&sequence), json!(["b", "a"]));
     let map = Value::map(BTreeMap::from([
-        (a.clone(), Value::Int(1)),
-        (b, Value::Null),
+        (first.clone(), Value::Int(1)),
+        (second, Value::Null),
     ]));
     assert_eq!(symbols.json(&map), json!([["a", 1], ["b", null]]));
-    let record = Value::record(vec![(symbols.intern("name"), a)]);
+    let record = Value::record(vec![(symbols.intern("name"), first)]);
     assert_eq!(symbols.json(&record), json!({ "name": "a" }));
 }
 
@@ -151,10 +151,10 @@ fn a_text_value_prints_on_one_line_and_can_be_read_back() {
 fn one_text_with_a_quote_and_a_comma_does_not_print_as_two_texts() {
     let mut symbols = Symbols::default();
     let one = text(&mut symbols, "a\", \"b");
-    let a = text(&mut symbols, "a");
-    let b = text(&mut symbols, "b");
+    let first = text(&mut symbols, "a");
+    let second = text(&mut symbols, "b");
     let single = Value::seq(vec![one]);
-    let pair = Value::seq(vec![a, b]);
+    let pair = Value::seq(vec![first, second]);
     assert_eq!(symbols.show(&single), r#"["a\", \"b"]"#);
     assert_eq!(symbols.show(&pair), r#"["a", "b"]"#);
 }

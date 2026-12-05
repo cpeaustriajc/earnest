@@ -16,30 +16,30 @@ const clock = () => {
     synced: m.boolean().initial(false),
   });
   const tick = m.action(Clock, "the hand moves on", {
-    changes: (s) => ({ hand: s.hand === 2 ? 0 : s.hand + 1 }),
+    changes: (state) => ({ hand: state.hand === 2 ? 0 : state.hand + 1 }),
   });
   const sync = m.action(Clock, "the clock syncs", {
     fair: true,
-    when: (s) => !s.synced && s.skew <= 5,
+    when: (state) => !state.synced && state.skew <= 5,
     changes: () => ({ synced: true }),
   });
   const behind = m.setup(Clock, "The clock runs 10 behind", { skew: -10 });
   const ahead = m.setup(Clock, "The clock runs 10 ahead", { skew: 10 });
-  const close = m.rule(Clock, "The clock is at most 5 behind", (s) => s.skew >= -5);
-  const syncs = m.eventually(Clock, "The clock syncs", { reaches: (s) => s.synced });
+  const close = m.rule(Clock, "The clock is at most 5 behind", (state) => state.skew >= -5);
+  const syncs = m.eventually(Clock, "The clock syncs", { reaches: (state) => state.synced });
   const goesRound = m.witness(Clock, "Three ticks come back to the top", {
     steps: [tick, tick, tick],
-    expect: (s) => s.hand === 0,
+    expect: (state) => state.hand === 0,
   });
   const catchesUp = m.witness(Clock, "A clock behind can sync", {
     setup: behind,
     steps: [sync],
-    expect: (s) => s.synced,
+    expect: (state) => state.synced,
   });
   const syncsAhead = m.witness(Clock, "A clock ahead can sync", {
     setup: ahead,
     steps: [sync],
-    expect: (s) => s.synced,
+    expect: (state) => state.synced,
   });
   return {
     Clock,
@@ -101,7 +101,7 @@ test("each setup has its own states and verdicts", () => {
 test("a setup turns several start states into one for each value of the other fields", () => {
   const Lift = m.model("Lift", { floor: m.int(0, 2), doors: m.boolean() });
   const open = m.action(Lift, "the doors open", {
-    when: (s) => !s.doors,
+    when: (state) => !state.doors,
     changes: () => ({ doors: true }),
   });
   const shut = m.setup(Lift, "The doors start shut", { doors: false });

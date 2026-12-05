@@ -8,15 +8,15 @@ interface Gate {
 
 type Push = "pay" | "push" | "enter";
 
-const gateMoves = (s: Gate): SearchMove<Gate, Push>[] => {
+const gateMoves = (state: Gate): SearchMove<Gate, Push>[] => {
   const moves: SearchMove<Gate, Push>[] = [];
-  if (!s.paid && s.gate === "Locked") {
-    moves.push({ move: "pay", next: { ...s, paid: true } });
+  if (!state.paid && state.gate === "Locked") {
+    moves.push({ move: "pay", next: { ...state, paid: true } });
   }
-  if (s.gate === "Locked") {
-    moves.push({ move: "push", next: { ...s, gate: "Open" } });
+  if (state.gate === "Locked") {
+    moves.push({ move: "push", next: { ...state, gate: "Open" } });
   }
-  if (s.gate === "Open") {
+  if (state.gate === "Open") {
     moves.push({ move: "enter", next: { gate: "Locked", paid: false } });
   }
   return moves;
@@ -24,13 +24,13 @@ const gateMoves = (s: Gate): SearchMove<Gate, Push>[] => {
 
 const gate = {
   starts: [{ gate: "Locked", paid: false }] satisfies Gate[],
-  key: (s: Gate) => `${s.gate};${s.paid}`,
+  key: (state: Gate) => `${state.gate};${state.paid}`,
   moves: gateMoves,
   rules: [
     {
       id: "locked",
       says: "The gate stays locked until the visitor pays",
-      holds: (s: Gate) => s.gate === "Locked" || s.paid,
+      holds: (state: Gate) => state.gate === "Locked" || state.paid,
     },
   ],
 };
@@ -38,7 +38,7 @@ const gate = {
 const counter = (top: number) => ({
   starts: [0],
   key: String,
-  moves: (n: number) => (n < top ? [{ move: "up", next: n + 1 }] : []),
+  moves: (count: number) => (count < top ? [{ move: "up", next: count + 1 }] : []),
 });
 
 const LOCKED: Gate = { gate: "Locked", paid: false };
@@ -68,21 +68,21 @@ test("the plain turnstile agrees with explore on the model it mirrors", () => {
     paid: m.boolean().initial(false),
   });
   const pay = m.action(Turnstile, "the visitor pays", {
-    when: (s) => !s.paid && s.gate === "Locked",
+    when: (state) => !state.paid && state.gate === "Locked",
     changes: () => ({ paid: true }),
   });
   const push = m.action(Turnstile, "the visitor pushes", {
-    when: (s) => s.gate === "Locked",
+    when: (state) => state.gate === "Locked",
     changes: () => ({ gate: "Open" }),
   });
   const enter = m.action(Turnstile, "the visitor walks through", {
-    when: (s) => s.gate === "Open",
+    when: (state) => state.gate === "Open",
     changes: () => ({ gate: "Locked", paid: false }),
   });
   const locked = m.rule(
     Turnstile,
     "The gate stays locked until the visitor pays",
-    (s) => s.gate === "Locked" || s.paid,
+    (state) => state.gate === "Locked" || state.paid,
   );
   const modelled = explore(Turnstile, { exports: { pay, push, enter, locked } });
   const plain = search(gate);
@@ -138,9 +138,9 @@ test("a state with no move that isEnd marks is not stuck, and isEnd is asked onl
   const asked: number[] = [];
   const found = search({
     ...counter(3),
-    isEnd: (n) => {
-      asked.push(n);
-      return n === 3;
+    isEnd: (count) => {
+      asked.push(count);
+      return count === 3;
     },
   });
   expect(found.status).toBe("pass");
@@ -152,7 +152,7 @@ test("a state limit leaves the search unfinished with the reason, and no rule ho
   const found = search({
     ...counter(9),
     maxStates: 2,
-    rules: [{ id: "small", says: "n stays below ten", holds: (n) => n < 10 }],
+    rules: [{ id: "small", says: "n stays below ten", holds: (count) => count < 10 }],
   });
   expect(found.status).toBe("unfinished");
   expect(found.reason).toBe("state limit of 2");
@@ -165,15 +165,15 @@ test("a state counted at the limit has its rules judged, though no move is asked
   const found = search({
     starts: [0],
     key: String,
-    moves: (n: number) => {
-      movesAsked.push(n);
+    moves: (count: number) => {
+      movesAsked.push(count);
       return [
-        { move: "one", next: n + 1 },
-        { move: "two", next: n + 2 },
+        { move: "one", next: count + 1 },
+        { move: "two", next: count + 2 },
       ];
     },
     maxStates: 3,
-    rules: [{ id: "notTwo", says: "n is never two", holds: (n) => n !== 2 }],
+    rules: [{ id: "notTwo", says: "n is never two", holds: (count) => count !== 2 }],
   });
   expect(found.status).toBe("fail");
   expect(found.reason).toBe("state limit of 3");
@@ -184,7 +184,7 @@ test("a state counted at the limit has its rules judged, though no move is asked
 test("states with the same key are one state", () => {
   const found = search({
     starts: [0, 4, 8],
-    key: (n: number) => String(n % 4),
+    key: (count: number) => String(count % 4),
     moves: () => [],
     isEnd: () => true,
   });
@@ -201,13 +201,13 @@ test("a state out of range is counted, not judged and not searched from", () => 
       {
         id: "seen",
         says: "every state is judged",
-        holds: (n) => {
-          judged.push(n);
+        holds: (count) => {
+          judged.push(count);
           return true;
         },
       },
     ],
-    outside: (n) => (n === 2 ? "n passes one" : null),
+    outside: (count) => (count === 2 ? "n passes one" : null),
   });
   expect(found.states).toBe(3);
   expect(judged).toStrictEqual([0, 1]);
@@ -231,8 +231,8 @@ test("a state out of range is counted, not judged and not searched from", () => 
 test("a search that finds nothing wrong passes and every rule holds", () => {
   const found = search({
     ...counter(3),
-    isEnd: (n) => n === 3,
-    rules: [{ id: "small", says: "n stays below four", holds: (n) => n < 4 }],
+    isEnd: (count) => count === 3,
+    rules: [{ id: "small", says: "n stays below four", holds: (count) => count < 4 }],
   });
   expect(found.status).toBe("pass");
   expect(found.states).toBe(4);

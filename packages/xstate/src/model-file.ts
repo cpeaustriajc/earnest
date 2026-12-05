@@ -70,7 +70,7 @@ const WIDTH = 100;
 
 const RESERVED = new Set([
   "m",
-  "s",
+  "state",
   "input",
   "State",
   "arguments",
@@ -137,21 +137,23 @@ const isName = (text: string): boolean => IDENTIFIER.test(text) && !RESERVED.has
 
 const isFieldName = (text: string): boolean => IDENTIFIER.test(text) && text !== "__proto__";
 
-const nameLike = (text: string): string => {
+const nameLike = (text: string, avoidsReserved = true): string => {
   const replaced = text.replace(/[^A-Za-z0-9_]/g, "_");
   const started = /^[A-Za-z_]/.test(replaced) ? replaced : `_${replaced}`;
-  return RESERVED.has(started) ? `${started}_` : started;
+  return avoidsReserved && RESERVED.has(started) ? `${started}_` : started;
 };
 
 class Names {
   readonly #taken: Set<string>;
+  readonly #avoidsReserved: boolean;
 
-  constructor(taken: Iterable<string>) {
+  constructor(taken: Iterable<string>, avoidsReserved = true) {
     this.#taken = new Set(taken);
+    this.#avoidsReserved = avoidsReserved;
   }
 
   claim(wanted: string): string {
-    const base = nameLike(wanted);
+    const base = nameLike(wanted, this.#avoidsReserved);
     let name = base;
     for (let count = 2; this.#taken.has(name); count += 1) {
       name = `${base}_${count}`;
@@ -352,7 +354,7 @@ const labelsOf = (machine: AnyStateMachine, configurations: readonly Configurati
       configuration === undefined
         ? []
         : Object.entries(configuration.history)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
             .map(([node, held]) => `${local(node)}: ${held.map(local).join(" + ")}`);
     return history.length === 0 ? `${bases[index]}` : `${bases[index]} (${history.join("; ")})`;
   });
@@ -574,7 +576,7 @@ const rendered = (value: Value, rendering: Rendering): string => {
   if (value.kind === "literal") {
     return value.text;
   }
-  return value.kind === "state" ? `s.${value.name}` : rendering.input(value.name);
+  return value.kind === "state" ? `state.${value.name}` : rendering.input(value.name);
 };
 
 const termsOf = ([atom, value]: Test, { root }: Rendering): readonly string[] => {
@@ -685,7 +687,7 @@ const helperOf = (
   const parameterOf = (input: string): string =>
     parameters.find((parameter) => parameter.input === input)?.name ?? input;
   const rendering: Rendering = {
-    root: (atom) => (atom.scope === "state" ? `s.${atom.name}` : parameterOf(atom.name)),
+    root: (atom) => (atom.scope === "state" ? `state.${atom.name}` : parameterOf(atom.name)),
     input: parameterOf,
   };
   const used = parameters.filter(({ input }) =>
@@ -703,7 +705,7 @@ const helperOf = (
   return {
     text: [head, ...lines, `  return ${rendered(table.fallback, rendering)};`, "};"].join("\n"),
     written: {
-      expression: `${name}(${used.map(({ input }) => (input === null ? "s" : `input.${input}`)).join(", ")})`,
+      expression: `${name}(${used.map(({ input }) => (input === null ? "state" : `input.${input}`)).join(", ")})`,
       usesState: used.some(({ input }) => input === null),
       usesInput: used.some(({ input }) => input !== null),
     },
@@ -711,7 +713,7 @@ const helperOf = (
 };
 
 const INLINE: Rendering = {
-  root: (atom) => (atom.scope === "state" ? `s.${atom.name}` : `input.${atom.name}`),
+  root: (atom) => (atom.scope === "state" ? `state.${atom.name}` : `input.${atom.name}`),
   input: (name) => `input.${name}`,
 };
 
@@ -745,13 +747,41 @@ const writeTable = (
 const arrow = (uses: readonly Written[], body: string): string => {
   const state = uses.some(({ usesState }) => usesState);
   const input = uses.some(({ usesInput }) => usesInput);
-  const parameters = input ? (state ? "(s, input)" : "(_, input)") : state ? "(s)" : "()";
+  const parameters = input ? (state ? "(state, input)" : "(_, input)") : state ? "(state)" : "()";
   return `${parameters} => ${body}`;
+};
+
+const ARROW_TO_CALL = /^(\([^()]*\)) => ([\w$.]+\([^\n]*\))$/;
+
+const huggedArrowLines = (head: string, items: readonly string[], tail: string): string | null => {
+  const last = items.at(-1);
+  const arrowParts = last === undefined ? null : ARROW_TO_CALL.exec(last);
+  if (arrowParts === null) {
+    return null;
+  }
+  const [, parameters, body] = arrowParts;
+  const leading = items
+    .slice(0, -1)
+    .map((item) => `${item}, `)
+    .join("");
+  const firstLine = `${head}${leading}${parameters} =>`;
+  const bodyLine = `  ${body},`;
+  if (firstLine.length > WIDTH || bodyLine.length > WIDTH) {
+    return null;
+  }
+  return `${firstLine}\n${bodyLine}\n${tail}`;
 };
 
 const callLines = (head: string, items: readonly string[], tail: string): string => {
   const line = `${head}${items.join(", ")}${tail}`;
-  return line.length <= WIDTH ? line : `${head}\n  ${items.join(",\n  ")},\n${tail}`;
+  if (line.length <= WIDTH) {
+    return line;
+  }
+  const hugged = huggedArrowLines(head, items, tail);
+  if (hugged !== null) {
+    return hugged;
+  }
+  return `${head}\n  ${items.join(",\n  ")},\n${tail}`;
 };
 
 interface Reaching {
@@ -1054,7 +1084,10 @@ const write = (
   }
 
   const labels = labelsOf(machine, configurations);
-  const fieldNames = new Names(context.map(({ name }) => name));
+  const fieldNames = new Names(
+    context.map(({ name }) => name),
+    false,
+  );
   const control = fieldNames.claim("state");
   const threwField = threw.some(({ throw: { part } }) => part === "transition")
     ? fieldNames.claim("threw")
@@ -1091,7 +1124,7 @@ const write = (
 
   const helpers: string[] = [];
   const declarationConsts: string[] = [];
-  const stateParameter: Parameter = { name: "s", type: "State", input: null };
+  const stateParameter: Parameter = { name: "state", type: "State", input: null };
 
   const actionTexts = events.flatMap(({ type, inputs, payloads }, kind) => {
     const id = actionIds[kind] ?? type;

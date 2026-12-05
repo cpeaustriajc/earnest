@@ -26,8 +26,8 @@ export { div, mapOf, rem, seqOf, setOf, some } from "./values.ts";
  * `type State = m.Infer<typeof Cart>` and `type Press = m.Infer<typeof Press>`.
  */
 export type Infer<Declared> =
-  Declared extends Model<infer F extends Fields>
-    ? StateOf<F>
-    : Declared extends Declaration<infer T, infer _In>
-      ? T
+  Declared extends Model<infer DeclaredFields extends Fields>
+    ? StateOf<DeclaredFields>
+    : Declared extends Declaration<infer Value, infer _In>
+      ? Value
       : never;

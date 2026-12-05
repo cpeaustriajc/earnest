@@ -4,7 +4,7 @@ use earnest_value::{Domain, Value};
 
 pub(crate) struct Stage {
     pub(crate) sketch: Sketch,
-    pub(crate) n: Expr,
+    pub(crate) number: Expr,
     pub(crate) flag: Expr,
     pub(crate) maybe: Expr,
     pub(crate) seen: Expr,
@@ -16,7 +16,7 @@ pub(crate) struct Stage {
 
 pub(crate) fn stage() -> Stage {
     let mut sketch = Sketch::new("Stage");
-    let n = sketch.number("n", 0, 3, 0);
+    let number = sketch.number("n", 0, 3, 0);
     let flag = sketch.field("flag", Domain::Bool, vec![Value::Bool(false)]);
     let maybe = sketch.field("maybe", Domain::Optional(boxed(SMALL)), vec![Value::Null]);
     let seen = sketch.field("seen", Domain::Set(boxed(SMALL)), Vec::new());
@@ -49,7 +49,7 @@ pub(crate) fn stage() -> Stage {
     );
     Stage {
         sketch,
-        n,
+        number,
         flag,
         maybe,
         seen,
@@ -77,13 +77,13 @@ fn not_is_the_negation_sign() {
 #[test]
 fn negate_is_the_minus_sign() {
     let stage = stage();
-    assert_eq!(stage.sketch.shown(one(Op::Negate, &stage.n)), "(-n)");
+    assert_eq!(stage.sketch.shown(one(Op::Negate, &stage.number)), "(-n)");
 }
 
 #[test]
 fn a_present_optional_is_a_tuple_of_the_value() {
     let stage = stage();
-    assert_eq!(stage.sketch.shown(one(Op::SomeOf, &stage.n)), "<<n>>");
+    assert_eq!(stage.sketch.shown(one(Op::SomeOf, &stage.number)), "<<n>>");
 }
 
 #[test]
@@ -99,12 +99,12 @@ fn unwrapping_reads_the_first_item_of_the_tuple() {
 fn equal_and_differ_are_the_two_equality_signs() {
     let first = stage();
     assert_eq!(
-        first.sketch.shown(two(Op::Equal, &first.n, int(1))),
+        first.sketch.shown(two(Op::Equal, &first.number, int(1))),
         "(n = 1)"
     );
     let second = stage();
     assert_eq!(
-        second.sketch.shown(two(Op::Differ, &second.n, int(1))),
+        second.sketch.shown(two(Op::Differ, &second.number, int(1))),
         "(n # 1)"
     );
 }
@@ -135,7 +135,9 @@ fn each_order_has_its_sign() {
     for (order, expected) in signs {
         let stage = stage();
         assert_eq!(
-            stage.sketch.shown(two(Op::Order(order), &stage.n, int(1))),
+            stage
+                .sketch
+                .shown(two(Op::Order(order), &stage.number, int(1))),
             expected
         );
     }
@@ -151,7 +153,9 @@ fn sum_difference_and_product_have_their_signs() {
     for (math, expected) in signs {
         let stage = stage();
         assert_eq!(
-            stage.sketch.shown(two(Op::Math(math), &stage.n, int(2))),
+            stage
+                .sketch
+                .shown(two(Op::Math(math), &stage.number, int(2))),
             expected
         );
     }
@@ -162,7 +166,7 @@ fn a_remainder_goes_through_the_helper_that_faults_where_the_engine_does() {
     let mut stage = stage();
     stage
         .sketch
-        .rule("odd", two(Op::Math(Math::Remainder), &stage.n, int(2)));
+        .rule("odd", two(Op::Math(Math::Remainder), &stage.number, int(2)));
     let module = stage.sketch.written().module;
     assert!(
         module.contains("    InRange => ((~((n >= 0) /\\ (2 >= 1))) \\/ Remainder(n, 2))\n"),
@@ -183,7 +187,7 @@ fn a_division_is_a_fault_where_the_engine_has_one() {
     let mut stage = stage();
     stage
         .sketch
-        .rule("half", two(Op::Math(Math::Divide), &stage.n, int(2)));
+        .rule("half", two(Op::Math(Math::Divide), &stage.number, int(2)));
     let module = stage.sketch.written().module;
     assert!(module.contains("Division(n, 2)"), "{module}");
     assert_eq!(
@@ -404,7 +408,9 @@ fn an_operation_without_its_arguments_stops_the_checker_instead_of_guessing() {
     );
     let second = stage();
     assert_eq!(
-        second.sketch.shown(Expr::Apply(Op::Equal, vec![second.n])),
+        second
+            .sketch
+            .shown(Expr::Apply(Op::Equal, vec![second.number])),
         "Fault(\"the TLA+ export does not know an operation that lacks its second argument\")"
     );
     let mut third = stage();
@@ -429,7 +435,11 @@ fn a_native_remainder_truncates_with_any_sign_and_faults_on_zero_only() {
     let mut stage = stage();
     stage.sketch.rule(
         "odd",
-        two(Op::Math(Math::TruncatedRemainder(None)), &stage.n, int(-2)),
+        two(
+            Op::Math(Math::TruncatedRemainder(None)),
+            &stage.number,
+            int(-2),
+        ),
     );
     let module = stage.sketch.written().module;
     assert!(
@@ -454,7 +464,7 @@ fn a_native_division_truncates_with_any_sign_and_faults_on_zero_only() {
     let mut stage = stage();
     stage.sketch.rule(
         "half",
-        two(Op::Math(Math::TruncatedDivide), &stage.n, int(-2)),
+        two(Op::Math(Math::TruncatedDivide), &stage.number, int(-2)),
     );
     let module = stage.sketch.written().module;
     assert!(
@@ -482,7 +492,7 @@ fn a_remainder_of_a_small_signed_type_faults_on_its_smallest_number_over_minus_o
         "odd",
         two(
             Op::Math(Math::TruncatedRemainder(Some(ty))),
-            &stage.n,
+            &stage.number,
             int(-1),
         ),
     );

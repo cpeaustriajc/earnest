@@ -10,8 +10,8 @@ export const Cart = m.model("Cart", {
 });
 
 export const press = m.action(Cart, "the buyer presses Add", {
-  changes: (s) => {
-    if (s.count === 0) {
+  changes: (state) => {
+    if (state.count === 0) {
       return { cta: "Adding", basket: 1 };
     }
     return { cta: "Add" };

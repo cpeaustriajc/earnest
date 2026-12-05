@@ -7,45 +7,45 @@ export const Gate = m.model("Gate", {
 });
 
 export const blink = m.action(Gate, "the light blinks while nobody has paid", {
-	when: (s) => !s.paid,
-	changes: (s) => ({ light: !s.light }),
+	when: (state) => !state.paid,
+	changes: (state) => ({ light: !state.light }),
 });
 
 export const pay = m.action(Gate, "the visitor pays", {
-	when: (s) => !s.paid && s.door === "Locked",
+	when: (state) => !state.paid && state.door === "Locked",
 	changes: () => ({ paid: true }),
 	fair: true,
 });
 
 export const push = m.action(Gate, "the visitor pushes", {
-	when: (s) => s.paid && s.door === "Locked",
+	when: (state) => state.paid && state.door === "Locked",
 	changes: () => ({ door: "Open" }),
 });
 
 export const enter = m.action(Gate, "the visitor walks through", {
-	when: (s) => s.door === "Open",
+	when: (state) => state.door === "Open",
 	changes: () => ({ door: "Locked", paid: false }),
 });
 
 export const opens = m.eventually(Gate, "Every run comes to an open gate", {
-	reaches: (s) => s.door === "Open",
+	reaches: (state) => state.door === "Open",
 });
 
 export const opens_once_paid = m.eventually(Gate, "Once the visitor pays, the gate opens", {
-	after: (s) => s.paid,
-	reaches: (s) => s.door === "Open",
+	after: (state) => state.paid,
+	reaches: (state) => state.door === "Open",
 });
 
 export const lit_and_paid = m.eventually(Gate, "Every run comes to a paid gate with the light on", {
-	reaches: (s) => s.paid && s.light,
+	reaches: (state) => state.paid && state.light,
 });
 
 export const pay_then_push = m.witness(Gate, "Pay, then push: the gate opens", {
 	steps: [pay, push],
-	expect: (s) => s.door === "Open",
+	expect: (state) => state.door === "Open",
 });
 
 export const push_first = m.witness(Gate, "Push before paying: the gate opens", {
 	steps: [push],
-	expect: (s) => s.door === "Open",
+	expect: (state) => state.door === "Open",
 });

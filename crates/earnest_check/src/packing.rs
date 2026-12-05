@@ -223,8 +223,13 @@ impl<'e> Causes<'e> {
             Expr::Apply(Op::Map(MapOp::Set | MapOp::Replace | MapOp::Once), _) | Expr::MapOf(_) => {
                 Some(UpdateCause::MapGrowth)
             }
-            Expr::And(a, b) | Expr::Or(a, b) => self.of(a).or_else(|| self.of(b)),
-            Expr::Choose(c, a, b) => self.of(c).or_else(|| self.of(a)).or_else(|| self.of(b)),
+            Expr::And(left, right) | Expr::Or(left, right) => {
+                self.of(left).or_else(|| self.of(right))
+            }
+            Expr::Choose(condition, then_branch, else_branch) => self
+                .of(condition)
+                .or_else(|| self.of(then_branch))
+                .or_else(|| self.of(else_branch)),
             Expr::Bind { slot, value, body } if reads_slot(body, *slot) => {
                 self.bound.push((*slot, value));
                 let found = self.of(body);

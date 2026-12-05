@@ -8,48 +8,48 @@ export const Party = m.model("Party", {
 
 export const arrive = m.action(Party, "a guest arrives", {
 	input: { guest: Guest },
-	when: (s, { guest }) => !s.inside.has(guest) && (guest === "Ann" || s.inside.has("Ann")),
-	changes: (s, { guest }) => ({ inside: s.inside.add(guest) }),
+	when: (state, { guest }) => !state.inside.has(guest) && (guest === "Ann" || state.inside.has("Ann")),
+	changes: (state, { guest }) => ({ inside: state.inside.add(guest) }),
 });
 
 export const leave = m.action(Party, "a guest leaves", {
 	input: { guest: Guest },
-	when: (s, { guest }) => s.inside.has(guest),
-	changes: (s, { guest }) => ({ inside: s.inside.delete(guest) }),
+	when: (state, { guest }) => state.inside.has(guest),
+	changes: (state, { guest }) => ({ inside: state.inside.delete(guest) }),
 });
 
 export const algebra = m.rule(
 	Party,
 	"Union, intersection, difference and subset agree with membership",
-	(s) =>
-		s.inside.union(m.setOf("Ann")).has("Ann") &&
-		s.inside.intersect(m.setOf("Ann")).size <= 1 &&
-		s.inside.subtract(s.inside).isEmpty &&
-		s.inside.isSubset(m.setOf("Ann", "Bob")),
+	(state) =>
+		state.inside.union(m.setOf("Ann")).has("Ann") &&
+		state.inside.intersect(m.setOf("Ann")).size <= 1 &&
+		state.inside.subtract(state.inside).isEmpty &&
+		state.inside.isSubset(m.setOf("Ann", "Bob")),
 );
 
 export const members = m.rule(
 	Party,
 	"Every, some and filter see exactly the guests inside",
-	(s) =>
-		s.inside.every((guest) => s.inside.has(guest)) &&
-		(s.inside.isEmpty || s.inside.some((guest) => guest === "Ann" || guest === "Bob")) &&
-		s.inside.filter((guest) => guest === "Ann").size <= 1,
+	(state) =>
+		state.inside.every((guest) => state.inside.has(guest)) &&
+		(state.inside.isEmpty || state.inside.some((guest) => guest === "Ann" || guest === "Bob")) &&
+		state.inside.filter((guest) => guest === "Ann").size <= 1,
 );
 
 export const counted = m.rule(
 	Party,
 	"The size counts the guests inside",
-	(s) =>
-		m.forall(Guest, (guest) => !s.inside.has(guest) || s.inside.size >= 1) &&
-		(m.exists(Guest, (guest) => !s.inside.has(guest)) || s.inside.size === 2) &&
-		m.forall(s.inside, (guest) => guest === "Ann" || guest === "Bob"),
+	(state) =>
+		m.forall(Guest, (guest) => !state.inside.has(guest) || state.inside.size >= 1) &&
+		(m.exists(Guest, (guest) => !state.inside.has(guest)) || state.inside.size === 2) &&
+		m.forall(state.inside, (guest) => guest === "Ann" || guest === "Bob"),
 );
 
 export const alone = m.rule(
 	Party,
 	"Ann and Bob are never inside together",
-	(s) => !(s.inside.has("Ann") && s.inside.has("Bob")),
+	(state) => !(state.inside.has("Ann") && state.inside.has("Bob")),
 );
 
 export type State = m.Infer<typeof Party>;

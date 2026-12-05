@@ -435,10 +435,10 @@ mod tests {
             .collect()
     }
 
-    fn row(store: &Store, a: i64, b: i64) -> Vec<u64> {
+    fn row(store: &Store, first: i64, second: i64) -> Vec<u64> {
         let mut row = Vec::new();
         assert!(
-            store.encode(&[Value::Int(a), Value::Int(b)], &mut row),
+            store.encode(&[Value::Int(first), Value::Int(second)], &mut row),
             "both in the domain"
         );
         row
@@ -450,8 +450,8 @@ mod tests {
             for lookup in [Lookup::Id, Lookup::Presence] {
                 let case = format!("highest {highest}, {lookup:?}");
                 let mut store = Store::new(&fields(highest), 100, lookup);
-                for (a, b) in [(1, 2), (2, 1), (highest, highest)] {
-                    let row = row(&store, a, b);
+                for (first, second) in [(1, 2), (2, 1), (highest, highest)] {
+                    let row = row(&store, first, second);
                     let hash = hash_words(&row);
                     assert!(
                         matches!(store.place(&row, hash, None, 100), Placed::New(_)),

@@ -64,10 +64,10 @@ test("a counter that grows forever stops at the first count out of range, as exp
 
   const Tally = m.model("Tally", { count: m.int(0, 3).initial(0) });
   const add = m.action(Tally, "the clerk adds one", {
-    when: (s) => s.count <= 3,
-    changes: (s) => ({ count: s.count + 1 }),
+    when: (state) => state.count <= 3,
+    changes: (state) => ({ count: state.count + 1 }),
   });
-  const rule = m.rule(Tally, "The count is never below zero", (s) => s.count >= 0);
+  const rule = m.rule(Tally, "The count is never below zero", (state) => state.count >= 0);
   const explored = explore(Tally, { exports: { add, bounded: rule } });
   expect({
     status: explored.status,

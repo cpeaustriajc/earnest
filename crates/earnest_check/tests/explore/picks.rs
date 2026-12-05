@@ -197,15 +197,15 @@ fn the_state_limit_met_while_an_action_tries_its_items_leaves_the_search_unfinis
 #[test]
 fn a_set_that_is_not_a_set_is_a_fault_of_the_action() {
     let mut sketch = Sketch::new();
-    let n = sketch.field("n", Domain::Any, vec![Value::Int(0)]);
+    let number = sketch.field("n", Domain::Any, vec![Value::Int(0)]);
     sketch.action_with(
         "go",
         &[("who", Vec::new())],
         yes(),
-        &[(&n, Expr::Local(WHO))],
+        &[(&number, Expr::Local(WHO))],
     );
     sketch.end("anywhere", yes());
-    let model = picked(sketch.model(), &[(0, WHO, n)]);
+    let model = picked(sketch.model(), &[(0, WHO, number)]);
     let outcome = explore(&model, &Limits::default());
     assert_eq!(outcome.status, Status::Fail);
     let fault = outcome

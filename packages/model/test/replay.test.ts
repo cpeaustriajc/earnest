@@ -3,17 +3,20 @@ import { type Named, explore, m, replay } from "@earnestjs/model";
 import * as cart from "./models/cart.model.ts";
 import * as turnstile from "./models/turnstile.model.ts";
 
-const n = (value: number): Named[] => [{ name: "n", value }];
+const namedN = (value: number): Named[] => [{ name: "n", value }];
 
 const hops = () => {
   const Hops = m.model("Hops", { n: m.int(0, 5).initial(0) });
-  const one = m.action(Hops, "add one", { when: (s) => s.n < 5, changes: (s) => ({ n: s.n + 1 }) });
-  const two = m.action(Hops, "add two", {
-    when: (s) => s.n <= 3,
-    changes: (s) => ({ n: s.n + 2 }),
+  const one = m.action(Hops, "add one", {
+    when: (state) => state.n < 5,
+    changes: (state) => ({ n: state.n + 1 }),
   });
-  const belowFour = m.rule(Hops, "n stays below four", (s) => s.n < 4);
-  const atFive = m.end(Hops, "n is five", (s) => s.n === 5);
+  const two = m.action(Hops, "add two", {
+    when: (state) => state.n <= 3,
+    changes: (state) => ({ n: state.n + 2 }),
+  });
+  const belowFour = m.rule(Hops, "n stays below four", (state) => state.n < 4);
+  const atFive = m.end(Hops, "n is five", (state) => state.n === 5);
   return { Hops, one, two, belowFour, atFive };
 };
 
@@ -36,11 +39,11 @@ const cartPressed = (by: string, keyboardAdd: boolean): Named[] => [
 test("a path is applied one action at a time and gives every state on the way", () => {
   const { Hops, ...exports } = hops();
   const path = {
-    start: n(0),
+    start: namedN(0),
     steps: [
-      { action: "two", state: n(2) },
-      { action: "one", state: n(3) },
-      { action: "two", state: n(5) },
+      { action: "two", state: namedN(2) },
+      { action: "one", state: namedN(3) },
+      { action: "two", state: namedN(5) },
     ],
   };
   expect(replay(Hops, path, { exports })).toStrictEqual([{ n: 0 }, { n: 2 }, { n: 3 }, { n: 5 }]);
@@ -66,12 +69,12 @@ test("a path through the turnstile gives every state on the way", () => {
 
 test("a path with no steps gives its start state", () => {
   const { Hops } = hops();
-  expect(replay(Hops, { start: n(0), steps: [] })).toStrictEqual([{ n: 0 }]);
+  expect(replay(Hops, { start: namedN(0), steps: [] })).toStrictEqual([{ n: 0 }]);
 });
 
 test("without exports a step is matched by its label", () => {
   const { Hops } = hops();
-  const path = { start: n(0), steps: [{ action: "two", label: "add two", state: n(2) }] };
+  const path = { start: namedN(0), steps: [{ action: "two", label: "add two", state: namedN(2) }] };
   expect(replay(Hops, path)).toStrictEqual([{ n: 0 }, { n: 2 }]);
 });
 
@@ -109,10 +112,10 @@ test("collections come back in JSON form, and a set may be listed in any order",
   });
   const see = m.action(Seen, "a letter is seen", {
     input: { letter: Letter },
-    changes: (s, { letter }) => ({
-      seen: s.seen.add(letter),
-      order: s.order.push(letter),
-      count: s.count.set(letter, (s.count.get(letter) ?? 0) + 1),
+    changes: (state, { letter }) => ({
+      seen: state.seen.add(letter),
+      order: state.order.push(letter),
+      count: state.count.set(letter, (state.count.get(letter) ?? 0) + 1),
     }),
   });
   const empty: Named[] = [
@@ -165,7 +168,7 @@ test("collections come back in JSON form, and a set may be listed in any order",
 
 test("a path that does not begin at a start state is refused", () => {
   const { Hops, ...exports } = hops();
-  expect(() => replay(Hops, { start: n(1), steps: [] }, { exports })).toThrow(
+  expect(() => replay(Hops, { start: namedN(1), steps: [] }, { exports })).toThrow(
     /Hops: the path does not begin at a start state of the model/,
   );
 });
@@ -175,7 +178,7 @@ test("a start that leaves out a field, names a stranger or has the wrong kind is
   expect(() => replay(Hops, { start: [], steps: [] })).toThrow(
     /the start of the path has no value for `n`/,
   );
-  expect(() => replay(Hops, { start: [...n(0), { name: "m", value: 0 }], steps: [] })).toThrow(
+  expect(() => replay(Hops, { start: [...namedN(0), { name: "m", value: 0 }], steps: [] })).toThrow(
     /the start of the path names `m`, which is not declared/,
   );
   expect(() => replay(Hops, { start: [{ name: "n", value: [0] }], steps: [] })).toThrow(
@@ -185,7 +188,7 @@ test("a start that leaves out a field, names a stranger or has the wrong kind is
 
 test("a step that names no action of the model is refused", () => {
   const { Hops, ...exports } = hops();
-  const path = { start: n(0), steps: [{ action: "three", state: n(3) }] };
+  const path = { start: namedN(0), steps: [{ action: "three", state: namedN(3) }] };
   expect(() => replay(Hops, path, { exports })).toThrow(
     /Hops: step 1 \(three\): the model has no action with this id or label/,
   );
@@ -195,7 +198,10 @@ test("a label shared by two actions is refused when there are no exports to tell
   const Twins = m.model("Twins", { n: m.int(0, 3).initial(0) });
   const first = m.action(Twins, "n changes", { changes: () => ({ n: 1 }) });
   const second = m.action(Twins, "n changes", { changes: () => ({ n: 2 }) });
-  const path = { start: n(0), steps: [{ action: "second", label: "n changes", state: n(2) }] };
+  const path = {
+    start: namedN(0),
+    steps: [{ action: "second", label: "n changes", state: namedN(2) }],
+  };
   expect(() => replay(Twins, path)).toThrow(/step 1 \(second\): more than one action matches/);
   expect(replay(Twins, path, { exports: { first, second } })).toStrictEqual([{ n: 0 }, { n: 2 }]);
 });
@@ -203,11 +209,11 @@ test("a label shared by two actions is refused when there are no exports to tell
 test("a step whose when is false is refused", () => {
   const { Hops, ...exports } = hops();
   const path = {
-    start: n(0),
+    start: namedN(0),
     steps: [
-      { action: "two", state: n(2) },
-      { action: "two", state: n(4) },
-      { action: "two", state: n(6) },
+      { action: "two", state: namedN(2) },
+      { action: "two", state: namedN(4) },
+      { action: "two", state: namedN(6) },
     ],
   };
   expect(() => replay(Hops, path, { exports })).toThrow(
@@ -217,7 +223,7 @@ test("a step whose when is false is refused", () => {
 
 test("a step whose state differs from what the action gives is refused", () => {
   const { Hops, ...exports } = hops();
-  const path = { start: n(0), steps: [{ action: "two", state: n(3) }] };
+  const path = { start: namedN(0), steps: [{ action: "two", state: namedN(3) }] };
   expect(() => replay(Hops, path, { exports })).toThrow(
     /Hops: step 1 \(two\): the state after the action differs from the path: `n` is 2 but the path has 3/,
   );
@@ -255,7 +261,7 @@ test("a step whose action can't be evaluated is refused", () => {
       .initial(null),
   });
   const age = m.action(People, "a year passes", {
-    changes: (s) => ({ who: assumedPresent(s.who) ? { age: s.who.age + 1 } : null }),
+    changes: (state) => ({ who: assumedPresent(state.who) ? { age: state.who.age + 1 } : null }),
   });
   const nobody: Named[] = [{ name: "who", value: null }];
   const path = { start: nobody, steps: [{ action: "age", state: nobody }] };
@@ -266,7 +272,7 @@ test("a step whose action can't be evaluated is refused", () => {
 
 test("a path may end out of range, and nothing can follow that state", () => {
   const Climb = m.model("Climb", { n: m.int(0, 2).initial(0) });
-  const up = m.action(Climb, "n goes up", { changes: (s) => ({ n: s.n + 1 }) });
+  const up = m.action(Climb, "n goes up", { changes: (state) => ({ n: state.n + 1 }) });
   const exports = { up };
   const [finding] = explore(Climb, { exports }).findings;
   assert.ok(finding);
@@ -278,7 +284,7 @@ test("a path may end out of range, and nothing can follow that state", () => {
   ]);
   const further = {
     start: finding.path.start,
-    steps: [...finding.path.steps, { action: "up", state: n(4) }],
+    steps: [...finding.path.steps, { action: "up", state: namedN(4) }],
   };
   expect(() => replay(Climb, further, { exports })).toThrow(
     /Climb: step 4 \(up\): the state before it is out of range at `n`, so no action can follow/,
@@ -288,12 +294,12 @@ test("a path may end out of range, and nothing can follow that state", () => {
 test("a path of a setup begins at the setup's start state when the setup is passed", () => {
   const { Hops, ...exports } = hops();
   const high = m.setup(Hops, "n starts at three", { n: 3 });
-  const path = { start: n(3), steps: [{ action: "two", state: n(5) }] };
+  const path = { start: namedN(3), steps: [{ action: "two", state: namedN(5) }] };
   expect(replay(Hops, path, { exports, setup: high })).toStrictEqual([{ n: 3 }, { n: 5 }]);
   expect(() => replay(Hops, path, { exports })).toThrow(
     "Hops: the path does not begin at a start state of the model",
   );
-  expect(() => replay(Hops, { start: n(0), steps: [] }, { exports, setup: high })).toThrow(
+  expect(() => replay(Hops, { start: namedN(0), steps: [] }, { exports, setup: high })).toThrow(
     "Hops: the path does not begin at a start state of the setup",
   );
 });
@@ -312,7 +318,7 @@ test("a setup of another model is refused", () => {
   const { Hops } = hops();
   const { Hops: Other } = hops();
   const elsewhere = m.setup(Other, "n starts at one", { n: 1 });
-  expect(() => replay(Hops, { start: n(1), steps: [] }, { setup: elsewhere })).toThrow(
+  expect(() => replay(Hops, { start: namedN(1), steps: [] }, { setup: elsewhere })).toThrow(
     "Hops: the setup given to replay is not one declared on this model",
   );
 });

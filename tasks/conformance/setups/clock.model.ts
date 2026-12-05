@@ -7,21 +7,21 @@ export const Clock = m.model("Clock", {
 
 export const drift = m.action(Clock, "the clock drifts by a second", {
 	input: { by: m.oneOf([-1, 1]) },
-	when: (s, { by }) => !s.synced && s.skew + by >= -2 && s.skew + by <= 2,
-	changes: (s, { by }) => ({ skew: s.skew + by }),
+	when: (state, { by }) => !state.synced && state.skew + by >= -2 && state.skew + by <= 2,
+	changes: (state, { by }) => ({ skew: state.skew + by }),
 });
 
 export const sync = m.action(Clock, "the clock is synced", {
-	when: (s) => !s.synced,
+	when: (state) => !state.synced,
 	changes: () => ({ skew: 0, synced: true }),
 });
 
-export const done = m.end(Clock, "A synced clock is done", (s) => s.synced);
+export const done = m.end(Clock, "A synced clock is done", (state) => state.synced);
 
-export const shows_zero = m.rule(Clock, "A synced clock shows no skew", (s) => !s.synced || s.skew === 0);
+export const shows_zero = m.rule(Clock, "A synced clock shows no skew", (state) => !state.synced || state.skew === 0);
 
 export const syncs = m.eventually(Clock, "Every run comes to a synced clock", {
-	reaches: (s) => s.synced,
+	reaches: (state) => state.synced,
 });
 
 export const behind = m.setup(Clock, "The clock runs two seconds behind", { skew: -2 });
@@ -30,11 +30,11 @@ export const synced_already = m.setup(Clock, "The clock starts synced", { synced
 
 export const drifts_ahead = m.witness(Clock, "A second ahead after one drift", {
 	steps: [m.step(drift, { by: 1 })],
-	expect: (s) => s.skew === 1,
+	expect: (state) => state.skew === 1,
 });
 
 export const catches_up = m.witness(Clock, "Behind, it drifts forward and is synced", {
 	setup: behind,
 	steps: [m.step(drift, { by: 1 }), sync],
-	expect: (s) => s.skew === 0 && s.synced,
+	expect: (state) => state.skew === 0 && state.synced,
 });

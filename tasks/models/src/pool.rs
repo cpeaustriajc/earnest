@@ -17,9 +17,9 @@ enum Phase {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 enum Job {
-    A,
-    B,
-    C,
+    First,
+    Second,
+    Third,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
@@ -76,11 +76,11 @@ struct Pool {
     #[initial(0)]
     leaving: u8,
     #[initial(Task { phase: Phase::Waiting, levels: 0, loan: 0, busy: 0, parts: 0, taken: 0, spread: false, polled: false })]
-    a: Task,
+    first_task: Task,
     #[initial(Task { phase: Phase::Waiting, levels: 0, loan: 0, busy: 0, parts: 0, taken: 0, spread: false, polled: false })]
-    b: Task,
+    second_task: Task,
     #[initial(Task { phase: Phase::Waiting, levels: 0, loan: 0, busy: 0, parts: 0, taken: 0, spread: false, polled: false })]
-    c: Task,
+    third_task: Task,
 }
 
 fn absent() -> Task {
@@ -117,11 +117,11 @@ fn pick(job: Job, slot: Job, changed: &Task, kept: &Task) -> Task {
 }
 
 fn lent(pool: &Pool) -> u8 {
-    pool.a.loan + pool.b.loan + pool.c.loan
+    pool.first_task.loan + pool.second_task.loan + pool.third_task.loan
 }
 
 fn on_their_own_model(pool: &Pool) -> u8 {
-    running(&pool.a) + running(&pool.b) + running(&pool.c)
+    running(&pool.first_task) + running(&pool.second_task) + running(&pool.third_task)
 }
 
 fn waits(task: &Task) -> u8 {
@@ -133,7 +133,7 @@ fn waits(task: &Task) -> u8 {
 }
 
 fn waiting(pool: &Pool) -> u8 {
-    waits(&pool.a) + waits(&pool.b) + waits(&pool.c)
+    waits(&pool.first_task) + waits(&pool.second_task) + waits(&pool.third_task)
 }
 
 fn stage(pool: &Pool) -> Stage {
@@ -197,12 +197,12 @@ impl Pool {
     }
 
     fn task(&self, job: Job) -> Task {
-        if job == Job::A {
-            self.a.clone()
-        } else if job == Job::B {
-            self.b.clone()
+        if job == Job::First {
+            self.first_task.clone()
+        } else if job == Job::Second {
+            self.second_task.clone()
         } else {
-            self.c.clone()
+            self.third_task.clone()
         }
     }
 
@@ -218,8 +218,8 @@ impl Pool {
             opened: true,
             idle: self.threads() - crew,
             claiming: crew,
-            c: if self.tasks() == 3 {
-                self.c.clone()
+            third_task: if self.tasks() == 3 {
+                self.third_task.clone()
             } else {
                 absent()
             },
@@ -231,11 +231,11 @@ impl Pool {
     fn claim(&self) -> Option<Self> {
         require!(self.claiming > 0 && self.next < self.tasks());
         let job = if self.next == 0 {
-            Job::A
+            Job::First
         } else if self.next == 1 {
-            Job::B
+            Job::Second
         } else {
-            Job::C
+            Job::Third
         };
         let changed = Task {
             phase: Phase::Between,
@@ -244,9 +244,9 @@ impl Pool {
         Some(Self {
             next: self.next + 1,
             claiming: self.claiming - 1,
-            a: pick(job, Job::A, &changed, &self.a),
-            b: pick(job, Job::B, &changed, &self.b),
-            c: pick(job, Job::C, &changed, &self.c),
+            first_task: pick(job, Job::First, &changed, &self.first_task),
+            second_task: pick(job, Job::Second, &changed, &self.second_task),
+            third_task: pick(job, Job::Third, &changed, &self.third_task),
             ..self.clone()
         })
     }
@@ -268,9 +268,9 @@ impl Pool {
         Some(Self {
             leaving: self.leaving - 1,
             idle: self.idle + 1,
-            a: unseen(&self.a),
-            b: unseen(&self.b),
-            c: unseen(&self.c),
+            first_task: unseen(&self.first_task),
+            second_task: unseen(&self.second_task),
+            third_task: unseen(&self.third_task),
             ..self.clone()
         })
     }
@@ -294,9 +294,9 @@ impl Pool {
         };
         Some(Self {
             idle: self.idle - loan,
-            a: pick(job, Job::A, &changed, &self.a),
-            b: pick(job, Job::B, &changed, &self.b),
-            c: pick(job, Job::C, &changed, &self.c),
+            first_task: pick(job, Job::First, &changed, &self.first_task),
+            second_task: pick(job, Job::Second, &changed, &self.second_task),
+            third_task: pick(job, Job::Third, &changed, &self.third_task),
             ..self.clone()
         })
     }
@@ -314,9 +314,9 @@ impl Pool {
         };
         Some(Self {
             idle: self.idle - joining,
-            a: pick(job, Job::A, &changed, &self.a),
-            b: pick(job, Job::B, &changed, &self.b),
-            c: pick(job, Job::C, &changed, &self.c),
+            first_task: pick(job, Job::First, &changed, &self.first_task),
+            second_task: pick(job, Job::Second, &changed, &self.second_task),
+            third_task: pick(job, Job::Third, &changed, &self.third_task),
             ..self.clone()
         })
     }
@@ -335,9 +335,9 @@ impl Pool {
             ..task
         };
         Some(Self {
-            a: pick(job, Job::A, &changed, &self.a),
-            b: pick(job, Job::B, &changed, &self.b),
-            c: pick(job, Job::C, &changed, &self.c),
+            first_task: pick(job, Job::First, &changed, &self.first_task),
+            second_task: pick(job, Job::Second, &changed, &self.second_task),
+            third_task: pick(job, Job::Third, &changed, &self.third_task),
             ..self.clone()
         })
     }
@@ -358,20 +358,20 @@ impl Pool {
         };
         Some(Self {
             idle: self.idle + task.loan,
-            a: if job == Job::A {
+            first_task: if job == Job::First {
                 changed.clone()
             } else {
-                unseen(&self.a)
+                unseen(&self.first_task)
             },
-            b: if job == Job::B {
+            second_task: if job == Job::Second {
                 changed.clone()
             } else {
-                unseen(&self.b)
+                unseen(&self.second_task)
             },
-            c: if job == Job::C {
+            third_task: if job == Job::Third {
                 changed
             } else {
-                unseen(&self.c)
+                unseen(&self.third_task)
             },
             ..self.clone()
         })
@@ -387,9 +387,9 @@ impl Pool {
         };
         Some(Self {
             claiming: self.claiming + 1,
-            a: pick(job, Job::A, &changed, &self.a),
-            b: pick(job, Job::B, &changed, &self.b),
-            c: pick(job, Job::C, &changed, &self.c),
+            first_task: pick(job, Job::First, &changed, &self.first_task),
+            second_task: pick(job, Job::Second, &changed, &self.second_task),
+            third_task: pick(job, Job::Third, &changed, &self.third_task),
             ..self.clone()
         })
     }
@@ -419,12 +419,16 @@ impl Pool {
 
     #[rule("Every thread a level borrowed runs a part of it")]
     fn runs_what_it_borrowed(&self) -> bool {
-        self.a.busy == self.a.loan && self.b.busy == self.b.loan && self.c.busy == self.c.loan
+        self.first_task.busy == self.first_task.loan
+            && self.second_task.busy == self.second_task.loan
+            && self.third_task.busy == self.third_task.loan
     }
 
     #[rule("A level borrows no more threads than it has states to share out")]
     fn borrows_what_it_can_share(&self) -> bool {
-        borrows_within(&self.a) && borrows_within(&self.b) && borrows_within(&self.c)
+        borrows_within(&self.first_task)
+            && borrows_within(&self.second_task)
+            && borrows_within(&self.third_task)
     }
 
     #[rule(
@@ -432,19 +436,24 @@ impl Pool {
     )]
     fn none_idle_beside_a_level(&self) -> bool {
         self.idle == 0
-            || !(looked_past_an_idle_thread(&self.a)
-                || looked_past_an_idle_thread(&self.b)
-                || looked_past_an_idle_thread(&self.c))
+            || !(looked_past_an_idle_thread(&self.first_task)
+                || looked_past_an_idle_thread(&self.second_task)
+                || looked_past_an_idle_thread(&self.third_task))
     }
 
     #[rule("A finished model holds no borrowed thread")]
     fn finished_holds_nothing(&self) -> bool {
-        holds_nothing(&self.a) && holds_nothing(&self.b) && holds_nothing(&self.c)
+        holds_nothing(&self.first_task)
+            && holds_nothing(&self.second_task)
+            && holds_nothing(&self.third_task)
     }
 
     #[end("Every model is finished and every thread is back with the idle threads")]
     fn all_back(&self) -> bool {
-        finished(&self.a) && finished(&self.b) && finished(&self.c) && self.idle == self.threads()
+        finished(&self.first_task)
+            && finished(&self.second_task)
+            && finished(&self.third_task)
+            && self.idle == self.threads()
     }
 }
 

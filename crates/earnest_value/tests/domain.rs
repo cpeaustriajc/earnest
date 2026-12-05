@@ -32,13 +32,13 @@ fn set_of(items: &[Value]) -> Value {
 }
 
 fn plain_domain() -> impl Strategy<Value = Domain> {
-    let [a, b, c] = names();
+    let [name_a, name_b, name_c] = names();
     prop_oneof![
         Just(Domain::Bool),
         (-2_i64..=2, 0_i64..=3).prop_map(|(lo, span)| int(lo, lo + span - 1)),
         (1_usize..=3).prop_map(move |kept| {
             Domain::OneOf(
-                [a, b, c]
+                [name_a, name_b, name_c]
                     .into_iter()
                     .take(kept)
                     .map(Value::Str)
@@ -49,7 +49,7 @@ fn plain_domain() -> impl Strategy<Value = Domain> {
 }
 
 fn small_domain() -> impl Strategy<Value = Domain> {
-    let [a, b, _] = names();
+    let [name_a, name_b, _] = names();
     plain_domain()
         .prop_recursive(2, 8, 2, move |inner| {
             prop_oneof![
@@ -57,8 +57,9 @@ fn small_domain() -> impl Strategy<Value = Domain> {
                 (inner.clone(), 0_usize..=2).prop_map(|(item, max)| seq(item, max)),
                 (inner.clone(), inner.clone())
                     .prop_map(|(key, value)| Domain::Map(Box::new(key), Box::new(value))),
-                (inner.clone(), inner.clone())
-                    .prop_map(move |(first, second)| Domain::Record(vec![(a, first), (b, second)])),
+                (inner.clone(), inner.clone()).prop_map(move |(first, second)| Domain::Record(
+                    vec![(name_a, first), (name_b, second)]
+                )),
                 inner
                     .prop_filter("an optional value holds no optional value", |item| {
                         !matches!(item, Domain::Optional(_))
@@ -131,13 +132,16 @@ proptest! {
 
 #[test]
 fn each_kind_of_domain_counts_what_its_declaration_says() {
-    let [a, b, _] = names();
+    let [name_a, name_b, _] = names();
     assert_eq!(Domain::Bool.count(), 2);
     assert_eq!(int(0, 3).count(), 4);
     assert_eq!(int(-2, 2).count(), 5);
     assert_eq!(int(3, 0).count(), 0);
     assert_eq!(int(i64::MIN, i64::MAX).count(), 18_446_744_073_709_551_616);
-    assert_eq!(Domain::OneOf(vec![Value::Str(a), Value::Str(b)]).count(), 2);
+    assert_eq!(
+        Domain::OneOf(vec![Value::Str(name_a), Value::Str(name_b)]).count(),
+        2
+    );
     assert_eq!(Domain::Optional(Box::new(Domain::Bool)).count(), 3);
     assert_eq!(Domain::Set(Box::new(int(0, 2))).count(), 8);
     assert_eq!(
@@ -146,7 +150,7 @@ fn each_kind_of_domain_counts_what_its_declaration_says() {
     );
     assert_eq!(seq(Domain::Bool, 2).count(), 7);
     assert_eq!(
-        Domain::Record(vec![(a, Domain::Bool), (b, int(0, 2))]).count(),
+        Domain::Record(vec![(name_a, Domain::Bool), (name_b, int(0, 2))]).count(),
         6
     );
     assert_eq!(Domain::Record(Vec::new()).count(), 1);
@@ -205,18 +209,18 @@ fn a_set_domain_lists_every_subset() {
 
 #[test]
 fn a_queue_of_capacity_two_over_two_messages_has_seven_contents() {
-    let [a, b, _] = names();
-    let messages = Domain::OneOf(vec![Value::Str(a), Value::Str(b)]);
+    let [name_a, name_b, _] = names();
+    let messages = Domain::OneOf(vec![Value::Str(name_a), Value::Str(name_b)]);
     let listed: BTreeSet<Value> = seq(messages, 2).values().into_iter().collect();
     let text = |items: &[Sym]| Value::seq(items.iter().copied().map(Value::Str).collect());
     let expected: BTreeSet<Value> = [
         text(&[]),
-        text(&[a]),
-        text(&[b]),
-        text(&[a, a]),
-        text(&[a, b]),
-        text(&[b, a]),
-        text(&[b, b]),
+        text(&[name_a]),
+        text(&[name_b]),
+        text(&[name_a, name_a]),
+        text(&[name_a, name_b]),
+        text(&[name_b, name_a]),
+        text(&[name_b, name_b]),
     ]
     .into_iter()
     .collect();
@@ -225,15 +229,15 @@ fn a_queue_of_capacity_two_over_two_messages_has_seven_contents() {
 
 #[test]
 fn a_value_of_another_kind_is_outside() {
-    let [a, b, c] = names();
-    let one_of = Domain::OneOf(vec![Value::Str(a), Value::Str(b)]);
+    let [name_a, name_b, name_c] = names();
+    let one_of = Domain::OneOf(vec![Value::Str(name_a), Value::Str(name_b)]);
     assert!(!Domain::Bool.contains(&Value::Int(0)));
     assert!(!Domain::Bool.contains(&Value::Null));
     assert!(!int(0, 3).contains(&Value::Bool(true)));
     assert!(!int(0, 3).contains(&Value::Int(4)));
     assert!(!int(0, 3).contains(&Value::Int(-1)));
-    assert!(one_of.contains(&Value::Str(b)));
-    assert!(!one_of.contains(&Value::Str(c)));
+    assert!(one_of.contains(&Value::Str(name_b)));
+    assert!(!one_of.contains(&Value::Str(name_c)));
     assert!(!one_of.contains(&Value::Null));
     assert!(!Domain::Set(Box::new(Domain::Bool)).contains(&Value::seq(Vec::new())));
     assert!(!seq(Domain::Bool, 2).contains(&set_of(&[])));
@@ -265,16 +269,25 @@ fn a_collection_with_one_item_outside_is_outside() {
 
 #[test]
 fn a_record_needs_exactly_the_declared_fields() {
-    let [a, b, c] = names();
-    let record = Domain::Record(vec![(a, Domain::Bool), (b, int(0, 2))]);
+    let [name_a, name_b, name_c] = names();
+    let record = Domain::Record(vec![(name_a, Domain::Bool), (name_b, int(0, 2))]);
     let yes = Value::Bool(true);
-    assert!(record.contains(&Value::record(vec![(b, Value::Int(2)), (a, yes.clone())])));
-    assert!(!record.contains(&Value::record(vec![(a, yes.clone())])));
-    assert!(!record.contains(&Value::record(vec![(a, yes.clone()), (b, Value::Int(3))])));
-    assert!(!record.contains(&Value::record(vec![(a, yes.clone()), (c, Value::Int(2))])));
+    assert!(record.contains(&Value::record(vec![
+        (name_b, Value::Int(2)),
+        (name_a, yes.clone())
+    ])));
+    assert!(!record.contains(&Value::record(vec![(name_a, yes.clone())])));
     assert!(!record.contains(&Value::record(vec![
-        (a, yes),
-        (b, Value::Int(2)),
-        (c, Value::Int(2)),
+        (name_a, yes.clone()),
+        (name_b, Value::Int(3))
+    ])));
+    assert!(!record.contains(&Value::record(vec![
+        (name_a, yes.clone()),
+        (name_c, Value::Int(2))
+    ])));
+    assert!(!record.contains(&Value::record(vec![
+        (name_a, yes),
+        (name_b, Value::Int(2)),
+        (name_c, Value::Int(2)),
     ])));
 }

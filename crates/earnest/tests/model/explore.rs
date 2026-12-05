@@ -148,21 +148,37 @@ mod values {
         limit: usize,
     ) -> Exploration<u8, &'static str> {
         let rules = [
-            Rule::new("small", "The number is at most five", |n: &u8| *n <= TOP),
-            Rule::new("four", "The number is never four", |n: &u8| *n != 4),
+            Rule::new("small", "The number is at most five", |number: &u8| {
+                *number <= TOP
+            }),
+            Rule::new("four", "The number is never four", |number: &u8| {
+                *number != 4
+            }),
         ];
-        search(starts.iter().copied(), |n| next(*n), &rules, is_end, limit)
+        search(
+            starts.iter().copied(),
+            |number| next(*number),
+            &rules,
+            is_end,
+            limit,
+        )
     }
 
     #[test]
     fn a_search_over_numbers_counts_them_and_gives_the_shortest_path_to_each() {
-        let found = numbers(&[0], |n| *n == TOP, DEFAULT_MAX_STATES);
+        let found = numbers(&[0], |number| *number == TOP, DEFAULT_MAX_STATES);
         assert_eq!(found.states, 6);
         let reached: Vec<u8> = found.reached().copied().collect();
         assert_eq!(reached, [0, 1, 2, 3, 4, 5]);
         let paths: Vec<Vec<String>> = reached
             .iter()
-            .map(|n| moves_of(&found.path_to(n).expect("every reached state has a path")))
+            .map(|number| {
+                moves_of(
+                    &found
+                        .path_to(number)
+                        .expect("every reached state has a path"),
+                )
+            })
             .collect();
         assert_eq!(
             paths,
@@ -177,14 +193,14 @@ mod values {
         );
         let to_five = found.path_to(&5).expect("five is reached");
         assert_eq!(to_five.start, 0);
-        let after: Vec<u8> = to_five.steps.iter().map(|(_, n)| *n).collect();
+        let after: Vec<u8> = to_five.steps.iter().map(|(_, number)| *number).collect();
         assert_eq!(after, [1, 2, 4, 5]);
         assert_eq!(found.path_to(&6), None, "six is never reached");
     }
 
     #[test]
     fn each_rule_gets_its_verdict_and_the_shortest_path_that_breaks_it() {
-        let found = numbers(&[0], |n| *n == TOP, DEFAULT_MAX_STATES);
+        let found = numbers(&[0], |number| *number == TOP, DEFAULT_MAX_STATES);
         assert_eq!(found.status, Status::Fail, "four is reached");
         assert_eq!(found.rules[0].verdict, Verdict::Holds);
         assert_eq!(found.rules[1].id, "four");
@@ -212,8 +228,8 @@ mod values {
         let mut asked = Vec::new();
         let found = numbers(
             &[0],
-            |n| {
-                asked.push(*n);
+            |number| {
+                asked.push(*number);
                 true
             },
             DEFAULT_MAX_STATES,
@@ -224,7 +240,7 @@ mod values {
 
     #[test]
     fn start_states_are_searched_in_the_order_given() {
-        let found = numbers(&[3, 0], |n| *n == TOP, DEFAULT_MAX_STATES);
+        let found = numbers(&[3, 0], |number| *number == TOP, DEFAULT_MAX_STATES);
         let reached: Vec<u8> = found.reached().copied().collect();
         assert_eq!(reached, [3, 0, 4, 1, 5, 2]);
         let to_four = found.path_to(&4).expect("four is reached");
@@ -236,7 +252,7 @@ mod values {
 
     #[test]
     fn a_limit_below_the_count_stops_before_more_states_than_the_limit() {
-        let found = numbers(&[0], |n| *n == TOP, 4);
+        let found = numbers(&[0], |number| *number == TOP, 4);
         assert_eq!(found.states, 4);
         assert_eq!(found.status, Status::Unfinished);
         assert_eq!(found.reason.as_deref(), Some("state limit of 4"));
@@ -249,7 +265,7 @@ mod values {
     fn a_search_with_no_rules_and_no_start_state_passes_with_no_states() {
         let found = search(
             Vec::<u8>::new(),
-            |n| next(*n),
+            |number| next(*number),
             &[],
             |_: &u8| true,
             DEFAULT_MAX_STATES,
@@ -261,7 +277,7 @@ mod values {
 
     #[test]
     fn a_rule_prints_its_id_and_sentence() {
-        let rule = Rule::new("small", "The number is small", |n: &u8| *n < 3);
+        let rule = Rule::new("small", "The number is small", |number: &u8| *number < 3);
         let printed = format!("{rule:?}");
         assert!(
             printed.contains("small") && printed.contains("The number is small"),

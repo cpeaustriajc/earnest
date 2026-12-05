@@ -983,9 +983,13 @@ fn queues(letters: &[Value], longest: usize) -> Vec<Value> {
 fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Sym, earnest_value::Sym) {
     let (first, second) = (symbols.intern("a"), symbols.intern("b"));
     let all = (0..4)
-        .flat_map(|a| {
-            (0..3)
-                .map(move |b| Value::record(vec![(first, Value::Int(a)), (second, Value::Int(b))]))
+        .flat_map(|first_count| {
+            (0..3).map(move |second_count| {
+                Value::record(vec![
+                    (first, Value::Int(first_count)),
+                    (second, Value::Int(second_count)),
+                ])
+            })
         })
         .collect();
     (all, first, second)

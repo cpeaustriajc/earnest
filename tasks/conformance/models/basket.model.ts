@@ -8,17 +8,17 @@ export const Basket = m.model("Basket", {
 });
 
 export const clear = m.action(Basket, "the buyer clears the choice", {
-	when: (s) => s.chosen !== null,
+	when: (state) => state.chosen !== null,
 	changes: () => ({ chosen: null }),
 });
 
 export const price = m.action(Basket, "the till prices the choice", {
-	when: (s) => s.total === 0,
-	changes: (s) => ({ total: m.some(s.chosen).qty }),
+	when: (state) => state.total === 0,
+	changes: (state) => ({ total: m.some(state.chosen).qty }),
 });
 
-export const capped = m.rule(Basket, "The total is never above two", (s) => s.total <= 2);
+export const capped = m.rule(Basket, "The total is never above two", (state) => state.total <= 2);
 
-export const settled = m.end(Basket, "Nothing is chosen", (s) => s.chosen === null);
+export const settled = m.end(Basket, "Nothing is chosen", (state) => state.chosen === null);
 
 export type State = m.Infer<typeof Basket>;

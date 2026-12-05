@@ -3,15 +3,15 @@ use earnest::model::{Model, model, require};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 struct Signed {
     #[one_of(-7, 7)]
-    a: i8,
+    dividend: i8,
     #[one_of(-2, 2)]
-    b: i8,
+    divisor: i8,
     #[range(-4, 4)]
     #[initial(0)]
-    q: i8,
+    quotient: i8,
     #[range(-2, 2)]
     #[initial(0)]
-    r: i8,
+    remainder: i8,
     #[initial(false)]
     done: bool,
 }
@@ -22,8 +22,8 @@ impl Signed {
     fn divide(&self) -> Option<Self> {
         require!(!self.done);
         Some(Self {
-            q: self.a / self.b,
-            r: self.a % self.b,
+            quotient: self.dividend / self.divisor,
+            remainder: self.dividend % self.divisor,
             done: true,
             ..self.clone()
         })
@@ -36,21 +36,21 @@ impl Signed {
 
     #[rule("The quotient and the remainder give the number back")]
     fn rebuilt(&self) -> bool {
-        !self.done || self.q * self.b + self.r == self.a
+        !self.done || self.quotient * self.divisor + self.remainder == self.dividend
     }
 
     #[rule("The quotient drops its fraction")]
     fn truncated(&self) -> bool {
-        !self.done || self.q == 3 || self.q == -3
+        !self.done || self.quotient == 3 || self.quotient == -3
     }
 
     #[rule("The remainder has the sign of the number")]
     fn signs(&self) -> bool {
-        !self.done || self.r * self.a > 0
+        !self.done || self.remainder * self.dividend > 0
     }
 
     #[rule("The quotient is the floor")]
     fn floored(&self) -> bool {
-        !self.done || self.q != -3
+        !self.done || self.quotient != -3
     }
 }

@@ -38,7 +38,7 @@ fn a_guard_that_reads_an_optional_first_asks_that_it_is_present() {
 #[test]
 fn a_guard_that_takes_a_remainder_first_asks_that_it_has_one() {
     let stage = stage();
-    let guard = two(Op::Equal, &halves(&stage.n), int(0));
+    let guard = two(Op::Equal, &halves(&stage.number), int(0));
     assert_eq!(
         asked_first(stage, guard),
         "IF InRange /\\ ((n >= 0) /\\ (2 >= 1)) /\\ (Remainder(n, 2) = 0)"
@@ -91,7 +91,7 @@ fn both_sides_are_asked_about_in_order_when_both_can_fault() {
     let stage = stage();
     let guard = both(
         above_zero(&present(&stage)),
-        two(Op::Equal, &halves(&stage.n), int(0)),
+        two(Op::Equal, &halves(&stage.number), int(0)),
     );
     assert_eq!(
         asked_first(stage, guard),
@@ -114,7 +114,7 @@ fn only_the_chosen_branch_of_a_choice_is_asked_about() {
 #[test]
 fn a_choice_with_a_test_that_can_fault_asks_about_the_test_first() {
     let stage = stage();
-    let chosen = choose(above_zero(&present(&stage)), int(1), halves(&stage.n));
+    let chosen = choose(above_zero(&present(&stage)), int(1), halves(&stage.number));
     assert_eq!(
         asked_first(stage, above_zero(&chosen)),
         "IF InRange /\\ ((maybe # <<>>) /\\ \
@@ -138,7 +138,7 @@ fn a_body_that_can_fault_is_asked_about_with_the_value_bound() {
     let stage = stage();
     let guard = bind(
         0,
-        stage.n.clone(),
+        stage.number.clone(),
         two(Op::Equal, &halves(&Expr::Local(0)), int(0)),
     );
     assert_eq!(
@@ -153,7 +153,11 @@ fn a_test_over_a_set_of_numbers_is_asked_about_until_an_item_decides() {
     let stage = stage();
     let divides = two(
         Op::Equal,
-        &two(Op::Math(Math::Remainder), &Expr::Local(0), stage.n.clone()),
+        &two(
+            Op::Math(Math::Remainder),
+            &Expr::Local(0),
+            stage.number.clone(),
+        ),
         int(0),
     );
     let guard = Expr::Sweep {
@@ -177,7 +181,11 @@ fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
     let stage = stage();
     let divides = two(
         Op::Equal,
-        &two(Op::Math(Math::Remainder), &Expr::Local(0), stage.n.clone()),
+        &two(
+            Op::Math(Math::Remainder),
+            &Expr::Local(0),
+            stage.number.clone(),
+        ),
         int(0),
     );
     let guard = Expr::Sweep {
@@ -200,10 +208,10 @@ fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
 #[test]
 fn the_parts_of_a_built_value_are_asked_about() {
     let mut stage = stage();
-    let x = stage.sketch.sym("x");
-    let record = Expr::Record(vec![(x, present(&stage))]);
-    let read = Expr::Get(Box::new(record), x);
-    let listed = Expr::SeqOf(vec![read, halves(&stage.n)]);
+    let symbol_x = stage.sketch.sym("x");
+    let record = Expr::Record(vec![(symbol_x, present(&stage))]);
+    let read = Expr::Get(Box::new(record), symbol_x);
+    let listed = Expr::SeqOf(vec![read, halves(&stage.number)]);
     let guard = two(Op::Equal, &listed, Expr::SeqOf(Vec::new()));
     assert_eq!(
         asked_first(stage, guard),
@@ -215,13 +223,16 @@ fn the_parts_of_a_built_value_are_asked_about() {
 #[test]
 fn an_update_that_can_fault_is_asked_about_after_the_guard() {
     let mut stage = stage();
-    let n = stage.n.clone();
+    let number = stage.number.clone();
     let maybe = stage.maybe.clone();
     let present = present(&stage);
     stage.sketch.action(
         "take",
-        above_zero(&n),
-        &[(&n, present), (&maybe, one(Op::SomeOf, &halves(&n)))],
+        above_zero(&number),
+        &[
+            (&number, present),
+            (&maybe, one(Op::SomeOf, &halves(&number))),
+        ],
     );
     let module = stage.sketch.written().module;
     assert_eq!(
@@ -239,9 +250,9 @@ fn an_update_that_can_fault_is_asked_about_after_the_guard() {
 #[test]
 fn an_action_that_can_always_happen_still_asks_about_its_update() {
     let mut stage = stage();
-    let n = stage.n.clone();
+    let number = stage.number.clone();
     let present = present(&stage);
-    stage.sketch.action("take", yes(), &[(&n, present)]);
+    stage.sketch.action("take", yes(), &[(&number, present)]);
     let module = stage.sketch.written().module;
     assert_eq!(
         body_of(&module, "Action_take").first().map(String::as_str),
@@ -301,7 +312,7 @@ fn a_rule_that_cannot_be_read_is_true_there_and_a_second_invariant_says_where() 
 #[test]
 fn a_rule_that_always_has_a_value_has_no_second_invariant() {
     let mut stage = stage();
-    let holds = above_zero(&stage.n);
+    let holds = above_zero(&stage.number);
     stage.sketch.rule("positive", holds);
     stage.sketch.rule("Judged_positive", yes());
     let files = stage.sketch.written();
@@ -343,7 +354,7 @@ fn the_second_invariant_of_a_rule_gets_a_name_nothing_else_has() {
 }
 
 fn one_less(stage: &Stage, ty: IntType) -> Expr {
-    let less = two(Op::Math(Math::Subtract), &stage.n, int(1));
+    let less = two(Op::Math(Math::Subtract), &stage.number, int(1));
     two(
         Op::Order(Order::LessOrEqual),
         &one(Op::Fit(ty), &less),

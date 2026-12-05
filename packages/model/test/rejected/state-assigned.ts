@@ -10,8 +10,8 @@ export const Cart = m.model("Cart", {
 });
 
 export const press = m.action(Cart, "the buyer presses Add", {
-  changes: (s) => {
-    s.count = 2;
+  changes: (state) => {
+    state.count = 2;
     return {};
   },
 });

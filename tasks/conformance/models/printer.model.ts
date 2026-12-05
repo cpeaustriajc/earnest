@@ -9,32 +9,32 @@ export const Printer = m.model("Printer", {
 
 export const claim = m.action(Printer, "a worker claims the printer", {
 	input: { worker: Worker },
-	when: (s) => s.job.isFree,
-	changes: (s, { worker }) => ({ job: s.job.acquire(worker) }),
+	when: (state) => state.job.isFree,
+	changes: (state, { worker }) => ({ job: state.job.acquire(worker) }),
 });
 
 export const load = m.action(Printer, "the worker loads the tray", {
-	when: (s) => s.job.isHeld && s.tray.isFree,
-	changes: (s) => ({ tray: s.tray.acquire() }),
+	when: (state) => state.job.isHeld && state.tray.isFree,
+	changes: (state) => ({ tray: state.tray.acquire() }),
 });
 
 export const print = m.action(Printer, "the page prints", {
-	when: (s) => s.tray.isHeld,
-	changes: (s) => ({ tray: s.tray.release(), job: s.job.release() }),
+	when: (state) => state.tray.isHeld,
+	changes: (state) => ({ tray: state.tray.release(), job: state.job.release() }),
 });
 
 export const guarded = m.rule(
 	Printer,
 	"The tray is only held while a worker holds the printer",
-	(s) => !s.tray.isHeld || s.job.isHeld,
+	(state) => !state.tray.isHeld || state.job.isHeld,
 );
 
 export const owned = m.rule(
 	Printer,
 	"The holder is the worker who holds the printer",
-	(s) =>
-		m.forall(Worker, (worker) => !s.job.isHeldBy(worker) || s.job.holder === worker) &&
-		(s.job.isHeld || s.job.holder === null),
+	(state) =>
+		m.forall(Worker, (worker) => !state.job.isHeldBy(worker) || state.job.holder === worker) &&
+		(state.job.isHeld || state.job.holder === null),
 );
 
 export type State = m.Infer<typeof Printer>;

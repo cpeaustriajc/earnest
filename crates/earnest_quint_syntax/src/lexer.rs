@@ -362,7 +362,11 @@ fn literal(word: &str, rest: &[char]) -> Attempt {
 }
 
 fn delimited(rest: &[char], open: &[char], close: &[char]) -> Attempt {
-    let opened = rest.iter().zip(open).take_while(|(a, b)| a == b).count();
+    let opened = rest
+        .iter()
+        .zip(open)
+        .take_while(|(actual, expected)| actual == expected)
+        .count();
     if opened < open.len() {
         return Attempt::refused(opened);
     }
@@ -408,11 +412,17 @@ fn separated(rest: &[char], digit: fn(&char) -> bool) -> usize {
 fn name(rest: &[char], first: fn(&char) -> bool) -> Attempt {
     let inner = |char: &char| char.is_ascii_alphanumeric() || *char == '_';
     match rest.first() {
-        Some(char) if first(char) => {
-            Attempt::accepted(1 + rest[1..].iter().take_while(|c| inner(c)).count())
-        }
+        Some(char) if first(char) => Attempt::accepted(
+            1 + rest[1..]
+                .iter()
+                .take_while(|character| inner(character))
+                .count(),
+        ),
         Some('_') => {
-            let length = rest[1..].iter().take_while(|c| inner(c)).count();
+            let length = rest[1..]
+                .iter()
+                .take_while(|character| inner(character))
+                .count();
             if length > 0 {
                 Attempt::accepted(1 + length)
             } else {

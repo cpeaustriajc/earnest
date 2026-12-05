@@ -170,9 +170,9 @@ pub(crate) fn both(left: Expr, right: Expr) -> Expr {
 
 pub(crate) fn counter(top: i64) -> (Sketch, Expr) {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, top, &[0]);
-    sketch.action("inc", below(&n, top), &[(&n, plus(&n, 1))]);
-    (sketch, n)
+    let number = sketch.number("n", 0, top, &[0]);
+    sketch.action("inc", below(&number, top), &[(&number, plus(&number, 1))]);
+    (sketch, number)
 }
 
 pub(crate) fn size_of(queue: &Expr) -> Expr {
@@ -296,7 +296,7 @@ pub(crate) fn at_point(axes: &[Expr], point: [i64; 5]) -> Expr {
 pub(crate) fn every_start_up_to(starts: i64) -> (Sketch, Expr, Expr) {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..starts).collect();
-    let n = sketch.number("n", 0, starts - 1, &every_start);
+    let number = sketch.number("n", 0, starts - 1, &every_start);
     let flipped = sketch.boolean("flipped", &[false]);
-    (sketch, n, flipped)
+    (sketch, number, flipped)
 }

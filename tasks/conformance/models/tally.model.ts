@@ -5,12 +5,12 @@ export const Tally = m.model("Tally", {
 });
 
 export const add = m.action(Tally, "the clerk adds one", {
-	when: (s) => s.count <= 3,
-	changes: (s) => ({ count: s.count + 1 }),
+	when: (state) => state.count <= 3,
+	changes: (state) => ({ count: state.count + 1 }),
 });
 
-export const bounded = m.rule(Tally, "The count is never below zero", (s) => s.count >= 0);
+export const bounded = m.rule(Tally, "The count is never below zero", (state) => state.count >= 0);
 
-export const full = m.end(Tally, "The tally is full", (s) => s.count >= 3);
+export const full = m.end(Tally, "The tally is full", (state) => state.count >= 3);
 
 export type State = m.Infer<typeof Tally>;

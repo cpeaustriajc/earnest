@@ -10,73 +10,95 @@ const States = m.enum([
 
 const FILL_cups = m.int(1, 2);
 
-const OPEN_when = (s: State): boolean => {
-  if (s.state === "on.lid.shut, on.water.cold") return true;
-  if (s.state === "on.lid.shut, on.water.hot") return true;
+const OPEN_when = (state: State): boolean => {
+  if (state.state === "on.lid.shut, on.water.cold") return true;
+  if (state.state === "on.lid.shut, on.water.hot") return true;
   return false;
 };
 
-const OPEN_next_state = (s: State): State["state"] => {
-  if (s.state === "on.lid.shut, on.water.hot") return "on.lid.open, on.water.hot";
+const OPEN_next_state = (state: State): State["state"] => {
+  if (state.state === "on.lid.shut, on.water.hot") return "on.lid.open, on.water.hot";
   return "on.lid.open, on.water.cold";
 };
 
-const SHUT_when = (s: State): boolean => {
-  if (s.state === "on.lid.open, on.water.cold") return true;
-  if (s.state === "on.lid.open, on.water.hot") return true;
+const SHUT_when = (state: State): boolean => {
+  if (state.state === "on.lid.open, on.water.cold") return true;
+  if (state.state === "on.lid.open, on.water.hot") return true;
   return false;
 };
 
-const SHUT_next_state = (s: State): State["state"] => {
-  if (s.state === "on.lid.open, on.water.hot") return "on.lid.shut, on.water.hot";
+const SHUT_next_state = (state: State): State["state"] => {
+  if (state.state === "on.lid.open, on.water.hot") return "on.lid.shut, on.water.hot";
   return "on.lid.shut, on.water.cold";
 };
 
-const FILL_when = (s: State, cups: m.Infer<typeof FILL_cups>): boolean => {
-  if (s.state === "on.lid.open, on.water.cold" && s.cups === 0 && s.size === "small" && cups === 1)
+const FILL_when = (state: State, cups: m.Infer<typeof FILL_cups>): boolean => {
+  if (
+    state.state === "on.lid.open, on.water.cold" &&
+    state.cups === 0 &&
+    state.size === "small" &&
+    cups === 1
+  )
     return true;
-  if (s.state === "on.lid.open, on.water.cold" && s.cups === 0 && s.size === "large") return true;
-  if (s.state === "on.lid.open, on.water.cold" && s.cups === 1 && s.size === "large" && cups === 1)
+  if (state.state === "on.lid.open, on.water.cold" && state.cups === 0 && state.size === "large")
     return true;
-  if (s.state === "on.lid.open, on.water.hot" && s.cups === 0 && s.size === "small" && cups === 1)
+  if (
+    state.state === "on.lid.open, on.water.cold" &&
+    state.cups === 1 &&
+    state.size === "large" &&
+    cups === 1
+  )
     return true;
-  if (s.state === "on.lid.open, on.water.hot" && s.cups === 0 && s.size === "large") return true;
-  if (s.state === "on.lid.open, on.water.hot" && s.cups === 1 && s.size === "large" && cups === 1)
+  if (
+    state.state === "on.lid.open, on.water.hot" &&
+    state.cups === 0 &&
+    state.size === "small" &&
+    cups === 1
+  )
+    return true;
+  if (state.state === "on.lid.open, on.water.hot" && state.cups === 0 && state.size === "large")
+    return true;
+  if (
+    state.state === "on.lid.open, on.water.hot" &&
+    state.cups === 1 &&
+    state.size === "large" &&
+    cups === 1
+  )
     return true;
   return false;
 };
 
-const FILL_next_cups = (s: State, cups: m.Infer<typeof FILL_cups>): State["cups"] => {
-  if (s.cups === 1) return 2;
+const FILL_next_cups = (state: State, cups: m.Infer<typeof FILL_cups>): State["cups"] => {
+  if (state.cups === 1) return 2;
   return cups;
 };
 
-const HEAT_when = (s: State): boolean => {
-  if (s.state === "on.lid.shut, on.water.cold" && s.cups === 1) return true;
-  if (s.state === "on.lid.shut, on.water.cold" && s.cups === 2) return true;
-  if (s.state === "on.lid.open, on.water.cold") return true;
+const HEAT_when = (state: State): boolean => {
+  if (state.state === "on.lid.shut, on.water.cold" && state.cups === 1) return true;
+  if (state.state === "on.lid.shut, on.water.cold" && state.cups === 2) return true;
+  if (state.state === "on.lid.open, on.water.cold") return true;
   return false;
 };
 
-const HEAT_next_state = (s: State): State["state"] => {
-  if (s.state === "on.lid.open, on.water.cold") return "broken";
+const HEAT_next_state = (state: State): State["state"] => {
+  if (state.state === "on.lid.open, on.water.cold") return "broken";
   return "on.lid.shut, on.water.hot";
 };
 
-const POUR_when = (s: State): boolean => {
-  if (s.state === "on.lid.shut, on.water.hot") return true;
-  if (s.state === "on.lid.open, on.water.hot") return true;
+const POUR_when = (state: State): boolean => {
+  if (state.state === "on.lid.shut, on.water.hot") return true;
+  if (state.state === "on.lid.open, on.water.hot") return true;
   return false;
 };
 
-const POUR_next_state = (s: State): State["state"] => {
-  if (s.state === "on.lid.open, on.water.hot") return "on.lid.open, on.water.cold";
+const POUR_next_state = (state: State): State["state"] => {
+  if (state.state === "on.lid.open, on.water.hot") return "on.lid.open, on.water.cold";
   return "on.lid.shut, on.water.cold";
 };
 
-const POUR_next_cups = (s: State): State["cups"] => {
-  if (s.cups === 1) return 0;
-  if (s.cups === 2) return 1;
+const POUR_next_cups = (state: State): State["cups"] => {
+  if (state.cups === 1) return 0;
+  if (state.cups === 2) return 1;
   return -1;
 };
 
@@ -87,35 +109,35 @@ export const Kettle = m.model("Kettle", {
 });
 
 export const OPEN = m.action(Kettle, "OPEN", {
-  when: (s) => OPEN_when(s),
-  changes: (s) => ({ state: OPEN_next_state(s) }),
+  when: (state) => OPEN_when(state),
+  changes: (state) => ({ state: OPEN_next_state(state) }),
 });
 
 export const SHUT = m.action(Kettle, "SHUT", {
-  when: (s) => SHUT_when(s),
-  changes: (s) => ({ state: SHUT_next_state(s) }),
+  when: (state) => SHUT_when(state),
+  changes: (state) => ({ state: SHUT_next_state(state) }),
 });
 
 export const FILL = m.action(Kettle, "FILL", {
   input: { cups: FILL_cups },
-  when: (s, input) => FILL_when(s, input.cups),
-  changes: (s, input) => ({ cups: FILL_next_cups(s, input.cups) }),
+  when: (state, input) => FILL_when(state, input.cups),
+  changes: (state, input) => ({ cups: FILL_next_cups(state, input.cups) }),
 });
 
 export const HEAT = m.action(Kettle, "HEAT", {
-  when: (s) => HEAT_when(s),
-  changes: (s) => ({ state: HEAT_next_state(s) }),
+  when: (state) => HEAT_when(state),
+  changes: (state) => ({ state: HEAT_next_state(state) }),
 });
 
 export const POUR = m.action(Kettle, "POUR", {
-  when: (s) => POUR_when(s),
-  changes: (s) => ({ state: POUR_next_state(s), cups: POUR_next_cups(s) }),
+  when: (state) => POUR_when(state),
+  changes: (state) => ({ state: POUR_next_state(state), cups: POUR_next_cups(state) }),
 });
 
 export const shut = m.rule(
   Kettle,
   "The lid is shut while the water is hot",
-  (s) => s.state !== "on.lid.open, on.water.hot",
+  (state) => state.state !== "on.lid.open, on.water.hot",
 );
 
 export type State = m.Infer<typeof Kettle>;

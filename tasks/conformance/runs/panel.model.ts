@@ -9,35 +9,35 @@ export const Panel = m.model("Panel", {
 });
 
 export const open = m.action(Panel, "the reader opens the panel", {
-	when: (s) => !s.open,
+	when: (state) => !state.open,
 	changes: () => ({ open: true, page: 1 }),
 });
 
 export const more = m.action(Panel, "the reader shows the next page", {
 	input: { by: By },
-	when: (s) => s.open && s.page < 3,
-	changes: (s, { by }) => ({ page: s.page + 1, last: by }),
+	when: (state) => state.open && state.page < 3,
+	changes: (state, { by }) => ({ page: state.page + 1, last: by }),
 });
 
 export const close = m.action(Panel, "the reader closes the panel", {
-	when: (s) => s.open,
+	when: (state) => state.open,
 	changes: () => ({ open: false }),
 });
 
 export const paged = m.rule(
 	Panel,
 	"A page past the first was reached with a key or the mouse",
-	(s) => s.page === 1 || s.last !== null,
+	(state) => state.page === 1 || state.last !== null,
 );
 
 export const reopens = m.witness(Panel, "Open, show more, close, open: the panel opens on the first page", {
 	steps: [open, m.step(more, { by: "mouse" }), close, open],
-	expect: (s) => s.open && s.page === 1,
+	expect: (state) => state.open && state.page === 1,
 });
 
 export const startsClosed = m.witness(Panel, "The panel starts closed", {
 	steps: [],
-	expect: (s) => !s.open,
+	expect: (state) => !state.open,
 });
 
 export type State = m.Infer<typeof Panel>;

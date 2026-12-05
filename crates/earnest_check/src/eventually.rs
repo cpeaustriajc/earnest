@@ -1355,9 +1355,12 @@ mod tests {
             guess: None,
         }];
         let mut store = Store::new(&fields, 100, Lookup::Id);
-        for (n, parent) in (0_i64..).zip(parents) {
+        for (number, parent) in (0_i64..).zip(parents) {
             let mut row = Vec::new();
-            assert!(store.encode(&[Value::Int(n)], &mut row), "in the domain");
+            assert!(
+                store.encode(&[Value::Int(number)], &mut row),
+                "in the domain"
+            );
             store.place(&row, hash_words(&row), *parent, 100);
         }
         store

@@ -10,17 +10,17 @@ export const Seats = m.model("Seats", {
 
 export const sell = m.action(Seats, "a buyer takes the seat", {
 	input: { buyer: Buyer },
-	when: (s) => s.owner === null,
+	when: (state) => state.owner === null,
 	changes: (_, { buyer }) => ({ owner: buyer }),
 });
 
 export const refund = m.action(Seats, "the buyer returns the seat", {
-	when: (s) => s.owner !== null,
+	when: (state) => state.owner !== null,
 	changes: () => ({ owner: null }),
 });
 
 export const seated = m.rule(
 	Seats,
 	"A sold seat is in a real row",
-	(s) => s.owner === null || (s.seat.row >= 1 && s.seat.row <= 3),
+	(state) => state.owner === null || (state.seat.row >= 1 && state.seat.row <= 3),
 );

@@ -14,5 +14,5 @@ export const press = m.action(Cart, "the buyer presses Add", {
 
 export const adds = m.witness(Cart, "The buyer adds the item", {
   steps: [m.step(press, { who: "mouse" })],
-  expect: (s) => s.cta === "Adding",
+  expect: (state) => state.cta === "Adding",
 });
