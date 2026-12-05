@@ -48,7 +48,11 @@ export const staysLocked = m.rule(
   (state) => state.gate === "locked" || state.paid,
 );
 
-export const full = m.end(Turnstile, "Three visitors went through", (state) => state.visitors === 3);
+export const full = m.end(
+  Turnstile,
+  "Three visitors went through",
+  (state) => state.visitors === 3,
+);
 
 export type State = m.Infer<typeof Turnstile>;
 ```
