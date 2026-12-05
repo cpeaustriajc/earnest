@@ -518,6 +518,14 @@ mod tests {
             ),
             "{kinds:?}"
         );
+        for (position, codec) in store.codecs.iter().enumerate() {
+            let (at, width) = codec.span();
+            assert_eq!(
+                store.layout.bits_of(position),
+                Some((usize::try_from(at).expect("small"), width)),
+                "bits_of gives the whole span of field {position}"
+            );
+        }
         let state = |small: i64, wide_count: i64, wide_items: &[i64], bag: &[i64]| {
             vec![
                 Value::Int(small),
