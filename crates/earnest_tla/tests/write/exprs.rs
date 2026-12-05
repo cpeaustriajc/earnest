@@ -46,7 +46,7 @@ fn a_negative_number_is_put_in_brackets() {
     assert_eq!(
         stage
             .sketch
-            .shown(two(Op::Math(Math::Subtract), &stage.n, int(-1))),
+            .shown(two(Op::Math(Math::Subtract), &stage.number, int(-1))),
         "(n - (-1))"
     );
 }
@@ -110,9 +110,9 @@ fn a_constant_map_is_built_key_by_key_from_the_empty_map() {
 #[test]
 fn a_constant_record_names_each_field() {
     let mut stage = stage();
-    let x = stage.sketch.sym("x");
-    let y = stage.sketch.sym("y");
-    let record = Value::record(vec![(x, Value::Int(1)), (y, Value::Null)]);
+    let symbol_x = stage.sketch.sym("x");
+    let symbol_y = stage.sketch.sym("y");
+    let record = Value::record(vec![(symbol_x, Value::Int(1)), (symbol_y, Value::Null)]);
     assert_eq!(
         stage.sketch.shown(constant(record)),
         "[x |-> 1, y |-> <<>>]"
@@ -163,7 +163,7 @@ fn a_tuple_in_a_tuple_keeps_its_brackets_apart() {
 #[test]
 fn a_state_field_is_its_variable() {
     let stage = stage();
-    assert_eq!(stage.sketch.shown(stage.n), "n");
+    assert_eq!(stage.sketch.shown(stage.number), "n");
 }
 
 #[test]
@@ -194,14 +194,14 @@ fn and_and_or_keep_their_sides_in_order() {
     assert_eq!(
         first
             .sketch
-            .shown(both(first.flag.clone(), below(&first.n, 1))),
+            .shown(both(first.flag.clone(), below(&first.number, 1))),
         "(flag /\\ (n < 1))"
     );
     let second = stage();
     assert_eq!(
         second
             .sketch
-            .shown(either(below(&second.n, 1), second.flag.clone())),
+            .shown(either(below(&second.number, 1), second.flag.clone())),
         "((n < 1) \\/ flag)"
     );
     let third = stage();
@@ -221,7 +221,7 @@ fn a_choice_is_an_if_with_both_branches() {
     assert_eq!(
         stage
             .sketch
-            .shown(choose(stage.flag.clone(), int(1), stage.n)),
+            .shown(choose(stage.flag.clone(), int(1), stage.number)),
         "(IF flag THEN 1 ELSE n)"
     );
 }
@@ -230,14 +230,14 @@ fn a_choice_is_an_if_with_both_branches() {
 fn a_binding_is_a_let_and_each_one_in_a_definition_has_its_own_name() {
     let first = stage();
     let squared = two(Op::Math(Math::Multiply), &Expr::Local(0), Expr::Local(0));
-    let bound = bind(0, two(Op::Math(Math::Add), &first.n, int(1)), squared);
+    let bound = bind(0, two(Op::Math(Math::Add), &first.number, int(1)), squared);
     assert_eq!(
         first.sketch.shown(bound),
         "(LET local == (n + 1) IN (local * local))"
     );
     let second = stage();
     let sum = two(Op::Math(Math::Add), &Expr::Local(0), Expr::Local(1));
-    let nested = bind(0, second.n.clone(), bind(1, int(2), sum));
+    let nested = bind(0, second.number.clone(), bind(1, int(2), sum));
     assert_eq!(
         second.sketch.shown(nested),
         "(LET local == n IN (LET local_2 == 2 IN (local + local_2)))"
@@ -247,13 +247,16 @@ fn a_binding_is_a_let_and_each_one_in_a_definition_has_its_own_name() {
 #[test]
 fn a_record_names_each_field_and_a_read_is_a_dot() {
     let mut stage = stage();
-    let x = stage.sketch.sym("x");
-    let y = stage.sketch.sym("y");
-    let record = Expr::Record(vec![(x, stage.n.clone()), (y, null())]);
+    let symbol_x = stage.sketch.sym("x");
+    let symbol_y = stage.sketch.sym("y");
+    let record = Expr::Record(vec![(symbol_x, stage.number.clone()), (symbol_y, null())]);
     assert_eq!(stage.sketch.shown(record), "[x |-> n, y |-> <<>>]");
     let mut second = self::stage();
     let pair = pair(&mut second);
-    assert_eq!(second.sketch.shown(Expr::Get(Box::new(pair), x)), "pair.x");
+    assert_eq!(
+        second.sketch.shown(Expr::Get(Box::new(pair), symbol_x)),
+        "pair.x"
+    );
     assert_eq!(self::stage().sketch.shown(Expr::Record(Vec::new())), "<<>>");
 }
 
@@ -275,12 +278,12 @@ fn a_field_of_an_optional_record_is_read_from_inside_the_tuple() {
 fn a_record_with_fields_replaced_is_an_except() {
     let mut first = stage();
     let pair = pair(&mut first);
-    let x = first.sketch.sym("x");
-    let y = first.sketch.sym("y");
-    let one_change = Expr::With(Box::new(pair.clone()), vec![(x, int(1))]);
+    let symbol_x = first.sketch.sym("x");
+    let symbol_y = first.sketch.sym("y");
+    let one_change = Expr::With(Box::new(pair.clone()), vec![(symbol_x, int(1))]);
     let two_changes = Expr::With(
         Box::new(pair.clone()),
-        vec![(x, int(1)), (y, one(Op::SomeOf, &yes()))],
+        vec![(symbol_x, int(1)), (symbol_y, one(Op::SomeOf, &yes()))],
     );
     let no_change = Expr::With(Box::new(pair), Vec::new());
     first.sketch.rule("one", one_change);
@@ -302,9 +305,9 @@ fn a_record_with_fields_replaced_is_an_except() {
 fn a_record_given_a_new_field_is_built_again_from_the_old_one() {
     let mut stage = stage();
     let pair = pair(&mut stage);
-    let x = stage.sketch.sym("x");
-    let z = stage.sketch.sym("z");
-    let wider = Expr::With(Box::new(pair), vec![(z, yes()), (x, int(1))]);
+    let symbol_x = stage.sketch.sym("x");
+    let symbol_z = stage.sketch.sym("z");
+    let wider = Expr::With(Box::new(pair), vec![(symbol_z, yes()), (symbol_x, int(1))]);
     assert_eq!(
         stage.sketch.shown(wider),
         "(LET local == pair IN [x |-> 1, y |-> local.y, z |-> TRUE])"
@@ -315,12 +318,14 @@ fn a_record_given_a_new_field_is_built_again_from_the_old_one() {
 fn collections_are_written_item_by_item() {
     let first = stage();
     assert_eq!(
-        first.sketch.shown(Expr::SetOf(vec![first.n, int(1)])),
+        first.sketch.shown(Expr::SetOf(vec![first.number, int(1)])),
         "{n, 1}"
     );
     let second = stage();
     assert_eq!(
-        second.sketch.shown(Expr::SeqOf(vec![second.n, int(1)])),
+        second
+            .sketch
+            .shown(Expr::SeqOf(vec![second.number, int(1)])),
         "<<n, 1>>"
     );
     assert_eq!(stage().sketch.shown(Expr::SetOf(Vec::new())), "{}");
@@ -330,8 +335,11 @@ fn collections_are_written_item_by_item() {
 #[test]
 fn a_map_is_built_pair_by_pair_so_a_later_pair_replaces_an_earlier_one() {
     let mut stage = stage();
-    let a = constant(stage.sketch.text("a"));
-    let pairs = Expr::MapOf(vec![(a.clone(), stage.n.clone()), (a, int(2))]);
+    let constant_a = constant(stage.sketch.text("a"));
+    let pairs = Expr::MapOf(vec![
+        (constant_a.clone(), stage.number.clone()),
+        (constant_a, int(2)),
+    ]);
     assert_eq!(
         stage.sketch.shown(pairs),
         "MapSet(MapSet(EmptyMap, \"a\", n), \"a\", 2)"
@@ -497,7 +505,7 @@ fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
     let pushed = two(
         Op::Seq(SeqOp::Push),
         &Expr::SeqOf(Vec::new()),
-        one(Op::SomeOf, &second.n),
+        one(Op::SomeOf, &second.number),
     );
     assert_eq!(
         second.sketch.shown(one(Op::Seq(SeqOp::Last), &pushed)),
@@ -573,7 +581,7 @@ fn the_lowered_form_of_each_library_primitive_is_written_from_the_same_parts() {
         "(timer = \"idle\")"
     );
     let fifth = stage();
-    let kept = choose(fifth.flag.clone(), int(0), fifth.n.clone());
+    let kept = choose(fifth.flag.clone(), int(0), fifth.number.clone());
     assert_eq!(fifth.sketch.shown(kept), "(IF flag THEN 0 ELSE n)");
 }
 

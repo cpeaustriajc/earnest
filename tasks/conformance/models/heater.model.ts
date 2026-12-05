@@ -18,25 +18,25 @@ export const Heater = m.model("Heater", {
 });
 
 export const warm = m.action(Heater, "the element warms the room", {
-	when: (s) => s.heating && s.temp < MAX,
-	changes: (s) => ({ temp: raised(s.temp) }),
+	when: (state) => state.heating && state.temp < MAX,
+	changes: (state) => ({ temp: raised(state.temp) }),
 });
 
 export const cut = m.action(Heater, "the thermostat cuts the power", {
-	when: (s) => s.heating && isHot(s.temp),
+	when: (state) => state.heating && isHot(state.temp),
 	changes: () => ({ heating: false }),
 });
 
 export const cool = m.action(Heater, "the room cools", {
-	when: (s) => !s.heating && s.temp > 0,
-	changes: (s) => ({ temp: s.temp - STEP }),
+	when: (state) => !state.heating && state.temp > 0,
+	changes: (state) => ({ temp: state.temp - STEP }),
 });
 
 export const resume = m.action(Heater, "the thermostat restores the power", {
-	when: (s) => !s.heating && s.temp === 0,
+	when: (state) => !state.heating && state.temp === 0,
 	changes: () => ({ heating: true }),
 });
 
-export const capped = m.rule(Heater, "The temperature never passes the maximum", (s) => s.temp <= MAX);
+export const capped = m.rule(Heater, "The temperature never passes the maximum", (state) => state.temp <= MAX);
 
 export type State = m.Infer<typeof Heater>;

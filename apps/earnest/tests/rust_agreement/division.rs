@@ -150,7 +150,7 @@ fn the_rust_file_has_the_same_faults_as_its_typescript_twin_and_rustc_agrees_whe
 #[test]
 fn a_raw_slash_in_a_typescript_model_is_refused_and_names_m_div() {
     let sandbox = Sandbox::new();
-    let model = source("agreement/division.model.ts").replace("m.div(s.n, by)", "s.n / by");
+    let model = source("agreement/division.model.ts").replace("m.div(state.n, by)", "state.n / by");
     sandbox.write("division.model.ts", &model);
     let run = sandbox.earnest(&["verify", "division.model.ts"]);
     let text = run.text();

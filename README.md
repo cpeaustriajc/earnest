@@ -57,22 +57,22 @@ export const Turnstile = m.model("Turnstile", {
 });
 
 export const pay = m.action(Turnstile, "the visitor pays", {
-	when: (s) => !s.paid,
+	when: (state) => !state.paid,
 	changes: () => ({ paid: true }),
 });
 
 export const push = m.action(Turnstile, "the visitor pushes", {
-	when: (s) => s.visitors < 3,
-	changes: (s) => ({ gate: "open", visitors: s.visitors + 1 }),
+	when: (state) => state.visitors < 3,
+	changes: (state) => ({ gate: "open", visitors: state.visitors + 1 }),
 });
 
 export const staysLocked = m.rule(
 	Turnstile,
 	"The gate stays locked until the visitor pays",
-	(s) => s.gate === "locked" || s.paid,
+	(state) => state.gate === "locked" || state.paid,
 );
 
-export const full = m.end(Turnstile, "Three visitors went through", (s) => s.visitors === 3);
+export const full = m.end(Turnstile, "Three visitors went through", (state) => state.visitors === 3);
 ```
 
 `earnest verify` finds the shortest path to the broken rule:

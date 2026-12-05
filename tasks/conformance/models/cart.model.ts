@@ -7,27 +7,27 @@ export const Cart = m.model("Cart", {
 });
 
 export const press = m.action(Cart, "the buyer presses Add", {
-	when: (s) => s.cta === "Add",
+	when: (state) => state.cta === "Add",
 	changes: () => ({ cta: "Adding" }),
 });
 
 export const land = m.action(Cart, "the add lands", {
-	when: (s) => s.cta === "Adding",
-	changes: (s) => ({ cta: "InCart", focus: s.surface === "results" ? "InCart" : "Lost" }),
+	when: (state) => state.cta === "Adding",
+	changes: (state) => ({ cta: "InCart", focus: state.surface === "results" ? "InCart" : "Lost" }),
 });
 
 export const focusLands = m.rule(
 	Cart,
 	"After an add lands, focus is on In cart",
-	(s) => s.cta !== "InCart" || s.focus === "InCart",
+	(state) => state.cta !== "InCart" || state.focus === "InCart",
 );
 
-export const inCart = m.end(Cart, "The item is in the cart", (s) => s.cta === "InCart");
+export const inCart = m.end(Cart, "The item is in the cart", (state) => state.cta === "InCart");
 
 export const view = m.view(Cart, {
 	title: "Add to cart focus",
-	state: (s) => `${s.cta}, focus on ${s.focus}`,
-	group: (s) => s.surface,
+	state: (state) => `${state.cta}, focus on ${state.focus}`,
+	group: (state) => state.surface,
 	step: { press: "press Add" },
 	colors: { broken: "#c62828" },
 });

@@ -4,11 +4,11 @@ use earnest_value::{Domain, Value};
 use std::collections::BTreeSet;
 
 fn sweeping_in(mut sketch: Sketch, items: Domain, start: Value, reach: Sweep) -> String {
-    let n = sketch.number("n", 0, 1, 0);
+    let number = sketch.number("n", 0, 1, 0);
     let seen = sketch.field("seen", Domain::Set(Box::new(items)), vec![start]);
     let divides = two(
         Op::Equal,
-        &two(Op::Math(Math::Remainder), &int(6), n),
+        &two(Op::Math(Math::Remainder), &int(6), number),
         int(0),
     );
     sketch.rule(

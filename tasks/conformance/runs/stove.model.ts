@@ -6,27 +6,27 @@ export const Stove = m.model("Stove", {
 });
 
 export const press = m.action(Stove, "the switch is pressed", {
-	when: (s) => !s.on,
+	when: (state) => !state.on,
 	changes: () => ({ on: true }),
 });
 
 export const warm = m.action(Stove, "the water warms up", {
-	when: (s) => s.on && s.heat < 2,
-	changes: (s) => ({ heat: s.heat + 1 }),
+	when: (state) => state.on && state.heat < 2,
+	changes: (state) => ({ heat: state.heat + 1 }),
 });
 
 export const simmer = m.action(Stove, "the boiling water simmers on", {
-	when: (s) => s.on && s.heat === 2,
+	when: (state) => state.on && state.heat === 2,
 	changes: () => ({ on: true }),
 });
 
 export const boils = m.eventually(Stove, "The water boils", {
-	reaches: (s) => s.heat === 2,
+	reaches: (state) => state.heat === 2,
 });
 
 export const switchesOff = m.eventually(Stove, "Once the water boils, the stove switches off", {
-	after: (s) => s.heat === 2,
-	reaches: (s) => !s.on,
+	after: (state) => state.heat === 2,
+	reaches: (state) => !state.on,
 });
 
 export type State = m.Infer<typeof Stove>;

@@ -7,9 +7,9 @@ export const Wide = m.model("Wide", {
 
 export const spin = m.action(Wide, "the wheels spin by three amounts", {
 	input: { a: m.int(0, 9), b: m.int(0, 9), c: m.int(0, 9) },
-	changes: (s, { a, b, c }) => ({ x: m.rem(s.x + a, 100), y: m.rem(s.y + b + c, 100) }),
+	changes: (state, { a, b, c }) => ({ x: m.rem(state.x + a, 100), y: m.rem(state.y + b + c, 100) }),
 });
 
-export const dials = m.rule(Wide, "Both wheels stay on their dials", (s) => s.x <= 99 && s.y <= 99);
+export const dials = m.rule(Wide, "Both wheels stay on their dials", (state) => state.x <= 99 && state.y <= 99);
 
 export type State = m.Infer<typeof Wide>;

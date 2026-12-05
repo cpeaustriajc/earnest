@@ -73,12 +73,13 @@ fn the_reader_reads_each_flattened_output_that_is_quint_s_byte_for_byte() {
                 })
             })
             .collect();
-        workers
-            .into_iter()
-            .fold((0_usize, 0_usize, 0_usize), |(r, s, f), worker| {
+        workers.into_iter().fold(
+            (0_usize, 0_usize, 0_usize),
+            |(read_total, searched_total, unreadable_total), worker| {
                 let (wr, ws, wf) = worker.join().expect("a reading thread ends");
-                (r + wr, s + ws, f + wf)
-            })
+                (read_total + wr, searched_total + ws, unreadable_total + wf)
+            },
+        )
     });
     println!("{read} read, {searched} searched, the others unreadable");
     assert!(searched > 100, "only {searched} searched");

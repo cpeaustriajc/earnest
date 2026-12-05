@@ -32,7 +32,11 @@ struct Basket {
 #[model]
 impl Basket {
     fn bonus(&self) -> u8 {
-        if let Some(x) = self.last { x * 2 } else { 1 }
+        if let Some(last) = self.last {
+            last * 2
+        } else {
+            1
+        }
     }
 
     fn quantity(&self) -> u8 {
@@ -40,9 +44,9 @@ impl Basket {
     }
 
     #[action("a number is put in")]
-    fn put(&self, #[range(1, 3)] n: u8) -> Self {
+    fn put(&self, #[range(1, 3)] number: u8) -> Self {
         Self {
-            last: Some(n),
+            last: Some(number),
             ..self.clone()
         }
     }
@@ -65,10 +69,10 @@ impl Basket {
 
     #[action("the last number is added to the total")]
     fn add(&self) -> Option<Self> {
-        let x = self.last?;
-        require!(self.total + x <= 9);
+        let last = self.last?;
+        require!(self.total + last <= 9);
         Some(Self {
-            total: self.total + x,
+            total: self.total + last,
             last: None,
             ..self.clone()
         })
@@ -112,7 +116,7 @@ impl Basket {
 
     #[rule("The last number weighs less than six")]
     fn light(&self) -> bool {
-        self.last.map_or(0, |x| x * 2) < 6
+        self.last.map_or(0, |last| last * 2) < 6
     }
 
     #[rule("The total stays below eight")]

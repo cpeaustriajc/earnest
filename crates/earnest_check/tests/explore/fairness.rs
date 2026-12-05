@@ -5,8 +5,8 @@ use earnest_ir::{Code, Eventually, Expr, Fairness, Model};
 const STAYS: &str = "nothing changes the state from here, so the run can stay in it forever";
 const STOPS: &str =
     "the run may stop here, because no step it must take can change the state from here";
-const A: usize = 0;
-const B: usize = 1;
+const ACTION_A: usize = 0;
+const ACTION_B: usize = 1;
 const OUT: usize = 2;
 
 fn only(actions: &[&[usize]]) -> Fairness {
@@ -101,36 +101,36 @@ fn with(sketch: Sketch, rules: Vec<Eventually>) -> Model {
 
 fn still() -> (Sketch, Expr) {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 1, &[0]);
-    (sketch, n)
+    let number = sketch.number("n", 0, 1, &[0]);
+    (sketch, number)
 }
 
 fn one_way_out() -> (Sketch, Expr) {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 1, &[0]);
-    sketch.action("up", below(&n, 1), &[(&n, int(1))]);
-    sketch.action("never", is(&n, 5), &[(&n, int(0))]);
-    (sketch, n)
+    let number = sketch.number("n", 0, 1, &[0]);
+    sketch.action("up", below(&number, 1), &[(&number, int(1))]);
+    sketch.action("never", is(&number, 5), &[(&number, int(0))]);
+    (sketch, number)
 }
 
 fn swing(out_from: fn(&Expr) -> Expr) -> (Sketch, Expr) {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
-    let out_from = out_from(&n);
-    sketch.action("a", is(&n, 0), &[(&n, int(1))]);
-    sketch.action("b", is(&n, 1), &[(&n, int(0))]);
-    sketch.action("out", out_from, &[(&n, int(2))]);
-    (sketch, n)
+    let number = sketch.number("n", 0, 2, &[0]);
+    let out_from = out_from(&number);
+    sketch.action("a", is(&number, 0), &[(&number, int(1))]);
+    sketch.action("b", is(&number, 1), &[(&number, int(0))]);
+    sketch.action("out", out_from, &[(&number, int(2))]);
+    (sketch, number)
 }
 
 #[test]
 fn a_state_without_ways_out_is_kept_forever_whatever_is_fair() {
-    let (sketch, n) = still();
+    let (sketch, number) = still();
     let model = with(
         sketch,
         vec![
-            reaches("unfair", is(&n, 1), nothing_fair()),
-            reaches("stepFair", is(&n, 1), with_the_step(&[])),
+            reaches("unfair", is(&number, 1), nothing_fair()),
+            reaches("stepFair", is(&number, 1), with_the_step(&[])),
         ],
     );
     let outcome = searched(&model);
@@ -144,14 +144,14 @@ fn a_state_without_ways_out_is_kept_forever_whatever_is_fair() {
 
 #[test]
 fn a_run_may_stop_where_it_could_go_on_when_nothing_there_is_fair() {
-    let (sketch, n) = one_way_out();
+    let (sketch, number) = one_way_out();
     let model = with(
         sketch,
         vec![
-            reaches("unfair", is(&n, 1), nothing_fair()),
-            reaches("neverFair", is(&n, 1), only(&[&[1]])),
-            reaches("upFair", is(&n, 1), only(&[&[0]])),
-            reaches("stepFair", is(&n, 1), with_the_step(&[])),
+            reaches("unfair", is(&number, 1), nothing_fair()),
+            reaches("neverFair", is(&number, 1), only(&[&[1]])),
+            reaches("upFair", is(&number, 1), only(&[&[0]])),
+            reaches("stepFair", is(&number, 1), with_the_step(&[])),
         ],
     );
     let outcome = searched(&model);
@@ -167,11 +167,14 @@ fn a_run_may_stop_where_it_could_go_on_when_nothing_there_is_fair() {
 
 #[test]
 fn the_model_fairness_is_kept_for_a_rule_without_its_own() {
-    let (sketch, n) = one_way_out();
-    let mut model = with(sketch, vec![reaches("unfair", is(&n, 1), nothing_fair())]);
+    let (sketch, number) = one_way_out();
+    let mut model = with(
+        sketch,
+        vec![reaches("unfair", is(&number, 1), nothing_fair())],
+    );
     model.runs.eventually.push(Eventually {
         fair: None,
-        ..reaches("modelFair", is(&n, 1), nothing_fair())
+        ..reaches("modelFair", is(&number, 1), nothing_fair())
     });
     let outcome = searched(&model);
     holds(&outcome, "modelFair");
@@ -180,15 +183,23 @@ fn the_model_fairness_is_kept_for_a_rule_without_its_own() {
 
 #[test]
 fn a_loop_of_fair_actions_needs_each_one_s_turn() {
-    let (sketch, n) = swing(|n| below(n, 2));
+    let (sketch, number) = swing(|number| below(number, 2));
     let model = with(
         sketch,
         vec![
-            reaches("swingFair", is(&n, 2), only(&[&[A], &[B]])),
-            reaches("outFair", is(&n, 2), only(&[&[OUT]])),
-            reaches("allFair", is(&n, 2), only(&[&[A], &[B], &[OUT]])),
-            reaches("eitherFair", is(&n, 2), only(&[&[OUT, A]])),
-            reaches("stepFair", is(&n, 2), with_the_step(&[])),
+            reaches(
+                "swingFair",
+                is(&number, 2),
+                only(&[&[ACTION_A], &[ACTION_B]]),
+            ),
+            reaches("outFair", is(&number, 2), only(&[&[OUT]])),
+            reaches(
+                "allFair",
+                is(&number, 2),
+                only(&[&[ACTION_A], &[ACTION_B], &[OUT]]),
+            ),
+            reaches("eitherFair", is(&number, 2), only(&[&[OUT, ACTION_A]])),
+            reaches("stepFair", is(&number, 2), with_the_step(&[])),
         ],
     );
     let outcome = searched(&model);
@@ -207,13 +218,13 @@ fn a_loop_of_fair_actions_needs_each_one_s_turn() {
 
 #[test]
 fn a_fair_action_that_is_not_always_possible_can_be_put_off() {
-    let (sketch, n) = swing(|n| is(n, 1));
+    let (sketch, number) = swing(|number| is(number, 1));
     let model = with(
         sketch,
         vec![
-            reaches("outFair", is(&n, 2), only(&[&[OUT]])),
-            reaches("outAndAFair", is(&n, 2), only(&[&[OUT], &[A]])),
-            reaches("outAndStepFair", is(&n, 2), with_the_step(&[&[OUT]])),
+            reaches("outFair", is(&number, 2), only(&[&[OUT]])),
+            reaches("outAndAFair", is(&number, 2), only(&[&[OUT], &[ACTION_A]])),
+            reaches("outAndStepFair", is(&number, 2), with_the_step(&[&[OUT]])),
         ],
     );
     let outcome = searched(&model);

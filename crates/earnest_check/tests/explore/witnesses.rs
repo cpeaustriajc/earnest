@@ -246,8 +246,8 @@ fn a_step_with_inputs_shows_them_in_the_path() {
 #[test]
 fn a_step_that_takes_a_field_out_of_range_is_in_the_path() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 1, &[0]);
-    sketch.action("grow", yes(), &[(&n, plus(&n, 5))]);
+    let number = sketch.number("n", 0, 1, &[0]);
+    sketch.action("grow", yes(), &[(&number, plus(&number, 5))]);
     let grows = witness("grows", vec![played(0), played(0)], yes());
     let outcome = searched(sketch, vec![grows]);
     assert_eq!(
@@ -264,14 +264,14 @@ fn a_step_that_takes_a_field_out_of_range_is_in_the_path() {
 #[test]
 fn a_fault_in_the_condition_of_a_step_breaks_the_witness() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", -1, 1, &[0]);
-    sketch.action("drop", yes(), &[(&n, plus(&n, -1))]);
+    let number = sketch.number("n", -1, 1, &[0]);
+    sketch.action("drop", yes(), &[(&number, plus(&number, -1))]);
     let even = apply(
         Op::Equal,
-        &apply(Op::Math(Math::Remainder), &n, int(2)),
+        &apply(Op::Math(Math::Remainder), &number, int(2)),
         int(0),
     );
-    sketch.action("fill", even, &[(&n, plus(&n, 1))]);
+    sketch.action("fill", even, &[(&number, plus(&number, 1))]);
     let refills = witness("refills", vec![played(0), played(1)], yes());
     let outcome = searched(sketch, vec![refills]);
     assert_eq!(
@@ -289,8 +289,8 @@ fn a_fault_in_the_condition_of_a_step_breaks_the_witness() {
 #[test]
 fn a_fault_in_the_change_of_a_step_breaks_the_witness() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, i64::MAX, &[i64::MAX]);
-    sketch.action("inc", yes(), &[(&n, plus(&n, 1))]);
+    let number = sketch.number("n", 0, i64::MAX, &[i64::MAX]);
+    sketch.action("inc", yes(), &[(&number, plus(&number, 1))]);
     let counts = witness("counts", vec![played(0)], yes());
     let outcome = searched(sketch, vec![counts]);
     let (_, path, reason) = broken(&outcome, "counts");
@@ -304,11 +304,11 @@ fn a_fault_in_the_change_of_a_step_breaks_the_witness() {
 #[test]
 fn a_fault_in_what_the_witness_expects_breaks_it() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", -1, 1, &[0]);
-    sketch.action("drop", below(&n, 1), &[(&n, plus(&n, -1))]);
+    let number = sketch.number("n", -1, 1, &[0]);
+    sketch.action("drop", below(&number, 1), &[(&number, plus(&number, -1))]);
     let even = apply(
         Op::Equal,
-        &apply(Op::Math(Math::Remainder), &n, int(2)),
+        &apply(Op::Math(Math::Remainder), &number, int(2)),
         int(0),
     );
     let drops = witness("drops", vec![played(0)], even);

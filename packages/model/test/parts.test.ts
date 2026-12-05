@@ -13,19 +13,19 @@ test("the keys of an action may be written in any order", () => {
   const Counter = m.model("Counter", { count: m.int(0, 3).initial(0) });
   const Step = m.int(1, 2);
   const lastFirst = m.action(Counter, "last first", {
-    changes: (s, { by }) => ({ count: s.count + by }),
-    when: (s, { by }) => s.count + by <= 3,
+    changes: (state, { by }) => ({ count: state.count + by }),
+    when: (state, { by }) => state.count + by <= 3,
     input: { by: Step },
   });
   const inputLast = m.action(Counter, "input last", {
-    when: (s, { by }) => s.count + by <= 3,
-    changes: (s, { by }) => ({ count: s.count + by }),
+    when: (state, { by }) => state.count + by <= 3,
+    changes: (state, { by }) => ({ count: state.count + by }),
     input: { by: Step },
   });
   const inOrder = m.action(Counter, "in order", {
     input: { by: Step },
-    when: (s, { by }) => s.count + by <= 3,
-    changes: (s, { by }) => ({ count: s.count + by }),
+    when: (state, { by }) => state.count + by <= 3,
+    changes: (state, { by }) => ({ count: state.count + by }),
   });
   const found = explore(Counter, { exports: { lastFirst, inputLast, inOrder } });
   expect(found.states).toBe(4);

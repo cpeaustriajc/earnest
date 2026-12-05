@@ -30,13 +30,13 @@ test("combinationsOf gives the inputs in the order explore tries them", () => {
   const inputs = { coins: m.int(1, 2), times: m.int(1, 3) };
   const take = m.action(Till, "the till takes coins", {
     input: inputs,
-    when: (s) => !s.taken,
+    when: (state) => !state.taken,
     changes: (_, { coins, times }) => ({ taken: true, last: coins + 10 * times }),
   });
   const twelveOrTwentyOne = m.rule(
     Till,
     "The till never holds 12 or 21",
-    (s) => s.last !== 12 && s.last !== 21,
+    (state) => state.last !== 12 && state.last !== 21,
   );
   const found = explore(Till, { exports: { take, twelveOrTwentyOne } });
   const firstInput = Object.fromEntries(

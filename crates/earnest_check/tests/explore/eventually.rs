@@ -90,12 +90,12 @@ fn owned(lines: &[&str]) -> Vec<String> {
 
 fn ring() -> (Sketch, Expr) {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 3, &[0]);
-    sketch.action("step", below(&n, 2), &[(&n, plus(&n, 1))]);
-    sketch.action("wrap", is(&n, 2), &[(&n, int(0))]);
-    sketch.action("leave", is(&n, 1), &[(&n, int(3))]);
-    sketch.end("out", is(&n, 3));
-    (sketch, n)
+    let number = sketch.number("n", 0, 3, &[0]);
+    sketch.action("step", below(&number, 2), &[(&number, plus(&number, 1))]);
+    sketch.action("wrap", is(&number, 2), &[(&number, int(0))]);
+    sketch.action("leave", is(&number, 1), &[(&number, int(3))]);
+    sketch.end("out", is(&number, 3));
+    (sketch, number)
 }
 
 struct Worker {
@@ -133,9 +133,9 @@ fn divided(left: &Expr, right: &Expr) -> Expr {
 
 #[test]
 fn a_rule_every_run_reaches_holds() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("top", is(&n, 3));
-    let outcome = searched(sketch, &[], vec![rule("tops", None, is(&n, 3))]);
+    let (mut sketch, number) = counter(3);
+    sketch.end("top", is(&number, 3));
+    let outcome = searched(sketch, &[], vec![rule("tops", None, is(&number, 3))]);
     assert_eq!(verdict(&outcome, "tops"), Verdict::Holds, "`inc` runs to 3");
     assert_eq!(
         the_rule(&outcome, "tops").says,
@@ -151,14 +151,14 @@ fn a_rule_every_run_reaches_holds() {
 
 #[test]
 fn the_state_a_rule_starts_in_may_be_the_one_it_reaches() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("top", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("top", is(&number, 3));
     let outcome = searched(
         sketch,
         &[],
         vec![
-            rule("now", None, is(&n, 0)),
-            rule("there", Some(is(&n, 2)), below(&n, 3)),
+            rule("now", None, is(&number, 0)),
+            rule("there", Some(is(&number, 2)), below(&number, 3)),
         ],
     );
     assert_eq!(
@@ -175,8 +175,8 @@ fn the_state_a_rule_starts_in_may_be_the_one_it_reaches() {
 
 #[test]
 fn a_loop_that_never_reaches_breaks_the_rule_with_the_path_once_round_it() {
-    let (sketch, n) = ring();
-    let outcome = searched(sketch, &[], vec![rule("leaves", None, is(&n, 3))]);
+    let (sketch, number) = ring();
+    let outcome = searched(sketch, &[], vec![rule("leaves", None, is(&number, 3))]);
     assert_eq!(
         broken(&outcome, "leaves"),
         Broken {
@@ -197,14 +197,14 @@ fn a_loop_that_never_reaches_breaks_the_rule_with_the_path_once_round_it() {
 
 #[test]
 fn a_rule_with_after_starts_in_each_reachable_state_where_after_is_true() {
-    let (sketch, n) = ring();
+    let (sketch, number) = ring();
     let outcome = searched(
         sketch,
         &[],
         vec![
-            rule("fromTwo", Some(is(&n, 2)), is(&n, 1)),
-            rule("fromOne", Some(is(&n, 1)), is(&n, 0)),
-            rule("never", Some(is(&n, 9)), no()),
+            rule("fromTwo", Some(is(&number, 2)), is(&number, 1)),
+            rule("fromOne", Some(is(&number, 1)), is(&number, 0)),
+            rule("never", Some(is(&number, 9)), no()),
         ],
     );
     assert_eq!(
@@ -231,8 +231,8 @@ fn a_rule_with_after_starts_in_each_reachable_state_where_after_is_true() {
 
 #[test]
 fn a_run_that_stops_in_a_stuck_state_breaks_the_rule_and_the_state_is_stuck() {
-    let (sketch, n) = counter(2);
-    let outcome = searched(sketch, &[], vec![rule("past", None, is(&n, 3))]);
+    let (sketch, number) = counter(2);
+    let outcome = searched(sketch, &[], vec![rule("past", None, is(&number, 3))]);
     assert_eq!(
         broken(&outcome, "past"),
         Broken {
@@ -253,12 +253,12 @@ fn a_run_that_stops_in_a_stuck_state_breaks_the_rule_and_the_state_is_stuck() {
 
 #[test]
 fn an_action_that_keeps_the_state_is_no_step_so_the_run_can_stay() {
-    let (mut sketch, n) = counter(3);
-    sketch.action("hold", is(&n, 3), &[(&n, n.clone())]);
+    let (mut sketch, number) = counter(3);
+    sketch.action("hold", is(&number, 3), &[(&number, number.clone())]);
     let outcome = searched(
         sketch,
         &[2],
-        vec![rule("resets", Some(is(&n, 3)), is(&n, 0))],
+        vec![rule("resets", Some(is(&number, 3)), is(&number, 0))],
     );
     assert_eq!(
         broken(&outcome, "resets"),
@@ -316,11 +316,11 @@ fn a_fair_action_that_is_not_possible_in_every_state_of_a_loop_may_be_put_off() 
 #[test]
 fn a_loop_with_two_fair_actions_shows_each_one_taken() {
     let mut sketch = Sketch::new();
-    let a = sketch.boolean("a", &[false]);
-    let b = sketch.boolean("b", &[false]);
+    let a_variable = sketch.boolean("a", &[false]);
+    let b_variable = sketch.boolean("b", &[false]);
     let never = sketch.boolean("never", &[false]);
-    sketch.action("flipA", yes(), &[(&a, not(&a))]);
-    sketch.action("flipB", yes(), &[(&b, not(&b))]);
+    sketch.action("flipA", yes(), &[(&a_variable, not(&a_variable))]);
+    sketch.action("flipB", yes(), &[(&b_variable, not(&b_variable))]);
     let outcome = searched(sketch, &[0, 1], vec![rule("lands", None, never)]);
     let found = broken(&outcome, "lands");
     assert_eq!(
@@ -343,11 +343,11 @@ fn a_loop_with_two_fair_actions_shows_each_one_taken() {
 #[test]
 fn a_loop_with_two_fair_actions_shows_a_state_where_the_other_can_not_happen() {
     let mut sketch = Sketch::new();
-    let a = sketch.boolean("a", &[false]);
-    let b = sketch.boolean("b", &[false]);
+    let a_variable = sketch.boolean("a", &[false]);
+    let b_variable = sketch.boolean("b", &[false]);
     let never = sketch.boolean("never", &[false]);
-    sketch.action("flip", yes(), &[(&a, not(&a))]);
-    sketch.action("lock", not(&a), &[(&b, not(&b))]);
+    sketch.action("flip", yes(), &[(&a_variable, not(&a_variable))]);
+    sketch.action("lock", not(&a_variable), &[(&b_variable, not(&b_variable))]);
     let outcome = searched(sketch, &[0, 1], vec![rule("lands", None, never)]);
     let found = broken(&outcome, "lands");
     assert_eq!(
@@ -411,15 +411,15 @@ fn a_fair_action_with_inputs_is_fair_as_a_whole() {
 
 #[test]
 fn rules_about_runs_are_listed_after_the_rules_in_their_order() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("top", is(&n, 3));
-    sketch.rule("low", below(&n, 4));
+    let (mut sketch, number) = counter(3);
+    sketch.end("top", is(&number, 3));
+    sketch.rule("low", below(&number, 4));
     let outcome = searched(
         sketch,
         &[],
         vec![
-            rule("second", None, is(&n, 3)),
-            rule("first", None, is(&n, 2)),
+            rule("second", None, is(&number, 3)),
+            rule("first", None, is(&number, 2)),
         ],
     );
     let listed: Vec<(&str, RuleKind)> = outcome
@@ -440,13 +440,13 @@ fn rules_about_runs_are_listed_after_the_rules_in_their_order() {
 
 #[test]
 fn one_rule_about_runs_is_checked_alone_by_its_id() {
-    let (sketch, n) = ring();
+    let (sketch, number) = ring();
     let model = with_rules(
         sketch,
         &[],
         vec![
-            rule("leaves", None, is(&n, 3)),
-            rule("starts", None, is(&n, 0)),
+            rule("leaves", None, is(&number, 3)),
+            rule("starts", None, is(&number, 0)),
         ],
     );
     let only = |id: &str| Limits {
@@ -468,8 +468,8 @@ fn one_rule_about_runs_is_checked_alone_by_its_id() {
 
 #[test]
 fn a_caller_that_keeps_the_graph_still_gets_it_and_one_that_does_not_gets_none() {
-    let (sketch, n) = ring();
-    let model = with_rules(sketch, &[], vec![rule("leaves", None, is(&n, 3))]);
+    let (sketch, number) = ring();
+    let model = with_rules(sketch, &[], vec![rule("leaves", None, is(&number, 3))]);
     let plain = explore(&model, &Limits::default());
     assert_eq!(
         plain.graph, None,
@@ -493,13 +493,13 @@ fn a_caller_that_keeps_the_graph_still_gets_it_and_one_that_does_not_gets_none()
 
 #[test]
 fn a_search_stopped_by_a_limit_leaves_every_rule_about_runs_unknown() {
-    let (sketch, n) = ring();
+    let (sketch, number) = ring();
     let model = with_rules(
         sketch,
         &[],
         vec![
-            rule("leaves", None, is(&n, 3)),
-            rule("starts", None, is(&n, 0)),
+            rule("leaves", None, is(&number, 3)),
+            rule("starts", None, is(&number, 0)),
         ],
     );
     let short = explore(
@@ -535,9 +535,9 @@ fn a_search_stopped_by_a_limit_leaves_every_rule_about_runs_unknown() {
 #[test]
 fn a_state_out_of_range_leaves_a_rule_about_runs_unknown() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
-    sketch.action("up", yes(), &[(&n, plus(&n, 1))]);
-    let outcome = searched(sketch, &[], vec![rule("top", None, is(&n, 2))]);
+    let number = sketch.number("n", 0, 2, &[0]);
+    sketch.action("up", yes(), &[(&number, plus(&number, 1))]);
+    let outcome = searched(sketch, &[], vec![rule("top", None, is(&number, 2))]);
     assert_eq!(
         verdict(&outcome, "top"),
         Verdict::Unknown,
@@ -550,15 +550,19 @@ fn a_state_out_of_range_leaves_a_rule_about_runs_unknown() {
 #[test]
 fn an_action_that_faults_leaves_a_rule_about_runs_unknown() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[2]);
-    sketch.action("halve", yes(), &[(&n, divided(&int(2), &n))]);
-    sketch.action("down", not(&is(&n, 0)), &[(&n, plus(&n, -1))]);
+    let number = sketch.number("n", 0, 2, &[2]);
+    sketch.action("halve", yes(), &[(&number, divided(&int(2), &number))]);
+    sketch.action(
+        "down",
+        not(&is(&number, 0)),
+        &[(&number, plus(&number, -1))],
+    );
     let outcome = searched(
         sketch,
         &[],
         vec![
-            rule("zero", None, is(&n, 0)),
-            rule("whole", None, is(&divided(&int(2), &n), 1)),
+            rule("zero", None, is(&number, 0)),
+            rule("whole", None, is(&divided(&int(2), &number), 1)),
         ],
     );
     assert_eq!(
@@ -586,15 +590,15 @@ fn an_action_that_faults_leaves_a_rule_about_runs_unknown() {
 
 #[test]
 fn a_rule_about_runs_that_faults_is_unknown_and_named_in_a_fault() {
-    let (mut sketch, n) = counter(2);
-    sketch.end("top", is(&n, 2));
+    let (mut sketch, number) = counter(2);
+    sketch.end("top", is(&number, 2));
     let outcome = searched(
         sketch,
         &[],
         vec![
-            rule("low", None, below(&n, 2)),
-            rule("halves", None, is(&divided(&int(2), &n), 2)),
-            rule("thirds", Some(is(&divided(&int(3), &n), 1)), yes()),
+            rule("low", None, below(&number, 2)),
+            rule("halves", None, is(&divided(&int(2), &number), 2)),
+            rule("thirds", Some(is(&divided(&int(3), &number), 1)), yes()),
         ],
     );
     assert_eq!(verdict(&outcome, "low"), Verdict::Holds, "judged as usual");
@@ -627,9 +631,9 @@ fn a_rule_about_runs_that_faults_is_unknown_and_named_in_a_fault() {
 
 #[test]
 fn a_model_without_rules_about_runs_keeps_no_graph_and_reports_as_before() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("top", is(&n, 3));
-    sketch.rule("low", below(&n, 4));
+    let (mut sketch, number) = counter(3);
+    sketch.end("top", is(&number, 3));
+    sketch.rule("low", below(&number, 4));
     let outcome = sketch.explored();
     assert_eq!(outcome.graph, None, "nothing kept");
     let kinds: Vec<RuleKind> = outcome.rules.iter().map(|found| found.kind).collect();

@@ -5,8 +5,8 @@ export const Quote = m.model("Quote", {
 });
 
 export const raise = m.action(Quote, "the price goes up", {
-	when: (s) => s.price < 3,
-	changes: (s) => ({ price: s.price + 1 }),
+	when: (state) => state.price < 3,
+	changes: (state) => ({ price: state.price + 1 }),
 });
 
 export const refresh = m.action(Quote, "the app asks the server for the price", {
@@ -14,4 +14,4 @@ export const refresh = m.action(Quote, "the app asks the server for the price", 
 	changes: () => ({ price: 0 }),
 });
 
-export const capped = m.rule(Quote, "The price is never above three", (s) => s.price <= 3);
+export const capped = m.rule(Quote, "The price is never above three", (state) => state.price <= 3);

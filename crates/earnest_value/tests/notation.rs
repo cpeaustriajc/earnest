@@ -33,11 +33,11 @@ fn quint_s_notation_writes_tuples_variants_sets_maps_and_records_as_its_repl_doe
     let empty = variant(&mut symbols, "Aa", unit.clone());
     let held = variant(&mut symbols, "Some", Value::Int(3));
     let of_pair = variant(&mut symbols, "Cc", pair.clone());
-    let a = symbols.intern("a");
-    let b = symbols.intern("b");
+    let first = symbols.intern("a");
+    let second = symbols.intern("b");
     let named = Value::record(vec![
-        (b, Value::Str(symbols.intern("x"))),
-        (a, Value::Int(1)),
+        (second, Value::Str(symbols.intern("x"))),
+        (first, Value::Int(1)),
     ]);
     let set = Value::set(BTreeSet::from([Value::Int(2), Value::Int(1)]));
     let map = Value::map(BTreeMap::from([(pair.clone(), held.clone())]));

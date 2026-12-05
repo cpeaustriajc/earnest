@@ -39,9 +39,9 @@ fn passes_with(outcome: &Outcome, states: usize) {
 
 #[test]
 fn a_counter_from_zero_to_three_has_four_states() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
-    sketch.rule("inRange", below(&n, 4));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
+    sketch.rule("inRange", below(&number, 4));
     let outcome = sketch.explored();
     passes_with(&outcome, 4);
     assert_eq!(outcome.rules.len(), 1);
@@ -97,11 +97,19 @@ fn receiving_from_the_queue_reaches_no_new_contents() {
 #[test]
 fn states_reached_twice_are_counted_once() {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, 2, &[0]);
-    let y = sketch.number("y", 0, 2, &[0]);
-    sketch.action("right", below(&x, 2), &[(&x, plus(&x, 1))]);
-    sketch.action("up", below(&y, 2), &[(&y, plus(&y, 1))]);
-    sketch.end("corner", both(is(&x, 2), is(&y, 2)));
+    let x_variable = sketch.number("x", 0, 2, &[0]);
+    let y_variable = sketch.number("y", 0, 2, &[0]);
+    sketch.action(
+        "right",
+        below(&x_variable, 2),
+        &[(&x_variable, plus(&x_variable, 1))],
+    );
+    sketch.action(
+        "up",
+        below(&y_variable, 2),
+        &[(&y_variable, plus(&y_variable, 1))],
+    );
+    sketch.end("corner", both(is(&x_variable, 2), is(&y_variable, 2)));
     passes_with(&sketch.explored(), 9);
 }
 

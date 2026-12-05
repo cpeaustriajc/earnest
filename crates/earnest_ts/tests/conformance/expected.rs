@@ -148,19 +148,27 @@ pub(crate) const TANK_AFTER: Expected = Expected {
 };
 
 pub(crate) const TANK_BEFORE_RULES: &[(&str, &str, &str)] = &[
-    ("capped", "The level is at most two", "s.level <= 2"),
-    ("floor", "The level is at least zero", "s.level >= 0"),
-    ("steady", "The level stays within the tank", "s.level <= 3"),
-    ("named", "The level is small", "s.level < 4"),
-    ("gone", "The level is never five", "s.level !== 5"),
-    ("kept", "The level is never six", "s.level !== 6"),
+    ("capped", "The level is at most two", "state.level <= 2"),
+    ("floor", "The level is at least zero", "state.level >= 0"),
+    (
+        "steady",
+        "The level stays within the tank",
+        "state.level <= 3",
+    ),
+    ("named", "The level is small", "state.level < 4"),
+    ("gone", "The level is never five", "state.level !== 5"),
+    ("kept", "The level is never six", "state.level !== 6"),
 ];
 
 pub(crate) const TANK_AFTER_RULES: &[(&str, &str, &str)] = &[
-    ("capped", "The level is at most three", "s.level <= 3"),
-    ("floor", "The level is at least one", "s.level >= 1"),
-    ("steady", "The level stays within the tank", "s.level < 4"),
-    ("named", "The level is tiny", "s.level < 4"),
-    ("kept", "The level is never six", "s.level !== 6"),
-    ("fresh", "The level is never seven", "s.level !== 7"),
+    ("capped", "The level is at most three", "state.level <= 3"),
+    ("floor", "The level is at least one", "state.level >= 1"),
+    (
+        "steady",
+        "The level stays within the tank",
+        "state.level < 4",
+    ),
+    ("named", "The level is tiny", "state.level < 4"),
+    ("kept", "The level is never six", "state.level !== 6"),
+    ("fresh", "The level is never seven", "state.level !== 7"),
 ];

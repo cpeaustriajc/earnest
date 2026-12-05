@@ -2,7 +2,7 @@ use crate::support::{DIFFERS_BY_LANGUAGE, Sandbox, actions, rule, source, withou
 
 const UPLOAD_TWINS: (&str, &str) = ("twins/upload.rs", "models/upload.model.ts");
 
-const TIGHTER_TYPESCRIPT: (&str, &str) = ("s.tries.attempts <= 2", "s.tries.attempts <= 1");
+const TIGHTER_TYPESCRIPT: (&str, &str) = ("state.tries.attempts <= 2", "state.tries.attempts <= 1");
 const TIGHTER_RUST: (&str, &str) = ("self.tries.attempts() <= 2", "self.tries.attempts() <= 1");
 
 fn both(typescript: &str, rust: &str) -> (serde_json::Value, serde_json::Value) {

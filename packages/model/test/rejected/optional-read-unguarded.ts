@@ -9,4 +9,4 @@ export const Cart = m.model("Cart", {
   count: m.int(0, 3).initial(0),
 });
 
-export const typed = m.rule(Cart, "The press has a long name", (s) => s.pressBy.length > 5);
+export const typed = m.rule(Cart, "The press has a long name", (state) => state.pressBy.length > 5);

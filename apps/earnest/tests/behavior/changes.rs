@@ -119,15 +119,15 @@ fn r20_the_report_lists_each_rule_the_change_added_removed_or_loosened() {
         &section,
         "loosened",
         "Tank.capped",
-        ["\"The level is at most two\"", "s.level <= 2"],
-        ["\"The level is at most three\"", "s.level <= 3"],
+        ["\"The level is at most two\"", "state.level <= 2"],
+        ["\"The level is at most three\"", "state.level <= 3"],
     );
     assert_was_and_now(
         &section,
         "tightened",
         "Tank.floor",
-        ["\"The level is at least zero\"", "s.level >= 0"],
-        ["\"The level is at least one\"", "s.level >= 1"],
+        ["\"The level is at least zero\"", "state.level >= 0"],
+        ["\"The level is at least one\"", "state.level >= 1"],
     );
     position(&section, "changed", "Tank.steady");
     position(&section, "reworded", "Tank.named");
@@ -187,8 +187,8 @@ fn r20_the_rule_changes_come_out_as_json() {
             "model": "Tank",
             "id": "capped",
             "change": "loosened",
-            "was": { "says": "The level is at most two", "holds": "s.level <= 2" },
-            "now": { "says": "The level is at most three", "holds": "s.level <= 3" },
+            "was": { "says": "The level is at most two", "holds": "state.level <= 2" },
+            "now": { "says": "The level is at most three", "holds": "state.level <= 3" },
         }),
         "a rule that a reachable state now passes and used to break is loosened"
     );
@@ -199,8 +199,8 @@ fn r20_the_rule_changes_come_out_as_json() {
             "model": "Tank",
             "id": "floor",
             "change": "tightened",
-            "was": { "says": "The level is at least zero", "holds": "s.level >= 0" },
-            "now": { "says": "The level is at least one", "holds": "s.level >= 1" },
+            "was": { "says": "The level is at least zero", "holds": "state.level >= 0" },
+            "now": { "says": "The level is at least one", "holds": "state.level >= 1" },
         }),
         "a rule that a reachable state now breaks and used to pass is tightened"
     );
@@ -211,8 +211,8 @@ fn r20_the_rule_changes_come_out_as_json() {
             "model": "Tank",
             "id": "steady",
             "change": "changed",
-            "was": { "says": "The level stays within the tank", "holds": "s.level <= 3" },
-            "now": { "says": "The level stays within the tank", "holds": "s.level < 4" },
+            "was": { "says": "The level stays within the tank", "holds": "state.level <= 3" },
+            "now": { "says": "The level stays within the tank", "holds": "state.level < 4" },
         }),
         "a condition that no reachable state tells from the old one is changed"
     );
@@ -223,8 +223,8 @@ fn r20_the_rule_changes_come_out_as_json() {
             "model": "Tank",
             "id": "named",
             "change": "reworded",
-            "was": { "says": "The level is small", "holds": "s.level < 4" },
-            "now": { "says": "The level is tiny", "holds": "s.level < 4" },
+            "was": { "says": "The level is small", "holds": "state.level < 4" },
+            "now": { "says": "The level is tiny", "holds": "state.level < 4" },
         }),
         "a rule with only a new sentence is reworded"
     );
@@ -234,7 +234,7 @@ fn r20_the_rule_changes_come_out_as_json() {
     assert_eq!(fresh["change"], "added", "a rule only the new file has");
     assert_eq!(
         fresh["now"],
-        json!({ "says": "The level is never seven", "holds": "s.level !== 7" }),
+        json!({ "says": "The level is never seven", "holds": "state.level !== 7" }),
         "the text of the added rule"
     );
     let gone = change_of(&report, "gone");
@@ -242,7 +242,7 @@ fn r20_the_rule_changes_come_out_as_json() {
     assert_eq!(gone["change"], "removed", "a rule only the old file has");
     assert_eq!(
         gone["was"],
-        json!({ "says": "The level is never five", "holds": "s.level !== 5" }),
+        json!({ "says": "The level is never five", "holds": "state.level !== 5" }),
         "the text of the removed rule"
     );
 
@@ -297,9 +297,9 @@ fn r20_the_pr_report_lists_the_rule_changes() {
         "loosened",
         "Tank.capped",
         "\"The level is at most two\"",
-        "s.level <= 2",
+        "state.level <= 2",
         "\"The level is at most three\"",
-        "s.level <= 3",
+        "state.level <= 3",
         "tightened",
         "Tank.floor",
         "added",
@@ -324,12 +324,12 @@ export const Dial = m.model("Dial", {
 });
 
 export const turn = m.action(Dial, "the dial turns", {
-	when: (s) => s.n < s.cap,
-	changes: (s) => ({ n: s.n + 1 }),
+	when: (state) => state.n < state.cap,
+	changes: (state) => ({ n: state.n + 1 }),
 });
 
 export const reset = m.action(Dial, "the dial resets", {
-	when: (s) => s.n === s.cap,
+	when: (state) => state.n === state.cap,
 	changes: () => ({ n: 0 }),
 });
 
@@ -338,11 +338,11 @@ export const one = m.setup(Dial, "the dial starts at one", { n: 1 });
 export const twice = m.witness(Dial, "one turn from one gives two", {
 	setup: one,
 	steps: [turn],
-	expect: (s) => s.n === 2,
+	expect: (state) => state.n === 2,
 });
 
 export const capped = m.eventually(Dial, "the dial reaches its cap", {
-	reaches: (s) => s.n === s.cap,
+	reaches: (state) => state.n === state.cap,
 });
 "#;
 
@@ -387,8 +387,8 @@ fn witness_verdict(sandbox: &Sandbox, id: &str) -> String {
 #[test]
 fn r20_an_edited_action_under_an_unchanged_witness_lists_nothing_and_verify_judges_it_again() {
     let sandbox = dial_edited(
-        "when: (s) => s.n < s.cap,",
-        "when: (s) => s.n < s.cap && s.n !== 1,",
+        "when: (state) => state.n < state.cap,",
+        "when: (state) => state.n < state.cap && state.n !== 1,",
     );
     assert_eq!(
         listed_changes(&sandbox),
@@ -447,8 +447,8 @@ fn r20_a_rule_about_runs_is_not_listed_when_an_action_that_is_not_fair_changed()
 fn r20_a_rule_about_runs_is_changed_when_an_action_becomes_fair() {
     assert_eq!(
         listed_changes(&dial_edited(
-            "changes: (s) => ({ n: s.n + 1 }),",
-            "changes: (s) => ({ n: s.n + 1 }),\n\tfair: true,"
+            "changes: (state) => ({ n: state.n + 1 }),",
+            "changes: (state) => ({ n: state.n + 1 }),\n\tfair: true,"
         )),
         [("capped".to_owned(), "changed".to_owned())],
         "`turn` is fair now, and every run of `capped` is a run fair to `turn`"

@@ -137,13 +137,13 @@ fn an_input_or_a_local_named_like_a_field_gets_a_number() {
 #[test]
 fn the_same_input_name_is_free_again_in_the_next_action() {
     let mut sketch = Sketch::new("Twice");
-    let n = sketch.number("n", 0, 1, 0);
+    let number = sketch.number("n", 0, 1, 0);
     for id in ["first", "second"] {
         sketch.action_with(
             id,
             vec![input("to", 0, small())],
             yes(),
-            &[(&n, Expr::Local(0))],
+            &[(&number, Expr::Local(0))],
         );
     }
     let module = sketch.written().module;
@@ -233,16 +233,16 @@ fn a_field_named_like_its_model_leaves_the_name_to_the_module() {
 fn a_record_field_keeps_its_name_unless_the_language_owns_the_word() {
     let mut sketch = Sketch::new("Labels");
     let domain = sketch.record(&[("x", small()), ("IF", small()), ("a b", small())]);
-    let x = sketch.sym("x");
+    let symbol_x = sketch.sym("x");
     let keyword = sketch.sym("IF");
     let spaced = sketch.sym("a b");
     let start = Value::record(vec![
-        (x, Value::Int(0)),
+        (symbol_x, Value::Int(0)),
         (keyword, Value::Int(1)),
         (spaced, Value::Int(0)),
     ]);
     let field = sketch.field("x", domain, vec![start]);
-    sketch.rule("read", Expr::Get(Box::new(field.clone()), x));
+    sketch.rule("read", Expr::Get(Box::new(field.clone()), symbol_x));
     sketch.rule("word", Expr::Get(Box::new(field), keyword));
     let module = sketch.written().module;
     assert_eq!(

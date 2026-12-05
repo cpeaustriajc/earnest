@@ -10,29 +10,29 @@ export const Ledger = m.model("Ledger", {
 
 export const deliver = m.action(Ledger, "a letter arrives", {
 	input: { letter: Letter },
-	when: (s) => !s.inbox.isFull,
-	changes: (s, { letter }) => ({ inbox: s.inbox.send(letter) }),
+	when: (state) => !state.inbox.isFull,
+	changes: (state, { letter }) => ({ inbox: state.inbox.send(letter) }),
 });
 
 export const read = m.action(Ledger, "the oldest letter is read", {
-	when: (s) => !s.inbox.isEmpty,
-	changes: (s) => ({ inbox: s.inbox.receive() }),
+	when: (state) => !state.inbox.isEmpty,
+	changes: (state) => ({ inbox: state.inbox.receive() }),
 });
 
 export const bumpA = m.action(Ledger, "the first count goes up", {
-	when: (s) => s.tally.a < 9,
-	changes: (s) => ({ tally: { ...s.tally, a: s.tally.a + 1 } }),
+	when: (state) => state.tally.a < 9,
+	changes: (state) => ({ tally: { ...state.tally, a: state.tally.a + 1 } }),
 });
 
 export const bumpB = m.action(Ledger, "the second count goes up", {
-	when: (s) => s.tally.b < 9,
-	changes: (s) => ({ tally: { ...s.tally, b: s.tally.b + 1 } }),
+	when: (state) => state.tally.b < 9,
+	changes: (state) => ({ tally: { ...state.tally, b: state.tally.b + 1 } }),
 });
 
 export const consistent = m.rule(
 	Ledger,
 	"The inbox is within its capacity and the counts are on their dials",
-	(s) => s.inbox.size <= 5 && s.inbox.every((letter) => s.inbox.includes(letter)) && s.tally.a <= 9 && s.tally.b <= 9,
+	(state) => state.inbox.size <= 5 && state.inbox.every((letter) => state.inbox.includes(letter)) && state.tally.a <= 9 && state.tally.b <= 9,
 );
 
 export type State = m.Infer<typeof Ledger>;
