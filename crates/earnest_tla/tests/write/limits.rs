@@ -28,7 +28,7 @@ fn a_number_written_in_a_rule_beyond_32_bits_is_a_limit() {
     sketch.rule(
         "fine",
         crate::build::two(
-            earnest_ir::Op::Order(earnest_ir::Order::Greater),
+            earnest_ir::Operator::Order(earnest_ir::Order::Greater),
             &int(3_000_000_000),
             int(0),
         ),

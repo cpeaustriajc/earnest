@@ -20,8 +20,8 @@ const AN_ASSERTION: &str = "a type assertion hides a `null` from the type checke
     TypeScript saw a number: write `m.some(value)` for the value inside an optional, and \
     only `as const` is read";
 
-pub(crate) fn bare<'p, 'a>(expr: &'p Expression<'a>) -> &'p Expression<'a> {
-    let mut current = expr;
+pub(crate) fn bare<'p, 'a>(expression: &'p Expression<'a>) -> &'p Expression<'a> {
+    let mut current = expression;
     loop {
         current = match current {
             Expression::ParenthesizedExpression(inner) => &inner.expression,
@@ -42,22 +42,22 @@ pub(crate) fn whole(value: f64) -> Option<i64> {
 
 impl Reader<'_> {
     pub(crate) fn term(&mut self, wrapped: &Expression<'_>) -> Term {
-        let expr = bare(wrapped);
-        let start = expr.span().start;
-        if self.too_deep(expr.span()) {
+        let expression = bare(wrapped);
+        let start = expression.span().start;
+        if self.too_deep(expression.span()) {
             return Term::new(self.place(start), TermKind::Null);
         }
         self.depth = self.depth.saturating_add(1);
-        let kind = self.term_kind(expr, start);
+        let kind = self.term_kind(expression, start);
         self.depth = self.depth.saturating_sub(1);
         Term::new(self.place(start), kind)
     }
 
-    fn term_kind(&mut self, expr: &Expression<'_>, start: u32) -> TermKind {
-        match expr {
+    fn term_kind(&mut self, expression: &Expression<'_>, start: u32) -> TermKind {
+        match expression {
             Expression::BooleanLiteral(literal) => TermKind::Bool(literal.value),
             Expression::NullLiteral(_) => TermKind::Null,
-            Expression::NumericLiteral(literal) => self.number(literal.value, expr),
+            Expression::NumericLiteral(literal) => self.number(literal.value, expression),
             Expression::StringLiteral(literal) => {
                 TermKind::Text(literal.value.display().to_string())
             }
@@ -75,7 +75,7 @@ impl Reader<'_> {
             Expression::CallExpression(call) => self.call(call),
             Expression::StaticMemberExpression(member) => self.member(member),
             Expression::ArrowFunctionExpression(arrow) => self.lambda(arrow),
-            _ => self.outside(expr),
+            _ => self.outside(expression),
         }
     }
 
@@ -163,9 +163,9 @@ impl Reader<'_> {
         TermKind::Null
     }
 
-    fn outside(&mut self, expr: &Expression<'_>) -> TermKind {
-        let start = expr.span().start;
-        let (feature, message) = match expr {
+    fn outside(&mut self, expression: &Expression<'_>) -> TermKind {
+        let start = expression.span().start;
+        let (feature, message) = match expression {
             Expression::AwaitExpression(awaited) => {
                 self.term(&awaited.argument);
                 (
@@ -234,20 +234,20 @@ impl Reader<'_> {
                 "a generator is outside the library: write a loop as `every`, `some` or `filter`, or as `m.forall` and `m.exists`",
             ),
             _ => {
-                let written = self.quoted(expr.span());
+                let written = self.quoted(expression.span());
                 return self.refused(start, &written, "this is outside the library: a model file may contain only the forms \"What a model file may contain\" lists in the README");
             }
         };
         self.refused(start, feature, message)
     }
 
-    fn number(&mut self, value: f64, expr: &Expression<'_>) -> TermKind {
+    fn number(&mut self, value: f64, expression: &Expression<'_>) -> TermKind {
         if let Some(number) = whole(value) {
             TermKind::Int(number)
         } else {
-            let written = self.quoted(expr.span());
+            let written = self.quoted(expression.span());
             self.refused(
-                expr.span().start,
+                expression.span().start,
                 &written,
                 "a number in a model is a whole number from -9007199254740991 to 9007199254740991, as far \
                  as a JavaScript number is exact",
@@ -594,8 +594,8 @@ impl Reader<'_> {
             };
             let key = pair.elements.first().and_then(|part| part.as_expression());
             let value = pair.elements.get(1).and_then(|part| part.as_expression());
-            if let (Some(key_expr), Some(value_expr)) = (key, value) {
-                entries.push((self.term(key_expr), self.term(value_expr)));
+            if let (Some(key_expression), Some(value_expression)) = (key, value) {
+                entries.push((self.term(key_expression), self.term(value_expression)));
             } else {
                 self.refuse(
                     pair.span.start,
@@ -610,7 +610,8 @@ impl Reader<'_> {
     fn across(&mut self, reach: Reach, call: &CallExpression<'_>) -> TermKind {
         let over = call.arguments.first().and_then(Argument::as_expression);
         let test = call.arguments.get(1).and_then(Argument::as_expression);
-        let (Some(over_expr), Some(test_expr), 2) = (over, test, call.arguments.len()) else {
+        let (Some(over_expression), Some(test_expression), 2) = (over, test, call.arguments.len())
+        else {
             let written = self.quoted(call.callee.span());
             return self.refused(
                 call.span.start,
@@ -618,19 +619,19 @@ impl Reader<'_> {
                 "it takes a declaration or a collection, then a function of one value",
             );
         };
-        if !self.is_declaration(over_expr) {
+        if !self.is_declaration(over_expression) {
             let method = match reach {
                 Reach::Some => "some",
                 _ => "every",
             };
             return TermKind::Call {
-                target: Box::new(self.term(over_expr)),
+                target: Box::new(self.term(over_expression)),
                 method: method.to_owned(),
-                arguments: vec![self.term(test_expr)],
+                arguments: vec![self.term(test_expression)],
             };
         }
-        let shape = self.shape(over_expr);
-        let Some(arrow) = self.arrow(test_expr) else {
+        let shape = self.shape(over_expression);
+        let Some(arrow) = self.arrow(test_expression) else {
             return TermKind::Null;
         };
         let (parameters, body) = self.function(arrow);

@@ -332,7 +332,10 @@ impl Places {
         let parameters = declarations
             .iter()
             .filter(|declaration| {
-                declaration.get("expr").and_then(|expr| text(expr, "kind")) == Some(PARAMETERS)
+                declaration
+                    .get("expr")
+                    .and_then(|expression| text(expression, "kind"))
+                    == Some(PARAMETERS)
             })
             .filter_map(|declaration| id_of(declaration))
             .collect();
@@ -342,9 +345,9 @@ impl Places {
                 .iter()
                 .filter_map(|declaration| {
                     let id = id_of(declaration)?;
-                    let expr = declaration.get("expr")?;
-                    let written = id_of(expr)?;
-                    Some((id, (written, meaning_of(&as_value(expr)))))
+                    let expression = declaration.get("expr")?;
+                    let written = id_of(expression)?;
+                    Some((id, (written, meaning_of(&as_value(expression)))))
                 })
                 .collect(),
         };

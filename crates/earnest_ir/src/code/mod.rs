@@ -1,16 +1,16 @@
 pub(crate) mod canon;
 mod chain;
 mod cond;
-mod num;
+mod number;
 mod packed;
 mod shared;
 mod val;
 
 use crate::eval::as_bool;
-use crate::{Expr, Fault, Frame};
+use crate::{Expression, Fault, Frame};
 use cond::Cond;
 use earnest_value::Value;
-use num::Stop;
+use number::Stop;
 pub use packed::{Coding, PackedTest, PackedUpdate, Slot};
 use shared::Shared;
 use std::fmt;
@@ -33,14 +33,14 @@ pub enum Scalar {
 ///
 /// Build one with [`Code::new`] once, before the search, and evaluate it in every state with
 /// [`Code::eval`] or [`Code::truth`]. Both give the value or the [`Fault`] that [`crate::eval`] and
-/// [`crate::truth`] give for [`Code::expr`] when it reads each slot it binds only inside that
+/// [`crate::truth`] give for [`Code::expression`] when it reads each slot it binds only inside that
 /// binding, as a lowered model does; they are faster because numbers and booleans are computed,
 /// fields and records are read where they are, without building a [`Value`] for each step, and a
 /// part the expression repeats is computed once. A code keeps its bindings in slots of its own
 /// and leaves the slots the expression names as they are.
 #[derive(Clone)]
 pub struct Code {
-    expr: Expr,
+    expression: Expression,
     form: Form,
     any_size: bool,
 }
@@ -52,7 +52,7 @@ enum Form {
 }
 
 impl Form {
-    fn of(run: &Expr, shared: &Shared) -> Self {
+    fn of(run: &Expression, shared: &Shared) -> Self {
         match Val::of(run, shared) {
             Val::Cond(test) => Self::Test(test),
             value => Self::Value(value),
@@ -61,18 +61,18 @@ impl Form {
 }
 
 impl Code {
-    /// Prepares `expr` for evaluation. The cost is one walk over the expression.
+    /// Prepares `expression` for evaluation. The cost is one walk over the expression.
     #[must_use]
-    pub fn new(expr: Expr) -> Self {
-        let canonical = canon::prepared(std::slice::from_ref(&expr));
+    pub fn new(expression: Expression) -> Self {
+        let canonical = canon::prepared(std::slice::from_ref(&expression));
         let run = canonical
             .as_ref()
             .and_then(|all| all.first())
-            .unwrap_or(&expr);
+            .unwrap_or(&expression);
         let shared = Shared::of(std::slice::from_ref(run));
         let form = Form::of(run, &shared);
         Self {
-            expr,
+            expression,
             form,
             any_size: false,
         }
@@ -88,17 +88,17 @@ impl Code {
     /// in, as long as every expression reads a slot it binds only inside that binding. The
     /// slots they read as inputs are left as they are.
     #[must_use]
-    pub fn together(exprs: impl IntoIterator<Item = Expr>) -> Vec<Self> {
-        let exprs: Vec<Expr> = exprs.into_iter().collect();
-        let canonical = canon::prepared(&exprs);
-        let runs = canonical.as_deref().unwrap_or(&exprs);
+    pub fn together(expressions: impl IntoIterator<Item = Expression>) -> Vec<Self> {
+        let expressions: Vec<Expression> = expressions.into_iter().collect();
+        let canonical = canon::prepared(&expressions);
+        let runs = canonical.as_deref().unwrap_or(&expressions);
         let shared = Shared::of(runs);
         let forms: Vec<Form> = runs.iter().map(|run| Form::of(run, &shared)).collect();
-        exprs
+        expressions
             .into_iter()
             .zip(forms)
-            .map(|(expr, form)| Self {
-                expr,
+            .map(|(expression, form)| Self {
+                expression,
                 form,
                 any_size: false,
             })
@@ -124,24 +124,24 @@ impl Code {
     /// [`crate::eval`] gives for its expression under the conditions [`Code::together`] names,
     /// in any order of groups, with or without [`Frame::put`] between.
     #[must_use]
-    pub fn across(groups: Vec<(Vec<Expr>, Vec<usize>)>) -> Vec<Vec<Self>> {
-        let borrowed: Vec<(&[Expr], &[usize])> = groups
+    pub fn across(groups: Vec<(Vec<Expression>, Vec<usize>)>) -> Vec<Vec<Self>> {
+        let borrowed: Vec<(&[Expression], &[usize])> = groups
             .iter()
-            .map(|(exprs, inputs)| (exprs.as_slice(), inputs.as_slice()))
+            .map(|(expressions, inputs)| (expressions.as_slice(), inputs.as_slice()))
             .collect();
         let runs = canon::across(&borrowed);
         let shared = Shared::across(&runs);
         groups
             .into_iter()
             .zip(runs)
-            .map(|((exprs, inputs), runs)| {
+            .map(|((expressions, inputs), runs)| {
                 let shared = shared.for_inputs(&inputs);
-                exprs
+                expressions
                     .into_iter()
                     .zip(runs)
-                    .map(|(expr, run)| Self {
+                    .map(|(expression, run)| Self {
                         form: Form::of(&with_inputs(run, &inputs), &shared),
-                        expr,
+                        expression,
                         any_size: false,
                     })
                     .collect()
@@ -161,10 +161,10 @@ impl Code {
         }
     }
 
-    /// A code for `expr`, a part of this code's expression, with the numbers this code has.
+    /// A code for `expression`, a part of this code's expression, with the numbers this code has.
     #[must_use]
-    pub fn part(&self, expr: Expr) -> Self {
-        let part = Self::new(expr);
+    pub fn part(&self, expression: Expression) -> Self {
+        let part = Self::new(expression);
         if self.is_of_any_size() {
             part.of_any_size()
         } else {
@@ -181,8 +181,8 @@ impl Code {
 
     /// The expression as it was given, for printing it or translating it.
     #[must_use]
-    pub fn expr(&self) -> &Expr {
-        &self.expr
+    pub fn expression(&self) -> &Expression {
+        &self.expression
     }
 
     /// The local slots the expression reads, when it binds no slot and tests no items of a
@@ -194,7 +194,7 @@ impl Code {
     #[must_use]
     pub fn slots_read(&self) -> Option<Vec<usize>> {
         let mut slots = Vec::new();
-        self.expr.reads_plainly(&mut slots).then(|| {
+        self.expression.reads_plainly(&mut slots).then(|| {
             slots.sort_unstable();
             slots.dedup();
             slots
@@ -208,13 +208,15 @@ impl Code {
     /// A [`Fault`] when the expression has no value in this state.
     pub fn eval(&self, frame: &mut Frame<'_>) -> Result<Value, Fault> {
         let found = match &self.form {
-            Form::Value(Val::Num(num)) => num.eval(frame).map(Value::Int).map_err(Stop::fault),
+            Form::Value(Val::Number(number)) => {
+                number.eval(frame).map(Value::Int).map_err(Stop::fault)
+            }
             Form::Value(other) => other.eval(frame),
             Form::Test(test) => test.eval(frame).map(Value::Bool),
         };
         match found {
             Err(fault) if self.any_size => {
-                again(fault, frame, |frame| crate::eval(&self.expr, frame))
+                again(fault, frame, |frame| crate::eval(&self.expression, frame))
             }
             found => found,
         }
@@ -230,8 +232,8 @@ impl Code {
     #[inline]
     pub fn scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
         match &self.form {
-            Form::Value(Val::Num(num)) if !self.any_size => {
-                num.rest(frame).map(Scalar::Int).map_err(Stop::fault)
+            Form::Value(Val::Number(number)) if !self.any_size => {
+                number.rest(frame).map(Scalar::Int).map_err(Stop::fault)
             }
             _ => self.other_scalar(frame),
         }
@@ -240,13 +242,15 @@ impl Code {
     #[inline(never)]
     fn other_scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
         let found = match &self.form {
-            Form::Value(Val::Num(num)) => num.rest(frame).map(Scalar::Int).map_err(Stop::fault),
+            Form::Value(Val::Number(number)) => {
+                number.rest(frame).map(Scalar::Int).map_err(Stop::fault)
+            }
             Form::Test(cond) => cond.eval(frame).map(Scalar::Bool),
             Form::Value(other) => other.eval(frame).map(|value| scalar_of(&value)),
         };
         match found {
             Err(fault) if self.any_size => {
-                again(fault, frame, |frame| crate::eval(&self.expr, frame))
+                again(fault, frame, |frame| crate::eval(&self.expression, frame))
                     .map(|value| scalar_of(&value))
             }
             found => found,
@@ -271,7 +275,7 @@ impl Code {
         slots: &[Option<Slot>],
         inputs: &[(usize, Value)],
     ) -> Option<PackedTest> {
-        PackedTest::of(&self.expr, slots, inputs)
+        PackedTest::of(&self.expression, slots, inputs)
     }
 
     /// The expression prepared as an update of field `field` that writes its answer from one
@@ -289,7 +293,7 @@ impl Code {
         field: usize,
         inputs: &[(usize, Value)],
     ) -> Option<PackedUpdate> {
-        PackedUpdate::of(&self.expr, slots, field, inputs)
+        PackedUpdate::of(&self.expression, slots, field, inputs)
     }
 
     /// Whether the expression is true in the state and locals of `frame`, for a guard or a rule.
@@ -314,16 +318,16 @@ impl Code {
         };
         match found {
             Err(fault) if self.any_size => {
-                again(fault, frame, |frame| crate::truth(&self.expr, frame))
+                again(fault, frame, |frame| crate::truth(&self.expression, frame))
             }
             found => found,
         }
     }
 }
 
-fn with_inputs(mut expr: Expr, inputs: &[usize]) -> Expr {
-    expr.every_part_mut(&mut |part| {
-        if let Expr::Local(slot) = part
+fn with_inputs(mut expression: Expression, inputs: &[usize]) -> Expression {
+    expression.every_part_mut(&mut |part| {
+        if let Expression::Local(slot) = part
             && let Some(input) = slot
                 .checked_sub(canon::INPUT_TOKEN)
                 .and_then(|token| inputs.get(token))
@@ -331,7 +335,7 @@ fn with_inputs(mut expr: Expr, inputs: &[usize]) -> Expr {
             *slot = *input;
         }
     });
-    expr
+    expression
 }
 
 fn scalar_of(value: &Value) -> Scalar {
@@ -342,15 +346,15 @@ fn scalar_of(value: &Value) -> Scalar {
     }
 }
 
-impl From<Expr> for Code {
-    fn from(expr: Expr) -> Self {
-        Self::new(expr)
+impl From<Expression> for Code {
+    fn from(expression: Expression) -> Self {
+        Self::new(expression)
     }
 }
 
 impl PartialEq for Code {
     fn eq(&self, other: &Self) -> bool {
-        self.expr == other.expr
+        self.expression == other.expression
     }
 }
 
@@ -358,7 +362,7 @@ impl Eq for Code {}
 
 impl fmt::Debug for Code {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.expr.fmt(formatter)
+        self.expression.fmt(formatter)
     }
 }
 

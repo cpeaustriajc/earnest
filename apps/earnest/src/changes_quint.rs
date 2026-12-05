@@ -27,7 +27,7 @@ const NAME: &str = "name";
 const PARAMETERS: &str = "params";
 const LET: &str = "let";
 const OPDEF: &str = "opdef";
-const EXPR: &str = "expr";
+const EXPRESSION: &str = "expr";
 const OPCODE: &str = "opcode";
 const LEFT_OUT: &str = "id";
 const BOUND: char = '#';
@@ -63,7 +63,7 @@ fn local_definition(
     fields: &Map<String, Value>,
     bound: &mut Vec<String>,
 ) -> Option<Map<String, Value>> {
-    let (opdef, body) = (fields.get(OPDEF)?, fields.get(EXPR)?);
+    let (opdef, body) = (fields.get(OPDEF)?, fields.get(EXPRESSION)?);
     let outer = bound.len();
     let mut local = without_ids(opdef, bound);
     if let (Some(name), Value::Object(defined)) =
@@ -76,11 +76,11 @@ fn local_definition(
     bound.truncate(outer);
     let mut kept: Map<String, Value> = fields
         .iter()
-        .filter(|(key, _)| *key != LEFT_OUT && *key != OPDEF && *key != EXPR)
+        .filter(|(key, _)| *key != LEFT_OUT && *key != OPDEF && *key != EXPRESSION)
         .map(|(key, field)| (key.clone(), without_ids(field, bound)))
         .collect();
     kept.insert(OPDEF.to_owned(), local);
-    kept.insert(EXPR.to_owned(), body);
+    kept.insert(EXPRESSION.to_owned(), body);
     Some(kept)
 }
 
@@ -124,9 +124,9 @@ fn without_ids(value: &Value, bound: &mut Vec<String>) -> Value {
     Value::Object(kept)
 }
 
-pub(crate) fn meaning_of(expr: &Value) -> u64 {
+pub(crate) fn meaning_of(expression: &Value) -> u64 {
     let mut bound: Vec<String> = Vec::new();
-    let normal = without_ids(expr, &mut bound);
+    let normal = without_ids(expression, &mut bound);
     fingerprint_of(&[normal.to_string().as_bytes()])
 }
 

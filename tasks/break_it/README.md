@@ -420,7 +420,7 @@ Test: `explore_in_node_gives_unknown_for_a_rule_that_compares_a_null_number`.
 
 ### Attacked and found correct
 
-- `Op::Safe`: constants folded at read time (`MAX + 2 - MAX` as an `.initial` is refused,
+- `Operator::Safe`: constants folded at read time (`MAX + 2 - MAX` as an `.initial` is refused,
   in a rule it is a fault), products, `-0` (`s.n * -0 === 0`, `m.rem(-0, 2)`, `m.int(0,
   3).initial(-0)`, `m.oneOf([0, -0])` refused as a value listed twice), `1.0`, `1e0`, `0x1`,
   `1_0`; `0.5` and `1e21` refused.
@@ -844,7 +844,7 @@ says TLC finds the same verdict for each rule. Right result: `same`. Test:
 The other direction, a model where TLC and the checker truly differ and `confirm` says `same`
 because a fault finding now excuses an `unknown` against TLC's `holds`, was not found: the
 soundness the module writes is as strict as the checker's for every fault but the 64-bit and
-2^53 ones (`Op::Safe`, and the `i32` and wider bounds of `Op::Fit`), which can't be reached
+2^53 ones (`Operator::Safe`, and the `i32` and wider bounds of `Operator::Fit`), which can't be reached
 without a number TLC can't hold, and for a quantifier, where it is stricter.
 
 ### Attacked and found correct
@@ -1553,7 +1553,7 @@ REPL prints `[3, 2]`), Quint's TLC run gives `[]` (`range(3, 1) == []` holds, `=
 violated). Either way `short` holds: `quint verify --backend tlc --invariant short
 range_down.qnt` prints `[ok] No violation found`, and so does `quint run --backend typescript
 --invariant short`. Earnest: `fail`, `fault  the rule short computes a power or a run of numbers
-that is not defined in this state` in the start state, `short` `unknown`. Cause: `Op::Ascending`
+that is not defined in this state` in the start state, `short` `unknown`. Cause: `Operator::Ascending`
 in `crates/earnest_ir/src/eval.rs` returns `Fault::Undefined` for `lo > hi`, and `data.rs` maps
 `range` to it. Right result: `short` holds, or the file refused naming `range` (the two backends
 disagree on the value). Test: `a_range_that_counts_down_is_not_a_fault`.
@@ -1568,7 +1568,7 @@ first pair in its order, the TypeScript evaluator the last it was given (the REP
 found`. Earnest: `firstKept` broken in the start state. With text values it goes the same way:
 `Set((2, "x"), (1, "y"), (2, "a")).setToMap()` is `Map(1 -> "y", 2 -> "a")` in both backends and
 `2 -> "x"` in earnest. Cause: `Data::SetToMap` in `crates/earnest_quint/src/data.rs` folds the
-pairs in earnest's order with `MapOp::Set`, so the last pair of a key wins. Right result:
+pairs in earnest's order with `MapOperator::Set`, so the last pair of a key wins. Right result:
 `firstKept` holds, or the file refused naming `setToMap`. Test:
 `a_set_of_pairs_with_a_key_twice_becomes_the_map_both_backends_give`, changed after the pass to
 `a_set_of_pairs_with_a_key_twice_is_a_fault_that_names_set_to_map` (see "Settled after the
@@ -1590,7 +1590,7 @@ where `{1, 2, 3}` comes before `{2}` (lexicographic, as Rust orders a `BTreeSet`
 `head()` or an index. Texts and variants are a third order (TLC `"a", "b", "ab", "B"`, earnest
 `"B", "a", "ab", "b"`), not written as a test because the two backends differ there. Quint leaves
 the order of `fold` unspecified, but a check here gives the verdict neither backend gives.
-Cause: `Expr::Fold` over a set walks earnest's `Value` order (`crates/earnest_value`). Right
+Cause: `Expression::Fold` over a set walks earnest's `Value` order (`crates/earnest_value`). Right
 result: each holds, or the file refused naming `fold`. Test:
 `a_fold_over_maps_sets_and_lists_takes_the_order_both_backends_take`.
 
@@ -1618,8 +1618,8 @@ the file refused naming `weakFair`, never `broken`. Test:
 in under a second. Earnest builds the whole set in every state: with 1 000 000 000 it asks for
 16 000 000 016 bytes at once (`memory allocation of 16000000016 bytes failed`, exit 134 under a
 4 GiB limit; without a limit the kernel killed it here, with no line printed), and with
-10 000 000 it passes in 1.8 s for 3 states. Cause: `Op::Interval` in
-`crates/earnest_ir/src/eval.rs` makes the set before `SetOp::Has` asks for one item; `nondet` and
+10 000 000 it passes in 1.8 s for 3 states. Cause: `Operator::Interval` in
+`crates/earnest_ir/src/eval.rs` makes the set before `SetOperator::Has` asks for one item; `nondet` and
 `powerset` refuse sets past 1 000 000 values, an expression does not. Right result: `pass` with
 3 states. The test runs earnest under `ulimit -v 4194304` so that it fails fast instead of
 taking the machine's memory. Test: `membership_in_a_wide_range_does_not_run_out_of_memory`.
@@ -1764,16 +1764,16 @@ the `setToMap` test asserts something else than it did.
 - `range(s, e)` with `s >= e` is `[]`, as Quint's TLC run gives. Quint's own `builtin.qnt`
   does not define it: "`i` is inclusive and `j` is exclusive. The behavior is undefined when `i`
   is greater than `j`" (0.33.1); `[]` is also every `i` with `s <= i < e`.
-  `data.rs` maps `range` to a choice: `Op::Ascending` when `s < e`, else the empty list, so
-  `Op::Ascending`, which no TypeScript or Rust model uses, is unchanged. `short` holds.
+  `data.rs` maps `range` to a choice: `Operator::Ascending` when `s < e`, else the empty list, so
+  `Operator::Ascending`, which no TypeScript or Rust model uses, is unchanged. `short` holds.
 - `setToMap` of a set with two pairs for one key is a fault: ``the rule `firstKept` gives
   `setToMap` two pairs with one key, which Quint's backends keep differently (TLC the first in
-  its order, the evaluator the last written) in this state`` (`MapOp::Once`, `Fault::KeyTwice`).
+  its order, the evaluator the last written) in this state`` (`MapOperator::Once`, `Fault::KeyTwice`).
   `Set((1, 3), (1, 2))` gives `Map(1 -> 2)` in both backends only because TLC's first and the
   evaluator's last pair happen to be the same one; `Set((1, 2), (1, 3))` splits them. So the
   test, which is not on `origin/main`, now asserts the fault and its message. With every key
   once the map is unchanged.
-- A `fold` over a set walks `Op::InTlcOrder`, the set's items in the order TLC's `CHOOSE` takes
+- A `fold` over a set walks `Operator::InTlcOrder`, the set's items in the order TLC's `CHOOSE` takes
   them (`ApaFoldSet` takes `CHOOSE x \in S : TRUE` first). From `compareTo` in TLC's
   `SetEnumValue`, `TupleValue`, `FcnRcdValue` and `RecordValue`: size or length first, then a
   set's normalized items, a tuple's or list's items by position, a function's keys and then its
@@ -1794,14 +1794,14 @@ the `setToMap` test asserts something else than it did.
   is not read: Quint's TLC runs stop on such a formula ```. Fairness of the whole step and of an
   action that assigns every variable is read as before.
 - `x.in(a.to(b))`, `a.to(b).contains(x)` and `S.subseteq(a.to(b))` compare with the ends.
-  `Op::Interval` and `Op::Ascending` of more than 1 000 000 numbers (`MOST_RANGE_VALUES`) are
+  `Operator::Interval` and `Operator::Ascending` of more than 1 000 000 numbers (`MOST_RANGE_VALUES`) are
   `Fault::TooWide`, ``builds a range (`a.to(b)` or `range(a, b)`) of more than the 1000000
   numbers a range may hold``: one comparison before the set is built. The fault does not carry
   the two ends: with them `Fault` grew from 1 to 24 bytes and `wide` ran 3.3 % more
   instructions, past its budget. `wide_range` passes with
   3 states in 5 ms.
 
-The TLA+ export (`earnest confirm --tlc`) writes a fold over `Op::InTlcOrder` with its own
+The TLA+ export (`earnest confirm --tlc`) writes a fold over `Operator::InTlcOrder` with its own
 order predicate, sizes first, and not with `CHOOSE x \in S : TRUE`. TLC's `CHOOSE` order
 depends on how a value was built: a function from `MapSet(MapSet(EmptyMap, 2, 3), 0, 3)` keeps
 its domain as `<<2, 0>>`, so TLC put `(0 :> 0 @@ 3 :> 3)` before `(0 :> 3 @@ 2 :> 3)` there, while
@@ -1893,7 +1893,7 @@ folding five 11-item tuples into a list, TLC's state prints `<<0, …, 0, 1>>, <
 confirm --tlc` can't see it: the export writes the same order (`pick.v_1 < other.v_1 \/ … v_10
 … v_2`), and on a copy of the module whose invariant reads a variable (`n == 0 implies …`) it
 says `same` while Quint's TLC run holds. Cause: earnest holds a Quint tuple as a record of the
-fields `_1`, `_2`, …, and `Op::InTlcOrder` (`crates/earnest_ir`) compares a record's fields by
+fields `_1`, `_2`, …, and `Operator::InTlcOrder` (`crates/earnest_ir`) compares a record's fields by
 name. Right result: `lastFirst` holds, as TLC's order gives it (the test asserts that), or the
 docs say the order differs from TLC's for such tuples. Test:
 `a_fold_over_tuples_of_ten_items_takes_them_in_the_order_tlc_takes_them`.
@@ -2201,7 +2201,7 @@ that failed before among them.
   unreadable, so it was replaced.) Tests:
   `the_runs_of_a_spec_imported_under_a_name_are_played_as_quint_test_plays_them`,
   `runs_true_on_a_compiled_module_says_which_imported_runs_it_did_not_play`.
-- **Tuples of ten items or more.** In a model with such tuples the reader hands `Op::InTlcOrder`
+- **Tuples of ten items or more.** In a model with such tuples the reader hands `Operator::InTlcOrder`
   the names `_1`, `_2`, … in position order; the order and the export's order predicate compare a
   record whose fields are all among them by position, as TLC compares a tuple. Below ten items,
   name order is position order, so those models are unchanged. The docs' sentence about the tenth

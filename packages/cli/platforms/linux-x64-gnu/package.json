@@ -1,6 +1,6 @@
 {
   "name": "@earnestjs/cli-linux-x64-gnu",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "description": "The earnest binary for linux-x64-gnu, installed by @earnestjs/cli",
   "homepage": "https://earnest.cpeaustriajc.dev",
   "license": "GPL-3.0-or-later",

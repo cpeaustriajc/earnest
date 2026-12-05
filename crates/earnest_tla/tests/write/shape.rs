@@ -1,10 +1,10 @@
 use crate::wellformed::assert_well_formed;
 use earnest_ir::{
-    Action, Code, End, Expr, Field, Input, MapOp, Math, Model, Op, Order, Rule, SeqOp, SetOp,
-    Shelf, Sweep, View,
+    Action, Code, End, Expression, Field, Input, MapOperator, Math, Model, Operator, Order, Rule,
+    SeqOperator, SetOperator, Shelf, Sweep, View,
 };
 use earnest_tla::write;
-use earnest_value::{Domain, Sym, Symbols, Value};
+use earnest_value::{Domain, Symbol, Symbols, Value};
 use proptest::prelude::{BoxedStrategy, Just, Strategy, any, prop_oneof, proptest};
 use proptest::sample::select;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,17 +46,17 @@ const WORDS: [&str; 34] = [
     "Action_a",
 ];
 
-fn words() -> (Symbols, Vec<Sym>) {
+fn words() -> (Symbols, Vec<Symbol>) {
     let mut symbols = Symbols::default();
-    let syms = WORDS.iter().map(|word| symbols.intern(word)).collect();
-    (symbols, syms)
+    let interned = WORDS.iter().map(|word| symbols.intern(word)).collect();
+    (symbols, interned)
 }
 
 fn word() -> BoxedStrategy<String> {
     select(WORDS.to_vec()).prop_map(str::to_owned).boxed()
 }
 
-fn sym() -> BoxedStrategy<Sym> {
+fn symbol() -> BoxedStrategy<Symbol> {
     select(words().1).boxed()
 }
 
@@ -65,12 +65,12 @@ fn value() -> BoxedStrategy<Value> {
         Just(Value::Null),
         any::<bool>().prop_map(Value::Bool),
         (-3_i64..4).prop_map(Value::Int),
-        sym().prop_map(Value::Str),
+        symbol().prop_map(Value::Str),
     ];
     leaf.prop_recursive(3, 12, 3, |inner| {
         let list = proptest::collection::vec(inner.clone(), 0..3);
         prop_oneof![
-            proptest::collection::btree_map(sym(), inner.clone(), 0..3)
+            proptest::collection::btree_map(symbol(), inner.clone(), 0..3)
                 .prop_map(|fields| Value::record(fields.into_iter().collect())),
             list.clone()
                 .prop_map(|items| Value::set(items.into_iter().collect::<BTreeSet<Value>>())),
@@ -84,7 +84,7 @@ fn value() -> BoxedStrategy<Value> {
 fn domain() -> BoxedStrategy<Domain> {
     let leaf = prop_oneof![
         Just(Domain::Bool),
-        (-2_i64..3, -2_i64..3).prop_map(|(lo, hi)| Domain::Int { lo, hi }),
+        (-2_i64..3, -2_i64..3).prop_map(|(low, high)| Domain::Int { low, high }),
         proptest::collection::vec(value(), 0..3).prop_map(Domain::OneOf),
     ];
     leaf.prop_recursive(3, 8, 3, |inner| {
@@ -92,7 +92,7 @@ fn domain() -> BoxedStrategy<Domain> {
             inner
                 .clone()
                 .prop_map(|each| Domain::Optional(Box::new(each))),
-            proptest::collection::btree_map(sym(), inner.clone(), 0..3)
+            proptest::collection::btree_map(symbol(), inner.clone(), 0..3)
                 .prop_map(|fields| Domain::Record(fields.into_iter().collect())),
             inner.clone().prop_map(|each| Domain::Set(Box::new(each))),
             (inner.clone(), inner.clone())
@@ -106,55 +106,55 @@ fn domain() -> BoxedStrategy<Domain> {
     .boxed()
 }
 
-fn op() -> BoxedStrategy<Op> {
+fn operator() -> BoxedStrategy<Operator> {
     select(vec![
-        Op::Not,
-        Op::Negate,
-        Op::SomeOf,
-        Op::Unwrap,
-        Op::Equal,
-        Op::Differ,
-        Op::Order(Order::Less),
-        Op::Order(Order::LessOrEqual),
-        Op::Order(Order::Greater),
-        Op::Order(Order::GreaterOrEqual),
-        Op::Math(Math::Add),
-        Op::Math(Math::Subtract),
-        Op::Math(Math::Multiply),
-        Op::Math(Math::Remainder),
-        Op::Set(SetOp::Has),
-        Op::Set(SetOp::Add),
-        Op::Set(SetOp::Delete),
-        Op::Set(SetOp::Union),
-        Op::Set(SetOp::Intersect),
-        Op::Set(SetOp::Subtract),
-        Op::Set(SetOp::IsSubset),
-        Op::Set(SetOp::Size),
-        Op::Map(MapOp::Has),
-        Op::Map(MapOp::Get),
-        Op::Map(MapOp::Set),
-        Op::Map(MapOp::Delete),
-        Op::Map(MapOp::Size),
-        Op::Map(MapOp::Keys),
-        Op::Seq(SeqOp::Size),
-        Op::Seq(SeqOp::Get),
-        Op::Seq(SeqOp::First),
-        Op::Seq(SeqOp::Last),
-        Op::Seq(SeqOp::Push),
-        Op::Seq(SeqOp::Shift),
-        Op::Seq(SeqOp::Pop),
-        Op::Seq(SeqOp::Includes),
+        Operator::Not,
+        Operator::Negate,
+        Operator::SomeOf,
+        Operator::Unwrap,
+        Operator::Equal,
+        Operator::Differ,
+        Operator::Order(Order::Less),
+        Operator::Order(Order::LessOrEqual),
+        Operator::Order(Order::Greater),
+        Operator::Order(Order::GreaterOrEqual),
+        Operator::Math(Math::Add),
+        Operator::Math(Math::Subtract),
+        Operator::Math(Math::Multiply),
+        Operator::Math(Math::Remainder),
+        Operator::Set(SetOperator::Has),
+        Operator::Set(SetOperator::Add),
+        Operator::Set(SetOperator::Delete),
+        Operator::Set(SetOperator::Union),
+        Operator::Set(SetOperator::Intersect),
+        Operator::Set(SetOperator::Subtract),
+        Operator::Set(SetOperator::IsSubset),
+        Operator::Set(SetOperator::Size),
+        Operator::Map(MapOperator::Has),
+        Operator::Map(MapOperator::Get),
+        Operator::Map(MapOperator::Set),
+        Operator::Map(MapOperator::Delete),
+        Operator::Map(MapOperator::Size),
+        Operator::Map(MapOperator::Keys),
+        Operator::Seq(SeqOperator::Size),
+        Operator::Seq(SeqOperator::Get),
+        Operator::Seq(SeqOperator::First),
+        Operator::Seq(SeqOperator::Last),
+        Operator::Seq(SeqOperator::Push),
+        Operator::Seq(SeqOperator::Shift),
+        Operator::Seq(SeqOperator::Pop),
+        Operator::Seq(SeqOperator::Includes),
     ])
     .boxed()
 }
 
-fn named(inner: &BoxedStrategy<Expr>) -> BoxedStrategy<Vec<(Sym, Expr)>> {
-    proptest::collection::btree_map(sym(), inner.clone(), 0..3)
+fn named(inner: &BoxedStrategy<Expression>) -> BoxedStrategy<Vec<(Symbol, Expression)>> {
+    proptest::collection::btree_map(symbol(), inner.clone(), 0..3)
         .prop_map(|fields| fields.into_iter().collect())
         .boxed()
 }
 
-fn tested(inner: &BoxedStrategy<Expr>) -> BoxedStrategy<Expr> {
+fn tested(inner: &BoxedStrategy<Expression>) -> BoxedStrategy<Expression> {
     (
         select(vec![Sweep::Every, Sweep::Some, Sweep::Filter]),
         select(vec![Shelf::Set, Shelf::Seq]),
@@ -162,7 +162,7 @@ fn tested(inner: &BoxedStrategy<Expr>) -> BoxedStrategy<Expr> {
         inner.clone(),
         inner.clone(),
     )
-        .prop_map(|(sweep, shelf, slot, source, body)| Expr::Sweep {
+        .prop_map(|(sweep, shelf, slot, source, body)| Expression::Sweep {
             sweep,
             shelf,
             slot,
@@ -172,38 +172,40 @@ fn tested(inner: &BoxedStrategy<Expr>) -> BoxedStrategy<Expr> {
         .boxed()
 }
 
-fn expr() -> BoxedStrategy<Expr> {
+fn expression() -> BoxedStrategy<Expression> {
     let leaf = prop_oneof![
-        value().prop_map(Expr::Const),
-        (0_usize..5).prop_map(Expr::Field),
-        (0_usize..5).prop_map(Expr::Local),
+        value().prop_map(Expression::Const),
+        (0_usize..5).prop_map(Expression::Field),
+        (0_usize..5).prop_map(Expression::Local),
     ];
     leaf.prop_recursive(4, 24, 3, |inner| {
         let list = proptest::collection::vec(inner.clone(), 0..4);
         let pair = (inner.clone(), inner.clone());
         prop_oneof![
-            (op(), list.clone()).prop_map(|(found, arguments)| Expr::Apply(found, arguments)),
+            (operator(), list.clone())
+                .prop_map(|(found, arguments)| Expression::Apply(found, arguments)),
             pair.clone()
-                .prop_map(|(left, right)| Expr::And(Box::new(left), Box::new(right))),
+                .prop_map(|(left, right)| Expression::And(Box::new(left), Box::new(right))),
             pair.clone()
-                .prop_map(|(left, right)| Expr::Or(Box::new(left), Box::new(right))),
+                .prop_map(|(left, right)| Expression::Or(Box::new(left), Box::new(right))),
             (inner.clone(), inner.clone(), inner.clone()).prop_map(|(test, yes, no)| {
-                Expr::Choose(Box::new(test), Box::new(yes), Box::new(no))
+                Expression::Choose(Box::new(test), Box::new(yes), Box::new(no))
             }),
             (0_usize..5, inner.clone(), inner.clone()).prop_map(|(slot, bound, body)| {
-                Expr::Bind {
+                Expression::Bind {
                     slot,
                     value: Box::new(bound),
                     body: Box::new(body),
                 }
             }),
-            named(&inner).prop_map(Expr::Record),
-            (inner.clone(), sym()).prop_map(|(record, name)| Expr::Get(Box::new(record), name)),
+            named(&inner).prop_map(Expression::Record),
+            (inner.clone(), symbol())
+                .prop_map(|(record, name)| Expression::Get(Box::new(record), name)),
             (inner.clone(), named(&inner))
-                .prop_map(|(record, changes)| Expr::With(Box::new(record), changes)),
-            list.clone().prop_map(Expr::SetOf),
-            list.prop_map(Expr::SeqOf),
-            proptest::collection::vec(pair, 0..3).prop_map(Expr::MapOf),
+                .prop_map(|(record, changes)| Expression::With(Box::new(record), changes)),
+            list.clone().prop_map(Expression::SetOf),
+            list.prop_map(Expression::SeqOf),
+            proptest::collection::vec(pair, 0..3).prop_map(Expression::MapOf),
             tested(&inner),
         ]
     })
@@ -213,10 +215,10 @@ fn expr() -> BoxedStrategy<Expr> {
 fn field() -> BoxedStrategy<Field> {
     (word(), domain(), proptest::collection::vec(value(), 0..3))
         .prop_map(|(name, declared, starts)| {
-            let (_, syms) = words();
+            let (_, interned) = words();
             Field {
                 name,
-                sym: syms[0],
+                symbol: interned[0],
                 domain: declared,
                 starts,
                 guess: None,
@@ -245,8 +247,8 @@ fn action() -> BoxedStrategy<Action> {
     (
         word(),
         proptest::collection::vec(an_input(), 0..3),
-        expr(),
-        proptest::collection::vec(proptest::option::of(expr()), 0..5),
+        expression(),
+        proptest::collection::vec(proptest::option::of(expression()), 0..5),
     )
         .prop_map(|(id, inputs, guard, updates)| Action {
             id,
@@ -268,8 +270,8 @@ fn model() -> BoxedStrategy<Model> {
         word(),
         proptest::collection::vec(field(), 0..4),
         proptest::collection::vec(action(), 0..3),
-        proptest::collection::vec((word(), expr()), 0..3),
-        proptest::collection::vec((word(), expr()), 0..3),
+        proptest::collection::vec((word(), expression()), 0..3),
+        proptest::collection::vec((word(), expression()), 0..3),
     )
         .prop_map(|(name, fields, actions, rules, ends)| Model {
             name,
@@ -319,8 +321,9 @@ proptest! {
 
 #[test]
 fn a_generated_value_is_printed_from_the_words_it_was_built_with() {
-    let (symbols, syms) = words();
-    let entries: BTreeMap<Value, Value> =
-        [(Value::Str(syms[3]), Value::Null)].into_iter().collect();
+    let (symbols, interned) = words();
+    let entries: BTreeMap<Value, Value> = [(Value::Str(interned[3]), Value::Null)]
+        .into_iter()
+        .collect();
     assert_eq!(symbols.show(&Value::map(entries)), "{\"IF\" -> null}");
 }

@@ -1,6 +1,7 @@
 use earnest_check::{Limits, Named, Outcome, Path, explore};
 use earnest_ir::{
-    Action, Code, End, Expr, Field, Input, Math, Model, Op, Order, Rule, SeqOp, View,
+    Action, Code, End, Expression, Field, Input, Math, Model, Operator, Order, Rule, SeqOperator,
+    View,
 };
 use earnest_value::{Domain, Symbols, Value};
 
@@ -25,23 +26,23 @@ impl Sketch {
         }
     }
 
-    pub(crate) fn field(&mut self, name: &str, domain: Domain, starts: Vec<Value>) -> Expr {
+    pub(crate) fn field(&mut self, name: &str, domain: Domain, starts: Vec<Value>) -> Expression {
         self.fields.push(Field {
             name: name.to_owned(),
-            sym: self.symbols.intern(name),
+            symbol: self.symbols.intern(name),
             domain,
             starts,
             guess: None,
         });
-        Expr::Field(self.fields.len() - 1)
+        Expression::Field(self.fields.len() - 1)
     }
 
-    pub(crate) fn number(&mut self, name: &str, lo: i64, hi: i64, starts: &[i64]) -> Expr {
+    pub(crate) fn number(&mut self, name: &str, low: i64, high: i64, starts: &[i64]) -> Expression {
         let all = starts.iter().copied().map(Value::Int).collect();
-        self.field(name, Domain::Int { lo, hi }, all)
+        self.field(name, Domain::Int { low, high }, all)
     }
 
-    pub(crate) fn boolean(&mut self, name: &str, starts: &[bool]) -> Expr {
+    pub(crate) fn boolean(&mut self, name: &str, starts: &[bool]) -> Expression {
         let all = starts.iter().copied().map(Value::Bool).collect();
         self.field(name, Domain::Bool, all)
     }
@@ -50,7 +51,12 @@ impl Sketch {
         Value::Str(self.symbols.intern(value))
     }
 
-    pub(crate) fn action(&mut self, id: &str, guard: Expr, updates: &[(&Expr, Expr)]) {
+    pub(crate) fn action(
+        &mut self,
+        id: &str,
+        guard: Expression,
+        updates: &[(&Expression, Expression)],
+    ) {
         self.action_with(id, &[], guard, updates);
     }
 
@@ -58,12 +64,12 @@ impl Sketch {
         &mut self,
         id: &str,
         inputs: &[(&str, Vec<Value>)],
-        guard: Expr,
-        updates: &[(&Expr, Expr)],
+        guard: Expression,
+        updates: &[(&Expression, Expression)],
     ) {
         let mut changed = vec![None; self.fields.len()];
         for (target, value) in updates {
-            let Expr::Field(position) = target else {
+            let Expression::Field(position) = target else {
                 panic!("an update names a state field");
             };
             changed[*position] = Some(value.clone());
@@ -92,7 +98,7 @@ impl Sketch {
         });
     }
 
-    pub(crate) fn rule(&mut self, id: &str, holds: Expr) {
+    pub(crate) fn rule(&mut self, id: &str, holds: Expression) {
         self.rules.push(Rule {
             id: id.to_owned(),
             says: format!("{id} always"),
@@ -103,7 +109,7 @@ impl Sketch {
         });
     }
 
-    pub(crate) fn end(&mut self, id: &str, when: Expr) {
+    pub(crate) fn end(&mut self, id: &str, when: Expression) {
         self.ends.push(End {
             id: id.to_owned(),
             says: format!("{id} is reached"),
@@ -132,54 +138,54 @@ impl Sketch {
     }
 }
 
-pub(crate) fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+pub(crate) fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-pub(crate) fn yes() -> Expr {
-    Expr::Const(Value::Bool(true))
+pub(crate) fn yes() -> Expression {
+    Expression::Const(Value::Bool(true))
 }
 
-pub(crate) fn apply(op: Op, left: &Expr, right: Expr) -> Expr {
-    Expr::Apply(op, vec![left.clone(), right])
+pub(crate) fn apply(operator: Operator, left: &Expression, right: Expression) -> Expression {
+    Expression::Apply(operator, vec![left.clone(), right])
 }
 
-pub(crate) fn plus(left: &Expr, right: i64) -> Expr {
-    apply(Op::Math(Math::Add), left, int(right))
+pub(crate) fn plus(left: &Expression, right: i64) -> Expression {
+    apply(Operator::Math(Math::Add), left, int(right))
 }
 
-pub(crate) fn below(left: &Expr, right: i64) -> Expr {
-    apply(Op::Order(Order::Less), left, int(right))
+pub(crate) fn below(left: &Expression, right: i64) -> Expression {
+    apply(Operator::Order(Order::Less), left, int(right))
 }
 
-pub(crate) fn is(left: &Expr, right: i64) -> Expr {
-    apply(Op::Equal, left, int(right))
+pub(crate) fn is(left: &Expression, right: i64) -> Expression {
+    apply(Operator::Equal, left, int(right))
 }
 
-pub(crate) fn is_not(left: &Expr, right: i64) -> Expr {
-    apply(Op::Differ, left, int(right))
+pub(crate) fn is_not(left: &Expression, right: i64) -> Expression {
+    apply(Operator::Differ, left, int(right))
 }
 
-pub(crate) fn not(inner: &Expr) -> Expr {
-    Expr::Apply(Op::Not, vec![inner.clone()])
+pub(crate) fn not(inner: &Expression) -> Expression {
+    Expression::Apply(Operator::Not, vec![inner.clone()])
 }
 
-pub(crate) fn both(left: Expr, right: Expr) -> Expr {
-    Expr::And(Box::new(left), Box::new(right))
+pub(crate) fn both(left: Expression, right: Expression) -> Expression {
+    Expression::And(Box::new(left), Box::new(right))
 }
 
-pub(crate) fn counter(top: i64) -> (Sketch, Expr) {
+pub(crate) fn counter(top: i64) -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, top, &[0]);
     sketch.action("inc", below(&number, top), &[(&number, plus(&number, 1))]);
     (sketch, number)
 }
 
-pub(crate) fn size_of(queue: &Expr) -> Expr {
-    Expr::Apply(Op::Seq(SeqOp::Size), vec![queue.clone()])
+pub(crate) fn size_of(queue: &Expression) -> Expression {
+    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![queue.clone()])
 }
 
-pub(crate) fn message_queue(sketch: &mut Sketch, max: usize) -> (Expr, Vec<Value>) {
+pub(crate) fn message_queue(sketch: &mut Sketch, max: usize) -> (Expression, Vec<Value>) {
     let messages = vec![sketch.text("a"), sketch.text("b")];
     let domain = Domain::Seq {
         item: Box::new(Domain::OneOf(messages.clone())),
@@ -197,9 +203,9 @@ pub(crate) enum Moves {
     UpAndDown,
 }
 
-pub(crate) fn cube_sketch(highest: i64, moves: Moves) -> (Sketch, Vec<Expr>) {
+pub(crate) fn cube_sketch(highest: i64, moves: Moves) -> (Sketch, Vec<Expression>) {
     let mut sketch = Sketch::new();
-    let axes: Vec<Expr> = ["x", "y", "z"]
+    let axes: Vec<Expression> = ["x", "y", "z"]
         .iter()
         .map(|name| sketch.number(name, 0, highest, &[0]))
         .collect();
@@ -220,7 +226,7 @@ pub(crate) fn cube_sketch(highest: i64, moves: Moves) -> (Sketch, Vec<Expr>) {
     (sketch, axes)
 }
 
-pub(crate) fn at_corner(axes: &[Expr], corner: [i64; 3]) -> Expr {
+pub(crate) fn at_corner(axes: &[Expression], corner: [i64; 3]) -> Expression {
     corner
         .iter()
         .zip(axes)
@@ -261,9 +267,9 @@ pub(crate) fn steps(path: &Path) -> Vec<String> {
 pub(crate) const HYPERCUBE_TOP: i64 = 9;
 pub(crate) const HYPERCUBE_STATES: usize = 100_000;
 
-pub(crate) fn hypercube_sketch(highest: i64, moves: Moves) -> (Sketch, Vec<Expr>) {
+pub(crate) fn hypercube_sketch(highest: i64, moves: Moves) -> (Sketch, Vec<Expression>) {
     let mut sketch = Sketch::new();
-    let axes: Vec<Expr> = ["a", "b", "c", "d", "e"]
+    let axes: Vec<Expression> = ["a", "b", "c", "d", "e"]
         .iter()
         .map(|name| sketch.number(name, 0, highest, &[0]))
         .collect();
@@ -284,7 +290,7 @@ pub(crate) fn hypercube_sketch(highest: i64, moves: Moves) -> (Sketch, Vec<Expr>
     (sketch, axes)
 }
 
-pub(crate) fn at_point(axes: &[Expr], point: [i64; 5]) -> Expr {
+pub(crate) fn at_point(axes: &[Expression], point: [i64; 5]) -> Expression {
     point
         .iter()
         .zip(axes)
@@ -293,7 +299,7 @@ pub(crate) fn at_point(axes: &[Expr], point: [i64; 5]) -> Expr {
         .expect("five axes")
 }
 
-pub(crate) fn every_start_up_to(starts: i64) -> (Sketch, Expr, Expr) {
+pub(crate) fn every_start_up_to(starts: i64) -> (Sketch, Expression, Expression) {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..starts).collect();
     let number = sketch.number("n", 0, starts - 1, &every_start);

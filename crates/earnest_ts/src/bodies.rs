@@ -41,24 +41,24 @@ impl Reader<'_> {
         &mut self,
         wrapped: &'p Expression<'a>,
     ) -> Option<&'p ArrowFunctionExpression<'a>> {
-        let expr = bare(wrapped);
-        match expr {
+        let expression = bare(wrapped);
+        match expression {
             Expression::ArrowFunctionExpression(arrow) => {
                 self.refuse_async(arrow);
                 Some(arrow)
             }
             Expression::FunctionExpression(_) => {
                 self.refuse(
-                    expr.span().start,
+                    expression.span().start,
                     "function",
                     "write the function as an arrow function",
                 );
                 None
             }
             _ => {
-                let written = self.quoted(expr.span());
+                let written = self.quoted(expression.span());
                 self.refuse(
-                    expr.span().start,
+                    expression.span().start,
                     &written,
                     "an arrow function is needed here",
                 );

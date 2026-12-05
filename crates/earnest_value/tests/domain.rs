@@ -1,13 +1,13 @@
 //! A domain counts, lists and recognises the same values.
 
-use earnest_value::{Domain, MOST_VALUES_LISTED, Sym, Symbols, Value};
+use earnest_value::{Domain, MOST_VALUES_LISTED, Symbol, Symbols, Value};
 use proptest::prelude::{Just, Strategy, any, prop_assert, prop_assert_eq, prop_oneof, proptest};
 use proptest::sample::Index;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MOST_VALUES_TRIED: u128 = 600;
 
-fn names() -> [Sym; 3] {
+fn names() -> [Symbol; 3] {
     let mut symbols = Symbols::default();
     [
         symbols.intern("a"),
@@ -16,8 +16,8 @@ fn names() -> [Sym; 3] {
     ]
 }
 
-fn int(lo: i64, hi: i64) -> Domain {
-    Domain::Int { lo, hi }
+fn int(low: i64, high: i64) -> Domain {
+    Domain::Int { low, high }
 }
 
 fn seq(item: Domain, max: usize) -> Domain {
@@ -35,7 +35,7 @@ fn plain_domain() -> impl Strategy<Value = Domain> {
     let [name_a, name_b, name_c] = names();
     prop_oneof![
         Just(Domain::Bool),
-        (-2_i64..=2, 0_i64..=3).prop_map(|(lo, span)| int(lo, lo + span - 1)),
+        (-2_i64..=2, 0_i64..=3).prop_map(|(low, span)| int(low, low + span - 1)),
         (1_usize..=3).prop_map(move |kept| {
             Domain::OneOf(
                 [name_a, name_b, name_c]
@@ -115,12 +115,12 @@ proptest! {
 
     #[test]
     fn a_number_range_contains_exactly_the_numbers_between_its_bounds(
-        lo in -5_i64..=5,
-        hi in -5_i64..=5,
+        low in -5_i64..=5,
+        high in -5_i64..=5,
         number in -8_i64..=8,
     ) {
-        let inside = lo <= number && number <= hi;
-        prop_assert_eq!(int(lo, hi).contains(&Value::Int(number)), inside);
+        let inside = low <= number && number <= high;
+        prop_assert_eq!(int(low, high).contains(&Value::Int(number)), inside);
     }
 
     #[test]
@@ -212,7 +212,7 @@ fn a_queue_of_capacity_two_over_two_messages_has_seven_contents() {
     let [name_a, name_b, _] = names();
     let messages = Domain::OneOf(vec![Value::Str(name_a), Value::Str(name_b)]);
     let listed: BTreeSet<Value> = seq(messages, 2).values().into_iter().collect();
-    let text = |items: &[Sym]| Value::seq(items.iter().copied().map(Value::Str).collect());
+    let text = |items: &[Symbol]| Value::seq(items.iter().copied().map(Value::Str).collect());
     let expected: BTreeSet<Value> = [
         text(&[]),
         text(&[name_a]),

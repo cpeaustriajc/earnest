@@ -120,7 +120,7 @@ pub(crate) fn show(term: &Term) -> String {
 fn show_kind(kind: &ShapeKind) -> String {
     match kind {
         ShapeKind::Bool => "bool".to_owned(),
-        ShapeKind::Int { lo, hi, .. } => format!("int({lo}, {hi})"),
+        ShapeKind::Int { low, high, .. } => format!("int({low}, {high})"),
         ShapeKind::OneOf(choices) => format!("enum({})", listed(choices)),
         ShapeKind::Optional(inner) => format!("optional({})", show_shape(inner)),
         ShapeKind::Record { fields, .. } => {

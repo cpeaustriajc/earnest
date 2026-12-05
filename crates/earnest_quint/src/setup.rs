@@ -880,7 +880,7 @@ enum Given {
 #[derive(Clone, Copy)]
 struct Constant<'t> {
     declaration: &'t Value,
-    expr: &'t Value,
+    expression: &'t Value,
     given: Given,
 }
 
@@ -1061,13 +1061,13 @@ fn given_constants<'t>(
 ) -> Fill<Vec<u64>> {
     let mut ids = Vec::new();
     for pair in list(declaration, "overrides") {
-        let [parameter, expr] = pair.as_array()?.as_slice() else {
+        let [parameter, expression] = pair.as_array()?.as_slice() else {
             return None;
         };
         let (id, constant) = declared.get(text(parameter, "name")?)?;
         let constant = Constant {
             declaration: constant,
-            expr,
+            expression,
             given,
         };
         if into.constants.insert(*id, constant).is_some() {
@@ -1535,7 +1535,7 @@ impl<'t> Filler<'t> {
         if let Some(position) = within
             && let Some(Constant {
                 declaration,
-                expr,
+                expression,
                 given,
             }) = self
                 .instances
@@ -1550,12 +1550,12 @@ impl<'t> Filler<'t> {
                 Given::ByTheCheck => None,
                 Given::InTheInstance => within,
             };
-            let expr = self.expr(expr, context)?;
+            let expression = self.expression(expression, context)?;
             let name = self.prefixed(within, target, text(declaration, "name")?);
             let mut constant = json!({
                 "kind": "def",
                 "qualifier": "pureval",
-                "expr": expr,
+                "expr": expression,
                 "id": id,
                 "name": namespaced(&space, &name),
                 "depth": 0,
@@ -1579,7 +1579,7 @@ impl<'t> Filler<'t> {
             copy["typeAnnotation"] = self.inlined((within, target), annotation)?;
             self.keep_type(within, target)?;
         } else {
-            copy["expr"] = self.expr(declaration.get("expr")?, within)?;
+            copy["expr"] = self.expression(declaration.get("expr")?, within)?;
         }
         if let Value::Object(fields) = &mut copy {
             fields.remove("importedFrom");
@@ -1696,37 +1696,38 @@ impl<'t> Filler<'t> {
         }
     }
 
-    fn expr(&mut self, expr: &Value, within: Option<usize>) -> Fill<Value> {
-        let mut copy = expr.clone();
-        if let Some(id) = number(expr, "id") {
+    fn expression(&mut self, expression: &Value, within: Option<usize>) -> Fill<Value> {
+        let mut copy = expression.clone();
+        if let Some(id) = number(expression, "id") {
             copy["id"] = json!(self.id_in(within, id));
         }
-        match text(expr, "kind")? {
+        match text(expression, "kind")? {
             "name" => {
-                let id = number(expr, "id")?;
-                copy["name"] = Value::String(self.used(id, text(expr, "name")?, within)?);
+                let id = number(expression, "id")?;
+                copy["name"] = Value::String(self.used(id, text(expression, "name")?, within)?);
             }
             "app" => {
-                let id = number(expr, "id")?;
-                if text(expr, "opcode") == Some(FIELD_NAMES) {
-                    for arg in list(expr, "args") {
+                let id = number(expression, "id")?;
+                if text(expression, "opcode") == Some(FIELD_NAMES) {
+                    for arg in list(expression, "args") {
                         if let Some(arg) = number(arg, "id") {
                             self.keep_type(within, arg)?;
                         }
                     }
                 }
-                copy["opcode"] = Value::String(self.used(id, text(expr, "opcode")?, within)?);
+                copy["opcode"] =
+                    Value::String(self.used(id, text(expression, "opcode")?, within)?);
                 copy["args"] = Value::Array(
-                    list(expr, "args")
+                    list(expression, "args")
                         .iter()
-                        .map(|arg| self.expr(arg, within))
+                        .map(|arg| self.expression(arg, within))
                         .collect::<Fill<Vec<Value>>>()?,
                 );
             }
             "lambda" => {
-                let lambda = number(expr, "id")?;
+                let lambda = number(expression, "id")?;
                 let mut params = Vec::new();
-                for param in list(expr, "params") {
+                for param in list(expression, "params") {
                     let id = number(param, "id")?;
                     let unshadowed = format!("{}_{lambda}", text(param, "name")?);
                     self.renamed.insert((within, id), unshadowed.clone());
@@ -1736,10 +1737,10 @@ impl<'t> Filler<'t> {
                     params.push(renamed);
                 }
                 copy["params"] = Value::Array(params);
-                copy["expr"] = self.expr(expr.get("expr")?, within)?;
+                copy["expr"] = self.expression(expression.get("expr")?, within)?;
             }
             "let" => {
-                let opdef = expr.get("opdef")?;
+                let opdef = expression.get("opdef")?;
                 let def = number(opdef, "id")?;
                 let shadowing = self
                     .entry(def)
@@ -1748,7 +1749,7 @@ impl<'t> Filler<'t> {
                     .unwrap_or(false);
                 let written = text(opdef, "name")?;
                 let unshadowed = if shadowing {
-                    format!("{written}_{}", number(expr, "id")?)
+                    format!("{written}_{}", number(expression, "id")?)
                 } else {
                     written.to_owned()
                 };
@@ -1758,9 +1759,9 @@ impl<'t> Filler<'t> {
                 let mut renamed = opdef.clone();
                 renamed["id"] = json!(self.id_in(within, def));
                 renamed["name"] = Value::String(self.renamed_name(&unshadowed, within));
-                renamed["expr"] = self.expr(opdef.get("expr")?, within)?;
+                renamed["expr"] = self.expression(opdef.get("expr")?, within)?;
                 copy["opdef"] = renamed;
-                copy["expr"] = self.expr(expr.get("expr")?, within)?;
+                copy["expr"] = self.expression(expression.get("expr")?, within)?;
             }
             _ => {}
         }
@@ -1771,7 +1772,7 @@ impl<'t> Filler<'t> {
         let fits_kind = |declaration: &Value| {
             declaration
                 .get("expr")
-                .is_none_or(|expr| text(expr, "kind") != Some("lambda"))
+                .is_none_or(|expression| text(expression, "kind") != Some("lambda"))
                 && match text(declaration, "kind") {
                     Some("var") => qualifiers.contains(&"var"),
                     Some("def") => text(declaration, "qualifier")
@@ -1837,14 +1838,14 @@ impl<'t> Filler<'t> {
                 .insert(id.to_string(), json!({ "kind": kind, "id": target }));
             args.push(json!({ "id": id, "kind": "name", "name": shown }));
         }
-        let expr = if qualifier == "action" {
+        let expression = if qualifier == "action" {
             args.pop()?
         } else {
             json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": args })
         };
         let id = self.fresh();
         self.push(
-            json!({ "id": id, "kind": "def", "name": name, "qualifier": qualifier, "expr": expr }),
+            json!({ "id": id, "kind": "def", "name": name, "qualifier": qualifier, "expr": expression }),
         );
         Some(())
     }
@@ -1867,10 +1868,11 @@ impl<'t> Filler<'t> {
             let both = [self.name_of(each)?, self.name_of(each)?];
             args.push(json!({ "id": self.fresh(), "kind": "app", "opcode": "eq", "args": both }));
         }
-        let expr = json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": args });
+        let expression =
+            json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": args });
         let id = self.fresh();
         self.push(
-            json!({ "id": id, "kind": "def", "name": "q::inv", "qualifier": "val", "expr": expr }),
+            json!({ "id": id, "kind": "def", "name": "q::inv", "qualifier": "val", "expr": expression }),
         );
         Some(())
     }
@@ -1909,8 +1911,8 @@ impl<'t> Filler<'t> {
                         .iter()
                         .filter_map(|pair| pair.get(1))
                         .collect();
-                    for expr in overrides {
-                        self.expr(expr, None)?;
+                    for expression in overrides {
+                        self.expression(expression, None)?;
                     }
                 }
                 Some("def" | "var") => self.reach(number(declaration, "id")?, None)?,
@@ -1930,7 +1932,7 @@ impl<'t> Filler<'t> {
             let mut copy = declaration.clone();
             copy["name"] = Value::String(self.renamed_name(text(declaration, "name")?, within));
             copy["id"] = json!(self.id_in(within, number(declaration, "id")?));
-            copy["assumption"] = self.expr(declaration.get("assumption")?, within)?;
+            copy["assumption"] = self.expression(declaration.get("assumption")?, within)?;
             self.pushed.push(copy);
         }
         Some(())

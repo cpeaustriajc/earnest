@@ -1,6 +1,6 @@
 use crate::expand::{FromRows, Move};
 use crate::store::{Lookup, Store};
-use earnest_ir::{Expr, MapOp, Math, Model, Op, SeqOp, SetOp};
+use earnest_ir::{Expression, MapOperator, Math, Model, Operator, SeqOperator, SetOperator};
 use earnest_value::{Domain, Symbols, Value};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,7 @@ pub fn packing(model: &Model) -> Packing {
 fn format_domain(domain: &Domain, symbols: &Symbols) -> String {
     match domain {
         Domain::Bool => "bool".to_owned(),
-        Domain::Int { lo, hi } => format!("int({lo}..={hi})"),
+        Domain::Int { low, high } => format!("int({low}..={high})"),
         Domain::OneOf(values) => format!("oneOf({})", values.len()),
         Domain::Optional(inner) => format!("optional({})", format_domain(inner, symbols)),
         Domain::Record(fields) => {
@@ -199,45 +199,49 @@ enum UpdateCause {
     MapGrowth,
 }
 
-fn update_cause(expr: &Expr) -> Option<UpdateCause> {
-    Causes::default().of(expr)
+fn update_cause(expression: &Expression) -> Option<UpdateCause> {
+    Causes::default().of(expression)
 }
 
 #[derive(Default)]
 struct Causes<'e> {
-    bound: Vec<(usize, &'e Expr)>,
-    found: FxHashMap<*const Expr, Option<UpdateCause>>,
+    bound: Vec<(usize, &'e Expression)>,
+    found: FxHashMap<*const Expression, Option<UpdateCause>>,
 }
 
 impl<'e> Causes<'e> {
-    fn of(&mut self, expr: &'e Expr) -> Option<UpdateCause> {
-        match expr {
-            Expr::Fold { .. } => Some(UpdateCause::Fold),
-            Expr::Apply(Op::Seq(SeqOp::Push | SeqOp::Concat), _) => Some(UpdateCause::SeqGrowth),
-            Expr::Apply(Op::Math(Math::Add | Math::Subtract | Math::Multiply) | Op::Power, _) => {
-                Some(UpdateCause::IntGrowth)
+    fn of(&mut self, expression: &'e Expression) -> Option<UpdateCause> {
+        match expression {
+            Expression::Fold { .. } => Some(UpdateCause::Fold),
+            Expression::Apply(Operator::Seq(SeqOperator::Push | SeqOperator::Concat), _) => {
+                Some(UpdateCause::SeqGrowth)
             }
-            Expr::Apply(Op::Set(SetOp::Add | SetOp::Union), _) | Expr::SetOf(_) => {
-                Some(UpdateCause::SetGrowth)
-            }
-            Expr::Apply(Op::Map(MapOp::Set | MapOp::Replace | MapOp::Once), _) | Expr::MapOf(_) => {
-                Some(UpdateCause::MapGrowth)
-            }
-            Expr::And(left, right) | Expr::Or(left, right) => {
+            Expression::Apply(
+                Operator::Math(Math::Add | Math::Subtract | Math::Multiply) | Operator::Power,
+                _,
+            ) => Some(UpdateCause::IntGrowth),
+            Expression::Apply(Operator::Set(SetOperator::Add | SetOperator::Union), _)
+            | Expression::SetOf(_) => Some(UpdateCause::SetGrowth),
+            Expression::Apply(
+                Operator::Map(MapOperator::Set | MapOperator::Replace | MapOperator::Once),
+                _,
+            )
+            | Expression::MapOf(_) => Some(UpdateCause::MapGrowth),
+            Expression::And(left, right) | Expression::Or(left, right) => {
                 self.of(left).or_else(|| self.of(right))
             }
-            Expr::Choose(condition, then_branch, else_branch) => self
+            Expression::Choose(condition, then_branch, else_branch) => self
                 .of(condition)
                 .or_else(|| self.of(then_branch))
                 .or_else(|| self.of(else_branch)),
-            Expr::Bind { slot, value, body } if reads_slot(body, *slot) => {
+            Expression::Bind { slot, value, body } if reads_slot(body, *slot) => {
                 self.bound.push((*slot, value));
                 let found = self.of(body);
                 self.bound.pop();
                 found
             }
-            Expr::Bind { value, body, .. } => self.of(value).or_else(|| self.of(body)),
-            Expr::Local(read) => {
+            Expression::Bind { value, body, .. } => self.of(value).or_else(|| self.of(body)),
+            Expression::Local(read) => {
                 let at = self.bound.iter().rposition(|(slot, _)| slot == read)?;
                 let (_, value) = self.bound[at];
                 if let Some(found) = self.found.get(&std::ptr::from_ref(value)) {
@@ -245,8 +249,8 @@ impl<'e> Causes<'e> {
                 }
                 let inner = self.bound.split_off(at);
                 let found = match value {
-                    Expr::Choose(test, held, otherwise)
-                        if **otherwise == Expr::SetOf(Vec::new()) =>
+                    Expression::Choose(test, held, otherwise)
+                        if **otherwise == Expression::SetOf(Vec::new()) =>
                     {
                         self.of(test).or_else(|| self.of(held))
                     }
@@ -256,24 +260,26 @@ impl<'e> Causes<'e> {
                 self.found.insert(std::ptr::from_ref(value), found);
                 found
             }
-            Expr::Apply(_, args) | Expr::SeqOf(args) => args.iter().find_map(|arg| self.of(arg)),
-            Expr::Record(fields) => fields.iter().find_map(|(_, inner)| self.of(inner)),
-            Expr::With(base, changes) => self
+            Expression::Apply(_, args) | Expression::SeqOf(args) => {
+                args.iter().find_map(|arg| self.of(arg))
+            }
+            Expression::Record(fields) => fields.iter().find_map(|(_, inner)| self.of(inner)),
+            Expression::With(base, changes) => self
                 .of(base)
                 .or_else(|| changes.iter().find_map(|(_, inner)| self.of(inner))),
-            Expr::Get(inner, _) => self.of(inner),
-            Expr::Sweep { source, body, .. } => self.of(source).or_else(|| self.of(body)),
+            Expression::Get(inner, _) => self.of(inner),
+            Expression::Sweep { source, body, .. } => self.of(source).or_else(|| self.of(body)),
             _ => None,
         }
     }
 }
 
-fn reads_slot(expr: &Expr, slot: usize) -> bool {
-    if *expr == Expr::Local(slot) {
+fn reads_slot(expression: &Expression, slot: usize) -> bool {
+    if *expression == Expression::Local(slot) {
         return true;
     }
     let mut found = false;
-    expr.each_part(&mut |part| found = found || reads_slot(part, slot));
+    expression.each_part(&mut |part| found = found || reads_slot(part, slot));
     found
 }
 
@@ -314,7 +320,7 @@ fn missing_bound_reason(
             open_input = true;
         }
         if found_cause.is_none() {
-            found_cause = update_cause(code.expr());
+            found_cause = update_cause(code.expression());
         }
     }
     let detail = match found_cause {
@@ -342,12 +348,14 @@ fn missing_bound_reason(
 #[cfg(test)]
 mod tests {
     use super::{FieldStorage, UpdateCause, packing, update_cause};
-    use earnest_ir::{Action, Code, Expr, Field, Math, Model, Op, Order, Runs, Shelf, View};
+    use earnest_ir::{
+        Action, Code, Expression, Field, Math, Model, Operator, Order, Runs, Shelf, View,
+    };
     use earnest_value::{Domain, Symbols, Value};
 
-    fn counter_model(domain: Domain, guard: Expr) -> Model {
+    fn counter_model(domain: Domain, guard: Expression) -> Model {
         let mut symbols = Symbols::default();
-        let sym = symbols.intern("x");
+        let symbol = symbols.intern("x");
         Model {
             name: "Counter".to_owned(),
             file: "counter.qnt".to_owned(),
@@ -355,7 +363,7 @@ mod tests {
             symbols,
             fields: vec![Field {
                 name: "x".to_owned(),
-                sym,
+                symbol,
                 domain,
                 starts: vec![Value::Int(0)],
                 guess: None,
@@ -366,9 +374,9 @@ mod tests {
                 line: 1,
                 inputs: Vec::new(),
                 guard: Code::new(guard),
-                updates: vec![Some(Code::new(Expr::Apply(
-                    Op::Math(Math::Add),
-                    vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+                updates: vec![Some(Code::new(Expression::Apply(
+                    Operator::Math(Math::Add),
+                    vec![Expression::Field(0), Expression::Const(Value::Int(1))],
                 )))],
                 slots: 0,
             }],
@@ -382,10 +390,13 @@ mod tests {
     #[test]
     fn packed_int_model_reports_packed_storage_and_actions() {
         let model = counter_model(
-            Domain::Int { lo: 0, hi: 999_999 },
-            Expr::Apply(
-                Op::Order(Order::Less),
-                vec![Expr::Field(0), Expr::Const(Value::Int(999_999))],
+            Domain::Int {
+                low: 0,
+                high: 999_999,
+            },
+            Expression::Apply(
+                Operator::Order(Order::Less),
+                vec![Expression::Field(0), Expression::Const(Value::Int(999_999))],
             ),
         );
         let report = packing(&model);
@@ -402,7 +413,7 @@ mod tests {
 
     #[test]
     fn unbounded_int_model_reports_grown_storage_and_reason() {
-        let model = counter_model(Domain::Any, Expr::Const(Value::Bool(true)));
+        let model = counter_model(Domain::Any, Expression::Const(Value::Bool(true)));
         let report = packing(&model);
         assert!(!report.packed_storage);
         assert!(!report.packed_actions);
@@ -417,27 +428,27 @@ mod tests {
 
     #[test]
     fn a_bound_value_counts_where_the_body_reads_it_as_if_written_there() {
-        let total = Expr::Fold {
+        let total = Expression::Fold {
             shelf: Shelf::Set,
-            source: Box::new(Expr::Field(0)),
-            start: Box::new(Expr::Const(Value::Int(0))),
+            source: Box::new(Expression::Field(0)),
+            start: Box::new(Expression::Const(Value::Int(0))),
             total: 1,
             item: 2,
-            body: Box::new(Expr::Local(1)),
+            body: Box::new(Expression::Local(1)),
         };
-        let grown = |read: Expr| {
-            Expr::Apply(
-                Op::Math(Math::Add),
+        let grown = |read: Expression| {
+            Expression::Apply(
+                Operator::Math(Math::Add),
                 vec![
-                    Expr::Field(0),
-                    Expr::Apply(Op::Math(Math::Multiply), vec![read.clone(), read]),
+                    Expression::Field(0),
+                    Expression::Apply(Operator::Math(Math::Multiply), vec![read.clone(), read]),
                 ],
             )
         };
-        let bound = Expr::Bind {
+        let bound = Expression::Bind {
             slot: 0,
             value: Box::new(total.clone()),
-            body: Box::new(grown(Expr::Local(0))),
+            body: Box::new(grown(Expression::Local(0))),
         };
         assert_eq!(update_cause(&grown(total)), Some(UpdateCause::IntGrowth));
         assert_eq!(update_cause(&bound), Some(UpdateCause::IntGrowth));
@@ -447,21 +458,23 @@ mod tests {
     fn a_chain_of_bound_values_each_read_three_times_is_searched_once_per_value() {
         const LEVELS: usize = 40;
         let read_three_times = |slot| {
-            Expr::Choose(
-                Box::new(Expr::Apply(
-                    Op::Equal,
-                    vec![Expr::Local(slot), Expr::Const(Value::Int(0))],
+            Expression::Choose(
+                Box::new(Expression::Apply(
+                    Operator::Equal,
+                    vec![Expression::Local(slot), Expression::Const(Value::Int(0))],
                 )),
-                Box::new(Expr::Local(slot)),
-                Box::new(Expr::Local(slot)),
+                Box::new(Expression::Local(slot)),
+                Box::new(Expression::Local(slot)),
             )
         };
         let chain = (1..LEVELS)
             .rev()
-            .fold(read_three_times(LEVELS - 1), |body, slot| Expr::Bind {
-                slot,
-                value: Box::new(read_three_times(slot - 1)),
-                body: Box::new(body),
+            .fold(read_three_times(LEVELS - 1), |body, slot| {
+                Expression::Bind {
+                    slot,
+                    value: Box::new(read_three_times(slot - 1)),
+                    body: Box::new(body),
+                }
             });
         assert_eq!(update_cause(&chain), None);
     }

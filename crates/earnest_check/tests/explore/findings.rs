@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, counter, int, is, not, plus, steps, texts, yes};
 use earnest_check::{Finding, FindingKind, Outcome, Status, Verdict};
-use earnest_ir::{Expr, Math, Op, Order, SeqOp};
+use earnest_ir::{Expression, Math, Operator, Order, SeqOperator};
 use earnest_value::{Domain, IntType, Value};
 
 const STUCK: &str = "no action can happen here, and the model does not mark it as an end";
@@ -11,13 +11,13 @@ fn the_finding(outcome: &Outcome) -> &Finding {
     &outcome.findings[0]
 }
 
-fn optional_number(sketch: &mut Sketch) -> Expr {
-    let domain = Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 1 }));
+fn optional_number(sketch: &mut Sketch) -> Expression {
+    let domain = Domain::Optional(Box::new(Domain::Int { low: 0, high: 1 }));
     sketch.field("picked", domain, vec![Value::Null])
 }
 
-fn unwrapped(optional: &Expr) -> Expr {
-    Expr::Apply(Op::Unwrap, vec![optional.clone()])
+fn unwrapped(optional: &Expression) -> Expression {
+    Expression::Apply(Operator::Unwrap, vec![optional.clone()])
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn sending_to_a_full_queue_is_out_of_range() {
         max: 1,
     };
     let queue = sketch.field("queue", domain, vec![Value::seq(Vec::new())]);
-    let sent = apply(Op::Seq(SeqOp::Push), &queue, yes());
+    let sent = apply(Operator::Seq(SeqOperator::Push), &queue, yes());
     sketch.action("send", yes(), &[(&queue, sent)]);
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 3);
@@ -187,7 +187,11 @@ fn a_rule_that_reads_null_is_a_fault() {
     let mut sketch = Sketch::new();
     let picked = optional_number(&mut sketch);
     sketch.end("anywhere", yes());
-    let positive = apply(Op::Order(Order::Greater), &unwrapped(&picked), int(-1));
+    let positive = apply(
+        Operator::Order(Order::Greater),
+        &unwrapped(&picked),
+        int(-1),
+    );
     sketch.rule("positive", positive);
     let outcome = sketch.explored();
     let finding = the_finding(&outcome);
@@ -205,7 +209,11 @@ fn a_rule_that_can_not_be_evaluated_in_a_state_neither_holds_nor_is_broken() {
     let mut sketch = Sketch::new();
     let picked = optional_number(&mut sketch);
     sketch.end("anywhere", yes());
-    let positive = apply(Op::Order(Order::Greater), &unwrapped(&picked), int(-1));
+    let positive = apply(
+        Operator::Order(Order::Greater),
+        &unwrapped(&picked),
+        int(-1),
+    );
     sketch.rule("positive", positive);
     sketch.rule("fine", yes());
     let outcome = sketch.explored();
@@ -219,7 +227,7 @@ fn a_rule_that_can_not_be_evaluated_in_a_state_neither_holds_nor_is_broken() {
 fn a_guard_that_reads_null_is_a_fault_and_the_state_is_not_called_stuck() {
     let mut sketch = Sketch::new();
     let picked = optional_number(&mut sketch);
-    let guard = apply(Op::Equal, &unwrapped(&picked), int(1));
+    let guard = apply(Operator::Equal, &unwrapped(&picked), int(1));
     sketch.action("go", guard, &[(&picked, int(0))]);
     let outcome = sketch.explored();
     let finding = the_finding(&outcome);
@@ -234,7 +242,7 @@ fn a_guard_that_reads_null_is_a_fault_and_the_state_is_not_called_stuck() {
 fn a_rule_is_unknown_when_a_fault_in_an_action_or_an_end_cut_a_branch_short() {
     let mut guard = Sketch::new();
     let picked = optional_number(&mut guard);
-    let reads_null = apply(Op::Equal, &unwrapped(&picked), int(1));
+    let reads_null = apply(Operator::Equal, &unwrapped(&picked), int(1));
     guard.action("go", reads_null, &[(&picked, int(0))]);
     guard.rule("fine", yes());
     assert_eq!(
@@ -253,7 +261,10 @@ fn a_rule_is_unknown_when_a_fault_in_an_action_or_an_end_cut_a_branch_short() {
     );
     let mut end = Sketch::new();
     let picked = optional_number(&mut end);
-    end.end("anywhere", apply(Op::Equal, &unwrapped(&picked), int(1)));
+    end.end(
+        "anywhere",
+        apply(Operator::Equal, &unwrapped(&picked), int(1)),
+    );
     end.rule("fine", yes());
     assert_eq!(
         end.explored().rules[0].verdict,
@@ -284,8 +295,11 @@ fn a_remainder_of_a_negative_number_is_a_fault_with_the_path_to_it() {
     sketch.action("dec", is(&number, 1), &[(&number, plus(&number, -1))]);
     sketch.action("drop", is(&number, 0), &[(&number, plus(&number, -1))]);
     sketch.end("bottom", is(&number, -1));
-    let remainder = apply(Op::Math(Math::Remainder), &number, int(2));
-    sketch.rule("even", apply(Op::Order(Order::Less), &remainder, int(2)));
+    let remainder = apply(Operator::Math(Math::Remainder), &number, int(2));
+    sketch.rule(
+        "even",
+        apply(Operator::Order(Order::Less), &remainder, int(2)),
+    );
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 3);
     let finding = the_finding(&outcome);
@@ -302,10 +316,10 @@ fn a_remainder_of_a_negative_number_is_a_fault_with_the_path_to_it() {
 fn a_number_outside_its_integer_type_is_a_fault_that_names_the_type() {
     let (mut sketch, number) = counter(3);
     sketch.end("full", is(&number, 3));
-    let one_below = Expr::Apply(Op::Fit(IntType::U8), vec![plus(&number, -1)]);
+    let one_below = Expression::Apply(Operator::Fit(IntType::U8), vec![plus(&number, -1)]);
     sketch.rule(
         "below",
-        apply(Op::Order(Order::LessOrEqual), &one_below, int(2)),
+        apply(Operator::Order(Order::LessOrEqual), &one_below, int(2)),
     );
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 4, "the count goes 0, 1, 2, 3");
@@ -327,7 +341,7 @@ fn a_number_outside_its_integer_type_is_a_fault_that_names_the_type() {
 fn an_end_that_can_not_be_evaluated_is_a_fault_and_the_state_is_not_called_stuck() {
     let mut sketch = Sketch::new();
     let picked = optional_number(&mut sketch);
-    sketch.end("done", apply(Op::Equal, &unwrapped(&picked), int(1)));
+    sketch.end("done", apply(Operator::Equal, &unwrapped(&picked), int(1)));
     let outcome = sketch.explored();
     let finding = the_finding(&outcome);
     assert_eq!(finding.kind, FindingKind::Fault);
@@ -344,10 +358,10 @@ fn a_stuck_state_a_value_out_of_range_and_a_fault_are_each_reported_once() {
     let picked = optional_number(&mut sketch);
     sketch.action("left", is(&number, 0), &[(&number, int(1))]);
     sketch.action("right", is(&number, 0), &[(&number, int(3))]);
-    let reads_null = apply(Op::Order(Order::Less), &unwrapped(&picked), int(5));
+    let reads_null = apply(Operator::Order(Order::Less), &unwrapped(&picked), int(5));
     sketch.rule(
         "smallPick",
-        Expr::Or(Box::new(is(&number, 0)), Box::new(reads_null)),
+        Expression::Or(Box::new(is(&number, 0)), Box::new(reads_null)),
     );
     let outcome = sketch.explored();
     assert_eq!(outcome.status, Status::Fail);

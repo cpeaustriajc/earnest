@@ -44,16 +44,16 @@ pub(crate) enum Sign {
     Minus,
 }
 
-pub(crate) fn unwrapped(expr: &Expr) -> &Expr {
-    match expr {
+pub(crate) fn unwrapped(expression: &Expr) -> &Expr {
+    match expression {
         Expr::Paren(inner) => unwrapped(&inner.expr),
         Expr::Group(inner) => unwrapped(&inner.expr),
         other => other,
     }
 }
 
-pub(crate) fn start_of(expr: &Expr) -> Span {
-    let mut current = expr;
+pub(crate) fn start_of(expression: &Expr) -> Span {
+    let mut current = expression;
     loop {
         current = match current {
             Expr::Binary(found) => &found.left,
@@ -153,8 +153,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn is_the_witness_state(&self, expr: &Expr) -> bool {
-        matches!(unwrapped(expr), Expr::Path(name)
+    pub(crate) fn is_the_witness_state(&self, expression: &Expr) -> bool {
+        matches!(unwrapped(expression), Expr::Path(name)
             if self.witness_state.as_deref().is_some_and(|state| name.path.is_ident(state)))
     }
 
@@ -265,8 +265,8 @@ impl<'a> Reader<'a> {
         format!("{kept}...")
     }
 
-    pub(crate) fn whole_number(&self, expr: &Expr) -> Option<i64> {
-        match expr {
+    pub(crate) fn whole_number(&self, expression: &Expr) -> Option<i64> {
+        match expression {
             Expr::Lit(literal) => Self::literal_number(literal, Sign::Plus),
             Expr::Unary(unary) if matches!(unary.op, UnOp::Neg(_)) => {
                 match unwrapped(&unary.expr) {

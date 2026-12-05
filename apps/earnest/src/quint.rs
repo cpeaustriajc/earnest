@@ -14,7 +14,7 @@ use crate::unchanged::{
 use crate::workers::{run_each, stack_of_this_worker};
 use earnest_check::Helpers;
 use earnest_diagnostics::{Place, Problem};
-use earnest_ir::{Code, Expr, Op};
+use earnest_ir::{Code, Expression, Operator};
 use earnest_quint::{Located, Runs, Setup, Typechecked};
 use earnest_quint_syntax::{Parsed, Target, on_a_stack_of, on_large_stack, read};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -925,7 +925,10 @@ fn as_marked(job: &Job, model: &mut earnest_ir::Model) -> Vec<String> {
     for rule in &mut model.rules {
         let id = whole_of(&rule.id);
         if reachable.iter().any(|each| each == id) {
-            rule.holds = Code::new(Expr::Apply(Op::Not, vec![rule.holds.expr().clone()]));
+            rule.holds = Code::new(Expression::Apply(
+                Operator::Not,
+                vec![rule.holds.expression().clone()],
+            ));
         }
         if let Some((_, says)) = said.iter().find(|(each, _)| *each == id) {
             rule.says.clone_from(says);

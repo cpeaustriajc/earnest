@@ -3,7 +3,7 @@
 //! number. The prepared [`Code`] and the reference walk give the same answer and the same fault,
 //! and Quint's [`Math::Divide`] still floors on the same numbers.
 
-use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, eval};
 use earnest_value::{IntType, Notation, Quint, Value};
 use proptest::prelude::*;
 
@@ -11,49 +11,58 @@ const SLOTS: usize = 2;
 const DIVIDE: Math = Math::TruncatedDivide;
 const REMAINDER: Math = Math::TruncatedRemainder(None);
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: Vec<Expr>) -> Expr {
-    Expr::Apply(op, arguments)
+fn apply(operator: Operator, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(operator, arguments)
 }
 
-fn math(math: Math, left: Expr, right: Expr) -> Expr {
-    apply(Op::Math(math), vec![left, right])
+fn math(math: Math, left: Expression, right: Expression) -> Expression {
+    apply(Operator::Math(math), vec![left, right])
 }
 
-fn fitted(ty: IntType, inner: Expr) -> Expr {
-    apply(Op::Fit(ty), vec![inner])
+fn fitted(ty: IntType, inner: Expression) -> Expression {
+    apply(Operator::Fit(ty), vec![inner])
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Gave(Result<Value, Fault>);
 
-fn agreed(expr: &Expr, state: &[Value]) -> Gave {
-    let reference = eval(expr, &mut Frame::new(state, SLOTS));
-    let prepared = Code::new(expr.clone()).eval(&mut Frame::new(state, SLOTS));
+fn agreed(expression: &Expression, state: &[Value]) -> Gave {
+    let reference = eval(expression, &mut Frame::new(state, SLOTS));
+    let prepared = Code::new(expression.clone()).eval(&mut Frame::new(state, SLOTS));
     assert_eq!(
         reference, prepared,
-        "the walk and the code agree on {expr:?}"
+        "the walk and the code agree on {expression:?}"
     );
     Gave(reference)
 }
 
-fn of_fields(op: Math, left: i64, right: i64) -> Gave {
+fn of_fields(operator: Math, left: i64, right: i64) -> Gave {
     let state = [Value::Int(left), Value::Int(right)];
-    agreed(&math(op, Expr::Field(0), Expr::Field(1)), &state)
+    agreed(
+        &math(operator, Expression::Field(0), Expression::Field(1)),
+        &state,
+    )
 }
 
-fn every_form(op: Math, left: i64, right: i64) -> Gave {
+fn every_form(operator: Math, left: i64, right: i64) -> Gave {
     let state = [Value::Int(left), Value::Int(right)];
     let forms = [
-        math(op, int(left), int(right)),
-        math(op, Expr::Field(0), int(right)),
-        math(op, int(left), Expr::Field(1)),
-        math(op, Expr::Field(0), Expr::Field(1)),
-        fitted(IntType::I64, math(op, Expr::Field(0), Expr::Field(1))),
-        apply(Op::Safe, vec![math(op, Expr::Field(0), int(right))]),
+        math(operator, int(left), int(right)),
+        math(operator, Expression::Field(0), int(right)),
+        math(operator, int(left), Expression::Field(1)),
+        math(operator, Expression::Field(0), Expression::Field(1)),
+        fitted(
+            IntType::I64,
+            math(operator, Expression::Field(0), Expression::Field(1)),
+        ),
+        apply(
+            Operator::Safe,
+            vec![math(operator, Expression::Field(0), int(right))],
+        ),
     ];
     let answers: Vec<Gave> = forms.iter().map(|form| agreed(form, &state)).collect();
     let first = answers[0].clone();
@@ -90,16 +99,16 @@ fn the_remainder_has_the_sign_of_the_first_number_for_all_four_signs() {
 
 #[test]
 fn a_divisor_of_zero_is_the_fault_of_a_division_by_zero() {
-    for op in [
+    for operator in [
         DIVIDE,
         REMAINDER,
         Math::TruncatedRemainder(Some(IntType::I8)),
     ] {
         for left in [-7, 0, 7] {
             assert_eq!(
-                every_form(op, left, 0).0,
+                every_form(operator, left, 0).0,
                 Err(Fault::ByZero),
-                "{op:?} {left} by 0"
+                "{operator:?} {left} by 0"
             );
         }
     }
@@ -118,7 +127,10 @@ fn the_smallest_number_over_minus_one_is_the_fault_rust_panics_with() {
         Err(Fault::Overflow)
     );
     let state = [Value::Int(-128), Value::Int(-1)];
-    let quotient = fitted(IntType::I8, math(DIVIDE, Expr::Field(0), Expr::Field(1)));
+    let quotient = fitted(
+        IntType::I8,
+        math(DIVIDE, Expression::Field(0), Expression::Field(1)),
+    );
     assert_eq!(
         agreed(&quotient, &state).0,
         Err(Fault::Outside(IntType::I8))
@@ -129,8 +141,8 @@ fn the_smallest_number_over_minus_one_is_the_fault_rust_panics_with() {
             ty,
             math(
                 Math::TruncatedRemainder(Some(ty)),
-                Expr::Field(0),
-                Expr::Field(1),
+                Expression::Field(0),
+                Expression::Field(1),
             ),
         );
         let state = [Value::Int(lowest), Value::Int(-1)];
@@ -150,13 +162,13 @@ fn the_smallest_number_over_minus_one_is_the_fault_rust_panics_with() {
 fn one_division_floors_in_a_quint_frame_and_truncates_in_a_native_one() {
     let state = [Value::Int(-7), Value::Int(2)];
     let quint = Notation::Quint(Quint::default());
-    let floored = math(Math::Divide, Expr::Field(0), Expr::Field(1));
+    let floored = math(Math::Divide, Expression::Field(0), Expression::Field(1));
     let walked = eval(&floored, &mut Frame::new(&state, SLOTS).numbers_of(quint));
     let prepared = Code::new(floored)
         .of_any_size()
         .eval(&mut Frame::new(&state, SLOTS));
     assert_eq!((walked, prepared), (Ok(Value::Int(-4)), Ok(Value::Int(-4))));
-    let truncated = math(DIVIDE, Expr::Field(0), Expr::Field(1));
+    let truncated = math(DIVIDE, Expression::Field(0), Expression::Field(1));
     assert_eq!(agreed(&truncated, &state).0, Ok(Value::Int(-3)));
     let prepared = Code::new(truncated)
         .of_any_size()
@@ -207,8 +219,8 @@ proptest! {
         let (Ok(left8), Ok(right8)) = (i8::try_from(left), i8::try_from(right)) else {
             return Err(TestCaseError::fail("both fit in i8"));
         };
-        let quotient = fitted(ty, math(DIVIDE, Expr::Field(0), Expr::Field(1)));
-        let remainder = fitted(ty, math(Math::TruncatedRemainder(Some(ty)), Expr::Field(0), Expr::Field(1)));
+        let quotient = fitted(ty, math(DIVIDE, Expression::Field(0), Expression::Field(1)));
+        let remainder = fitted(ty, math(Math::TruncatedRemainder(Some(ty)), Expression::Field(0), Expression::Field(1)));
         prop_assert_eq!(agreed(&quotient, &state).0, narrow(left8.checked_div(right8)));
         prop_assert_eq!(agreed(&remainder, &state).0, narrow(left8.checked_rem(right8)));
     }

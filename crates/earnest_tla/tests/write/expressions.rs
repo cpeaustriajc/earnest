@@ -2,16 +2,24 @@ use crate::build::{
     Sketch, bind, both, boxed, choose, constant, either, helpers_of, input, int, map_value, no,
     null, one, set_value, two, yes,
 };
-use crate::ops::{Stage, stage};
-use earnest_ir::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use crate::operators::{Stage, stage};
+use earnest_ir::{
+    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+};
 use earnest_value::{Domain, Value};
 
-fn below(left: &Expr, right: i64) -> Expr {
-    two(Op::Order(Order::Less), left, int(right))
+fn below(left: &Expression, right: i64) -> Expression {
+    two(Operator::Order(Order::Less), left, int(right))
 }
 
-fn sweep(sweep: Sweep, shelf: Shelf, slot: usize, source: &Expr, body: Expr) -> Expr {
-    Expr::Sweep {
+fn sweep(
+    sweep: Sweep,
+    shelf: Shelf,
+    slot: usize,
+    source: &Expression,
+    body: Expression,
+) -> Expression {
+    Expression::Sweep {
         sweep,
         shelf,
         slot,
@@ -20,9 +28,9 @@ fn sweep(sweep: Sweep, shelf: Shelf, slot: usize, source: &Expr, body: Expr) -> 
     }
 }
 
-fn pair(stage: &mut Stage) -> Expr {
+fn pair(stage: &mut Stage) -> Expression {
     let domain = stage.sketch.record(&[
-        ("x", Domain::Int { lo: 0, hi: 1 }),
+        ("x", Domain::Int { low: 0, high: 1 }),
         ("y", Domain::Optional(boxed(Domain::Bool))),
     ]);
     stage.sketch.field("pair", domain, Vec::new())
@@ -46,7 +54,7 @@ fn a_negative_number_is_put_in_brackets() {
     assert_eq!(
         stage
             .sketch
-            .shown(two(Op::Math(Math::Subtract), &stage.number, int(-1))),
+            .shown(two(Operator::Math(Math::Subtract), &stage.number, int(-1))),
         "(n - (-1))"
     );
 }
@@ -110,8 +118,8 @@ fn a_constant_map_is_built_key_by_key_from_the_empty_map() {
 #[test]
 fn a_constant_record_names_each_field() {
     let mut stage = stage();
-    let symbol_x = stage.sketch.sym("x");
-    let symbol_y = stage.sketch.sym("y");
+    let symbol_x = stage.sketch.symbol("x");
+    let symbol_y = stage.sketch.symbol("y");
     let record = Value::record(vec![(symbol_x, Value::Int(1)), (symbol_y, Value::Null)]);
     assert_eq!(
         stage.sketch.shown(constant(record)),
@@ -149,13 +157,13 @@ fn a_tuple_in_a_tuple_keeps_its_brackets_apart() {
     assert_eq!(
         stage()
             .sketch
-            .shown(one(Op::SomeOf, &Expr::SeqOf(Vec::new()))),
+            .shown(one(Operator::SomeOf, &Expression::SeqOf(Vec::new()))),
         "<< <<>> >>"
     );
     assert_eq!(
         stage()
             .sketch
-            .shown(Expr::SeqOf(vec![one(Op::SomeOf, &int(1))])),
+            .shown(Expression::SeqOf(vec![one(Operator::SomeOf, &int(1))])),
         "<< <<1>> >>"
     );
 }
@@ -169,11 +177,11 @@ fn a_state_field_is_its_variable() {
 #[test]
 fn a_field_or_a_local_the_model_lacks_stops_the_checker_instead_of_guessing() {
     assert_eq!(
-        stage().sketch.shown(Expr::Field(99)),
+        stage().sketch.shown(Expression::Field(99)),
         "Fault(\"the TLA+ export does not know a state field the model does not have\")"
     );
     let mut stage = stage();
-    stage.sketch.rule("stray", Expr::Local(5));
+    stage.sketch.rule("stray", Expression::Local(5));
     let module = stage.sketch.written().module;
     assert!(
         module.contains(
@@ -206,8 +214,8 @@ fn and_and_or_keep_their_sides_in_order() {
     );
     let third = stage();
     let guarded = either(
-        two(Op::Equal, &third.maybe, null()),
-        below(&one(Op::Unwrap, &third.maybe), 1),
+        two(Operator::Equal, &third.maybe, null()),
+        below(&one(Operator::Unwrap, &third.maybe), 1),
     );
     assert_eq!(
         third.sketch.shown(both(guarded, third.flag)),
@@ -229,14 +237,26 @@ fn a_choice_is_an_if_with_both_branches() {
 #[test]
 fn a_binding_is_a_let_and_each_one_in_a_definition_has_its_own_name() {
     let first = stage();
-    let squared = two(Op::Math(Math::Multiply), &Expr::Local(0), Expr::Local(0));
-    let bound = bind(0, two(Op::Math(Math::Add), &first.number, int(1)), squared);
+    let squared = two(
+        Operator::Math(Math::Multiply),
+        &Expression::Local(0),
+        Expression::Local(0),
+    );
+    let bound = bind(
+        0,
+        two(Operator::Math(Math::Add), &first.number, int(1)),
+        squared,
+    );
     assert_eq!(
         first.sketch.shown(bound),
         "(LET local == (n + 1) IN (local * local))"
     );
     let second = stage();
-    let sum = two(Op::Math(Math::Add), &Expr::Local(0), Expr::Local(1));
+    let sum = two(
+        Operator::Math(Math::Add),
+        &Expression::Local(0),
+        Expression::Local(1),
+    );
     let nested = bind(0, second.number.clone(), bind(1, int(2), sum));
     assert_eq!(
         second.sketch.shown(nested),
@@ -247,30 +267,35 @@ fn a_binding_is_a_let_and_each_one_in_a_definition_has_its_own_name() {
 #[test]
 fn a_record_names_each_field_and_a_read_is_a_dot() {
     let mut stage = stage();
-    let symbol_x = stage.sketch.sym("x");
-    let symbol_y = stage.sketch.sym("y");
-    let record = Expr::Record(vec![(symbol_x, stage.number.clone()), (symbol_y, null())]);
+    let symbol_x = stage.sketch.symbol("x");
+    let symbol_y = stage.sketch.symbol("y");
+    let record = Expression::Record(vec![(symbol_x, stage.number.clone()), (symbol_y, null())]);
     assert_eq!(stage.sketch.shown(record), "[x |-> n, y |-> <<>>]");
     let mut second = self::stage();
     let pair = pair(&mut second);
     assert_eq!(
-        second.sketch.shown(Expr::Get(Box::new(pair), symbol_x)),
+        second
+            .sketch
+            .shown(Expression::Get(Box::new(pair), symbol_x)),
         "pair.x"
     );
-    assert_eq!(self::stage().sketch.shown(Expr::Record(Vec::new())), "<<>>");
+    assert_eq!(
+        self::stage().sketch.shown(Expression::Record(Vec::new())),
+        "<<>>"
+    );
 }
 
 #[test]
 fn a_field_of_an_optional_record_is_read_from_inside_the_tuple() {
     let mut stage = stage();
-    let qty = stage.sketch.sym("qty");
+    let qty = stage.sketch.symbol("qty");
     let item = stage
         .sketch
-        .record(&[("qty", Domain::Int { lo: 1, hi: 2 })]);
+        .record(&[("qty", Domain::Int { low: 1, high: 2 })]);
     let chosen = stage
         .sketch
         .field("chosen", Domain::Optional(boxed(item)), Vec::new());
-    let read = Expr::Get(Box::new(one(Op::Unwrap, &chosen)), qty);
+    let read = Expression::Get(Box::new(one(Operator::Unwrap, &chosen)), qty);
     assert_eq!(stage.sketch.shown(read), "chosen[1].qty");
 }
 
@@ -278,14 +303,17 @@ fn a_field_of_an_optional_record_is_read_from_inside_the_tuple() {
 fn a_record_with_fields_replaced_is_an_except() {
     let mut first = stage();
     let pair = pair(&mut first);
-    let symbol_x = first.sketch.sym("x");
-    let symbol_y = first.sketch.sym("y");
-    let one_change = Expr::With(Box::new(pair.clone()), vec![(symbol_x, int(1))]);
-    let two_changes = Expr::With(
+    let symbol_x = first.sketch.symbol("x");
+    let symbol_y = first.sketch.symbol("y");
+    let one_change = Expression::With(Box::new(pair.clone()), vec![(symbol_x, int(1))]);
+    let two_changes = Expression::With(
         Box::new(pair.clone()),
-        vec![(symbol_x, int(1)), (symbol_y, one(Op::SomeOf, &yes()))],
+        vec![
+            (symbol_x, int(1)),
+            (symbol_y, one(Operator::SomeOf, &yes())),
+        ],
     );
-    let no_change = Expr::With(Box::new(pair), Vec::new());
+    let no_change = Expression::With(Box::new(pair), Vec::new());
     first.sketch.rule("one", one_change);
     first.sketch.rule("two", two_changes);
     first.sketch.rule("none", no_change);
@@ -305,9 +333,9 @@ fn a_record_with_fields_replaced_is_an_except() {
 fn a_record_given_a_new_field_is_built_again_from_the_old_one() {
     let mut stage = stage();
     let pair = pair(&mut stage);
-    let symbol_x = stage.sketch.sym("x");
-    let symbol_z = stage.sketch.sym("z");
-    let wider = Expr::With(Box::new(pair), vec![(symbol_z, yes()), (symbol_x, int(1))]);
+    let symbol_x = stage.sketch.symbol("x");
+    let symbol_z = stage.sketch.symbol("z");
+    let wider = Expression::With(Box::new(pair), vec![(symbol_z, yes()), (symbol_x, int(1))]);
     assert_eq!(
         stage.sketch.shown(wider),
         "(LET local == pair IN [x |-> 1, y |-> local.y, z |-> TRUE])"
@@ -318,25 +346,27 @@ fn a_record_given_a_new_field_is_built_again_from_the_old_one() {
 fn collections_are_written_item_by_item() {
     let first = stage();
     assert_eq!(
-        first.sketch.shown(Expr::SetOf(vec![first.number, int(1)])),
+        first
+            .sketch
+            .shown(Expression::SetOf(vec![first.number, int(1)])),
         "{n, 1}"
     );
     let second = stage();
     assert_eq!(
         second
             .sketch
-            .shown(Expr::SeqOf(vec![second.number, int(1)])),
+            .shown(Expression::SeqOf(vec![second.number, int(1)])),
         "<<n, 1>>"
     );
-    assert_eq!(stage().sketch.shown(Expr::SetOf(Vec::new())), "{}");
-    assert_eq!(stage().sketch.shown(Expr::SeqOf(Vec::new())), "<<>>");
+    assert_eq!(stage().sketch.shown(Expression::SetOf(Vec::new())), "{}");
+    assert_eq!(stage().sketch.shown(Expression::SeqOf(Vec::new())), "<<>>");
 }
 
 #[test]
 fn a_map_is_built_pair_by_pair_so_a_later_pair_replaces_an_earlier_one() {
     let mut stage = stage();
     let constant_a = constant(stage.sketch.text("a"));
-    let pairs = Expr::MapOf(vec![
+    let pairs = Expression::MapOf(vec![
         (constant_a.clone(), stage.number.clone()),
         (constant_a, int(2)),
     ]);
@@ -345,7 +375,7 @@ fn a_map_is_built_pair_by_pair_so_a_later_pair_replaces_an_earlier_one() {
         "MapSet(MapSet(EmptyMap, \"a\", n), \"a\", 2)"
     );
     assert_eq!(
-        self::stage().sketch.shown(Expr::MapOf(Vec::new())),
+        self::stage().sketch.shown(Expression::MapOf(Vec::new())),
         "EmptyMap"
     );
 }
@@ -358,7 +388,7 @@ fn a_test_on_every_or_some_item_of_a_set_is_a_quantifier() {
         Shelf::Set,
         0,
         &first.seen,
-        below(&Expr::Local(0), 2),
+        below(&Expression::Local(0), 2),
     );
     assert_eq!(
         first.sketch.shown(every),
@@ -370,7 +400,7 @@ fn a_test_on_every_or_some_item_of_a_set_is_a_quantifier() {
         Shelf::Set,
         0,
         &second.seen,
-        below(&Expr::Local(0), 2),
+        below(&Expression::Local(0), 2),
     );
     assert_eq!(
         second.sketch.shown(some),
@@ -386,7 +416,7 @@ fn a_filter_of_a_set_is_a_subset() {
         Shelf::Set,
         0,
         &stage.seen,
-        below(&Expr::Local(0), 2),
+        below(&Expression::Local(0), 2),
     );
     assert_eq!(stage.sketch.shown(kept), "{item \\in seen : (item < 2)}");
 }
@@ -399,14 +429,14 @@ fn a_test_on_a_sequence_runs_over_the_set_of_its_items() {
         Shelf::Seq,
         0,
         &stage.line,
-        below(&Expr::Local(0), 2),
+        below(&Expression::Local(0), 2),
     );
     let some = sweep(
         Sweep::Some,
         Shelf::Seq,
         0,
         &stage.line,
-        below(&Expr::Local(0), 2),
+        below(&Expression::Local(0), 2),
     );
     stage.sketch.rule("every", every);
     stage.sketch.rule("some", some);
@@ -433,7 +463,7 @@ fn a_filter_of_a_sequence_selects_with_a_named_test() {
         Shelf::Seq,
         0,
         &stage.line,
-        below(&Expr::Local(0), 2),
+        below(&Expression::Local(0), 2),
     );
     stage.sketch.rule("kept", kept);
     let module = stage.sketch.written().module;
@@ -462,7 +492,11 @@ fn a_test_inside_a_test_has_its_own_item_name() {
         Shelf::Set,
         1,
         &stage.seen,
-        two(Op::Order(Order::Less), &Expr::Local(0), Expr::Local(1)),
+        two(
+            Operator::Order(Order::Less),
+            &Expression::Local(0),
+            Expression::Local(1),
+        ),
     );
     let outer = sweep(Sweep::Every, Shelf::Set, 0, &stage.seen, inner);
     assert_eq!(
@@ -479,10 +513,10 @@ fn a_test_over_every_value_of_an_optional_declaration_compares_like_with_like() 
         stage.sketch.text("Ada"),
         stage.sketch.text("Bo"),
     ]);
-    let ada = one(Op::SomeOf, &constant(stage.sketch.text("Ada")));
+    let ada = one(Operator::SomeOf, &constant(stage.sketch.text("Ada")));
     let body = either(
-        two(Op::Equal, &Expr::Local(0), null()),
-        two(Op::Differ, &Expr::Local(0), ada),
+        two(Operator::Equal, &Expression::Local(0), null()),
+        two(Operator::Differ, &Expression::Local(0), ada),
     );
     let all = sweep(Sweep::Every, Shelf::Set, 0, &constant(every), body);
     assert_eq!(
@@ -495,36 +529,42 @@ fn a_test_over_every_value_of_an_optional_declaration_compares_like_with_like() 
 #[test]
 fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
     let first = stage();
-    let present = two(Op::Differ, &Expr::Local(0), null());
+    let present = two(Operator::Differ, &Expression::Local(0), null());
     let kept = sweep(Sweep::Filter, Shelf::Seq, 0, &first.gaps, present);
     assert_eq!(
-        first.sketch.shown(one(Op::Seq(SeqOp::First), &kept)),
+        first
+            .sketch
+            .shown(one(Operator::Seq(SeqOperator::First), &kept)),
         "SeqFirstOptional((LET Keep(item) == (item # <<>>) IN SelectSeq(gaps, Keep)))"
     );
     let second = stage();
     let pushed = two(
-        Op::Seq(SeqOp::Push),
-        &Expr::SeqOf(Vec::new()),
-        one(Op::SomeOf, &second.number),
+        Operator::Seq(SeqOperator::Push),
+        &Expression::SeqOf(Vec::new()),
+        one(Operator::SomeOf, &second.number),
     );
     assert_eq!(
-        second.sketch.shown(one(Op::Seq(SeqOp::Last), &pushed)),
+        second
+            .sketch
+            .shown(one(Operator::Seq(SeqOperator::Last), &pushed)),
         "SeqLastOptional(Append(<<>>, <<n>>))"
     );
     let third = stage();
     let either_one = choose(
         third.flag.clone(),
-        Expr::SeqOf(Vec::new()),
+        Expression::SeqOf(Vec::new()),
         third.gaps.clone(),
     );
     assert_eq!(
-        third.sketch.shown(one(Op::Seq(SeqOp::First), &either_one)),
+        third
+            .sketch
+            .shown(one(Operator::Seq(SeqOperator::First), &either_one)),
         "SeqFirstOptional((IF flag THEN <<>> ELSE gaps))"
     );
     let fourth = stage();
     let bound = bind(0, fourth.loose.clone(), {
-        let key = Expr::SetOf(Vec::new());
-        two(Op::Map(MapOp::Get), &Expr::Local(0), key)
+        let key = Expression::SetOf(Vec::new());
+        two(Operator::Map(MapOperator::Get), &Expression::Local(0), key)
     });
     assert_eq!(
         fourth.sketch.shown(bound),
@@ -536,15 +576,15 @@ fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
 fn a_value_read_from_a_map_or_a_sequence_is_unwrapped_like_any_optional() {
     let mut first = stage();
     let key = constant(first.sketch.text("a"));
-    let read = two(Op::Map(MapOp::Get), &first.book, key);
+    let read = two(Operator::Map(MapOperator::Get), &first.book, key);
     assert_eq!(
-        first.sketch.shown(one(Op::Unwrap, &read)),
+        first.sketch.shown(one(Operator::Unwrap, &read)),
         "MapGet(book, \"a\")[1]"
     );
     let second = stage();
-    let head = one(Op::Seq(SeqOp::First), &second.line);
+    let head = one(Operator::Seq(SeqOperator::First), &second.line);
     assert_eq!(
-        second.sketch.shown(two(Op::Differ, &head, null())),
+        second.sketch.shown(two(Operator::Differ, &head, null())),
         "(SeqFirst(line) # <<>>)"
     );
 }
@@ -552,23 +592,31 @@ fn a_value_read_from_a_map_or_a_sequence_is_unwrapped_like_any_optional() {
 #[test]
 fn the_lowered_form_of_each_library_primitive_is_written_from_the_same_parts() {
     let first = stage();
-    let present = two(Op::Differ, &first.maybe, null());
+    let present = two(Operator::Differ, &first.maybe, null());
     let test = bind(
         0,
-        one(Op::Unwrap, &first.maybe),
-        two(Op::Order(Order::Greater), &Expr::Local(0), int(0)),
+        one(Operator::Unwrap, &first.maybe),
+        two(
+            Operator::Order(Order::Greater),
+            &Expression::Local(0),
+            int(0),
+        ),
     );
     assert_eq!(
         first.sketch.shown(both(present, test)),
         "((maybe # <<>>) /\\ (LET local == maybe[1] IN (local > 0)))"
     );
     let second = stage();
-    let empty = two(Op::Equal, &one(Op::Set(SetOp::Size), &second.seen), int(0));
+    let empty = two(
+        Operator::Equal,
+        &one(Operator::Set(SetOperator::Size), &second.seen),
+        int(0),
+    );
     assert_eq!(second.sketch.shown(empty), "(Cardinality(seen) = 0)");
     let third = stage();
     let full = two(
-        Op::Order(Order::GreaterOrEqual),
-        &one(Op::Seq(SeqOp::Size), &third.line),
+        Operator::Order(Order::GreaterOrEqual),
+        &one(Operator::Seq(SeqOperator::Size), &third.line),
         int(2),
     );
     assert_eq!(third.sketch.shown(full), "(Len(line) >= 2)");
@@ -577,7 +625,9 @@ fn the_lowered_form_of_each_library_primitive_is_written_from_the_same_parts() {
     let idle = fourth.sketch.text("idle");
     let timer = fourth.sketch.field("timer", stages, vec![idle.clone()]);
     assert_eq!(
-        fourth.sketch.shown(two(Op::Equal, &timer, constant(idle))),
+        fourth
+            .sketch
+            .shown(two(Operator::Equal, &timer, constant(idle))),
         "(timer = \"idle\")"
     );
     let fifth = stage();
@@ -594,17 +644,17 @@ fn an_owned_lock_is_an_optional_owner_and_an_input_is_read_by_its_name() {
         Domain::Optional(boxed(owners.clone())),
         vec![Value::Null],
     );
-    let who = Expr::Local(0);
+    let who = Expression::Local(0);
     sketch.action_with(
         "take",
         vec![input("who", 0, owners)],
-        two(Op::Equal, &job, null()),
-        &[(&job, one(Op::SomeOf, &who))],
+        two(Operator::Equal, &job, null()),
+        &[(&job, one(Operator::SomeOf, &who))],
     );
     sketch.action_with(
         "give",
         vec![input("who", 0, Domain::Bool)],
-        two(Op::Equal, &job, one(Op::SomeOf, &who)),
+        two(Operator::Equal, &job, one(Operator::SomeOf, &who)),
         &[(&job, null())],
     );
     let module = sketch.written().module;

@@ -32,7 +32,7 @@ impl Dict {
 
 #[derive(Clone, Debug)]
 pub(super) enum Kind {
-    Int { lo: i64, hi: i64 },
+    Int { low: i64, high: i64 },
     Bool,
     Listed(Dict),
     Ranked(Ranks),
@@ -60,7 +60,13 @@ fn bits_for(count: u128) -> u32 {
 impl Codec {
     pub(super) fn kind_of(domain: &Domain) -> (Kind, u32) {
         match domain {
-            Domain::Int { lo, hi } => (Kind::Int { lo: *lo, hi: *hi }, bits_for(domain.count())),
+            Domain::Int { low, high } => (
+                Kind::Int {
+                    low: *low,
+                    high: *high,
+                },
+                bits_for(domain.count()),
+            ),
             Domain::Bool => (Kind::Bool, 1),
             _ if domain.count() <= MOST_LISTED_VALUES => {
                 let mut dict = Dict::default();
@@ -94,8 +100,8 @@ impl Codec {
 
     pub(super) fn code(&self, value: &Value) -> Option<u64> {
         match (&self.kind, value) {
-            (Kind::Int { lo, hi }, Value::Int(number)) if lo <= number && number <= hi => {
-                Some(number.abs_diff(*lo))
+            (Kind::Int { low, high }, Value::Int(number)) if low <= number && number <= high => {
+                Some(number.abs_diff(*low))
             }
             (Kind::Bool, Value::Bool(truth)) => Some(u64::from(*truth)),
             (Kind::Listed(dict) | Kind::Grown { dict, .. }, found) => {
@@ -194,7 +200,7 @@ impl Codec {
 
     pub(super) fn value(&self, code: u64) -> Value {
         match &self.kind {
-            Kind::Int { lo, .. } => lo
+            Kind::Int { low, .. } => low
                 .checked_add_unsigned(code)
                 .map_or(Value::Null, Value::Int),
             Kind::Bool => Value::Bool(code != 0),
@@ -211,10 +217,10 @@ impl Codec {
     pub(super) fn read_into(&self, row: &[u64], slot: &mut Value) {
         let code = self.read(row);
         match (&self.kind, slot) {
-            (Kind::Int { lo, .. }, Value::Int(number))
-                if lo.checked_add_unsigned(code).is_some() =>
+            (Kind::Int { low, .. }, Value::Int(number))
+                if low.checked_add_unsigned(code).is_some() =>
             {
-                *number = lo.saturating_add_unsigned(code);
+                *number = low.saturating_add_unsigned(code);
             }
             (Kind::Bool, Value::Bool(truth)) => *truth = code != 0,
             (Kind::Flat(_) | Kind::Bag { .. }, slot) => *slot = self.get(row),
@@ -224,9 +230,9 @@ impl Codec {
 
     pub(super) fn slot(&self) -> Option<Slot> {
         let coding = match &self.kind {
-            Kind::Int { lo, hi } => Coding::Whole {
-                lowest: *lo,
-                highest: *hi,
+            Kind::Int { low, high } => Coding::Whole {
+                lowest: *low,
+                highest: *high,
             },
             Kind::Bool => Coding::Truth,
             Kind::Listed(dict) => Coding::Listed(dict.values.clone()),

@@ -1,4 +1,4 @@
-use earnest_ir::{Action, Code, Expr, Pick};
+use earnest_ir::{Action, Code, Expression, Pick};
 use rustc_hash::FxHashMap;
 
 pub(crate) fn picks_for(picks: &[Pick], action: usize) -> Vec<&Pick> {
@@ -28,82 +28,91 @@ impl Renamed {
     }
 
     fn codes(&mut self, mine: &Code, theirs: &Code) -> bool {
-        mine.is_of_any_size() == theirs.is_of_any_size() && self.exprs(mine.expr(), theirs.expr())
+        mine.is_of_any_size() == theirs.is_of_any_size()
+            && self.expressions(mine.expression(), theirs.expression())
     }
 
-    fn all(&mut self, mine: &[Expr], theirs: &[Expr]) -> bool {
+    fn all(&mut self, mine: &[Expression], theirs: &[Expression]) -> bool {
         mine.len() == theirs.len()
             && mine
                 .iter()
                 .zip(theirs)
-                .all(|(mine, theirs)| self.exprs(mine, theirs))
+                .all(|(mine, theirs)| self.expressions(mine, theirs))
     }
 
-    fn named<S: PartialEq>(&mut self, mine: &[(S, Expr)], theirs: &[(S, Expr)]) -> bool {
+    fn named<S: PartialEq>(
+        &mut self,
+        mine: &[(S, Expression)],
+        theirs: &[(S, Expression)],
+    ) -> bool {
         mine.len() == theirs.len()
             && mine
                 .iter()
                 .zip(theirs)
-                .all(|((name, mine), (other, theirs))| name == other && self.exprs(mine, theirs))
+                .all(|((name, mine), (other, theirs))| {
+                    name == other && self.expressions(mine, theirs)
+                })
     }
 
-    fn exprs(&mut self, mine: &Expr, theirs: &Expr) -> bool {
+    fn expressions(&mut self, mine: &Expression, theirs: &Expression) -> bool {
         match (mine, theirs) {
-            (Expr::Const(mine), Expr::Const(theirs)) => mine == theirs,
-            (Expr::Field(mine), Expr::Field(theirs)) => mine == theirs,
-            (Expr::Local(mine), Expr::Local(theirs)) => self.pair(*mine, *theirs),
-            (Expr::Apply(op, mine), Expr::Apply(other, theirs)) => {
-                op == other && self.all(mine, theirs)
+            (Expression::Const(mine), Expression::Const(theirs)) => mine == theirs,
+            (Expression::Field(mine), Expression::Field(theirs)) => mine == theirs,
+            (Expression::Local(mine), Expression::Local(theirs)) => self.pair(*mine, *theirs),
+            (Expression::Apply(operator, mine), Expression::Apply(other, theirs)) => {
+                operator == other && self.all(mine, theirs)
             }
-            (Expr::And(first, second), Expr::And(other_first, other_second))
-            | (Expr::Or(first, second), Expr::Or(other_first, other_second)) => {
-                self.exprs(first, other_first) && self.exprs(second, other_second)
-            }
-            (Expr::Choose(test, then, otherwise), Expr::Choose(other_test, other_then, other)) => {
-                self.exprs(test, other_test)
-                    && self.exprs(then, other_then)
-                    && self.exprs(otherwise, other)
+            (Expression::And(first, second), Expression::And(other_first, other_second))
+            | (Expression::Or(first, second), Expression::Or(other_first, other_second)) => {
+                self.expressions(first, other_first) && self.expressions(second, other_second)
             }
             (
-                Expr::Bind { slot, value, body },
-                Expr::Bind {
+                Expression::Choose(test, then, otherwise),
+                Expression::Choose(other_test, other_then, other),
+            ) => {
+                self.expressions(test, other_test)
+                    && self.expressions(then, other_then)
+                    && self.expressions(otherwise, other)
+            }
+            (
+                Expression::Bind { slot, value, body },
+                Expression::Bind {
                     slot: other_slot,
                     value: other_value,
                     body: other_body,
                 },
             ) => {
                 self.pair(*slot, *other_slot)
-                    && self.exprs(value, other_value)
-                    && self.exprs(body, other_body)
+                    && self.expressions(value, other_value)
+                    && self.expressions(body, other_body)
             }
-            (Expr::Record(mine), Expr::Record(theirs)) => self.named(mine, theirs),
-            (Expr::Get(mine, name), Expr::Get(theirs, other)) => {
-                name == other && self.exprs(mine, theirs)
+            (Expression::Record(mine), Expression::Record(theirs)) => self.named(mine, theirs),
+            (Expression::Get(mine, name), Expression::Get(theirs, other)) => {
+                name == other && self.expressions(mine, theirs)
             }
-            (Expr::With(mine, changes), Expr::With(theirs, other)) => {
-                self.exprs(mine, theirs) && self.named(changes, other)
+            (Expression::With(mine, changes), Expression::With(theirs, other)) => {
+                self.expressions(mine, theirs) && self.named(changes, other)
             }
-            (Expr::SetOf(mine), Expr::SetOf(theirs)) | (Expr::SeqOf(mine), Expr::SeqOf(theirs)) => {
-                self.all(mine, theirs)
-            }
-            (Expr::MapOf(mine), Expr::MapOf(theirs)) => {
+            (Expression::SetOf(mine), Expression::SetOf(theirs))
+            | (Expression::SeqOf(mine), Expression::SeqOf(theirs)) => self.all(mine, theirs),
+            (Expression::MapOf(mine), Expression::MapOf(theirs)) => {
                 mine.len() == theirs.len()
                     && mine
                         .iter()
                         .zip(theirs)
                         .all(|((key, value), (other, theirs))| {
-                            self.exprs(key, other) && self.exprs(value, theirs)
+                            self.expressions(key, other) && self.expressions(value, theirs)
                         })
             }
             (
-                Expr::Sweep {
+                Expression::Sweep {
                     sweep,
                     shelf,
                     slot,
                     source,
                     body,
                 },
-                Expr::Sweep {
+                Expression::Sweep {
                     sweep: other_sweep,
                     shelf: other_shelf,
                     slot: other_slot,
@@ -114,11 +123,11 @@ impl Renamed {
                 sweep == other_sweep
                     && shelf == other_shelf
                     && self.pair(*slot, *other_slot)
-                    && self.exprs(source, other_source)
-                    && self.exprs(body, other_body)
+                    && self.expressions(source, other_source)
+                    && self.expressions(body, other_body)
             }
             (
-                Expr::Fold {
+                Expression::Fold {
                     shelf,
                     source,
                     start,
@@ -126,7 +135,7 @@ impl Renamed {
                     item,
                     body,
                 },
-                Expr::Fold {
+                Expression::Fold {
                     shelf: other_shelf,
                     source: other_source,
                     start: other_start,
@@ -138,9 +147,9 @@ impl Renamed {
                 shelf == other_shelf
                     && self.pair(*total, *other_total)
                     && self.pair(*item, *other_item)
-                    && self.exprs(source, other_source)
-                    && self.exprs(start, other_start)
-                    && self.exprs(body, other_body)
+                    && self.expressions(source, other_source)
+                    && self.expressions(start, other_start)
+                    && self.expressions(body, other_body)
             }
             _ => false,
         }
@@ -168,7 +177,7 @@ pub(crate) fn same_way(
         let theirs = known.updates.get(field).and_then(Option::as_ref);
         match (mine, theirs) {
             (Some(mine), Some(theirs)) => slots.codes(mine, theirs),
-            (Some(mine), None) => *mine.expr() == Expr::Field(field),
+            (Some(mine), None) => *mine.expression() == Expression::Field(field),
             (None, _) => false,
         }
     });

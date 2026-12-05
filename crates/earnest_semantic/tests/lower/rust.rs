@@ -33,7 +33,7 @@ fn in_rust(condition: Term) -> Result<bool, Fault> {
 
 fn in_typescript(condition: Term) -> Result<bool, Fault> {
     verdict_of(&with_rule(
-        fields_with(|_, lo, hi| range(lo, hi)),
+        fields_with(|_, low, high| range(low, high)),
         condition,
     ))
 }

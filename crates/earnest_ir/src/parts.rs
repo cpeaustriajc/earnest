@@ -1,10 +1,10 @@
-use crate::{Expr, Op};
+use crate::{Expression, Operator};
 use rustc_hash::FxHashMap;
 
-impl Expr {
+impl Expression {
     pub(crate) fn plain(&self) -> &Self {
         match self {
-            Self::Apply(Op::SomeOf, arguments) => match arguments.as_slice() {
+            Self::Apply(Operator::SomeOf, arguments) => match arguments.as_slice() {
                 [inner] => inner.plain(),
                 _ => self,
             },
@@ -133,7 +133,10 @@ impl Expr {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Binder<'e> {
-    Bind { value: &'e Expr, in_a_sweep: bool },
+    Bind {
+        value: &'e Expression,
+        in_a_sweep: bool,
+    },
     Sweep,
 }
 
@@ -143,24 +146,24 @@ pub(crate) struct Binders<'e> {
 }
 
 impl<'e> Binders<'e> {
-    pub(crate) fn of(exprs: impl IntoIterator<Item = &'e Expr>) -> Self {
+    pub(crate) fn of(expressions: impl IntoIterator<Item = &'e Expression>) -> Self {
         let mut binders = Self {
             of_slot: FxHashMap::default(),
             sweeping: 0,
         };
-        for expr in exprs {
-            binders.gather(expr);
+        for expression in expressions {
+            binders.gather(expression);
         }
         binders
     }
 
-    fn gather(&mut self, expr: &'e Expr) {
-        match expr {
-            Expr::Bind { slot, value, .. } => {
+    fn gather(&mut self, expression: &'e Expression) {
+        match expression {
+            Expression::Bind { slot, value, .. } => {
                 let in_a_sweep = self.sweeping > 0;
                 self.add(*slot, Binder::Bind { value, in_a_sweep });
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 slot, source, body, ..
             } => {
                 self.add(*slot, Binder::Sweep);
@@ -170,7 +173,7 @@ impl<'e> Binders<'e> {
                 self.sweeping = self.sweeping.saturating_sub(1);
                 return;
             }
-            Expr::Fold {
+            Expression::Fold {
                 source,
                 start,
                 total,
@@ -189,7 +192,7 @@ impl<'e> Binders<'e> {
             }
             _ => {}
         }
-        expr.each_part(&mut |part| self.gather(part));
+        expression.each_part(&mut |part| self.gather(part));
     }
 
     fn add(&mut self, slot: usize, binder: Binder<'e>) {

@@ -32,7 +32,11 @@ fn a_boolean_is_in_the_set_of_booleans_and_starts_at_each_listed_value() {
 #[test]
 fn a_number_is_in_its_range_and_a_single_start_is_an_equality() {
     assert_eq!(
-        declared("level", Domain::Int { lo: -1, hi: 3 }, vec![Value::Int(0)]),
+        declared(
+            "level",
+            Domain::Int { low: -1, high: 3 },
+            vec![Value::Int(0)]
+        ),
         (
             "/\\ (level \\in (-1)..3)".to_owned(),
             "/\\ level = 0".to_owned()
@@ -85,11 +89,11 @@ fn an_optional_is_the_empty_tuple_or_a_tuple_of_a_declared_value() {
 fn a_record_is_in_range_field_by_field() {
     let mut sketch = Sketch::new("Declared");
     let seat = sketch.record(&[
-        ("row", Domain::Int { lo: 1, hi: 2 }),
+        ("row", Domain::Int { low: 1, high: 2 }),
         ("taken", Domain::Optional(boxed(Domain::Bool))),
     ]);
-    let row = sketch.sym("row");
-    let taken = sketch.sym("taken");
+    let row = sketch.symbol("row");
+    let taken = sketch.symbol("taken");
     let starts = vec![
         Value::record(vec![(row, Value::Int(1)), (taken, Value::Null)]),
         Value::record(vec![(row, Value::Int(2)), (taken, Value::Bool(true))]),

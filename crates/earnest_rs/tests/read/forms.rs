@@ -58,8 +58,8 @@ fn a_field_is_declared_by_its_type_and_its_attributes() {
     assert_eq!(
         draft.fields[1].shape.kind,
         ShapeKind::Int {
-            lo: 0,
-            hi: 3,
+            low: 0,
+            high: 3,
             ty: Some(IntType::U8),
         },
         "a bound may be a constant of the file"
@@ -135,8 +135,8 @@ fn an_action_takes_its_inputs_from_parameters_and_its_guard_from_every_require()
     assert_eq!(
         pour.inputs[0].1.kind,
         ShapeKind::Int {
-            lo: 1,
-            hi: 2,
+            low: 1,
+            high: 2,
             ty: Some(IntType::U8),
         },
         "`#[range]` on a parameter"
@@ -154,8 +154,8 @@ fn constants_functions_and_plain_methods_become_constants_and_helpers() {
     assert_eq!(
         shape.kind,
         ShapeKind::Int {
-            lo: 0,
-            hi: 255,
+            low: 0,
+            high: 255,
             ty: Some(IntType::U8),
         },
         "the whole of the type it is declared with"
@@ -250,8 +250,8 @@ fn records_options_and_choices_over_a_type_give_the_result_worked_out_by_hand() 
     assert_eq!(
         seat[0].1.kind,
         ShapeKind::Int {
-            lo: 1,
-            hi: 2,
+            low: 1,
+            high: 2,
             ty: Some(IntType::U8),
         },
         "its range"
@@ -408,8 +408,8 @@ impl Stock {
     assert_eq!(
         counted.kind,
         ShapeKind::Int {
-            lo: 1,
-            hi: 2,
+            low: 1,
+            high: 2,
             ty: Some(IntType::U8),
         },
         "the field's `#[range]` is the range of the number inside its type"

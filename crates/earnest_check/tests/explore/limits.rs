@@ -3,7 +3,7 @@ use crate::build::{
     not, plus, steps, texts, yes,
 };
 use earnest_check::{FindingKind, Helpers, Limits, Outcome, Status, Verdict, explore};
-use earnest_ir::{Expr, Math, Model, Op, Order, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Model, Operator, Order, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 use std::time::{Duration, Instant};
 
@@ -43,7 +43,7 @@ fn wide_level() -> Model {
 
 fn cube() -> Model {
     let mut sketch = Sketch::new();
-    let axes: Vec<Expr> = ["x", "y", "z"]
+    let axes: Vec<Expression> = ["x", "y", "z"]
         .iter()
         .map(|name| sketch.number(name, 0, 29, &[0]))
         .collect();
@@ -450,13 +450,13 @@ fn the_states_judged_at_the_limit_are_the_same_on_one_thread_and_on_four() {
     assert_eq!(explore(&model, &limited(4)), single);
 }
 
-fn every_of(count: i64, body: Expr) -> Expr {
+fn every_of(count: i64, body: Expression) -> Expression {
     let items = Value::set((0..count).map(Value::Int).collect());
-    Expr::Sweep {
+    Expression::Sweep {
         sweep: Sweep::Every,
         shelf: Shelf::Set,
         slot: 0,
-        source: Box::new(Expr::Const(items)),
+        source: Box::new(Expression::Const(items)),
         body: Box::new(body),
     }
 }
@@ -501,7 +501,7 @@ fn huge_input_space() -> Model {
             ("c", thousand),
         ],
         yes(),
-        &[(&number, Expr::Local(0))],
+        &[(&number, Expression::Local(0))],
     );
     sketch.end("any", yes());
     sketch.model()
@@ -542,13 +542,13 @@ fn an_action_with_a_billion_input_combinations_stops_at_the_time_limit() {
 fn a_number_computed_beyond_32_bits_is_noted_in_the_outcome() {
     let (mut sketch, number) = counter(3);
     sketch.end("full", is(&number, 3));
-    let square = Expr::Apply(
-        Op::Math(Math::Multiply),
+    let square = Expression::Apply(
+        Operator::Math(Math::Multiply),
         vec![plus(&number, 50_000), plus(&number, 50_000)],
     );
     sketch.rule(
         "big",
-        Expr::Apply(Op::Order(Order::Greater), vec![square, int(0)]),
+        Expression::Apply(Operator::Order(Order::Greater), vec![square, int(0)]),
     );
     assert!(explore(&sketch.model(), &Limits::default()).computes_beyond_32_bits);
     let (mut small, top) = counter(3);
@@ -582,12 +582,16 @@ fn a_model_with_a_fault_found_before_the_state_limit_is_fail_and_says_it_stopped
     let mut sketch = Sketch::new();
     let o_variable = sketch.field(
         "o",
-        Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 1 })),
+        Domain::Optional(Box::new(Domain::Int { low: 0, high: 1 })),
         vec![Value::Null],
     );
     let j = sketch.number("j", 0, 99, &[0]);
-    let read = Expr::Apply(Op::Unwrap, vec![o_variable]);
-    sketch.action("faulty", apply(Op::Order(Order::Less), &read, int(1)), &[]);
+    let read = Expression::Apply(Operator::Unwrap, vec![o_variable]);
+    sketch.action(
+        "faulty",
+        apply(Operator::Order(Order::Less), &read, int(1)),
+        &[],
+    );
     sketch.action("step", below(&j, 99), &[(&j, plus(&j, 1))]);
     let outcome = explore(&sketch.model(), &with_states(5));
     assert_eq!(outcome.status, Status::Fail);
@@ -665,7 +669,10 @@ fn jumps_from(starts: &[i64]) -> Model {
             name,
             &[("k", every_k.clone())],
             at_top.clone(),
-            &[(&x_variable, Expr::Local(0)), (&y_variable, int(lands))],
+            &[
+                (&x_variable, Expression::Local(0)),
+                (&y_variable, int(lands)),
+            ],
         );
     }
     sketch.action("last", at_top, &[(&z_variable, int(1))]);
@@ -717,17 +724,17 @@ fn two_fans_and_a_fault(faulting: Faulting) -> Model {
     let own_k: Vec<Value> = (1000..2001).map(Value::Int).collect();
     let fans_out = |at: i64| both(is(&x_variable, at), is(&t_variable, 0));
     let last = fans_out(599);
-    let divides_by_zero = is(&apply(Op::Math(Math::Divide), &k, int(0)), 0);
+    let divides_by_zero = is(&apply(Operator::Math(Math::Divide), &k, int(0)), 0);
     let boom = both(last.clone(), divides_by_zero);
     let lands = [
         (&x_variable, int(0)),
         (&t_variable, int(1)),
-        (&k, Expr::Local(0)),
+        (&k, Expression::Local(0)),
     ];
     if faulting == Faulting::First {
         sketch.action("boom", boom.clone(), &[(&t_variable, int(1))]);
     }
-    let first_or_last = Expr::Or(Box::new(fans_out(0)), Box::new(last.clone()));
+    let first_or_last = Expression::Or(Box::new(fans_out(0)), Box::new(last.clone()));
     sketch.action_with("fan", &[("k", shared_k)], first_or_last, &lands);
     sketch.action_with("fanMore", &[("k", own_k)], last, &lands);
     if faulting == Faulting::Last {
@@ -784,8 +791,8 @@ fn numbers(range: std::ops::RangeInclusive<i64>) -> Vec<Value> {
     range.map(Value::Int).collect()
 }
 
-fn nine_divided_by_x_in_y(sketch: &mut Sketch, x_variable: &Expr, y_variable: &Expr) {
-    let divided = apply(Op::Math(Math::Divide), &int(9), x_variable.clone());
+fn nine_divided_by_x_in_y(sketch: &mut Sketch, x_variable: &Expression, y_variable: &Expression) {
+    let divided = apply(Operator::Math(Math::Divide), &int(9), x_variable.clone());
     sketch.action("fault", below(y_variable, 2), &[(y_variable, divided)]);
 }
 
@@ -794,7 +801,11 @@ fn a_fault_behind_a_fan_of_successors(first: i64, last: i64) -> Model {
     let x_variable = sketch.number("x", 0, 9, &[0]);
     let y_variable = sketch.number("y", 0, 9, &[0]);
     let f_variable = sketch.boolean("f", &[false]);
-    let p_above_four = apply(Op::Order(Order::Greater), &Expr::Local(0), int(4));
+    let p_above_four = apply(
+        Operator::Order(Order::Greater),
+        &Expression::Local(0),
+        int(4),
+    );
     sketch.action_with(
         "set",
         &[
@@ -803,8 +814,8 @@ fn a_fault_behind_a_fan_of_successors(first: i64, last: i64) -> Model {
         ],
         below(&y_variable, 2),
         &[
-            (&x_variable, Expr::Local(0)),
-            (&f_variable, both(Expr::Local(1), p_above_four)),
+            (&x_variable, Expression::Local(0)),
+            (&f_variable, both(Expression::Local(1), p_above_four)),
         ],
     );
     nine_divided_by_x_in_y(&mut sketch, &x_variable, &y_variable);
@@ -819,7 +830,7 @@ fn a_fault_behind_two_actions_that_reach_one_state(first: i64, last: i64) -> Mod
         "one of several",
         &[("p", numbers(first..=last))],
         below(&y_variable, 2),
-        &[(&x_variable, Expr::Local(0))],
+        &[(&x_variable, Expression::Local(0))],
     );
     sketch.action(
         "the last of them",
@@ -838,7 +849,7 @@ fn a_fault_behind_a_return_to_a_state_the_store_holds(first: i64, last: i64) -> 
         "one of several",
         &[("p", numbers(first..=last))],
         below(&y_variable, 2),
-        &[(&x_variable, Expr::Local(0))],
+        &[(&x_variable, Expression::Local(0))],
     );
     sketch.action(
         "back to the first of them",
@@ -1223,7 +1234,7 @@ const LIMITS_INSIDE_THE_CHILDREN: usize = 6;
 fn starts_whose_pairs_share_a_child() -> Model {
     let (mut sketch, number, flipped) =
         every_start_up_to(STARTS_OF_A_LEVEL_A_LONE_THREAD_TAKES_IN_PARTS);
-    let halved = apply(Op::Math(Math::Divide), &number, int(2));
+    let halved = apply(Operator::Math(Math::Divide), &number, int(2));
     sketch.action(
         "flipHalf",
         not(&flipped),
@@ -1424,7 +1435,10 @@ fn wide_jumps_from(starts: &[i64]) -> Model {
             name,
             &[("k", every_k.clone())],
             at_top.clone(),
-            &[(&x_variable, Expr::Local(0)), (&y_variable, int(lands))],
+            &[
+                (&x_variable, Expression::Local(0)),
+                (&y_variable, int(lands)),
+            ],
         );
     }
     sketch.action("last", at_top, &[(&z_variable, int(1))]);
@@ -1461,17 +1475,17 @@ fn two_wide_fans_and_a_fault(faulting: Faulting) -> Model {
     let own_k: Vec<Value> = (SHARED_FAN..WHOLE_FAN).map(Value::Int).collect();
     let fans_out = |at: i64| both(is(&x_variable, at), is(&t_variable, 0));
     let last = fans_out(last_start);
-    let divides_by_zero = is(&apply(Op::Math(Math::Divide), &k, int(0)), 0);
+    let divides_by_zero = is(&apply(Operator::Math(Math::Divide), &k, int(0)), 0);
     let boom = both(last.clone(), divides_by_zero);
     let lands = [
         (&x_variable, int(0)),
         (&t_variable, int(1)),
-        (&k, Expr::Local(0)),
+        (&k, Expression::Local(0)),
     ];
     if faulting == Faulting::First {
         sketch.action("boom", boom.clone(), &[(&t_variable, int(1))]);
     }
-    let first_or_last = Expr::Or(Box::new(fans_out(0)), Box::new(last.clone()));
+    let first_or_last = Expression::Or(Box::new(fans_out(0)), Box::new(last.clone()));
     sketch.action_with("fan", &[("k", shared_k)], first_or_last, &lands);
     sketch.action_with("fanMore", &[("k", own_k)], last, &lands);
     if faulting == Faulting::Last {
@@ -1599,7 +1613,7 @@ fn a_model_whose_wide_levels_are_taken_in_rounds() -> Model {
     let every_start: Vec<i64> = (0..starts).collect();
     let number = sketch.number("n", 0, starts - 1, &every_start);
     let k = sketch.number("k", 0, 3, &[0]);
-    let fold = apply(Op::Math(Math::Remainder), &number, int(folded));
+    let fold = apply(Operator::Math(Math::Remainder), &number, int(folded));
     sketch.action("fold", is(&k, 0), &[(&number, fold.clone()), (&k, int(1))]);
     sketch.action("mark", is(&k, 0), &[(&k, int(2))]);
     sketch.action("deepen", is(&k, 1), &[(&k, int(3))]);
