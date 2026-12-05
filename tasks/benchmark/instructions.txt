@@ -11,3 +11,4 @@ quint/dials 1 4438849146
 quint/meters 1 1267798104
 quint/tides 1 996106726
 quint/orchard 1 819991394
+quint/beacon 1 580154167

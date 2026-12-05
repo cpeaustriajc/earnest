@@ -1,8 +1,11 @@
 use super::canon::{INPUT_TOKEN, INPUT_TOKENS};
+use super::val::Val;
 use crate::Expr;
 use crate::eval::NO_UNIT;
 use crate::parts::{Binder, Binders, Scope};
 use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_UNIT: AtomicU64 = AtomicU64::new(NO_UNIT + 1);
@@ -22,6 +25,7 @@ pub(super) struct Shared {
     inputs_read: FxHashMap<usize, InputsRead>,
     recalled: FxHashMap<usize, Box<[usize]>>,
     set: u64,
+    forms: RefCell<FxHashMap<usize, Arc<Val>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +60,7 @@ impl Shared {
             inputs_read: FxHashMap::default(),
             recalled: FxHashMap::default(),
             set: NO_UNIT,
+            forms: RefCell::default(),
         };
         let mut scope = Scope::default();
         while exprs.clone().any(|expr| shared.narrowed(expr, &mut scope)) {}
@@ -132,6 +137,18 @@ impl Shared {
 
     pub(super) fn keeps(&self, slot: usize) -> bool {
         self.steady(slot) && self.repeated.get(&slot).copied().unwrap_or(false)
+    }
+
+    pub(super) fn form_of(&self, slot: usize, value: &Expr) -> Arc<Val> {
+        if !self.steady(slot) {
+            return Arc::new(Val::of(value, self));
+        }
+        if let Some(built) = self.forms.borrow().get(&slot) {
+            return Arc::clone(built);
+        }
+        let built = Arc::new(Val::of(value, self));
+        self.forms.borrow_mut().insert(slot, Arc::clone(&built));
+        built
     }
 
     fn steady(&self, slot: usize) -> bool {
@@ -318,5 +335,138 @@ impl Walk<'_, '_> {
                 .map(|(one, other)| one | other);
         });
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Shared, Val};
+    use crate::code::Code;
+    use crate::{Expr, Frame, Math, Op, Order};
+    use earnest_value::Value;
+    use std::sync::Arc;
+
+    const SLOT: usize = 5;
+
+    fn bound(value: Expr, body: Expr) -> Expr {
+        Expr::Bind {
+            slot: SLOT,
+            value: Box::new(value),
+            body: Box::new(body),
+        }
+    }
+
+    fn compared(order: Order, number: i64) -> Expr {
+        Expr::Apply(
+            Op::Order(order),
+            vec![Expr::Local(SLOT), Expr::Const(Value::Int(number))],
+        )
+    }
+
+    fn equal(number: i64) -> Expr {
+        Expr::Apply(
+            Op::Equal,
+            vec![Expr::Local(SLOT), Expr::Const(Value::Int(number))],
+        )
+    }
+
+    #[test]
+    fn a_slot_bound_to_one_value_at_two_places_has_one_prepared_value() {
+        let value = Expr::Apply(
+            Op::Math(Math::Add),
+            vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+        );
+        let twice = Expr::And(
+            Box::new(bound(value.clone(), compared(Order::Greater, 0))),
+            Box::new(bound(value, compared(Order::Less, 9))),
+        );
+        let shared = Shared::of(std::slice::from_ref(&twice));
+        let prepared = Val::of(&twice, &shared);
+        let forms = shared.forms.borrow();
+        let kept = forms
+            .get(&SLOT)
+            .expect("the slot's value is prepared once and kept");
+        assert_eq!(
+            Arc::strong_count(kept),
+            3,
+            "the kept value and both bindings hold the one prepared value"
+        );
+        drop(prepared);
+    }
+
+    #[test]
+    fn a_slot_bound_to_other_values_at_two_places_reads_each_value_where_it_is_bound() {
+        let both = Expr::And(
+            Box::new(bound(Expr::Const(Value::Int(1)), equal(1))),
+            Box::new(bound(Expr::Const(Value::Int(2)), equal(2))),
+        );
+        let state = [Value::Int(0)];
+        assert_eq!(
+            Code::new(both).truth(&mut Frame::new(&state, SLOT + 1)),
+            Ok(true),
+            "the second binding gives 2, not the 1 of the first"
+        );
+    }
+
+    #[test]
+    fn two_slots_each_bound_to_one_value_keep_a_prepared_value_each() {
+        let other = SLOT + 1;
+        let both = Expr::And(
+            Box::new(bound(Expr::Field(0), equal(0))),
+            Box::new(Expr::Bind {
+                slot: other,
+                value: Box::new(Expr::Const(Value::Int(7))),
+                body: Box::new(Expr::Apply(
+                    Op::Equal,
+                    vec![Expr::Local(other), Expr::Const(Value::Int(7))],
+                )),
+            }),
+        );
+        let shared = Shared::of(std::slice::from_ref(&both));
+        let prepared = Val::of(&both, &shared);
+        let forms = shared.forms.borrow();
+        let (Some(first), Some(second)) = (forms.get(&SLOT), forms.get(&other)) else {
+            panic!("each slot keeps its own prepared value: {forms:?}");
+        };
+        assert!(
+            !Arc::ptr_eq(first, second),
+            "the field and the 7 are prepared apart"
+        );
+        drop(prepared);
+        let state = [Value::Int(0)];
+        assert_eq!(
+            Code::new(both).truth(&mut Frame::new(&state, other + 1)),
+            Ok(true),
+            "the first slot reads the field and the second the 7"
+        );
+    }
+
+    #[test]
+    fn groups_that_bind_one_slot_to_their_own_inputs_read_their_own_inputs() {
+        let (first_input, second_input) = (1, 2);
+        let of_input = |input: usize| Expr::Bind {
+            slot: SLOT,
+            value: Box::new(Expr::Apply(
+                Op::Math(Math::Add),
+                vec![Expr::Local(input), Expr::Const(Value::Int(1))],
+            )),
+            body: Box::new(equal(2)),
+        };
+        let groups = Code::across(vec![
+            (vec![of_input(first_input)], vec![first_input]),
+            (vec![of_input(second_input)], vec![second_input]),
+        ]);
+        let [first, second] = groups.as_slice() else {
+            panic!("two groups: {}", groups.len());
+        };
+        let state = [Value::Int(0)];
+        let mut frame = Frame::new(&state, SLOT + 1);
+        frame.put(first_input, Value::Int(1));
+        frame.put(second_input, Value::Int(5));
+        assert_eq!(
+            (first[0].truth(&mut frame), second[0].truth(&mut frame)),
+            (Ok(true), Ok(false)),
+            "the first group adds 1 to its input 1, the second to its input 5"
+        );
     }
 }
