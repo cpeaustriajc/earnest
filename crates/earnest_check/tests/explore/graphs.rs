@@ -25,11 +25,11 @@ fn arrows(graph: &Graph) -> Vec<String> {
         .collect()
 }
 
-fn low_or_high(sketch: &mut Sketch, n: &Expr) -> Label {
+fn low_or_high(sketch: &mut Sketch, number: &Expr) -> Label {
     let low = sketch.text("low");
     let high = sketch.text("high");
     let band = Expr::Choose(
-        Box::new(below(n, 2)),
+        Box::new(below(number, 2)),
         Box::new(Expr::Const(low)),
         Box::new(Expr::Const(high)),
     );
@@ -40,10 +40,10 @@ fn low_or_high(sketch: &mut Sketch, n: &Expr) -> Label {
 }
 
 fn banded_counter() -> Model {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
-    sketch.rule("neverOne", is_not(&n, 1));
-    sketch.view.state = Some(low_or_high(&mut sketch, &n));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
+    sketch.rule("neverOne", is_not(&number, 1));
+    sketch.view.state = Some(low_or_high(&mut sketch, &number));
     sketch.view.title = Some("Counter".to_owned());
     sketch
         .view
@@ -58,15 +58,15 @@ fn banded_counter() -> Model {
 
 #[test]
 fn the_graph_is_kept_only_when_the_limits_ask_for_it() {
-    let (mut sketch, n) = counter(2);
-    sketch.end("full", is(&n, 2));
+    let (mut sketch, number) = counter(2);
+    sketch.end("full", is(&number, 2));
     assert_eq!(sketch.explored().graph, None);
 }
 
 #[test]
 fn without_a_view_each_state_is_a_node_labelled_with_its_fields() {
-    let (mut sketch, n) = counter(2);
-    sketch.end("full", is(&n, 2));
+    let (mut sketch, number) = counter(2);
+    sketch.end("full", is(&number, 2));
     let graph = graph_of(&sketch.model());
     assert_eq!(graph.title, None);
     assert!(graph.colors.is_empty(), "{:?}", graph.colors);
@@ -91,10 +91,10 @@ fn without_a_view_a_text_value_is_shown_without_quotes() {
 #[test]
 fn start_end_and_stuck_states_are_marked() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
-    sketch.action("left", is(&n, 0), &[(&n, int(1))]);
-    sketch.action("right", is(&n, 0), &[(&n, int(2))]);
-    sketch.end("right", is(&n, 2));
+    let number = sketch.number("n", 0, 2, &[0]);
+    sketch.action("left", is(&number, 0), &[(&number, int(1))]);
+    sketch.action("right", is(&number, 0), &[(&number, int(2))]);
+    sketch.end("right", is(&number, 2));
     let graph = graph_of(&sketch.model());
     let marks: Vec<(bool, bool, bool)> = graph
         .nodes
@@ -114,10 +114,10 @@ fn start_end_and_stuck_states_are_marked() {
 #[test]
 fn a_node_lists_the_rules_its_states_break_and_the_fields_out_of_range() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
-    sketch.action("inc", yes(), &[(&n, plus(&n, 1))]);
-    sketch.rule("neverOne", is_not(&n, 1));
-    sketch.rule("belowTwo", below(&n, 2));
+    let number = sketch.number("n", 0, 2, &[0]);
+    sketch.action("inc", yes(), &[(&number, plus(&number, 1))]);
+    sketch.rule("neverOne", is_not(&number, 1));
+    sketch.rule("belowTwo", below(&number, 2));
     let graph = graph_of(&sketch.model());
     let broken: Vec<&[String]> = graph
         .nodes
@@ -186,13 +186,13 @@ fn the_view_s_title_and_colors_are_copied_to_the_graph() {
 
 #[test]
 fn a_group_label_keeps_states_with_the_same_state_label_apart() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
     sketch.view.state = Some(Label {
         pieces: vec![Piece::Text("count".to_owned())],
         slots: 0,
     });
-    sketch.view.group = Some(low_or_high(&mut sketch, &n));
+    sketch.view.group = Some(low_or_high(&mut sketch, &number));
     let graph = graph_of(&sketch.model());
     let groups: Vec<(&str, Option<&str>, usize)> = graph
         .nodes
@@ -211,18 +211,18 @@ fn a_group_label_keeps_states_with_the_same_state_label_apart() {
 #[test]
 fn two_actions_between_the_same_nodes_share_one_arrow_with_both_labels() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 1, &[0]);
-    sketch.action("walk", is(&n, 0), &[(&n, int(1))]);
-    sketch.action("run", is(&n, 0), &[(&n, int(1))]);
-    sketch.end("there", is(&n, 1));
+    let number = sketch.number("n", 0, 1, &[0]);
+    sketch.action("walk", is(&number, 0), &[(&number, int(1))]);
+    sketch.action("run", is(&number, 0), &[(&number, int(1))]);
+    sketch.end("there", is(&number, 1));
     let graph = graph_of(&sketch.model());
     assert_eq!(arrows(&graph), ["0 -> 1: does walk | does run"]);
 }
 
 #[test]
 fn a_label_that_can_not_be_evaluated_shows_a_question_mark() {
-    let (mut sketch, n) = counter(1);
-    sketch.end("full", is(&n, 1));
+    let (mut sketch, number) = counter(1);
+    sketch.end("full", is(&number, 1));
     let unreadable = Expr::Apply(Op::Unwrap, vec![Expr::Const(Value::Null)]);
     sketch.view.state = Some(Label {
         pieces: vec![
@@ -238,8 +238,8 @@ fn a_label_that_can_not_be_evaluated_shows_a_question_mark() {
 
 #[test]
 fn a_graph_cut_short_by_the_state_limit_holds_the_states_visited_so_far() {
-    let (mut sketch, n) = counter(9);
-    sketch.end("full", is(&n, 9));
+    let (mut sketch, number) = counter(9);
+    sketch.end("full", is(&number, 9));
     let limits = Limits {
         keep_graph: true,
         max_states: 3,

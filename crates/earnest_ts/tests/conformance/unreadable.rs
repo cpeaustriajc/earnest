@@ -29,7 +29,7 @@ const OUTSIDE: &[Outside] = &[
         fixture: "unreadable/dice.model.ts",
         model: "Dice",
         line: 10,
-        column: 28,
+        column: 32,
         feature: "`Math.random`",
     },
     Outside {

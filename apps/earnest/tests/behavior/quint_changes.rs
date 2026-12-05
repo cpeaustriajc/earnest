@@ -828,7 +828,7 @@ fn a_folder_with_no_quint_file_gives_the_json_it_gave_before() {
                 "id": "bounded",
                 "change": "added",
                 "was": null,
-                "now": { "says": "The count is never above three", "holds": "s.count <= 3" },
+                "now": { "says": "The count is never above three", "holds": "state.count <= 3" },
             },
             {
                 "file": "counter.model.ts",
@@ -836,7 +836,7 @@ fn a_folder_with_no_quint_file_gives_the_json_it_gave_before() {
                 "id": "even",
                 "change": "added",
                 "was": null,
-                "now": { "says": "Twice the count is even", "holds": "m.rem(s.count * 2, 2) === 0" },
+                "now": { "says": "Twice the count is even", "holds": "m.rem(state.count * 2, 2) === 0" },
             },
         ]),
         "{run}"

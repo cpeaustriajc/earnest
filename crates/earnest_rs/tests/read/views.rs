@@ -112,13 +112,16 @@ fn braces_are_escaped_by_doubling_and_a_label_may_be_a_single_to_string() {
         TemplatePiece::Text("{".to_owned()),
         "the escaped brace"
     );
-    let dial = DIAL.replace("format!(\"x{} y{}\", self.x, self.y)", "self.x.to_string()");
+    let dial = DIAL.replace(
+        "format!(\"x{} y{}\", self.column, self.row)",
+        "self.column.to_string()",
+    );
     let draft = only_draft("dial.rs", &dial);
     let state = draft.view.state.expect("a state label");
     assert!(
         matches!(&state.term.kind, TermKind::Template(pieces)
             if matches!(pieces.as_slice(), [TemplatePiece::Value(shown)]
-                if matches!(&shown.kind, TermKind::Member(_, field) if field == "x"))),
+                if matches!(&shown.kind, TermKind::Member(_, field) if field == "column"))),
         "`.to_string()` shows the value: {:?}",
         state.term.kind
     );

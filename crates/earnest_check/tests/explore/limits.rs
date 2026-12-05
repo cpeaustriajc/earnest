@@ -8,10 +8,10 @@ use earnest_value::{Domain, Value};
 use std::time::{Duration, Instant};
 
 fn long_counter() -> Model {
-    let (mut sketch, n) = counter(99);
-    sketch.end("full", is(&n, 99));
-    sketch.rule("neverFive", is_not(&n, 5));
-    sketch.rule("neverFifty", is_not(&n, 50));
+    let (mut sketch, number) = counter(99);
+    sketch.end("full", is(&number, 99));
+    sketch.rule("neverFive", is_not(&number, 5));
+    sketch.rule("neverFifty", is_not(&number, 50));
     sketch.model()
 }
 
@@ -33,11 +33,11 @@ fn with_jobs(jobs: usize) -> Limits {
 fn wide_level() -> Model {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..2000).collect();
-    let n = sketch.number("n", 0, 1999, &every_start);
+    let number = sketch.number("n", 0, 1999, &every_start);
     let flipped = sketch.boolean("flipped", &[false]);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     sketch.end("flipped", flipped.clone());
-    sketch.rule("not1234", not(&both(flipped, is(&n, 1234))));
+    sketch.rule("not1234", not(&both(flipped, is(&number, 1234))));
     sketch.model()
 }
 
@@ -50,7 +50,12 @@ fn cube() -> Model {
     for (name, axis) in ["moveX", "moveY", "moveZ"].iter().zip(&axes) {
         sketch.action(name, below(axis, 29), &[(axis, plus(axis, 1))]);
     }
-    let at = |x: i64, y: i64, z: i64| both(is(&axes[0], x), both(is(&axes[1], y), is(&axes[2], z)));
+    let at = |x_value: i64, y_value: i64, z_value: i64| {
+        both(
+            is(&axes[0], x_value),
+            both(is(&axes[1], y_value), is(&axes[2], z_value)),
+        )
+    };
     sketch.end("corner", at(29, 29, 29));
     sketch.rule("notThere", not(&at(10, 20, 5)));
     sketch.model()
@@ -103,8 +108,8 @@ fn a_rule_seen_broken_before_the_limit_fails_the_model() {
 
 #[test]
 fn a_state_limit_equal_to_the_number_of_states_does_not_stop_the_search() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
     let model = sketch.model();
     assert_eq!(explore(&model, &with_states(4)).status, Status::Pass);
     unfinished_at(&explore(&model, &with_states(3)), 3, "state limit of 3");
@@ -265,7 +270,7 @@ const STARTS_OF_A_LEVEL_MERGED_ON_TEN_THREADS: i64 = 45_000;
 fn a_level_merged_on_ten_threads() -> Model {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..STARTS_OF_A_LEVEL_MERGED_ON_TEN_THREADS).collect();
-    let n = sketch.number(
+    let number = sketch.number(
         "n",
         0,
         STARTS_OF_A_LEVEL_MERGED_ON_TEN_THREADS - 1,
@@ -274,7 +279,7 @@ fn a_level_merged_on_ten_threads() -> Model {
     let flipped = sketch.boolean("flipped", &[false]);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     sketch.end("flipped", flipped.clone());
-    sketch.rule("not1234", not(&both(flipped, is(&n, 1234))));
+    sketch.rule("not1234", not(&both(flipped, is(&number, 1234))));
     sketch.model()
 }
 
@@ -326,12 +331,12 @@ const STARTS_OF_A_LEVEL_OF_KNOWN_STEPS: usize = 2000;
 fn a_level_whose_steps_mostly_reach_known_states() -> Model {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..2000).collect();
-    let n = sketch.number("n", 0, 1999, &every_start);
+    let number = sketch.number("n", 0, 1999, &every_start);
     let flipped = sketch.boolean("flipped", &[false]);
-    sketch.action("step", below(&n, 1999), &[(&n, plus(&n, 1))]);
+    sketch.action("step", below(&number, 1999), &[(&number, plus(&number, 1))]);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     sketch.end("any", yes());
-    sketch.rule("not1234", not(&both(flipped, is(&n, 1234))));
+    sketch.rule("not1234", not(&both(flipped, is(&number, 1234))));
     sketch.model()
 }
 
@@ -349,9 +354,9 @@ fn a_state_limit_one_above_the_states_of_a_wide_level_of_known_steps_is_never_re
 
 fn start_states_zero_to_four() -> Model {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 4, &[0, 1, 2, 3, 4]);
+    let number = sketch.number("n", 0, 4, &[0, 1, 2, 3, 4]);
     sketch.end("any", yes());
-    sketch.rule("neverThree", is_not(&n, 3));
+    sketch.rule("neverThree", is_not(&number, 3));
     sketch.model()
 }
 
@@ -379,12 +384,12 @@ fn a_start_state_beyond_the_state_limit_is_neither_counted_nor_judged() {
 
 fn fork() -> Model {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 9, &[0]);
-    sketch.action("step", is(&n, 0), &[(&n, plus(&n, 1))]);
-    sketch.action("leap", is(&n, 0), &[(&n, plus(&n, 7))]);
-    sketch.end("moved", not(&is(&n, 0)));
-    sketch.rule("neverOne", is_not(&n, 1));
-    sketch.rule("neverSeven", is_not(&n, 7));
+    let number = sketch.number("n", 0, 9, &[0]);
+    sketch.action("step", is(&number, 0), &[(&number, plus(&number, 1))]);
+    sketch.action("leap", is(&number, 0), &[(&number, plus(&number, 7))]);
+    sketch.end("moved", not(&is(&number, 0)));
+    sketch.rule("neverOne", is_not(&number, 1));
+    sketch.rule("neverSeven", is_not(&number, 7));
     sketch.model()
 }
 
@@ -414,8 +419,8 @@ fn a_state_counted_just_before_the_state_limit_has_its_rules_judged() {
 
 #[test]
 fn a_state_counted_before_the_time_limit_has_its_rules_judged() {
-    let (mut sketch, n) = counter(3);
-    sketch.rule("neverZero", is_not(&n, 0));
+    let (mut sketch, number) = counter(3);
+    sketch.rule("neverZero", is_not(&number, 0));
     let limits = Limits {
         time_limit: Some(Duration::ZERO),
         ..Limits::default()
@@ -431,9 +436,9 @@ fn a_state_counted_before_the_time_limit_has_its_rules_judged() {
 fn the_states_judged_at_the_limit_are_the_same_on_one_thread_and_on_four() {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..2000).collect();
-    let n = sketch.number("n", 0, 1999, &every_start);
+    let number = sketch.number("n", 0, 1999, &every_start);
     sketch.end("any", yes());
-    sketch.rule("not1234", is_not(&n, 1234));
+    sketch.rule("not1234", is_not(&number, 1234));
     let model = sketch.model();
     let limited = |jobs: usize| Limits {
         max_states: 1500,
@@ -458,8 +463,8 @@ fn every_of(count: i64, body: Expr) -> Expr {
 
 #[test]
 fn a_time_limit_stops_a_rule_that_takes_billions_of_steps_in_one_state() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
     sketch.rule(
         "slow",
         every_of(2000, every_of(2000, every_of(2000, yes()))),
@@ -486,7 +491,7 @@ fn a_time_limit_stops_a_rule_that_takes_billions_of_steps_in_one_state() {
 
 fn huge_input_space() -> Model {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 999, &[0]);
+    let number = sketch.number("n", 0, 999, &[0]);
     let thousand: Vec<Value> = (0..1000).map(Value::Int).collect();
     sketch.action_with(
         "pick",
@@ -496,7 +501,7 @@ fn huge_input_space() -> Model {
             ("c", thousand),
         ],
         yes(),
-        &[(&n, Expr::Local(0))],
+        &[(&number, Expr::Local(0))],
     );
     sketch.end("any", yes());
     sketch.model()
@@ -535,11 +540,11 @@ fn an_action_with_a_billion_input_combinations_stops_at_the_time_limit() {
 
 #[test]
 fn a_number_computed_beyond_32_bits_is_noted_in_the_outcome() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
     let square = Expr::Apply(
         Op::Math(Math::Multiply),
-        vec![plus(&n, 50_000), plus(&n, 50_000)],
+        vec![plus(&number, 50_000), plus(&number, 50_000)],
     );
     sketch.rule(
         "big",
@@ -554,8 +559,12 @@ fn a_number_computed_beyond_32_bits_is_noted_in_the_outcome() {
 fn grows_after_a_stuck_state() -> Model {
     let mut sketch = Sketch::new();
     let j = sketch.number("j", 0, 1, &[0]);
-    let q = sketch.number("q", 0, 99, &[0]);
-    sketch.action("grow", both(is(&j, 0), below(&q, 99)), &[(&q, plus(&q, 1))]);
+    let q_variable = sketch.number("q", 0, 99, &[0]);
+    sketch.action(
+        "grow",
+        both(is(&j, 0), below(&q_variable, 99)),
+        &[(&q_variable, plus(&q_variable, 1))],
+    );
     sketch.action("step", is(&j, 0), &[(&j, int(1))]);
     sketch.model()
 }
@@ -571,13 +580,13 @@ fn a_model_with_a_stuck_state_found_before_the_state_limit_is_fail_and_says_it_s
 #[test]
 fn a_model_with_a_fault_found_before_the_state_limit_is_fail_and_says_it_stopped_early() {
     let mut sketch = Sketch::new();
-    let o = sketch.field(
+    let o_variable = sketch.field(
         "o",
         Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 1 })),
         vec![Value::Null],
     );
     let j = sketch.number("j", 0, 99, &[0]);
-    let read = Expr::Apply(Op::Unwrap, vec![o]);
+    let read = Expr::Apply(Op::Unwrap, vec![o_variable]);
     sketch.action("faulty", apply(Op::Order(Order::Less), &read, int(1)), &[]);
     sketch.action("step", below(&j, 99), &[(&j, plus(&j, 1))]);
     let outcome = explore(&sketch.model(), &with_states(5));
@@ -588,8 +597,8 @@ fn a_model_with_a_fault_found_before_the_state_limit_is_fail_and_says_it_stopped
 
 #[test]
 fn a_model_stopped_by_a_limit_with_nothing_broken_is_unfinished() {
-    let (mut sketch, n) = counter(99);
-    sketch.end("full", is(&n, 99));
+    let (mut sketch, number) = counter(99);
+    sketch.end("full", is(&number, 99));
     unfinished_at(
         &explore(&sketch.model(), &with_states(10)),
         10,
@@ -600,10 +609,10 @@ fn a_model_stopped_by_a_limit_with_nothing_broken_is_unfinished() {
 #[test]
 fn a_state_out_of_range_is_counted_judged_by_no_rule_and_not_searched_from() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
-    sketch.action("jump", is(&n, 0), &[(&n, int(5))]);
-    sketch.action("never", is(&n, 5), &[(&n, int(1))]);
-    sketch.rule("low", below(&n, 3));
+    let number = sketch.number("n", 0, 2, &[0]);
+    sketch.action("jump", is(&number, 0), &[(&number, int(5))]);
+    sketch.action("never", is(&number, 5), &[(&number, int(1))]);
+    sketch.rule("low", below(&number, 3));
     let outcome = explore(&sketch.model(), &Limits::default());
     assert_eq!(
         outcome.states, 2,
@@ -629,34 +638,38 @@ fn a_state_out_of_range_is_counted_judged_by_no_rule_and_not_searched_from() {
 
 fn three_stays_then_a_move() -> Model {
     let mut sketch = Sketch::new();
-    let a = sketch.number("a", 0, 1, &[0]);
+    let a_variable = sketch.number("a", 0, 1, &[0]);
     for name in ["stayOne", "stayTwo", "stayThree"] {
-        sketch.action(name, is(&a, 0), &[(&a, a.clone())]);
+        sketch.action(
+            name,
+            is(&a_variable, 0),
+            &[(&a_variable, a_variable.clone())],
+        );
     }
-    sketch.action("go", is(&a, 0), &[(&a, int(1))]);
-    sketch.rule("neverMoves", is(&a, 0));
-    sketch.end("moved", is(&a, 1));
+    sketch.action("go", is(&a_variable, 0), &[(&a_variable, int(1))]);
+    sketch.rule("neverMoves", is(&a_variable, 0));
+    sketch.end("moved", is(&a_variable, 1));
     sketch.model()
 }
 
 fn jumps_from(starts: &[i64]) -> Model {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, 1023, starts);
-    let y = sketch.number("y", 0, 1, &[0]);
-    let z = sketch.number("z", 0, 1, &[0]);
+    let x_variable = sketch.number("x", 0, 1023, starts);
+    let y_variable = sketch.number("y", 0, 1, &[0]);
+    let z_variable = sketch.number("z", 0, 1, &[0]);
     let every_k: Vec<Value> = (0..1024).map(Value::Int).collect();
-    let at_top = both(is(&x, 1023), is(&z, 0));
-    sketch.action("bump", is(&y, 0), &[(&y, int(1))]);
+    let at_top = both(is(&x_variable, 1023), is(&z_variable, 0));
+    sketch.action("bump", is(&y_variable, 0), &[(&y_variable, int(1))]);
     for (name, lands) in [("jumpOne", 0), ("jumpTwo", 0), ("lift", 1)] {
         sketch.action_with(
             name,
             &[("k", every_k.clone())],
             at_top.clone(),
-            &[(&x, Expr::Local(0)), (&y, int(lands))],
+            &[(&x_variable, Expr::Local(0)), (&y_variable, int(lands))],
         );
     }
-    sketch.action("last", at_top, &[(&z, int(1))]);
-    sketch.rule("flat", is(&z, 0));
+    sketch.action("last", at_top, &[(&z_variable, int(1))]);
+    sketch.rule("flat", is(&z_variable, 0));
     sketch.end("rest", yes());
     sketch.model()
 }
@@ -697,24 +710,28 @@ enum Faulting {
 fn two_fans_and_a_fault(faulting: Faulting) -> Model {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..600).collect();
-    let x = sketch.number("x", 0, 599, &every_start);
-    let t = sketch.number("t", 0, 1, &[0]);
+    let x_variable = sketch.number("x", 0, 599, &every_start);
+    let t_variable = sketch.number("t", 0, 1, &[0]);
     let k = sketch.number("k", 0, 2001, &[0]);
     let shared_k: Vec<Value> = (0..1000).map(Value::Int).collect();
     let own_k: Vec<Value> = (1000..2001).map(Value::Int).collect();
-    let fans_out = |at: i64| both(is(&x, at), is(&t, 0));
+    let fans_out = |at: i64| both(is(&x_variable, at), is(&t_variable, 0));
     let last = fans_out(599);
     let divides_by_zero = is(&apply(Op::Math(Math::Divide), &k, int(0)), 0);
     let boom = both(last.clone(), divides_by_zero);
-    let lands = [(&x, int(0)), (&t, int(1)), (&k, Expr::Local(0))];
+    let lands = [
+        (&x_variable, int(0)),
+        (&t_variable, int(1)),
+        (&k, Expr::Local(0)),
+    ];
     if faulting == Faulting::First {
-        sketch.action("boom", boom.clone(), &[(&t, int(1))]);
+        sketch.action("boom", boom.clone(), &[(&t_variable, int(1))]);
     }
     let first_or_last = Expr::Or(Box::new(fans_out(0)), Box::new(last.clone()));
     sketch.action_with("fan", &[("k", shared_k)], first_or_last, &lands);
     sketch.action_with("fanMore", &[("k", own_k)], last, &lands);
     if faulting == Faulting::Last {
-        sketch.action("boom", boom, &[(&t, int(1))]);
+        sketch.action("boom", boom, &[(&t_variable, int(1))]);
     }
     sketch.end("rest", yes());
     sketch.model()
@@ -767,16 +784,16 @@ fn numbers(range: std::ops::RangeInclusive<i64>) -> Vec<Value> {
     range.map(Value::Int).collect()
 }
 
-fn nine_divided_by_x_in_y(sketch: &mut Sketch, x: &Expr, y: &Expr) {
-    let divided = apply(Op::Math(Math::Divide), &int(9), x.clone());
-    sketch.action("fault", below(y, 2), &[(y, divided)]);
+fn nine_divided_by_x_in_y(sketch: &mut Sketch, x_variable: &Expr, y_variable: &Expr) {
+    let divided = apply(Op::Math(Math::Divide), &int(9), x_variable.clone());
+    sketch.action("fault", below(y_variable, 2), &[(y_variable, divided)]);
 }
 
 fn a_fault_behind_a_fan_of_successors(first: i64, last: i64) -> Model {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, 9, &[0]);
-    let y = sketch.number("y", 0, 9, &[0]);
-    let f = sketch.boolean("f", &[false]);
+    let x_variable = sketch.number("x", 0, 9, &[0]);
+    let y_variable = sketch.number("y", 0, 9, &[0]);
+    let f_variable = sketch.boolean("f", &[false]);
     let p_above_four = apply(Op::Order(Order::Greater), &Expr::Local(0), int(4));
     sketch.action_with(
         "set",
@@ -784,47 +801,51 @@ fn a_fault_behind_a_fan_of_successors(first: i64, last: i64) -> Model {
             ("p", numbers(first..=last)),
             ("q", vec![Value::Bool(false), Value::Bool(true)]),
         ],
-        below(&y, 2),
+        below(&y_variable, 2),
         &[
-            (&x, Expr::Local(0)),
-            (&f, both(Expr::Local(1), p_above_four)),
+            (&x_variable, Expr::Local(0)),
+            (&f_variable, both(Expr::Local(1), p_above_four)),
         ],
     );
-    nine_divided_by_x_in_y(&mut sketch, &x, &y);
+    nine_divided_by_x_in_y(&mut sketch, &x_variable, &y_variable);
     sketch.model()
 }
 
 fn a_fault_behind_two_actions_that_reach_one_state(first: i64, last: i64) -> Model {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, 9, &[0]);
-    let y = sketch.number("y", 0, 9, &[0]);
+    let x_variable = sketch.number("x", 0, 9, &[0]);
+    let y_variable = sketch.number("y", 0, 9, &[0]);
     sketch.action_with(
         "one of several",
         &[("p", numbers(first..=last))],
-        below(&y, 2),
-        &[(&x, Expr::Local(0))],
+        below(&y_variable, 2),
+        &[(&x_variable, Expr::Local(0))],
     );
-    sketch.action("the last of them", below(&y, 2), &[(&x, int(last))]);
-    nine_divided_by_x_in_y(&mut sketch, &x, &y);
+    sketch.action(
+        "the last of them",
+        below(&y_variable, 2),
+        &[(&x_variable, int(last))],
+    );
+    nine_divided_by_x_in_y(&mut sketch, &x_variable, &y_variable);
     sketch.model()
 }
 
 fn a_fault_behind_a_return_to_a_state_the_store_holds(first: i64, last: i64) -> Model {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, 9, &[0]);
-    let y = sketch.number("y", 0, 9, &[0]);
+    let x_variable = sketch.number("x", 0, 9, &[0]);
+    let y_variable = sketch.number("y", 0, 9, &[0]);
     sketch.action_with(
         "one of several",
         &[("p", numbers(first..=last))],
-        below(&y, 2),
-        &[(&x, Expr::Local(0))],
+        below(&y_variable, 2),
+        &[(&x_variable, Expr::Local(0))],
     );
     sketch.action(
         "back to the first of them",
-        below(&y, 2),
-        &[(&x, int(first))],
+        below(&y_variable, 2),
+        &[(&x_variable, int(first))],
     );
-    nine_divided_by_x_in_y(&mut sketch, &x, &y);
+    nine_divided_by_x_in_y(&mut sketch, &x_variable, &y_variable);
     sketch.model()
 }
 
@@ -1004,39 +1025,45 @@ fn a_level_whose_last_state_takes_billions_of_steps(starts: i64) -> Model {
     let half_of_the_starts = starts / 2;
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..starts).collect();
-    let n = sketch.number("n", 0, slow_state, &every_start);
+    let number = sketch.number("n", 0, slow_state, &every_start);
     let flipped = sketch.boolean("flipped", &[false]);
-    let low = both(below(&n, half_of_the_starts), is_not(&n, STUCK_START));
+    let low = both(
+        below(&number, half_of_the_starts),
+        is_not(&number, STUCK_START),
+    );
     sketch.action("flipLow", both(not(&flipped), low), &[(&flipped, yes())]);
     sketch.action(
         "flipHigh",
         both(
-            both(not(&flipped), not(&below(&n, half_of_the_starts))),
-            is_not(&n, stuck_start_in_the_last_round),
+            both(not(&flipped), not(&below(&number, half_of_the_starts))),
+            is_not(&number, stuck_start_in_the_last_round),
         ),
-        &[(&flipped, yes()), (&n, plus(&n, -half_of_the_starts))],
+        &[
+            (&flipped, yes()),
+            (&number, plus(&number, -half_of_the_starts)),
+        ],
     );
     sketch.action(
         "back",
         both(
             not(&flipped),
             both(
-                both(not(&is(&n, 0)), is_not(&n, STUCK_START)),
-                is_not(&n, stuck_start_in_the_last_round),
+                both(not(&is(&number, 0)), is_not(&number, STUCK_START)),
+                is_not(&number, stuck_start_in_the_last_round),
             ),
         ),
-        &[(&n, plus(&n, -1))],
+        &[(&number, plus(&number, -1))],
     );
     sketch.action(
         "slow",
         both(
-            is(&n, slow_state),
+            is(&number, slow_state),
             every_of(2000, every_of(2000, every_of(2000, yes()))),
         ),
         &[(&flipped, yes())],
     );
     sketch.end("flipped", flipped.clone());
-    sketch.rule("neverFlippedTen", not(&both(flipped, is(&n, 10))));
+    sketch.rule("neverFlippedTen", not(&both(flipped, is(&number, 10))));
     sketch.model()
 }
 
@@ -1092,7 +1119,7 @@ const SHARED_CHILDREN: i64 = 500;
 fn starts_whose_first_half_share_children() -> Model {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..STARTS_OF_UNIQUE_AND_SHARED_CHILDREN).collect();
-    let n = sketch.number(
+    let number = sketch.number(
         "n",
         0,
         STARTS_OF_UNIQUE_AND_SHARED_CHILDREN - 1,
@@ -1102,24 +1129,30 @@ fn starts_whose_first_half_share_children() -> Model {
     let shared_up_to = 2 * SHARED_CHILDREN;
     sketch.action(
         "flipOwn",
-        both(not(&flipped), not(&below(&n, shared_up_to))),
+        both(not(&flipped), not(&below(&number, shared_up_to))),
         &[(&flipped, yes())],
     );
     sketch.action(
         "flipLow",
-        both(not(&flipped), below(&n, SHARED_CHILDREN)),
+        both(not(&flipped), below(&number, SHARED_CHILDREN)),
         &[(&flipped, yes())],
     );
     sketch.action(
         "flipHigh",
         both(
             not(&flipped),
-            both(not(&below(&n, SHARED_CHILDREN)), below(&n, shared_up_to)),
+            both(
+                not(&below(&number, SHARED_CHILDREN)),
+                below(&number, shared_up_to),
+            ),
         ),
-        &[(&flipped, yes()), (&n, plus(&n, -SHARED_CHILDREN))],
+        &[
+            (&flipped, yes()),
+            (&number, plus(&number, -SHARED_CHILDREN)),
+        ],
     );
     sketch.end("flipped", flipped.clone());
-    sketch.rule("neverFlipped1990", not(&both(flipped, is(&n, 1990))));
+    sketch.rule("neverFlipped1990", not(&both(flipped, is(&number, 1990))));
     sketch.model()
 }
 
@@ -1144,13 +1177,13 @@ const SLOW_CHILD: i64 = CHILDREN_THAT_FIT - 1;
 fn starts_whose_last_child_that_fits_takes_billions_of_steps_to_judge() -> Model {
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..STARTS_OF_ONE_CHILD_EACH).collect();
-    let n = sketch.number("n", 0, STARTS_OF_ONE_CHILD_EACH - 1, &every_start);
+    let number = sketch.number("n", 0, STARTS_OF_ONE_CHILD_EACH - 1, &every_start);
     let flipped = sketch.boolean("flipped", &[false]);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     let slow = every_of(2000, every_of(2000, every_of(2000, yes())));
     sketch.rule(
         "slowAtTheLastChild",
-        not(&both(both(flipped, is(&n, SLOW_CHILD)), slow)),
+        not(&both(both(flipped, is(&number, SLOW_CHILD)), slow)),
     );
     sketch.model()
 }
@@ -1188,16 +1221,19 @@ const LATE_CHILD: i64 = CHILDREN_OF_PAIRS_OF_STARTS - 3;
 const LIMITS_INSIDE_THE_CHILDREN: usize = 6;
 
 fn starts_whose_pairs_share_a_child() -> Model {
-    let (mut sketch, n, flipped) =
+    let (mut sketch, number, flipped) =
         every_start_up_to(STARTS_OF_A_LEVEL_A_LONE_THREAD_TAKES_IN_PARTS);
-    let halved = apply(Op::Math(Math::Divide), &n, int(2));
+    let halved = apply(Op::Math(Math::Divide), &number, int(2));
     sketch.action(
         "flipHalf",
         not(&flipped),
-        &[(&flipped, yes()), (&n, halved)],
+        &[(&flipped, yes()), (&number, halved)],
     );
     sketch.end("flipped", flipped.clone());
-    sketch.rule("neverFlippedLate", not(&both(flipped, is(&n, LATE_CHILD))));
+    sketch.rule(
+        "neverFlippedLate",
+        not(&both(flipped, is(&number, LATE_CHILD))),
+    );
     sketch.model()
 }
 
@@ -1256,10 +1292,10 @@ const HYPERCUBE_STATES_THROUGH_SUM_22: usize = 50_000;
 const STARTS_OF_A_WIDE_LEVEL: i64 = 5000;
 
 fn wide_level_of_flips(starts: i64) -> Model {
-    let (mut sketch, n, flipped) = every_start_up_to(starts);
+    let (mut sketch, number, flipped) = every_start_up_to(starts);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     sketch.end("flipped", flipped.clone());
-    sketch.rule("not1234", not(&both(flipped, is(&n, 1234))));
+    sketch.rule("not1234", not(&both(flipped, is(&number, 1234))));
     sketch.model()
 }
 
@@ -1361,11 +1397,11 @@ fn a_state_limit_one_above_the_states_of_a_model_of_wide_levels_gives_the_same_o
 #[test]
 fn a_state_limit_one_above_the_states_of_a_level_of_five_thousand_known_steps_is_never_reached() {
     let top = STARTS_OF_A_WIDE_LEVEL - 1;
-    let (mut sketch, n, flipped) = every_start_up_to(STARTS_OF_A_WIDE_LEVEL);
-    sketch.action("step", below(&n, top), &[(&n, plus(&n, 1))]);
+    let (mut sketch, number, flipped) = every_start_up_to(STARTS_OF_A_WIDE_LEVEL);
+    sketch.action("step", below(&number, top), &[(&number, plus(&number, 1))]);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     sketch.end("any", yes());
-    sketch.rule("not1234", not(&both(flipped, is(&n, 1234))));
+    sketch.rule("not1234", not(&both(flipped, is(&number, 1234))));
     let states = 2 * usize::try_from(STARTS_OF_A_WIDE_LEVEL).unwrap_or(0);
     let outcome = same_outcome_on_every_worker_count(&sketch.model(), states + 1);
     assert_eq!(outcome.states, states);
@@ -1377,22 +1413,22 @@ const TOP_OF_WIDE_JUMPS: i64 = 4095;
 
 fn wide_jumps_from(starts: &[i64]) -> Model {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, TOP_OF_WIDE_JUMPS, starts);
-    let y = sketch.number("y", 0, 1, &[0]);
-    let z = sketch.number("z", 0, 1, &[0]);
+    let x_variable = sketch.number("x", 0, TOP_OF_WIDE_JUMPS, starts);
+    let y_variable = sketch.number("y", 0, 1, &[0]);
+    let z_variable = sketch.number("z", 0, 1, &[0]);
     let every_k: Vec<Value> = (0..=TOP_OF_WIDE_JUMPS).map(Value::Int).collect();
-    let at_top = both(is(&x, TOP_OF_WIDE_JUMPS), is(&z, 0));
-    sketch.action("bump", is(&y, 0), &[(&y, int(1))]);
+    let at_top = both(is(&x_variable, TOP_OF_WIDE_JUMPS), is(&z_variable, 0));
+    sketch.action("bump", is(&y_variable, 0), &[(&y_variable, int(1))]);
     for (name, lands) in [("jumpOne", 0), ("jumpTwo", 0), ("lift", 1)] {
         sketch.action_with(
             name,
             &[("k", every_k.clone())],
             at_top.clone(),
-            &[(&x, Expr::Local(0)), (&y, int(lands))],
+            &[(&x_variable, Expr::Local(0)), (&y_variable, int(lands))],
         );
     }
-    sketch.action("last", at_top, &[(&z, int(1))]);
-    sketch.rule("flat", is(&z, 0));
+    sketch.action("last", at_top, &[(&z_variable, int(1))]);
+    sketch.rule("flat", is(&z_variable, 0));
     sketch.end("rest", yes());
     sketch.model()
 }
@@ -1418,24 +1454,28 @@ fn two_wide_fans_and_a_fault(faulting: Faulting) -> Model {
     let mut sketch = Sketch::new();
     let last_start = STARTS_OF_WIDE_FANS - 1;
     let every_start: Vec<i64> = (0..STARTS_OF_WIDE_FANS).collect();
-    let x = sketch.number("x", 0, last_start, &every_start);
-    let t = sketch.number("t", 0, 1, &[0]);
+    let x_variable = sketch.number("x", 0, last_start, &every_start);
+    let t_variable = sketch.number("t", 0, 1, &[0]);
     let k = sketch.number("k", 0, WHOLE_FAN, &[0]);
     let shared_k: Vec<Value> = (0..SHARED_FAN).map(Value::Int).collect();
     let own_k: Vec<Value> = (SHARED_FAN..WHOLE_FAN).map(Value::Int).collect();
-    let fans_out = |at: i64| both(is(&x, at), is(&t, 0));
+    let fans_out = |at: i64| both(is(&x_variable, at), is(&t_variable, 0));
     let last = fans_out(last_start);
     let divides_by_zero = is(&apply(Op::Math(Math::Divide), &k, int(0)), 0);
     let boom = both(last.clone(), divides_by_zero);
-    let lands = [(&x, int(0)), (&t, int(1)), (&k, Expr::Local(0))];
+    let lands = [
+        (&x_variable, int(0)),
+        (&t_variable, int(1)),
+        (&k, Expr::Local(0)),
+    ];
     if faulting == Faulting::First {
-        sketch.action("boom", boom.clone(), &[(&t, int(1))]);
+        sketch.action("boom", boom.clone(), &[(&t_variable, int(1))]);
     }
     let first_or_last = Expr::Or(Box::new(fans_out(0)), Box::new(last.clone()));
     sketch.action_with("fan", &[("k", shared_k)], first_or_last, &lands);
     sketch.action_with("fanMore", &[("k", own_k)], last, &lands);
     if faulting == Faulting::Last {
-        sketch.action("boom", boom, &[(&t, int(1))]);
+        sketch.action("boom", boom, &[(&t_variable, int(1))]);
     }
     sketch.end("rest", yes());
     sketch.model()
@@ -1467,16 +1507,17 @@ const WIDE_SHARED_CHILDREN: i64 = 1500;
 
 #[test]
 fn every_state_of_a_wide_level_held_back_at_a_limit_never_reached_is_expanded() {
-    let (mut sketch, n, flipped) = every_start_up_to(STARTS_OF_WIDE_UNIQUE_AND_SHARED_CHILDREN);
+    let (mut sketch, number, flipped) =
+        every_start_up_to(STARTS_OF_WIDE_UNIQUE_AND_SHARED_CHILDREN);
     let shared_up_to = 2 * WIDE_SHARED_CHILDREN;
     sketch.action(
         "flipOwn",
-        both(not(&flipped), not(&below(&n, shared_up_to))),
+        both(not(&flipped), not(&below(&number, shared_up_to))),
         &[(&flipped, yes())],
     );
     sketch.action(
         "flipLow",
-        both(not(&flipped), below(&n, WIDE_SHARED_CHILDREN)),
+        both(not(&flipped), below(&number, WIDE_SHARED_CHILDREN)),
         &[(&flipped, yes())],
     );
     sketch.action(
@@ -1484,14 +1525,17 @@ fn every_state_of_a_wide_level_held_back_at_a_limit_never_reached_is_expanded() 
         both(
             not(&flipped),
             both(
-                not(&below(&n, WIDE_SHARED_CHILDREN)),
-                below(&n, shared_up_to),
+                not(&below(&number, WIDE_SHARED_CHILDREN)),
+                below(&number, shared_up_to),
             ),
         ),
-        &[(&flipped, yes()), (&n, plus(&n, -WIDE_SHARED_CHILDREN))],
+        &[
+            (&flipped, yes()),
+            (&number, plus(&number, -WIDE_SHARED_CHILDREN)),
+        ],
     );
     sketch.end("flipped", flipped.clone());
-    sketch.rule("neverFlipped5990", not(&both(flipped, is(&n, 5990))));
+    sketch.rule("neverFlipped5990", not(&both(flipped, is(&number, 5990))));
     let starts = usize::try_from(STARTS_OF_WIDE_UNIQUE_AND_SHARED_CHILDREN).unwrap_or(0);
     let children =
         usize::try_from(STARTS_OF_WIDE_UNIQUE_AND_SHARED_CHILDREN - WIDE_SHARED_CHILDREN)
@@ -1508,13 +1552,13 @@ const CHILDREN_OF_A_WIDE_LEVEL_THAT_FIT: i64 = 2500;
 #[test]
 fn a_time_stop_in_the_last_pass_over_a_wide_level_keeps_every_state_judged_before_it_on_every_worker_count()
  {
-    let (mut sketch, n, flipped) = every_start_up_to(STARTS_OF_ONE_CHILD_EACH_IN_A_WIDE_LEVEL);
+    let (mut sketch, number, flipped) = every_start_up_to(STARTS_OF_ONE_CHILD_EACH_IN_A_WIDE_LEVEL);
     sketch.action("flip", not(&flipped), &[(&flipped, yes())]);
     let slow = every_of(2000, every_of(2000, every_of(2000, yes())));
     let slow_child = CHILDREN_OF_A_WIDE_LEVEL_THAT_FIT - 1;
     sketch.rule(
         "slowAtTheLastChild",
-        not(&both(both(flipped, is(&n, slow_child)), slow)),
+        not(&both(both(flipped, is(&number, slow_child)), slow)),
     );
     let model = sketch.model();
     let starts = usize::try_from(STARTS_OF_ONE_CHILD_EACH_IN_A_WIDE_LEVEL).unwrap_or(0);
@@ -1553,17 +1597,23 @@ fn a_model_whose_wide_levels_are_taken_in_rounds() -> Model {
     let folded = FOLDED_OF_A_LEVEL_TAKEN_IN_ROUNDS;
     let mut sketch = Sketch::new();
     let every_start: Vec<i64> = (0..starts).collect();
-    let n = sketch.number("n", 0, starts - 1, &every_start);
+    let number = sketch.number("n", 0, starts - 1, &every_start);
     let k = sketch.number("k", 0, 3, &[0]);
-    let fold = apply(Op::Math(Math::Remainder), &n, int(folded));
-    sketch.action("fold", is(&k, 0), &[(&n, fold.clone()), (&k, int(1))]);
+    let fold = apply(Op::Math(Math::Remainder), &number, int(folded));
+    sketch.action("fold", is(&k, 0), &[(&number, fold.clone()), (&k, int(1))]);
     sketch.action("mark", is(&k, 0), &[(&k, int(2))]);
     sketch.action("deepen", is(&k, 1), &[(&k, int(3))]);
-    sketch.action("refold", is(&k, 2), &[(&n, fold), (&k, int(3))]);
+    sketch.action("refold", is(&k, 2), &[(&number, fold), (&k, int(3))]);
     sketch.end("deep", is(&k, 3));
-    sketch.rule("neverMarkedLate", not(&both(is(&k, 2), is(&n, starts - 5))));
-    sketch.rule("neverDeepSeven", not(&both(is(&k, 3), is(&n, 7))));
-    sketch.rule("neverFoldedLast", not(&both(is(&k, 1), is(&n, folded - 1))));
+    sketch.rule(
+        "neverMarkedLate",
+        not(&both(is(&k, 2), is(&number, starts - 5))),
+    );
+    sketch.rule("neverDeepSeven", not(&both(is(&k, 3), is(&number, 7))));
+    sketch.rule(
+        "neverFoldedLast",
+        not(&both(is(&k, 1), is(&number, folded - 1))),
+    );
     sketch.model()
 }
 

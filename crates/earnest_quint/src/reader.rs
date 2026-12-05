@@ -265,7 +265,7 @@ pub(crate) fn base_name(parameter: &str) -> &str {
         Some((base, digits))
             if !base.is_empty()
                 && !digits.is_empty()
-                && digits.bytes().all(|b| b.is_ascii_digit()) =>
+                && digits.bytes().all(|byte| byte.is_ascii_digit()) =>
         {
             base
         }

@@ -360,7 +360,7 @@ Action_add ==
 #[test]
 fn an_action_with_two_inputs_tries_every_pair_of_their_values() {
     let mut sketch = Sketch::new("Grid");
-    let x = sketch.number("x", 0, 1, 0);
+    let x_variable = sketch.number("x", 0, 1, 0);
     let lit = sketch.field("lit", Domain::Bool, vec![Value::Bool(false)]);
     sketch.action_with(
         "set",
@@ -368,8 +368,8 @@ fn an_action_with_two_inputs_tries_every_pair_of_their_values() {
             input("to", 0, Domain::Int { lo: 0, hi: 1 }),
             input("on", 1, Domain::Bool),
         ],
-        two(Op::Differ, &x, Expr::Local(0)),
-        &[(&x, Expr::Local(0)), (&lit, Expr::Local(1))],
+        two(Op::Differ, &x_variable, Expr::Local(0)),
+        &[(&x_variable, Expr::Local(0)), (&lit, Expr::Local(1))],
     );
     let module = sketch.written().module;
     let expected = "\

@@ -727,7 +727,9 @@ impl<'c> Compiler<'c> {
         {
             let most = first.ty.width().max(second.ty.width());
             let longest = match (&first.ty, &second.ty) {
-                (Ty::Seq(_, a), Ty::Seq(_, b)) => (*a).max(*b),
+                (Ty::Seq(_, first_length), Ty::Seq(_, second_length)) => {
+                    (*first_length).max(*second_length)
+                }
                 _ => return None,
             };
             let ty = Ty::Seq(item.clone(), longest);

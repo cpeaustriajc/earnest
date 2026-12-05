@@ -595,21 +595,21 @@ fn a_binding_is_visible_in_its_body() {
 #[test]
 fn a_record_is_built_read_and_changed_by_field_name() {
     let mut symbols = Symbols::default();
-    let a = symbols.intern("a");
-    let b = symbols.intern("b");
-    let c = symbols.intern("c");
-    let record = Expr::Record(vec![(b, int(2)), (a, int(1))]);
-    let built = Value::record(vec![(a, Value::Int(1)), (b, Value::Int(2))]);
+    let field_a = symbols.intern("a");
+    let field_b = symbols.intern("b");
+    let field_c = symbols.intern("c");
+    let record = Expr::Record(vec![(field_b, int(2)), (field_a, int(1))]);
+    let built = Value::record(vec![(field_a, Value::Int(1)), (field_b, Value::Int(2))]);
     assert_eq!(value_of(&record), Ok(built));
     assert_eq!(
-        value_of(&Expr::Get(Box::new(record.clone()), b)),
+        value_of(&Expr::Get(Box::new(record.clone()), field_b)),
         Ok(Value::Int(2))
     );
-    let changed = Expr::With(Box::new(record), vec![(a, int(9)), (c, int(3))]);
+    let changed = Expr::With(Box::new(record), vec![(field_a, int(9)), (field_c, int(3))]);
     let expected = Value::record(vec![
-        (a, Value::Int(9)),
-        (b, Value::Int(2)),
-        (c, Value::Int(3)),
+        (field_a, Value::Int(9)),
+        (field_b, Value::Int(2)),
+        (field_c, Value::Int(3)),
     ]);
     assert_eq!(value_of(&changed), Ok(expected));
 }
@@ -617,30 +617,30 @@ fn a_record_is_built_read_and_changed_by_field_name() {
 #[test]
 fn reading_or_changing_a_field_of_null_is_a_null_read() {
     let mut symbols = Symbols::default();
-    let a = symbols.intern("a");
+    let field_a = symbols.intern("a");
     assert_eq!(
-        value_of(&Expr::Get(Box::new(null()), a)),
+        value_of(&Expr::Get(Box::new(null()), field_a)),
         Err(Fault::NullRead)
     );
-    let changed = Expr::With(Box::new(null()), vec![(a, int(1))]);
+    let changed = Expr::With(Box::new(null()), vec![(field_a, int(1))]);
     assert_eq!(value_of(&changed), Err(Fault::NullRead));
 }
 
 #[test]
 fn reading_a_field_a_value_does_not_have_is_malformed() {
     let mut symbols = Symbols::default();
-    let a = symbols.intern("a");
-    let b = symbols.intern("b");
-    let record = Expr::Record(vec![(a, int(1))]);
+    let field_a = symbols.intern("a");
+    let field_b = symbols.intern("b");
+    let record = Expr::Record(vec![(field_a, int(1))]);
     assert_eq!(
-        value_of(&Expr::Get(Box::new(record), b)),
+        value_of(&Expr::Get(Box::new(record), field_b)),
         Err(Fault::WrongKind)
     );
     assert_eq!(
-        value_of(&Expr::Get(Box::new(int(1)), a)),
+        value_of(&Expr::Get(Box::new(int(1)), field_a)),
         Err(Fault::WrongKind)
     );
-    let changed = Expr::With(Box::new(int(1)), vec![(a, int(1))]);
+    let changed = Expr::With(Box::new(int(1)), vec![(field_a, int(1))]);
     assert_eq!(value_of(&changed), Err(Fault::WrongKind));
 }
 

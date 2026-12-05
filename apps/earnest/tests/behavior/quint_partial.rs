@@ -135,7 +135,12 @@ fn line_of(run: &Run, name: &str) -> Vec<String> {
 fn under(run: &Run, name: &str) -> Vec<String> {
     run.stdout
         .lines()
-        .skip_while(|line| line.starts_with(' ') || fields(line).get(1).is_none_or(|n| n != name))
+        .skip_while(|line| {
+            line.starts_with(' ')
+                || fields(line)
+                    .get(1)
+                    .is_none_or(|field_name| field_name != name)
+        })
         .skip(1)
         .take_while(|line| line.starts_with(' '))
         .map(|line| line.trim().to_owned())

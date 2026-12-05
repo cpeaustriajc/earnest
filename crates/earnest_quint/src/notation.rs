@@ -11,8 +11,9 @@ struct Written {
 }
 
 fn is_tuple_item(name: &str) -> bool {
-    name.strip_prefix('_')
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    name.strip_prefix('_').is_some_and(|digits| {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 fn look(expr: &Quint, written: &mut Written) {

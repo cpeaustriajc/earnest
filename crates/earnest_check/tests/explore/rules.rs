@@ -5,19 +5,19 @@ use earnest_value::Value;
 use serde_json::json;
 
 fn jumping_counter() -> Sketch {
-    let (mut sketch, n) = counter(3);
-    sketch.action("jump", is(&n, 0), &[(&n, int(2))]);
-    sketch.end("full", is(&n, 3));
-    sketch.rule("neverThree", is_not(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.action("jump", is(&number, 0), &[(&number, int(2))]);
+    sketch.end("full", is(&number, 3));
+    sketch.rule("neverThree", is_not(&number, 3));
     sketch
 }
 
 fn two_broken_rules() -> Sketch {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
-    sketch.rule("neverOne", is_not(&n, 1));
-    sketch.rule("small", below(&n, 4));
-    sketch.rule("neverThree", is_not(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
+    sketch.rule("neverOne", is_not(&number, 1));
+    sketch.rule("small", below(&number, 4));
+    sketch.rule("neverThree", is_not(&number, 3));
     sketch
 }
 
@@ -70,9 +70,9 @@ fn each_step_of_a_path_names_its_action_and_the_state_it_leads_to() {
 
 #[test]
 fn a_rule_broken_in_a_start_state_has_a_path_without_steps() {
-    let (mut sketch, n) = counter(1);
-    sketch.end("full", is(&n, 1));
-    sketch.rule("neverZero", is_not(&n, 0));
+    let (mut sketch, number) = counter(1);
+    sketch.end("full", is(&number, 1));
+    sketch.rule("neverZero", is_not(&number, 0));
     let outcome = sketch.explored();
     let path = outcome.rules[0]
         .path
@@ -110,16 +110,16 @@ fn each_broken_rule_has_its_own_path_and_a_rule_that_holds_has_none() {
 #[test]
 fn a_step_shows_the_input_the_action_was_taken_with() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
+    let number = sketch.number("n", 0, 2, &[0]);
     let amounts = vec![Value::Int(1), Value::Int(2)];
     sketch.action_with(
         "set",
         &[("amount", amounts)],
-        is(&n, 0),
-        &[(&n, Expr::Local(0))],
+        is(&number, 0),
+        &[(&number, Expr::Local(0))],
     );
-    sketch.end("set", is_not(&n, 0));
-    sketch.rule("neverTwo", is_not(&n, 2));
+    sketch.end("set", is_not(&number, 0));
+    sketch.rule("neverTwo", is_not(&number, 2));
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 3);
     assert_eq!(only(&outcome, "neverTwo"), ["set  amount = 2  n: 0 -> 2"]);
@@ -128,18 +128,18 @@ fn a_step_shows_the_input_the_action_was_taken_with() {
 #[test]
 fn an_action_with_two_inputs_is_tried_with_every_pair() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 99, &[0]);
+    let number = sketch.number("n", 0, 99, &[0]);
     let tens = vec![Value::Int(10), Value::Int(20), Value::Int(30)];
     let ones = vec![Value::Int(1), Value::Int(2)];
     let sum = Expr::Apply(Op::Math(Math::Add), vec![Expr::Local(0), Expr::Local(1)]);
     sketch.action_with(
         "pick",
         &[("ten", tens), ("one", ones)],
-        is(&n, 0),
-        &[(&n, sum)],
+        is(&number, 0),
+        &[(&number, sum)],
     );
-    sketch.end("picked", is_not(&n, 0));
-    sketch.rule("never32", is_not(&n, 32));
+    sketch.end("picked", is_not(&number, 0));
+    sketch.rule("never32", is_not(&number, 32));
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 7);
     assert_eq!(
@@ -188,10 +188,10 @@ fn checking_only_a_rule_the_model_does_not_have_checks_no_rule() {
 
 #[test]
 fn a_rule_that_is_left_out_is_not_evaluated() {
-    let (mut sketch, n) = counter(2);
-    sketch.end("full", is(&n, 2));
+    let (mut sketch, number) = counter(2);
+    sketch.end("full", is(&number, 2));
     sketch.rule("faults", Expr::Field(9));
-    sketch.rule("small", below(&n, 3));
+    sketch.rule("small", below(&number, 3));
     let limits = Limits {
         only_rule: Some("small".to_owned()),
         ..Limits::default()
@@ -204,22 +204,22 @@ fn a_rule_that_is_left_out_is_not_evaluated() {
 #[test]
 fn an_action_of_one_input_reads_its_own_input_after_an_action_of_many() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 20, &[0]);
-    let add = |slot: usize| apply(Op::Math(Math::Add), &n, Expr::Local(slot));
+    let number = sketch.number("n", 0, 20, &[0]);
+    let add = |slot: usize| apply(Op::Math(Math::Add), &number, Expr::Local(slot));
     sketch.action_with(
         "many",
         &[("a", vec![Value::Int(1), Value::Int(2)])],
-        below(&n, 10),
-        &[(&n, add(0))],
+        below(&number, 10),
+        &[(&number, add(0))],
     );
     sketch.action_with(
         "once",
         &[("b", vec![Value::Int(5)])],
-        below(&n, 15),
-        &[(&n, add(0))],
+        below(&number, 15),
+        &[(&number, add(0))],
     );
     sketch.end("any", yes());
-    sketch.rule("neverFive", is_not(&n, 5));
+    sketch.rule("neverFive", is_not(&number, 5));
     let outcome = sketch.explored();
     assert_eq!(
         only(&outcome, "neverFive"),

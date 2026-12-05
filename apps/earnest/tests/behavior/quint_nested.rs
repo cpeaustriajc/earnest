@@ -310,13 +310,13 @@ fn a_run_that_a_played_run_calls_from_deeper_down_is_not_played_itself() {
 fn a_check_whose_runs_sit_two_imports_down_plays_none_and_passes_as_quint_does() {
     let sandbox = with_samples();
     let report = verified(&sandbox, "deeper");
-    let w = model(&report, "W");
+    let model_w = model(&report, "W");
     assert_eq!(
-        (w["status"].as_str(), verdicts(w)),
+        (model_w["status"].as_str(), verdicts(model_w)),
         (Some("pass"), Vec::new()),
         "`quint test --main W` plays no run and exits 0: {report}"
     );
-    let reason = w["reason"].as_str().unwrap_or_default();
+    let reason = model_w["reason"].as_str().unwrap_or_default();
     assert!(
         reason.starts_with("it plays no run, as `quint test --main W` plays none")
             && reason

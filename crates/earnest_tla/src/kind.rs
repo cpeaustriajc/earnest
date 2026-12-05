@@ -210,13 +210,16 @@ mod tests {
     #[test]
     fn records_join_field_by_field_and_keep_the_fields_of_both() {
         let mut symbols = Symbols::default();
-        let a = symbols.intern("a");
-        let b = symbols.intern("b");
-        let left = Kind::Record(vec![(a, Kind::optional(Kind::Unknown))]);
-        let right = Kind::Record(vec![(a, Kind::Int), (b, Kind::Bool)]);
+        let first = symbols.intern("a");
+        let second = symbols.intern("b");
+        let left = Kind::Record(vec![(first, Kind::optional(Kind::Unknown))]);
+        let right = Kind::Record(vec![(first, Kind::Int), (second, Kind::Bool)]);
         assert_eq!(
             left.join(&right),
-            Kind::Record(vec![(a, Kind::optional(Kind::Int)), (b, Kind::Bool)])
+            Kind::Record(vec![
+                (first, Kind::optional(Kind::Int)),
+                (second, Kind::Bool)
+            ])
         );
     }
 

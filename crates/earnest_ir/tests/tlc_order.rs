@@ -108,8 +108,10 @@ fn sets_inside_sets_are_put_in_the_same_order_before_they_are_compared() {
 #[test]
 fn records_compare_their_fields_by_name() {
     let mut symbols = Symbols::default();
-    let (a, b) = (symbols.intern("a"), symbols.intern("b"));
-    let record = |first: i64, second: i64| Value::record(vec![(a, int(first)), (b, int(second))]);
+    let (field_a, field_b) = (symbols.intern("a"), symbols.intern("b"));
+    let record = |first: i64, second: i64| {
+        Value::record(vec![(field_a, int(first)), (field_b, int(second))])
+    };
     assert_eq!(
         in_tlc_order(&[record(2, 0), record(1, 5), record(1, 3)]),
         Ok(seq(&[record(1, 3), record(1, 5), record(2, 0)]))

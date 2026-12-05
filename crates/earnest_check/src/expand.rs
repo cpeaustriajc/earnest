@@ -1848,7 +1848,7 @@ mod tests {
     fn states() -> Vec<Vec<Value>> {
         [(0, 0), (5, 9), (2, 3), (5, 9)]
             .iter()
-            .map(|(x, y)| vec![Value::Int(*x), Value::Int(*y)])
+            .map(|(first, second)| vec![Value::Int(*first), Value::Int(*second)])
             .collect()
     }
 
@@ -2841,7 +2841,7 @@ mod tests {
     fn wheel_states() -> Vec<Vec<Value>> {
         (0..=99)
             .step_by(9)
-            .flat_map(|x| [0, 1, 50, 98, 99].map(|y| numbers(&[x, y])))
+            .flat_map(|first| [0, 1, 50, 98, 99].map(|second| numbers(&[first, second])))
             .collect()
     }
 

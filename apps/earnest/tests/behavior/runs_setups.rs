@@ -381,9 +381,10 @@ fn rule_changes_against_the_base_are_listed_once_per_model() {
         &sandbox,
         &["commit", "--quiet", "--message", "Model the clock"],
     );
-    let loosened = sandbox
-        .read(CLOCK)
-        .replace("(s) => s.skew >= -5", "(s) => s.skew >= -10");
+    let loosened = sandbox.read(CLOCK).replace(
+        "(state) => state.skew >= -5",
+        "(state) => state.skew >= -10",
+    );
     sandbox.write(CLOCK, &loosened);
     let run = sandbox.earnest(&["verify", "--base", "HEAD", "--json"]);
     let report = run.json();
@@ -423,11 +424,11 @@ fn a_rule_named_by_rule_that_is_only_at_the_base_is_listed_removed() {
     let without = sandbox
         .read(CLOCK)
         .replace(
-            "export const syncs = m.eventually(Clock, \"The clock syncs\", {\n\treaches: (s) => s.synced,\n});\n",
+            "export const syncs = m.eventually(Clock, \"The clock syncs\", {\n\treaches: (state) => state.synced,\n});\n",
             "",
         )
         .replace(
-            "export const syncsAhead = m.witness(Clock, \"A clock ahead can sync\", {\n\tsetup: ahead,\n\tsteps: [sync],\n\texpect: (s) => s.synced,\n});\n",
+            "export const syncsAhead = m.witness(Clock, \"A clock ahead can sync\", {\n\tsetup: ahead,\n\tsteps: [sync],\n\texpect: (state) => state.synced,\n});\n",
             "",
         );
     assert!(
