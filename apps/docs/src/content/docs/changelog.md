@@ -5,6 +5,13 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.3.8
+
+- **A large action with picked inputs remembers what it offers:** an action of at least 4,096 expression parts whose inputs are picked from sets that depend on the state, as in `nondet t = Trees.filter(u => fruit.get(u) > 0).oneOf()`, no longer runs its guard and its updates again in every state. It remembers what it offers for the values of the fields it reads, and reads that back in a state where those fields hold the same values. A check keeps at most 4 MiB of such answers. A made-up model of 3,771 states with one such action counts 1.24 billion instructions, where it counted 3.02 billion (macOS, 1 worker).
+- **No cost where answers do not repeat:** an action that reads back fewer than one answer in eight over its first 4,096 states stops remembering and runs as before. A smaller action, and an action whose fields pack into more than 4 words, runs the code it ran under 0.3.7.
+
+Together, a project folder of 51 Quint checks takes 17.0 to 19.7 s for a first run in a Linux container with 2 CPUs, where 0.3.7 took 22.0 to 24.8 s in the same session, and counts 20% fewer instructions. It peaks at 139 to 143 MiB, where 0.3.7 peaked at 136 to 145 MiB in the same six runs. The older folder of 53 checks takes 34.9 to 42.6 s, where it took 41.9 to 52.3 s, and counts 12% fewer instructions. Every check of both folders prints the same verdict and state count.
+
 ## December 2026: 0.3.7
 
 - **A rule about runs is judged from the search's own arrows:** a check with an `eventually` or `leadsTo` rule under `weakFair` no longer runs every action again in every state after its search. The search keeps each arrow with the action that takes it, and the rule is judged from those. A made-up model of 390,625 states with one such rule counts 1.2 billion instructions and peaks at 30 MiB, where it counted 7.2 billion and peaked at 57 MiB.

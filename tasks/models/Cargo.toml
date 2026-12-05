@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-earnest = { path = "../../crates/earnest", version = "0.3.7" }
+earnest = { path = "../../crates/earnest", version = "0.3.8" }
 
 [dev-dependencies]
 serde_json.workspace = true
