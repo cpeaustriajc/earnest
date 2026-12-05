@@ -15,10 +15,8 @@ fails on every file that earnest's parser reads differently, and
 
     EARNEST_TLA_SANY=<workdir>/sany.tsv cargo test -p earnest_tla_syntax --test sany_names -- --ignored
 
-on every file whose names earnest resolves differently. The copies in `broken-names` keep the
-grammar and break a name: a name used and never defined, a definition written twice, an
-operator given one parameter more than its calls pass, or a module dropped from `EXTENDS`. It also writes `tlc_config.tsv`:
-for each `.cfg` file of the examples and broken copies of them, what TLC's own reader takes from
+on every file whose names earnest resolves differently, the `broken-names` copies included.
+It also writes `tlc_config.tsv`: for each `.cfg` file of the examples and broken copies of them, what TLC's own reader takes from
 it (`ConfigDump.java`), and
 
     EARNEST_TLA_CONFIG=<workdir>/tlc_config.tsv cargo test -p earnest_tla_syntax --test tlc_config -- --ignored

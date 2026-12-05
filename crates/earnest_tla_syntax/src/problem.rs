@@ -5,7 +5,7 @@ use std::fmt;
 pub struct Problem {
     /// What is wrong.
     pub message: String,
-    /// The module the place is in, or empty when the text read has one module only.
+    /// The module the place is in; empty for a parse error in the text given.
     pub module: String,
     /// Counted from 1.
     pub line: usize,

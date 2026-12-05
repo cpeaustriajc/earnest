@@ -1,6 +1,5 @@
-//! Every module that `tasks/tla/sany.py` recorded, read with the modules it names and compared
-//! with SANY's verdict on its names. Earnest doesn't check levels yet, so a module SANY refuses
-//! for a level error, listed in `levels.txt`, may be read or refused.
+//! Each module `tasks/tla/sany.py` recorded, its names resolved and compared with SANY's verdict.
+//! Modules in `levels.txt` are skipped: earnest doesn't check levels yet.
 
 use std::collections::HashSet;
 use std::fmt::Write;

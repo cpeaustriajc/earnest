@@ -70,9 +70,8 @@ pub fn standard_module(name: &str) -> Option<&'static str> {
 pub struct Specification {
     /// The module the spec starts from: the first module of the file read.
     pub root: Module,
-    /// Every other module the spec reaches through `EXTENDS` and `INSTANCE`, written at the top of
-    /// a file, in the order each was first reached. Modules written inside another module are in
-    /// that module's units.
+    /// Every other top-level module reached through `EXTENDS` or `INSTANCE`, in the order first
+    /// reached.
     pub modules: Vec<Module>,
 }
 
@@ -159,10 +158,8 @@ impl Exports {
 ///
 /// # Errors
 ///
-/// Gives the first [`Problem`]: a module that can't be parsed, a module that can't be found or
-/// that names itself through others, a name used and never defined, a name defined twice, an
-/// operator given the wrong number of arguments, or an `INSTANCE` that leaves a constant or
-/// variable of its module without a value.
+/// Gives the first [`Problem`]: a module that can't be parsed, can't be found or names itself
+/// through others, or a name that SANY refuses.
 pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specification, Problem> {
     let mut modules = crate::parse(text)?;
     let root = modules.remove(0);
