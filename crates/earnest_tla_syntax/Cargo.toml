@@ -1,0 +1,11 @@
+[package]
+name = "earnest_tla_syntax"
+version.workspace = true
+edition.workspace = true
+description = "Internal part of earnest: a TLA+ module read into a syntax tree, as SANY reads it"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
