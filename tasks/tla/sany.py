@@ -1,17 +1,22 @@
-"""Record what SANY, the parser inside TLC, says of every module of tlaplus/Examples and of
-broken copies of them, so that earnest's TLA+ parser can be compared with it.
+"""Record what SANY, the parser inside TLC, says of every module of tlaplus/Examples, of the
+libraries they use and of broken copies of them, so that earnest's TLA+ parser and its name
+resolution can be compared with it.
 
     python3 -I tasks/tla/sany.py <workdir>
 
 The work folder gets TLC's jar, the pinned checkouts and the broken copies, and `sany.tsv`: one
 line for each file, a tab, and its path: `OK` when SANY reads it, `FAIL` when SANY can't parse
 it, `SEMANTIC` when SANY parses it and then refuses it, and `SKIP` when SANY crashes or a module
-it imports is missing. Then
+it imports is missing. `levels.txt` lists the `SEMANTIC` files whose refusal includes a level error. Then
 
     EARNEST_TLA_SANY=<workdir>/sany.tsv cargo test -p earnest_tla_syntax --test sany -- --ignored
 
-fails on every file that earnest's parser reads differently. It also writes `tlc_config.tsv`:
-for each `.cfg` file of the examples and broken copies of them, what TLC's own reader takes from
+fails on every file that earnest's parser reads differently, and
+
+    EARNEST_TLA_SANY=<workdir>/sany.tsv cargo test -p earnest_tla_syntax --test sany_names -- --ignored
+
+on every file whose names earnest resolves differently, the `broken-names` copies included.
+It also writes `tlc_config.tsv`: for each `.cfg` file of the examples and broken copies of them, what TLC's own reader takes from
 it (`ConfigDump.java`), and
 
     EARNEST_TLA_CONFIG=<workdir>/tlc_config.tsv cargo test -p earnest_tla_syntax --test tlc_config -- --ignored
@@ -130,13 +135,14 @@ def sany(jar, library, path):
         timeout=300,
     )
     output = result.stdout + result.stderr
+    level_error = "Level error" in output
     if "Exception" in output or "Cannot find source file" in output:
-        return "SKIP"
+        return "SKIP", level_error
     if re.search(r"Parse Error|Lexical error|Fatal errors while parsing", output):
-        return "FAIL"
+        return "FAIL", level_error
     if "Semantic errors" in output or "*** Errors" in output:
-        return "SEMANTIC"
-    return "OK"
+        return "SEMANTIC", level_error
+    return "OK", level_error
 
 
 def broken_copies(files, out):
@@ -160,6 +166,69 @@ def broken_copies(files, out):
                 if sibling.name != original.name:
                     (folder / sibling.name).write_bytes(sibling.read_bytes())
             edited = text[:place] + new + text[place + len(old):]
+            (folder / original.name).write_text(edited, encoding="utf-8")
+            copies.append(folder / original.name)
+    return copies
+
+
+def undefined_name(text, chooser):
+    defined = re.findall(r"^(\w+)\s*(?:\([^)]*\))?\s*==", text, re.MULTILINE)
+    used = []
+    for name in defined:
+        definition = re.search(rf"^{name}\b", text, re.MULTILINE)
+        later = [found.start() for found in re.finditer(rf"\b{name}\b", text)]
+        used += [(name, place) for place in later if place > definition.end()]
+    if not used:
+        return None
+    name, place = chooser.choice(used)
+    return text[:place] + name + "Undefined" + text[place + len(name):]
+
+
+def defined_twice(text, chooser):
+    defined = re.findall(r"^(\w+)\s*==", text, re.MULTILINE)
+    end = re.search(r"^={4,}", text, re.MULTILINE)
+    if not defined or not end:
+        return None
+    name = chooser.choice(defined)
+    return text[:end.start()] + f"{name} == TRUE\n" + text[end.start():]
+
+
+def one_more_parameter(text, chooser):
+    places = list(re.finditer(r"^(\w+)\(([^)]*)\)\s*==", text, re.MULTILINE))
+    if not places:
+        return None
+    found = chooser.choice(places)
+    return text[:found.end(2)] + ", extraParameter" + text[found.end(2):]
+
+
+def dropped_extends(text, chooser):
+    found = re.search(r"EXTENDS\s+((?:\w+\s*,\s*)*\w+)", text)
+    if not found:
+        return None
+    names = [name.strip() for name in found.group(1).split(",")]
+    if len(names) < 2:
+        return text[:found.start()] + text[found.end():]
+    names.remove(chooser.choice(names))
+    return text[:found.start()] + "EXTENDS " + ", ".join(names) + text[found.end():]
+
+
+NAME_EDITS = [undefined_name, defined_twice, one_more_parameter, dropped_extends]
+
+
+def name_copies(files, out):
+    chooser = random.Random(SEED)
+    copies = []
+    for index, original in enumerate(files):
+        text = original.read_text(encoding="utf-8", errors="replace")
+        for edit in NAME_EDITS:
+            edited = edit(text, chooser)
+            if edited is None or edited == text:
+                continue
+            folder = out / f"{index}-{edit.__name__}"
+            folder.mkdir(parents=True, exist_ok=True)
+            for sibling in original.parent.glob("*.tla"):
+                if sibling.name != original.name:
+                    (folder / sibling.name).write_bytes(sibling.read_bytes())
             (folder / original.name).write_text(edited, encoding="utf-8")
             copies.append(folder / original.name)
     return copies
@@ -221,12 +290,19 @@ def main():
     )
     originals = sorted(examples.rglob("*.tla"))
     copies = broken_copies(originals, work / "broken")
-    checked = originals + copies
+    named = name_copies(originals, work / "broken-names")
+    checked = libraries + originals + copies + named
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        verdicts = list(pool.map(lambda path: sany(jar, library, path), checked))
-    lines = [f"OK\t{path}" for path in libraries]
-    lines += [f"{verdict}\t{path}" for verdict, path in zip(verdicts, checked)]
+        answers = list(pool.map(lambda path: sany(jar, library, path), checked))
+    verdicts = [verdict for verdict, _ in answers]
+    lines = [f"{verdict}\t{path}" for verdict, path in zip(verdicts, checked)]
     (work / "sany.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    leveled = [
+        f"{path}\n"
+        for (verdict, level_error), path in zip(answers, checked)
+        if verdict == "SEMANTIC" and level_error
+    ]
+    (work / "levels.txt").write_text("".join(leveled), encoding="utf-8")
     for verdict in ["OK", "FAIL", "SEMANTIC", "SKIP"]:
         print(verdict, sum(line.startswith(verdict + "\t") for line in lines))
     written = sorted(examples.rglob("*.cfg"))

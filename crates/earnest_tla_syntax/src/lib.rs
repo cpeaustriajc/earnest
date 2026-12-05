@@ -9,17 +9,21 @@
 //!
 //! [`parse_config`] reads a TLC configuration file (`.cfg`) as TLC 1.8.0 reads it.
 //!
-//! It does not resolve names, read the modules named by `EXTENDS` and `INSTANCE`, or check
-//! levels and arities: those are later phases.
+//! [`read`] reads a module with every module it names through `EXTENDS` and `INSTANCE`, from
+//! the standard modules bundled with this crate or from a loader, and resolves each name as SANY
+//! does, with the same refusals: a name with no definition, a name defined twice, an operator
+//! called with the wrong number of arguments. It does not check levels: that is a later phase.
 
 mod config;
 mod lexer;
+mod names;
 mod operators;
 mod parser;
 mod problem;
 mod syntax_tree;
 
 pub use config::{Config, ConfigValue, Constant, Override, parse_config};
+pub use names::{Specification, read, standard_module};
 pub use parser::MOST_NESTING;
 pub use problem::Problem;
 pub use syntax_tree::{

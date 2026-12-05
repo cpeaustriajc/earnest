@@ -27,8 +27,28 @@ token: `INIT`, `NEXT`, `SPECIFICATION`, `CONSTANT` values and `<-` replacements 
 `TRUE`, `FALSE`, a set of values, or any other token as a model value. A list keeps every token up
 to the next keyword, so `INVARIANT A, B` lists `,` too, as TLC's does.
 
-It does not resolve names, read the modules that `EXTENDS` and `INSTANCE` name, or check levels
-and arities. Those are SANY's semantic phase and come next.
+`read` reads a spec: its first module, every module it names through `EXTENDS` and `INSTANCE`,
+and the meaning of every name, as SANY's semantic phase does. A module is looked for first through
+the loader it is given, which searches the spec's folder and then the library path, as SANY does,
+and then among TLC's standard modules, which come with the crate in `modules/`. It refuses what
+SANY refuses:
+
+- a name used and never defined, or an operator given the wrong number of arguments, including an
+  operator passed as an argument,
+- a name written twice in one module, a bound variable that shadows a name, and a definition after
+  one imported with the same name,
+- two modules that bring the same name, where SANY does: an extended definition beside an extended
+  declaration, or an `INSTANCE` that brings an operator of another arity, a declaration, or a
+  theorem beside a definition. Where SANY only warns (two extended definitions, an instanced
+  operator with the arity of one already there, a theorem named again), the first is kept, as TLC
+  keeps it,
+- an `INSTANCE` that leaves a constant or variable of its module without a value, a module that
+  can't be found, and a module that names itself through others.
+
+Names in proofs follow SANY's scopes: the `NEW` names of an `ASSUME ... PROVE` step are seen in its
+proof only, a `PICK`ed name after the step and not in its proof, and a theorem's name in its proof
+and not in its statement. It does not check levels (a primed constant, `ENABLED` of a temporal
+formula): that is the next part of SANY's semantic phase.
 
 ## Compared with SANY
 

@@ -20,7 +20,7 @@ The repository follows the workspace layout used by oxc: one crate per concern, 
 | `crates/earnest_check` | Exhaustive state-space search |
 | `crates/earnest_threads` | Scoped worker threads that always join on drop |
 | `crates/earnest_tla` | TLA+ module and TLC config writer |
-| `crates/earnest_tla_syntax` | TLA+ reader: a `.tla` file to a syntax tree, as SANY reads it |
+| `crates/earnest_tla_syntax` | TLA+ reader: a `.tla` file to a syntax tree with its names resolved, as SANY reads it |
 | `crates/earnest_chart` | Mermaid statechart and Markdown report writer |
 | `crates/earnest`, `crates/earnest_macros` | Rust model library and proc macros |
 | `crates/earnest_smlang` | Searches an smlang state machine from a Rust test |
@@ -31,7 +31,7 @@ The repository follows the workspace layout used by oxc: one crate per concern, 
 | `tasks/benchmark` | Speed and instruction-count benchmarks with hand-derived state counts |
 | `tasks/break_it` | Adversarial regression suite and optional TLC / `tla-rs` tests |
 | `tasks/models` | Models of earnest's own internals (`pool`, `cache`, `outcome`) |
-| `tasks/tla` | The comparison of the TLA+ parser with SANY on tlaplus/Examples |
+| `tasks/tla` | The comparison of the TLA+ reader with SANY on tlaplus/Examples |
 | `tasks/quint` | Quint models (`.qnt`) with fixtures recorded from Quint 0.33.1. `samples/` holds one small sample per shape real projects write |
 
 Data flows one way: a reader parses a file into an AST, `earnest_semantic` lowers it into a checked model, `earnest_check` explores reachable states, and a writer formats the output. A crate depends only on earlier crates in that pipeline. Each crate has its own `README.md`, inherits workspace lints and metadata, keeps unit tests beside the code, and puts public API tests in `tests/`.

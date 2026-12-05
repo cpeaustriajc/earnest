@@ -1,14 +1,15 @@
 # TLA+ compared with SANY
 
-Earnest's TLA+ parser (`crates/earnest_tla_syntax`) must read every module SANY reads and refuse
-every module SANY can't parse. `sany.py` records what SANY says, and an ignored test compares:
+Earnest's TLA+ reader (`crates/earnest_tla_syntax`) must read every module SANY reads and refuse
+every module SANY refuses. `sany.py` records what SANY says, and two ignored tests compare: `sany`
+parses each file, and `sany_names` reads each with the modules it names and resolves its names.
 
 ```sh
 python3 -I tasks/tla/sany.py target/sany
-EARNEST_TLA_SANY=target/sany/sany.tsv cargo test -p earnest_tla_syntax --test sany -- --ignored
+EARNEST_TLA_SANY=target/sany/sany.tsv cargo test -p earnest_tla_syntax --test sany --test sany_names -- --ignored
 ```
 
-The script needs Java and git and takes about 3 minutes on 4 cores. It fetches:
+The script needs Java and git and takes about 10 minutes on 4 cores. It fetches:
 
 - `tla2tools.jar` from TLC's `v1.8.0` release. That release is rebuilt as TLC changes; the run
   below used the build that reports `Version 2026.12.03.193208`, SHA-256 `05d74114...bb32f63e`.
@@ -16,34 +17,49 @@ The script needs Java and git and takes about 3 minutes on 4 cores. It fetches:
 - the tlapm library at `945cbf9` and CommunityModules `202612012002`, on SANY's `TLA-Library`
   path, so the proofs and the community modules the examples use are found.
 
-It runs SANY on every example, and on 3 broken copies of each: one edit each, picked with a fixed
-seed from a list of edits that remove a bracket, swap `/\` and `\/`, chain `=`, repeat an operator,
-drop a keyword and the like. SANY's answer is one of four:
+It runs SANY on the 70 modules of TLC's standard library, CommunityModules and the tlapm
+library, on every example, and on two kinds of copies of each example:
 
-| Verdict | Meaning | Earnest must |
-|---|---|---|
-| `OK` | SANY reads it | read it |
-| `FAIL` | SANY can't parse it | refuse it |
-| `SEMANTIC` | SANY parses it and refuses it in its semantic phase | either; both refuse the module |
-| `SKIP` | SANY crashes, or a module it imports is missing | nothing |
+- 3 broken copies with one edit each, picked with a fixed seed from a list of edits that remove a
+  bracket, swap `/\` and `\/`, chain `=`, repeat an operator, drop a keyword and the like,
+- up to 4 copies with a broken name, in `broken-names`: a name used after its definition renamed
+  to one never defined, a definition written again before `====`, an operator given one parameter
+  more than its calls pass, and a module dropped from `EXTENDS`.
 
-The 70 modules of TLC's standard library, CommunityModules and the tlapm library are listed as
-`OK` without running SANY.
+SANY's answer is one of four:
+
+| Verdict | Meaning | Parse must | Names must |
+|---|---|---|---|
+| `OK` | SANY reads it | read it | read it |
+| `FAIL` | SANY can't parse it | refuse it | not compared |
+| `SEMANTIC` | SANY parses it and refuses it in its semantic phase | either | refuse it |
+| `SKIP` | SANY crashes, or a module it imports is missing | nothing | nothing |
+
+`levels.txt` lists the `SEMANTIC` files whose refusal includes a level error. Earnest doesn't check
+levels yet, so the names test skips them.
 
 ## Results on 2026-12-05
 
-| Files | Verdict | Earnest agrees |
-|---|---|---:|
-| Library modules | `OK` | 70 of 70 |
-| Examples | `OK` | 431 of 431 |
-| Broken copies | `OK` | 294 of 294 |
-| Broken copies | `FAIL` | 447 of 447 |
-| Broken copies | `SEMANTIC` | earnest reads 28 of 30 |
-| Examples and copies | `SKIP` | not compared: 2 examples import `Apalache`, 4 copies crash SANY or lose an import |
+| Files | Verdict | Parse agrees | Names agree |
+|---|---|---:|---:|
+| Library modules | `OK` | 68 of 68 | 68 of 68 |
+| Library modules | `SEMANTIC` | reads 2 of 2 | 2 of 2 |
+| Examples | `OK` | 431 of 431 | 431 of 431 |
+| Broken copies | `OK` | 294 of 294 | 294 of 294 |
+| Broken copies | `FAIL` | 447 of 447 | not compared |
+| Broken copies | `SEMANTIC`, no level error | reads 13 of 15 | 15 of 15 |
+| Broken copies | `SEMANTIC`, a level error | reads 15 of 15 | not compared |
+| Copies with a broken name | `OK` | 190 of 190 | 190 of 190 |
+| Copies with a broken name | `FAIL` | 5 of 5 | not compared |
+| Copies with a broken name | `SEMANTIC` | reads 1,089 of 1,089 | 1,089 of 1,089 |
+| Examples and copies | `SKIP` | not compared | not compared |
 
-The two `SEMANTIC` copies earnest refuses are the known difference in
-`crates/earnest_tla_syntax/README.md`: an infix operator written before a bulleted list. The
-parse of all 1,272 files takes 0.4 s in a release build.
+The 14 `SKIP` files are 2 examples that import `Apalache`, copies of them, and 4 copies that crash
+SANY or lose an import. The two library modules SANY refuses are tlapm's `BagsTheorems` and
+`BagsTheorems_proofs`, which use `Range` and `Seq` without defining them. The two `SEMANTIC`
+copies the parser refuses are the known difference in `crates/earnest_tla_syntax/README.md`: an
+infix operator written before a bulleted list. The 15 copies with a level error prime a primed
+expression, which only a level check refuses.
 
 ## Configuration files
 
@@ -64,6 +80,7 @@ EARNEST_TLA_CONFIG=target/sany/tlc_config.tsv cargo test -p earnest_tla_syntax -
 
 ## What is compared
 
-This compares only whether a module parses. Whether earnest's tree groups each expression as
+This compares whether a module parses and whether its names resolve, not the error message or
+its place. Whether earnest's tree groups each expression as
 SANY's does is checked by the tests in `crates/earnest_tla_syntax/tests/parse.rs`, each case
 checked against SANY by hand; a comparison with SANY's whole tree comes with the semantic phase.
