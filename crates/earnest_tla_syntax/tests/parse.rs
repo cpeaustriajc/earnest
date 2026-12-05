@@ -67,8 +67,7 @@ fn shape(expr: &Expr) -> String {
                 .collect();
             let other = other
                 .as_ref()
-                .map(|other| format!(" (other {})", shape(other)))
-                .unwrap_or_default();
+                .map_or_else(String::new, |other| format!(" (other {})", shape(other)));
             format!("(case {}{other})", arms.join(" "))
         }
         ExprKind::Let(units, body) => format!("(let {} {})", units.len(), shape(body)),
@@ -79,7 +78,7 @@ fn shape(expr: &Expr) -> String {
         ExprKind::SetOf(items) => format!("{{{}}}", list(items)),
         ExprKind::Filter(bound, body) => format!(
             "(filter {} {})",
-            bound.set.as_ref().map(shape).unwrap_or_default(),
+            bound.set.as_ref().map_or_else(String::new, shape),
             shape(body)
         ),
         ExprKind::Image(value, bounds) => format!("(image {} {})", shape(value), bounds.len()),
