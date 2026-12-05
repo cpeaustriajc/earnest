@@ -1,12 +1,12 @@
 use crate::build::{Sketch, below, is, not, plus};
 use earnest_check::{Helpers, Limits, explore};
-use earnest_ir::{Expr, Model};
+use earnest_ir::{Expression, Model};
 use std::thread;
 use std::time::Duration;
 
 fn cube() -> Model {
     let mut sketch = Sketch::new();
-    let axes: Vec<Expr> = ["x", "y", "z"]
+    let axes: Vec<Expression> = ["x", "y", "z"]
         .iter()
         .map(|name| sketch.number(name, 0, 29, &[0]))
         .collect();

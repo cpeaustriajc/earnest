@@ -1,5 +1,5 @@
 use crate::limits::asked;
-use earnest_ir::{Code, Expr, Frame, Model, Op};
+use earnest_ir::{Code, Expression, Frame, Model, Op};
 use earnest_value::Value;
 use std::borrow::Cow;
 
@@ -34,18 +34,18 @@ pub(crate) struct Premises<'m> {
     codes: Vec<(Cow<'m, Code>, usize)>,
 }
 
-fn or_operands<'e>(expr: &'e Expr, operands: &mut Vec<&'e Expr>) {
-    if let Expr::Or(first, second) = expr {
+fn or_operands<'e>(expression: &'e Expression, operands: &mut Vec<&'e Expression>) {
+    if let Expression::Or(first, second) = expression {
         or_operands(first, operands);
         or_operands(second, operands);
     } else {
-        operands.push(expr);
+        operands.push(expression);
     }
 }
 
-fn negated(expr: &Expr) -> Option<&Expr> {
-    match expr {
-        Expr::Apply(Op::Not, arguments) => match arguments.as_slice() {
+fn negated(expression: &Expression) -> Option<&Expression> {
+    match expression {
+        Expression::Apply(Op::Not, arguments) => match arguments.as_slice() {
             [inner] => Some(inner),
             _ => None,
         },
@@ -53,23 +53,23 @@ fn negated(expr: &Expr) -> Option<&Expr> {
     }
 }
 
-pub(crate) fn implies(expr: &Expr) -> Option<Expr> {
-    match expr {
-        Expr::Bind { slot, value, body } => implies(body).map(|inner| Expr::Bind {
+pub(crate) fn implies(expression: &Expression) -> Option<Expression> {
+    match expression {
+        Expression::Bind { slot, value, body } => implies(body).map(|inner| Expression::Bind {
             slot: *slot,
             value: value.clone(),
             body: Box::new(inner),
         }),
-        Expr::Choose(test, _, otherwise)
-            if matches!(**otherwise, Expr::Const(Value::Bool(true))) =>
+        Expression::Choose(test, _, otherwise)
+            if matches!(**otherwise, Expression::Const(Value::Bool(true))) =>
         {
             Some((**test).clone())
         }
-        Expr::Or(..) => {
+        Expression::Or(..) => {
             let mut operands = Vec::new();
-            or_operands(expr, &mut operands);
+            or_operands(expression, &mut operands);
             let conclusion = operands.len().saturating_sub(1);
-            let given: Vec<&Expr> = operands
+            let given: Vec<&Expression> = operands
                 .iter()
                 .take(conclusion)
                 .map_while(|operand| negated(operand))
@@ -77,7 +77,7 @@ pub(crate) fn implies(expr: &Expr) -> Option<Expr> {
             let mut given = given.into_iter().rev();
             let last = given.next()?.clone();
             Some(given.fold(last, |rest, before| {
-                Expr::And(Box::new(before.clone()), Box::new(rest))
+                Expression::And(Box::new(before.clone()), Box::new(rest))
             }))
         }
         _ => None,
@@ -91,7 +91,7 @@ impl<'m> Premises<'m> {
             codes: Vec::new(),
         };
         for rule in model.rules.iter().filter(|rule| asked(only_rule, &rule.id)) {
-            if let Some(given) = implies(rule.holds.expr()) {
+            if let Some(given) = implies(rule.holds.expression()) {
                 premises.add(
                     &rule.id,
                     PremiseKind::Implies,
@@ -150,23 +150,23 @@ impl<'m> Premises<'m> {
 #[cfg(test)]
 mod tests {
     use super::implies;
-    use earnest_ir::{Expr, Op};
+    use earnest_ir::{Expression, Op};
     use earnest_value::Value;
 
-    fn field(position: usize) -> Expr {
-        Expr::Field(position)
+    fn field(position: usize) -> Expression {
+        Expression::Field(position)
     }
 
-    fn not(expr: Expr) -> Expr {
-        Expr::Apply(Op::Not, vec![expr])
+    fn not(expression: Expression) -> Expression {
+        Expression::Apply(Op::Not, vec![expression])
     }
 
-    fn or(first: Expr, second: Expr) -> Expr {
-        Expr::Or(Box::new(first), Box::new(second))
+    fn or(first: Expression, second: Expression) -> Expression {
+        Expression::Or(Box::new(first), Box::new(second))
     }
 
-    fn and(first: Expr, second: Expr) -> Expr {
-        Expr::And(Box::new(first), Box::new(second))
+    fn and(first: Expression, second: Expression) -> Expression {
+        Expression::And(Box::new(first), Box::new(second))
     }
 
     #[test]
@@ -189,25 +189,25 @@ mod tests {
 
     #[test]
     fn a_choice_that_is_true_otherwise_is_an_implication() {
-        let chosen = Expr::Choose(
+        let chosen = Expression::Choose(
             Box::new(field(0)),
             Box::new(field(1)),
-            Box::new(Expr::Const(Value::Bool(true))),
+            Box::new(Expression::Const(Value::Bool(true))),
         );
         assert_eq!(implies(&chosen), Some(field(0)));
     }
 
     #[test]
     fn a_helper_keeps_its_bindings_around_the_left_side() {
-        let helper = Expr::Bind {
+        let helper = Expression::Bind {
             slot: 0,
             value: Box::new(field(0)),
-            body: Box::new(or(not(Expr::Local(0)), field(1))),
+            body: Box::new(or(not(Expression::Local(0)), field(1))),
         };
-        let expected = Expr::Bind {
+        let expected = Expression::Bind {
             slot: 0,
             value: Box::new(field(0)),
-            body: Box::new(Expr::Local(0)),
+            body: Box::new(Expression::Local(0)),
         };
         assert_eq!(implies(&helper), Some(expected));
     }

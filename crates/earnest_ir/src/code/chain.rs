@@ -1,5 +1,5 @@
 use crate::eval::OWN_SLOT;
-use crate::{Expr, Frame, Math, Op};
+use crate::{Expression, Frame, Math, Op};
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Value};
 
 #[derive(Clone, Copy, Debug)]
@@ -10,12 +10,12 @@ enum Leaf {
 }
 
 impl Leaf {
-    fn of(expr: &Expr) -> Option<Self> {
-        match expr {
-            Expr::Const(Value::Int(number)) => Some(Self::Int(*number)),
-            Expr::Field(index) => Some(Self::Field(*index)),
-            Expr::Local(slot) if slot & OWN_SLOT != 0 => None,
-            Expr::Local(slot) => Some(Self::Local(*slot)),
+    fn of(expression: &Expression) -> Option<Self> {
+        match expression {
+            Expression::Const(Value::Int(number)) => Some(Self::Int(*number)),
+            Expression::Field(index) => Some(Self::Field(*index)),
+            Expression::Local(slot) if slot & OWN_SLOT != 0 => None,
+            Expression::Local(slot) => Some(Self::Local(*slot)),
             _ => None,
         }
     }
@@ -216,11 +216,11 @@ impl Building {
         });
     }
 
-    fn part(&mut self, expr: &Expr) -> Option<Part> {
-        if let Some(leaf) = Leaf::of(expr) {
+    fn part(&mut self, expression: &Expression) -> Option<Part> {
+        if let Some(leaf) = Leaf::of(expression) {
             return Some(Part::Leaf(leaf));
         }
-        let Expr::Apply(op, arguments) = expr else {
+        let Expression::Apply(op, arguments) = expression else {
             return None;
         };
         match (op, arguments.as_slice()) {
@@ -239,7 +239,7 @@ impl Building {
         }
     }
 
-    fn math(&mut self, math: Math, left: &Expr, right: &Expr) -> Option<Part> {
+    fn math(&mut self, math: Math, left: &Expression, right: &Expression) -> Option<Part> {
         let first = self.part(left)?;
         let second = self.part(right)?;
         let (leaf, side) = match (first, second) {
@@ -260,11 +260,11 @@ impl Building {
         Some(Part::Computed)
     }
 
-    fn fitted(&mut self, inner: &Expr, ty: IntType) -> Option<Part> {
+    fn fitted(&mut self, inner: &Expression, ty: IntType) -> Option<Part> {
         self.bounded(inner, ty.lowest(), ty.highest())
     }
 
-    fn bounded(&mut self, inner: &Expr, lowest: i64, highest: i64) -> Option<Part> {
+    fn bounded(&mut self, inner: &Expression, lowest: i64, highest: i64) -> Option<Part> {
         let inner = self.part(inner)?;
         self.begin(inner)?;
         if matches!(inner, Part::Leaf(_)) {
@@ -278,12 +278,12 @@ impl Building {
 }
 
 impl Chain {
-    pub(super) fn of(expr: &Expr) -> Option<Self> {
+    pub(super) fn of(expression: &Expression) -> Option<Self> {
         let mut building = Building {
             start: None,
             links: Vec::new(),
         };
-        let Part::Computed = building.part(expr)? else {
+        let Part::Computed = building.part(expression)? else {
             return None;
         };
         Some(Self {

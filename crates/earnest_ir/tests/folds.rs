@@ -2,7 +2,7 @@
 //! fault, powers and runs of numbers. Each case is evaluated by the reference walk and by the
 //! prepared [`Code`], which must agree, and is checked against values worked out by hand.
 
-use earnest_ir::{Code, Expr, Fault, Frame, MapOp, Math, Op, SeqOp, SetOp, Shelf, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, MapOp, Math, Op, SeqOp, SetOp, Shelf, eval};
 use earnest_value::Value;
 
 const SLOTS: usize = 4;
@@ -11,25 +11,28 @@ const ITEM: usize = 1;
 
 struct Agreed(Result<Value, Fault>);
 
-fn agreed(expr: &Expr) -> Agreed {
+fn agreed(expression: &Expression) -> Agreed {
     let mut walked = Frame::new(&[], SLOTS);
-    let reference = eval(expr, &mut walked);
+    let reference = eval(expression, &mut walked);
     let mut prepared = Frame::new(&[], SLOTS);
-    let code = Code::new(expr.clone()).eval(&mut prepared);
-    assert_eq!(reference, code, "the walk and the code agree on {expr:?}");
+    let code = Code::new(expression.clone()).eval(&mut prepared);
+    assert_eq!(
+        reference, code,
+        "the walk and the code agree on {expression:?}"
+    );
     Agreed(reference)
 }
 
-fn both(expr: &Expr) -> Result<Value, Fault> {
-    agreed(expr).0
+fn both(expression: &Expression) -> Result<Value, Fault> {
+    agreed(expression).0
 }
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: &[Expr]) -> Expr {
-    Expr::Apply(op, arguments.to_vec())
+fn apply(op: Op, arguments: &[Expression]) -> Expression {
+    Expression::Apply(op, arguments.to_vec())
 }
 
 fn ints(numbers: &[i64]) -> Vec<Value> {
@@ -53,14 +56,14 @@ fn map_value(pairs: &[(i64, i64)]) -> Value {
     )
 }
 
-fn fold(source: Value, start: Expr, body: Expr) -> Expr {
+fn fold(source: Value, start: Expression, body: Expression) -> Expression {
     let shelf = match source {
         Value::Seq(_) => Shelf::Seq,
         _ => Shelf::Set,
     };
-    Expr::Fold {
+    Expression::Fold {
         shelf,
-        source: Box::new(Expr::Const(source)),
+        source: Box::new(Expression::Const(source)),
         start: Box::new(start),
         total: TOTAL,
         item: ITEM,
@@ -68,12 +71,12 @@ fn fold(source: Value, start: Expr, body: Expr) -> Expr {
     }
 }
 
-fn digits_after(total: Expr) -> Expr {
+fn digits_after(total: Expression) -> Expression {
     apply(
         Op::Math(Math::Add),
         &[
             apply(Op::Math(Math::Multiply), &[total, int(10)]),
-            Expr::Local(ITEM),
+            Expression::Local(ITEM),
         ],
     )
 }
@@ -83,7 +86,7 @@ fn a_fold_over_a_sequence_takes_the_items_in_order() {
     let answer = both(&fold(
         seq_value(&[1, 2, 3]),
         int(0),
-        digits_after(Expr::Local(TOTAL)),
+        digits_after(Expression::Local(TOTAL)),
     ));
     assert_eq!(answer, Ok(Value::Int(123)), "1, then 2, then 3");
 }
@@ -93,7 +96,7 @@ fn a_fold_over_a_set_takes_the_items_from_the_smallest() {
     let answer = both(&fold(
         set_value(&[3, 1, 2]),
         int(0),
-        digits_after(Expr::Local(TOTAL)),
+        digits_after(Expression::Local(TOTAL)),
     ));
     assert_eq!(answer, Ok(Value::Int(123)), "the set's order is ascending");
 }
@@ -106,11 +109,14 @@ fn a_fold_over_nothing_gives_its_start() {
 
 #[test]
 fn a_fold_that_adds_each_image_to_a_set_is_a_set_map() {
-    let image = apply(Op::Math(Math::Remainder), &[Expr::Local(ITEM), int(2)]);
+    let image = apply(
+        Op::Math(Math::Remainder),
+        &[Expression::Local(ITEM), int(2)],
+    );
     let answer = both(&fold(
         set_value(&[1, 2, 3]),
-        Expr::Const(set_value(&[])),
-        apply(Op::Set(SetOp::Add), &[Expr::Local(TOTAL), image]),
+        Expression::Const(set_value(&[])),
+        apply(Op::Set(SetOp::Add), &[Expression::Local(TOTAL), image]),
     ));
     assert_eq!(answer, Ok(set_value(&[0, 1])), "1 % 2, 2 % 2 and 3 % 2");
 }
@@ -120,16 +126,16 @@ fn a_fault_in_a_step_of_a_fold_is_the_folds_fault() {
     let answer = both(&fold(
         set_value(&[1, 0]),
         int(0),
-        apply(Op::Math(Math::Divide), &[int(6), Expr::Local(ITEM)]),
+        apply(Op::Math(Math::Divide), &[int(6), Expression::Local(ITEM)]),
     ));
     assert_eq!(answer, Err(Fault::Division), "6 / 0 is taken first");
 }
 
 #[test]
 fn a_fold_over_a_set_declared_a_sequence_is_of_the_wrong_kind() {
-    let declared = Expr::Fold {
+    let declared = Expression::Fold {
         shelf: Shelf::Seq,
-        source: Box::new(Expr::Const(set_value(&[1]))),
+        source: Box::new(Expression::Const(set_value(&[1]))),
         start: Box::new(int(0)),
         total: TOTAL,
         item: ITEM,
@@ -150,7 +156,7 @@ fn a_fold_over_a_number_is_of_the_wrong_kind() {
 
 #[test]
 fn a_must_get_gives_the_value_or_faults_on_a_missing_key() {
-    let map = Expr::Const(map_value(&[(1, 10)]));
+    let map = Expression::Const(map_value(&[(1, 10)]));
     let get = |key| both(&apply(Op::Map(MapOp::MustGet), &[map.clone(), int(key)]));
     assert_eq!(get(1), Ok(Value::Int(10)), "the key's value");
     assert_eq!(get(2), Err(Fault::Missing), "no value for 2");
@@ -158,7 +164,7 @@ fn a_must_get_gives_the_value_or_faults_on_a_missing_key() {
 
 #[test]
 fn a_replace_changes_a_present_key_and_faults_on_a_missing_one() {
-    let map = Expr::Const(map_value(&[(1, 10)]));
+    let map = Expression::Const(map_value(&[(1, 10)]));
     let replace = |key| {
         both(&apply(
             Op::Map(MapOp::Replace),
@@ -169,12 +175,12 @@ fn a_replace_changes_a_present_key_and_faults_on_a_missing_one() {
     assert_eq!(replace(2), Err(Fault::Missing), "2 is not a key");
 }
 
-fn on_seq(op: SeqOp, arguments: &[Expr]) -> Result<Value, Fault> {
+fn on_seq(op: SeqOp, arguments: &[Expression]) -> Result<Value, Fault> {
     both(&apply(Op::Seq(op), arguments))
 }
 
-fn seq(numbers: &[i64]) -> Expr {
-    Expr::Const(seq_value(numbers))
+fn seq(numbers: &[i64]) -> Expression {
+    Expression::Const(seq_value(numbers))
 }
 
 #[test]
@@ -290,15 +296,15 @@ fn the_new_faults_say_what_went_wrong() {
 
 #[test]
 fn a_fold_inside_a_binding_of_its_own_slots_reads_the_fold_values() {
-    let summed = Expr::Bind {
+    let summed = Expression::Bind {
         slot: TOTAL,
         value: Box::new(int(100)),
         body: Box::new(fold(
             seq_value(&[1, 2]),
-            Expr::Local(TOTAL),
+            Expression::Local(TOTAL),
             apply(
                 Op::Math(Math::Add),
-                &[Expr::Local(TOTAL), Expr::Local(ITEM)],
+                &[Expression::Local(TOTAL), Expression::Local(ITEM)],
             ),
         )),
     };

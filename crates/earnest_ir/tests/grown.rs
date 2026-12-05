@@ -3,7 +3,9 @@
 //! reference walk gives: the same value, the same fault at the same item, and the same answer
 //! when the total is not of the kind the step needs.
 
-use earnest_ir::{Code, Expr, Fault, Frame, MapOp, Math, Op, SeqOp, SetOp, Shelf, Sweep, eval};
+use earnest_ir::{
+    Code, Expression, Fault, Frame, MapOp, Math, Op, SeqOp, SetOp, Shelf, Sweep, eval,
+};
 use earnest_value::Value;
 use proptest::prelude::*;
 
@@ -13,12 +15,12 @@ const ITEM: usize = 1;
 const OUTER: usize = 2;
 const INPUT: usize = 3;
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn apply(op: Op, arguments: &[Expr]) -> Expr {
-    Expr::Apply(op, arguments.to_vec())
+fn apply(op: Op, arguments: &[Expression]) -> Expression {
+    Expression::Apply(op, arguments.to_vec())
 }
 
 fn ints(numbers: &[i64]) -> Vec<Value> {
@@ -33,8 +35,8 @@ fn seq_value(numbers: &[i64]) -> Value {
     Value::seq(ints(numbers))
 }
 
-fn fold(shelf: Shelf, source: Expr, start: Expr, body: Expr) -> Expr {
-    Expr::Fold {
+fn fold(shelf: Shelf, source: Expression, start: Expression, body: Expression) -> Expression {
+    Expression::Fold {
         shelf,
         source: Box::new(source),
         start: Box::new(start),
@@ -46,45 +48,48 @@ fn fold(shelf: Shelf, source: Expr, start: Expr, body: Expr) -> Expr {
 
 struct Agreed(Result<Value, Fault>);
 
-fn agreed(state: &[Value], input: &Value, expr: &Expr) -> Agreed {
+fn agreed(state: &[Value], input: &Value, expression: &Expression) -> Agreed {
     let run = |evaluate: &dyn Fn(&mut Frame<'_>) -> Result<Value, Fault>| {
         let mut frame = Frame::new(state, SLOTS);
         frame.put(INPUT, input.clone());
         evaluate(&mut frame)
     };
-    let reference = run(&|frame| eval(expr, frame));
-    let code = Code::new(expr.clone());
+    let reference = run(&|frame| eval(expression, frame));
+    let code = Code::new(expression.clone());
     let prepared = run(&|frame| code.eval(frame));
     assert_eq!(
         reference, prepared,
-        "the walk and the code agree on {expr:?}"
+        "the walk and the code agree on {expression:?}"
     );
-    let together = Code::together([expr.clone(), expr.clone()]);
+    let together = Code::together([expression.clone(), expression.clone()]);
     for code in &together {
         let twice = run(&|frame| code.eval(frame));
         assert_eq!(
             reference, twice,
-            "codes prepared together agree on {expr:?}"
+            "codes prepared together agree on {expression:?}"
         );
     }
     Agreed(reference)
 }
 
-fn alone(expr: &Expr) -> Result<Value, Fault> {
-    agreed(&[], &Value::Null, expr).0
+fn alone(expression: &Expression) -> Result<Value, Fault> {
+    agreed(&[], &Value::Null, expression).0
 }
 
-fn half_of_item() -> Expr {
-    apply(Op::Math(Math::Divide), &[Expr::Local(ITEM), int(2)])
+fn half_of_item() -> Expression {
+    apply(Op::Math(Math::Divide), &[Expression::Local(ITEM), int(2)])
 }
 
 #[test]
 fn a_set_map_adds_each_image_once() {
     let answer = alone(&fold(
         Shelf::Set,
-        Expr::Const(set_value(&[1, 2, 3, 4])),
-        Expr::Const(set_value(&[])),
-        apply(Op::Set(SetOp::Add), &[Expr::Local(TOTAL), half_of_item()]),
+        Expression::Const(set_value(&[1, 2, 3, 4])),
+        Expression::Const(set_value(&[])),
+        apply(
+            Op::Set(SetOp::Add),
+            &[Expression::Local(TOTAL), half_of_item()],
+        ),
     ));
     assert_eq!(answer, Ok(set_value(&[0, 1, 2])), "1/2, 2/2, 3/2 and 4/2");
 }
@@ -93,11 +98,11 @@ fn a_set_map_adds_each_image_once() {
 fn an_append_keeps_the_items_in_order() {
     let answer = alone(&fold(
         Shelf::Seq,
-        Expr::Const(seq_value(&[5, 3, 5])),
-        Expr::Const(seq_value(&[9])),
+        Expression::Const(seq_value(&[5, 3, 5])),
+        Expression::Const(seq_value(&[9])),
         apply(
             Op::Seq(SeqOp::Push),
-            &[Expr::Local(TOTAL), Expr::Local(ITEM)],
+            &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
     assert_eq!(
@@ -111,11 +116,15 @@ fn an_append_keeps_the_items_in_order() {
 fn a_map_by_puts_each_key_with_its_image() {
     let answer = alone(&fold(
         Shelf::Set,
-        Expr::Const(set_value(&[2, 4])),
-        Expr::Const(Value::map(std::collections::BTreeMap::new())),
+        Expression::Const(set_value(&[2, 4])),
+        Expression::Const(Value::map(std::collections::BTreeMap::new())),
         apply(
             Op::Map(MapOp::Set),
-            &[Expr::Local(TOTAL), Expr::Local(ITEM), half_of_item()],
+            &[
+                Expression::Local(TOTAL),
+                Expression::Local(ITEM),
+                half_of_item(),
+            ],
         ),
     ));
     let wanted = Value::map(
@@ -133,13 +142,13 @@ fn a_map_by_puts_each_key_with_its_image() {
 fn a_step_that_faults_on_an_item_is_the_folds_fault() {
     let answer = alone(&fold(
         Shelf::Seq,
-        Expr::Const(seq_value(&[1, 0])),
-        Expr::Const(seq_value(&[])),
+        Expression::Const(seq_value(&[1, 0])),
+        Expression::Const(seq_value(&[])),
         apply(
             Op::Seq(SeqOp::Push),
             &[
-                Expr::Local(TOTAL),
-                apply(Op::Math(Math::Divide), &[int(6), Expr::Local(ITEM)]),
+                Expression::Local(TOTAL),
+                apply(Op::Math(Math::Divide), &[int(6), Expression::Local(ITEM)]),
             ],
         ),
     ));
@@ -148,25 +157,25 @@ fn a_step_that_faults_on_an_item_is_the_folds_fault() {
 
 #[test]
 fn a_total_of_the_wrong_kind_faults_only_after_the_item_is_worked_out() {
-    let add_to = |start: Value, added: Expr| {
+    let add_to = |start: Value, added: Expression| {
         alone(&fold(
             Shelf::Set,
-            Expr::Const(set_value(&[0])),
-            Expr::Const(start),
-            apply(Op::Set(SetOp::Add), &[Expr::Local(TOTAL), added]),
+            Expression::Const(set_value(&[0])),
+            Expression::Const(start),
+            apply(Op::Set(SetOp::Add), &[Expression::Local(TOTAL), added]),
         ))
     };
     assert_eq!(
-        add_to(Value::Int(3), Expr::Local(ITEM)),
+        add_to(Value::Int(3), Expression::Local(ITEM)),
         Err(Fault::WrongKind),
         "a number is not a set"
     );
     assert_eq!(
-        add_to(Value::Null, Expr::Local(ITEM)),
+        add_to(Value::Null, Expression::Local(ITEM)),
         Err(Fault::NullRead),
         "null is read as a set"
     );
-    let dividing = apply(Op::Math(Math::Divide), &[int(1), Expr::Local(ITEM)]);
+    let dividing = apply(Op::Math(Math::Divide), &[int(1), Expression::Local(ITEM)]);
     assert_eq!(
         add_to(Value::Int(3), dividing),
         Err(Fault::Division),
@@ -178,11 +187,11 @@ fn a_total_of_the_wrong_kind_faults_only_after_the_item_is_worked_out() {
 fn a_total_of_the_wrong_kind_is_no_fault_when_there_is_no_item() {
     let answer = alone(&fold(
         Shelf::Seq,
-        Expr::Const(seq_value(&[])),
+        Expression::Const(seq_value(&[])),
         int(3),
         apply(
             Op::Seq(SeqOp::Push),
-            &[Expr::Local(TOTAL), Expr::Local(ITEM)],
+            &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
     assert_eq!(answer, Ok(Value::Int(3)), "no item, no step");
@@ -190,12 +199,12 @@ fn a_total_of_the_wrong_kind_is_no_fault_when_there_is_no_item() {
 
 #[test]
 fn a_step_that_reads_its_total_again_is_still_folded_item_by_item() {
-    let size = apply(Op::Set(SetOp::Size), &[Expr::Local(TOTAL)]);
+    let size = apply(Op::Set(SetOp::Size), &[Expression::Local(TOTAL)]);
     let answer = alone(&fold(
         Shelf::Set,
-        Expr::Const(set_value(&[7, 8, 9])),
-        Expr::Const(set_value(&[])),
-        apply(Op::Set(SetOp::Add), &[Expr::Local(TOTAL), size]),
+        Expression::Const(set_value(&[7, 8, 9])),
+        Expression::Const(set_value(&[])),
+        apply(Op::Set(SetOp::Add), &[Expression::Local(TOTAL), size]),
     ));
     assert_eq!(
         answer,
@@ -206,17 +215,17 @@ fn a_step_that_reads_its_total_again_is_still_folded_item_by_item() {
 
 #[test]
 fn a_start_that_another_part_still_holds_is_left_as_it_was() {
-    let start = Expr::Local(INPUT);
+    let start = Expression::Local(INPUT);
     let grown = fold(
         Shelf::Seq,
-        Expr::Const(seq_value(&[1, 2])),
+        Expression::Const(seq_value(&[1, 2])),
         start.clone(),
         apply(
             Op::Seq(SeqOp::Push),
-            &[Expr::Local(TOTAL), Expr::Local(ITEM)],
+            &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     );
-    let both = Expr::SeqOf(vec![grown, start]);
+    let both = Expression::SeqOf(vec![grown, start]);
     let answer = agreed(&[], &seq_value(&[0]), &both).0;
     assert_eq!(
         answer,
@@ -233,7 +242,7 @@ fn a_start_that_faults_comes_before_a_source_of_the_wrong_kind() {
         apply(Op::Math(Math::Divide), &[int(1), int(0)]),
         apply(
             Op::Set(SetOp::Add),
-            &[Expr::Local(TOTAL), Expr::Local(ITEM)],
+            &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
     assert_eq!(
@@ -265,25 +274,34 @@ fn any_small() -> impl Strategy<Value = Value> {
     ]
 }
 
-fn any_image() -> impl Strategy<Value = Expr> {
+fn any_image() -> impl Strategy<Value = Expression> {
     prop_oneof![
-        3 => Just(Expr::Local(ITEM)),
+        3 => Just(Expression::Local(ITEM)),
         2 => Just(half_of_item()),
-        2 => Just(apply(Op::Math(Math::Divide), &[int(2), Expr::Local(ITEM)])),
-        1 => Just(Expr::Local(OUTER)),
-        1 => Just(Expr::Local(INPUT)),
-        1 => Just(Expr::Field(0)),
-        1 => Just(apply(Op::Math(Math::Add), &[Expr::Local(ITEM), Expr::Local(OUTER)])),
-        1 => Just(apply(Op::Set(SetOp::Size), &[Expr::Local(TOTAL)])),
+        2 => Just(apply(Op::Math(Math::Divide), &[int(2), Expression::Local(ITEM)])),
+        1 => Just(Expression::Local(OUTER)),
+        1 => Just(Expression::Local(INPUT)),
+        1 => Just(Expression::Field(0)),
+        1 => Just(apply(Op::Math(Math::Add), &[Expression::Local(ITEM), Expression::Local(OUTER)])),
+        1 => Just(apply(Op::Set(SetOp::Size), &[Expression::Local(TOTAL)])),
     ]
 }
 
-fn grown(growth: Growth, shelf: Shelf, source: Expr, start: Expr, image: Expr) -> Expr {
-    let total = Expr::Local(TOTAL);
+fn grown(
+    growth: Growth,
+    shelf: Shelf,
+    source: Expression,
+    start: Expression,
+    image: Expression,
+) -> Expression {
+    let total = Expression::Local(TOTAL);
     let body = match growth {
         Growth::Add => apply(Op::Set(SetOp::Add), &[total, image]),
         Growth::Push => apply(Op::Seq(SeqOp::Push), &[total, image]),
-        Growth::Put => apply(Op::Map(MapOp::Set), &[total, Expr::Local(ITEM), image]),
+        Growth::Put => apply(
+            Op::Map(MapOp::Set),
+            &[total, Expression::Local(ITEM), image],
+        ),
     };
     fold(shelf, source, start, body)
 }
@@ -304,25 +322,25 @@ proptest! {
         inside_a_sweep in any::<bool>(),
     ) {
         let start = match start {
-            Value::Int(0) => Expr::Local(INPUT),
+            Value::Int(0) => Expression::Local(INPUT),
             Value::Int(-2) => apply(Op::Math(Math::Divide), &[int(1), int(0)]),
-            other => Expr::Const(other),
+            other => Expression::Const(other),
         };
-        let folded = grown(growth, shelf, Expr::Const(source), start, image);
-        let expr = if inside_a_sweep {
-            Expr::Sweep {
+        let folded = grown(growth, shelf, Expression::Const(source), start, image);
+        let expression = if inside_a_sweep {
+            Expression::Sweep {
                 sweep: Sweep::Filter,
                 shelf: Shelf::Seq,
                 slot: OUTER,
-                source: Box::new(Expr::Const(Value::seq(vec![outer, Value::Int(1)]))),
+                source: Box::new(Expression::Const(Value::seq(vec![outer, Value::Int(1)]))),
                 body: Box::new(apply(
                     Op::Differ,
-                    &[folded, Expr::Const(Value::Null)],
+                    &[folded, Expression::Const(Value::Null)],
                 )),
             }
         } else {
-            Expr::SeqOf(vec![folded.clone(), folded])
+            Expression::SeqOf(vec![folded.clone(), folded])
         };
-        let _ = agreed(&[field], &input, &expr);
+        let _ = agreed(&[field], &input, &expression);
     }
 }

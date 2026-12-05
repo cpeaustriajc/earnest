@@ -2,7 +2,7 @@ use crate::limits::asked;
 use crate::picks::{Cursor, Next, sets_of};
 use crate::store::{Decoder, RangeSlot, RowLayout, Store, hash_words};
 use earnest_ir::{
-    Action, Code, Expr, Fault, Flat, Frame, Input, Machine, Model, PackedTest, PackedUpdate,
+    Action, Code, Expression, Fault, Flat, Frame, Input, Machine, Model, PackedTest, PackedUpdate,
     Scalar, Slot, Spare, Wanted,
 };
 use earnest_value::Value;
@@ -1587,7 +1587,7 @@ mod tests {
     use super::{Asked, Base, Budget, Expand, FromRows, Move, Scratch, Successors, Whence, Width};
     use super::{Seen, chosen, input_count, told_apart_from_earlier, turn};
     use crate::store::{Lookup, Store};
-    use earnest_ir::{Action, Expr, Input};
+    use earnest_ir::{Action, Expression, Input};
     use earnest_ir::{
         Code, End, Fault, Field, Frame, Math, Model, Op, Order, Rule, SeqOp, View, eval, truth,
     };
@@ -1609,7 +1609,7 @@ mod tests {
             label: "acts".to_owned(),
             line: 1,
             inputs,
-            guard: Expr::Const(Value::Bool(true)).into(),
+            guard: Expression::Const(Value::Bool(true)).into(),
             updates: Vec::new(),
             slots: 2,
         }
@@ -1806,9 +1806,9 @@ mod tests {
         }
     }
 
-    fn acting(inputs: Vec<Input>, guard: Expr, updates: &[Option<Expr>]) -> Action {
-        let exprs = std::iter::once(guard).chain(updates.iter().flatten().cloned());
-        let mut codes = Code::together(exprs).into_iter();
+    fn acting(inputs: Vec<Input>, guard: Expression, updates: &[Option<Expression>]) -> Action {
+        let expressions = std::iter::once(guard).chain(updates.iter().flatten().cloned());
+        let mut codes = Code::together(expressions).into_iter();
         let guard = codes.next().expect("the guard comes first");
         let updates = updates
             .iter()
@@ -1825,24 +1825,24 @@ mod tests {
         }
     }
 
-    fn int(number: i64) -> Expr {
-        Expr::Const(Value::Int(number))
+    fn int(number: i64) -> Expression {
+        Expression::Const(Value::Int(number))
     }
 
-    fn yes() -> Expr {
-        Expr::Const(Value::Bool(true))
+    fn yes() -> Expression {
+        Expression::Const(Value::Bool(true))
     }
 
-    fn math(math: Math, left: Expr, right: Expr) -> Expr {
-        Expr::Apply(Op::Math(math), vec![left, right])
+    fn math(math: Math, left: Expression, right: Expression) -> Expression {
+        Expression::Apply(Op::Math(math), vec![left, right])
     }
 
-    fn plus(left: Expr, right: Expr) -> Expr {
+    fn plus(left: Expression, right: Expression) -> Expression {
         math(Math::Add, left, right)
     }
 
-    fn below(left: Expr, right: Expr) -> Expr {
-        Expr::Apply(Op::Order(Order::Less), vec![left, right])
+    fn below(left: Expression, right: Expression) -> Expression {
+        Expression::Apply(Op::Order(Order::Less), vec![left, right])
     }
 
     fn states() -> Vec<Vec<Value>> {
@@ -1918,7 +1918,7 @@ mod tests {
                     found.trouble.get_or_insert((whence, fault));
                     found.cut_short = true;
                 };
-                match truth(action.guard.expr(), &mut frame) {
+                match truth(action.guard.expression(), &mut frame) {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(fault) => {
@@ -1934,7 +1934,7 @@ mod tests {
                     let Some(update) = update else {
                         continue;
                     };
-                    match eval(update.expr(), &mut frame) {
+                    match eval(update.expression(), &mut frame) {
                         Ok(value) => {
                             if let Some(place) = next.get_mut(field) {
                                 *place = value;
@@ -1990,12 +1990,12 @@ mod tests {
         ]
     }
 
-    fn changed(how: Math, field: usize, number: i64) -> Expr {
-        math(how, Expr::Field(field), int(number))
+    fn changed(how: Math, field: usize, number: i64) -> Expression {
+        math(how, Expression::Field(field), int(number))
     }
 
-    fn bounded(op: Op, inner: Expr) -> Expr {
-        Expr::Apply(op, vec![inner])
+    fn bounded(op: Op, inner: Expression) -> Expression {
+        Expression::Apply(op, vec![inner])
     }
 
     #[test]
@@ -2063,16 +2063,16 @@ mod tests {
                     Some(bounded(Op::Fit(IntType::U8), changed(Math::Add, 1, 2))),
                 ],
             ),
-            ("x from y", [Some(plus(Expr::Field(1), int(1))), None]),
+            ("x from y", [Some(plus(Expression::Field(1), int(1))), None]),
         ];
-        let both_low = Expr::And(
-            Box::new(below(Expr::Field(0), int(5))),
-            Box::new(Expr::Apply(
+        let both_low = Expression::And(
+            Box::new(below(Expression::Field(0), int(5))),
+            Box::new(Expression::Apply(
                 Op::Order(Order::LessOrEqual),
-                vec![Expr::Field(1), int(3)],
+                vec![Expression::Field(1), int(3)],
             )),
         );
-        for guard in [yes(), below(Expr::Field(0), int(5)), both_low] {
+        for guard in [yes(), below(Expression::Field(0), int(5)), both_low] {
             for (case, updates) in &cases {
                 agrees_with_every_combination_worked_out(
                     case,
@@ -2090,8 +2090,8 @@ mod tests {
                 two_inputs(),
                 yes(),
                 &[
-                    Some(plus(Expr::Field(0), Expr::Local(SLOW))),
-                    Some(Expr::Local(FAST)),
+                    Some(plus(Expression::Field(0), Expression::Local(SLOW))),
+                    Some(Expression::Local(FAST)),
                 ],
             )],
         );
@@ -2104,7 +2104,10 @@ mod tests {
             vec![acting(
                 two_inputs(),
                 yes(),
-                &[Some(plus(Expr::Field(0), Expr::Local(FAST))), None],
+                &[
+                    Some(plus(Expression::Field(0), Expression::Local(FAST))),
+                    None,
+                ],
             )],
         );
     }
@@ -2117,8 +2120,8 @@ mod tests {
                 two_inputs(),
                 yes(),
                 &[
-                    Some(plus(Expr::Field(0), int(1))),
-                    Some(plus(Expr::Field(1), Expr::Local(FAST))),
+                    Some(plus(Expression::Field(0), int(1))),
+                    Some(plus(Expression::Field(1), Expression::Local(FAST))),
                 ],
             )],
         );
@@ -2130,12 +2133,12 @@ mod tests {
             "the guard reads b, x reads c, y reads b and c",
             vec![acting(
                 three_inputs(),
-                below(Expr::Local(SLOW), int(2)),
+                below(Expression::Local(SLOW), int(2)),
                 &[
-                    Some(plus(Expr::Field(0), Expr::Local(SLOWEST))),
+                    Some(plus(Expression::Field(0), Expression::Local(SLOWEST))),
                     Some(plus(
-                        plus(Expr::Field(1), Expr::Local(SLOW)),
-                        Expr::Local(SLOWEST),
+                        plus(Expression::Field(1), Expression::Local(SLOW)),
+                        Expression::Local(SLOWEST),
                     )),
                 ],
             )],
@@ -2144,17 +2147,20 @@ mod tests {
 
     #[test]
     fn an_update_that_reads_a_slot_the_guard_binds_gives_what_every_combination_gives() {
-        let guard = Expr::Bind {
+        let guard = Expression::Bind {
             slot: BOUND,
-            value: Box::new(plus(Expr::Local(FAST), Expr::Local(SLOW))),
-            body: Box::new(below(Expr::Local(BOUND), int(3))),
+            value: Box::new(plus(Expression::Local(FAST), Expression::Local(SLOW))),
+            body: Box::new(below(Expression::Local(BOUND), int(3))),
         };
         agrees_with_every_combination_worked_out(
             "the guard binds a + b, x reads it, y reads b",
             vec![acting(
                 two_inputs(),
                 guard,
-                &[Some(Expr::Local(BOUND)), Some(Expr::Local(SLOW))],
+                &[
+                    Some(Expression::Local(BOUND)),
+                    Some(Expression::Local(SLOW)),
+                ],
             )],
         );
     }
@@ -2167,8 +2173,12 @@ mod tests {
                 two_inputs(),
                 yes(),
                 &[
-                    Some(math(Math::Divide, Expr::Field(0), Expr::Local(SLOW))),
-                    Some(Expr::Local(FAST)),
+                    Some(math(
+                        Math::Divide,
+                        Expression::Field(0),
+                        Expression::Local(SLOW),
+                    )),
+                    Some(Expression::Local(FAST)),
                 ],
             )],
         );
@@ -2181,19 +2191,26 @@ mod tests {
             vec![acting(
                 three_inputs(),
                 below(
-                    math(Math::Divide, Expr::Field(1), Expr::Local(SLOWEST)),
+                    math(
+                        Math::Divide,
+                        Expression::Field(1),
+                        Expression::Local(SLOWEST),
+                    ),
                     int(50),
                 ),
-                &[Some(Expr::Local(FAST)), Some(Expr::Local(SLOW))],
+                &[Some(Expression::Local(FAST)), Some(Expression::Local(SLOW))],
             )],
         );
     }
 
     #[test]
     fn an_action_that_overwrites_a_slow_input_gives_what_every_combination_gives() {
-        let guard = Expr::Choose(
-            Box::new(Expr::Apply(Op::Equal, vec![Expr::Local(FAST), int(0)])),
-            Box::new(Expr::Bind {
+        let guard = Expression::Choose(
+            Box::new(Expression::Apply(
+                Op::Equal,
+                vec![Expression::Local(FAST), int(0)],
+            )),
+            Box::new(Expression::Bind {
                 slot: SLOW,
                 value: Box::new(int(7)),
                 body: Box::new(yes()),
@@ -2205,7 +2222,7 @@ mod tests {
             vec![acting(
                 two_inputs(),
                 guard,
-                &[Some(Expr::Local(FAST)), Some(Expr::Local(SLOW))],
+                &[Some(Expression::Local(FAST)), Some(Expression::Local(SLOW))],
             )],
         );
     }
@@ -2217,13 +2234,19 @@ mod tests {
             vec![
                 acting(
                     two_inputs(),
-                    below(Expr::Local(SLOW), int(2)),
-                    &[Some(plus(Expr::Field(0), Expr::Local(SLOW))), None],
+                    below(Expression::Local(SLOW), int(2)),
+                    &[
+                        Some(plus(Expression::Field(0), Expression::Local(SLOW))),
+                        None,
+                    ],
                 ),
                 acting(
                     three_inputs(),
                     yes(),
-                    &[None, Some(plus(Expr::Local(SLOW), Expr::Local(SLOWEST)))],
+                    &[
+                        None,
+                        Some(plus(Expression::Local(SLOW), Expression::Local(SLOWEST))),
+                    ],
                 ),
             ],
         );
@@ -2266,10 +2289,10 @@ mod tests {
                 yes(),
                 &[
                     Some(plus(
-                        plus(Expr::Field(0), Expr::Local(FAST)),
-                        Expr::Local(SLOW),
+                        plus(Expression::Field(0), Expression::Local(FAST)),
+                        Expression::Local(SLOW),
                     )),
-                    Some(plus(Expr::Field(1), Expr::Local(SLOW))),
+                    Some(plus(Expression::Field(1), Expression::Local(SLOW))),
                 ],
             )],
         );
@@ -2284,13 +2307,13 @@ mod tests {
                 yes(),
                 &[
                     Some(plus(
-                        plus(Expr::Field(0), Expr::Local(SLOWEST)),
-                        Expr::Local(FAST),
+                        plus(Expression::Field(0), Expression::Local(SLOWEST)),
+                        Expression::Local(FAST),
                     )),
                     Some(math(
                         Math::Multiply,
-                        Expr::Local(SLOW),
-                        Expr::Local(SLOWEST),
+                        Expression::Local(SLOW),
+                        Expression::Local(SLOWEST),
                     )),
                 ],
             )],
@@ -2306,12 +2329,12 @@ mod tests {
                 yes(),
                 &[
                     Some(plus(
-                        Expr::Field(0),
-                        math(Math::Multiply, Expr::Local(FAST), int(60)),
+                        Expression::Field(0),
+                        math(Math::Multiply, Expression::Local(FAST), int(60)),
                     )),
                     Some(math(
                         Math::Remainder,
-                        plus(Expr::Field(1), Expr::Local(SLOW)),
+                        plus(Expression::Field(1), Expression::Local(SLOW)),
                         int(2),
                     )),
                 ],
@@ -2329,7 +2352,7 @@ mod tests {
                 &[
                     Some(math(
                         Math::Remainder,
-                        plus(Expr::Local(FAST), Expr::Local(SLOW)),
+                        plus(Expression::Local(FAST), Expression::Local(SLOW)),
                         int(2),
                     )),
                     None,
@@ -2359,7 +2382,7 @@ mod tests {
         let actions = [acting(
             two_inputs(),
             yes(),
-            &[Some(Expr::Local(FAST)), Some(Expr::Local(SLOW))],
+            &[Some(Expression::Local(FAST)), Some(Expression::Local(SLOW))],
         )];
         for (model, told) in [
             (model_of(actions.to_vec()), super::SeenBy::WrittenCodes),
@@ -2577,15 +2600,15 @@ mod tests {
             near[self.seed.below(near.len())]
         }
 
-        fn number(&mut self, depth: usize) -> Expr {
+        fn number(&mut self, depth: usize) -> Expression {
             let Some(field) = self.whole() else {
                 return int(1);
             };
             if !self.locals.is_empty() && self.seed.below(4) == 0 {
-                return Expr::Local(self.locals[self.seed.below(self.locals.len())]);
+                return Expression::Local(self.locals[self.seed.below(self.locals.len())]);
             }
             match (depth, self.seed.below(5)) {
-                (0, _) | (_, 0 | 1) => Expr::Field(field),
+                (0, _) | (_, 0 | 1) => Expression::Field(field),
                 (_, 2) => int(self.constant(field)),
                 (_, 3) => math(
                     [Math::Add, Math::Subtract, Math::Divide][self.seed.below(3)],
@@ -2596,7 +2619,7 @@ mod tests {
             }
         }
 
-        fn test(&mut self, depth: usize) -> Expr {
+        fn test(&mut self, depth: usize) -> Expression {
             let choice = if depth == 0 {
                 self.seed.below(4)
             } else {
@@ -2604,32 +2627,32 @@ mod tests {
             };
             match choice {
                 7 => match self.of_kind(|domain| matches!(domain, Domain::Seq { .. })) {
-                    Some(field) => Expr::Apply(
+                    Some(field) => Expression::Apply(
                         Op::Order(Order::Less),
                         vec![
-                            Expr::Apply(Op::Seq(SeqOp::Size), vec![Expr::Field(field)]),
+                            Expression::Apply(Op::Seq(SeqOp::Size), vec![Expression::Field(field)]),
                             int(i64::try_from(self.seed.below(3)).expect("a small number")),
                         ],
                     ),
                     None => yes(),
                 },
                 8 => match self.whole() {
-                    Some(field) => Expr::Bind {
+                    Some(field) => Expression::Bind {
                         slot: BOUND,
                         value: Box::new(if self.seed.below(2) == 0 {
-                            plus(Expr::Field(field), int(1))
+                            plus(Expression::Field(field), int(1))
                         } else {
-                            math(Math::Divide, int(12), Expr::Field(field))
+                            math(Math::Divide, int(12), Expression::Field(field))
                         }),
-                        body: Box::new(Expr::Apply(
+                        body: Box::new(Expression::Apply(
                             Op::Order(Order::Greater),
-                            vec![Expr::Local(BOUND), int(self.constant(field))],
+                            vec![Expression::Local(BOUND), int(self.constant(field))],
                         )),
                     },
                     None => yes(),
                 },
                 0 => match self.whole() {
-                    Some(field) => Expr::Apply(
+                    Some(field) => Expression::Apply(
                         Op::Order(
                             [
                                 Order::Less,
@@ -2638,47 +2661,47 @@ mod tests {
                                 Order::GreaterOrEqual,
                             ][self.seed.below(4)],
                         ),
-                        vec![Expr::Field(field), int(self.constant(field))],
+                        vec![Expression::Field(field), int(self.constant(field))],
                     ),
                     None => yes(),
                 },
-                1 => Expr::Apply(
+                1 => Expression::Apply(
                     [Op::Equal, Op::Differ][self.seed.below(2)],
                     vec![self.number(1), self.number(1)],
                 ),
                 2 => match self.of_kind(|domain| matches!(domain, Domain::Bool)) {
-                    Some(field) => Expr::Field(field),
+                    Some(field) => Expression::Field(field),
                     None => yes(),
                 },
                 3 => match self.of_kind(|domain| matches!(domain, Domain::OneOf(_))) {
                     Some(field) => {
                         let all = samples(&self.fields[field].domain);
                         let value = all[self.seed.below(all.len())].clone();
-                        Expr::Apply(
+                        Expression::Apply(
                             [Op::Equal, Op::Differ][self.seed.below(2)],
-                            vec![Expr::Field(field), Expr::Const(value)],
+                            vec![Expression::Field(field), Expression::Const(value)],
                         )
                     }
                     None => yes(),
                 },
-                4 => Expr::And(
+                4 => Expression::And(
                     Box::new(self.test(depth - 1)),
                     Box::new(self.test(depth - 1)),
                 ),
-                5 => Expr::Or(
+                5 => Expression::Or(
                     Box::new(self.test(depth - 1)),
                     Box::new(self.test(depth - 1)),
                 ),
-                _ => Expr::Apply(Op::Not, vec![self.test(depth - 1)]),
+                _ => Expression::Apply(Op::Not, vec![self.test(depth - 1)]),
             }
         }
 
-        fn update(&mut self, into: usize) -> Expr {
+        fn update(&mut self, into: usize) -> Expression {
             match &self.fields[into].domain {
                 Domain::Bool => self.test(1),
                 Domain::Seq { .. } => match self.seed.below(3) {
-                    0 => Expr::Apply(Op::Seq(SeqOp::Shift), vec![Expr::Field(into)]),
-                    1 => Expr::SeqOf(Vec::new()),
+                    0 => Expression::Apply(Op::Seq(SeqOp::Shift), vec![Expression::Field(into)]),
+                    1 => Expression::SeqOf(Vec::new()),
                     _ => {
                         let item = samples(&self.fields[into].domain)
                             .into_iter()
@@ -2687,27 +2710,31 @@ mod tests {
                                 _ => None,
                             })
                             .unwrap_or(Value::Null);
-                        Expr::Apply(
+                        Expression::Apply(
                             Op::Seq(SeqOp::Push),
-                            vec![Expr::Field(into), Expr::Const(item)],
+                            vec![Expression::Field(into), Expression::Const(item)],
                         )
                     }
                 },
                 Domain::OneOf(values) => {
                     let values = values.clone();
                     if self.seed.below(2) == 0 {
-                        Expr::Const(values[self.seed.below(values.len())].clone())
+                        Expression::Const(values[self.seed.below(values.len())].clone())
                     } else {
-                        Expr::Choose(
+                        Expression::Choose(
                             Box::new(self.test(1)),
-                            Box::new(Expr::Const(values[self.seed.below(values.len())].clone())),
-                            Box::new(Expr::Const(values[self.seed.below(values.len())].clone())),
+                            Box::new(Expression::Const(
+                                values[self.seed.below(values.len())].clone(),
+                            )),
+                            Box::new(Expression::Const(
+                                values[self.seed.below(values.len())].clone(),
+                            )),
                         )
                     }
                 }
                 _ => match self.seed.below(4) {
-                    0 => plus(Expr::Field(into), int(1)),
-                    1 => math(Math::Subtract, Expr::Field(into), int(1)),
+                    0 => plus(Expression::Field(into), int(1)),
+                    1 => math(Math::Subtract, Expression::Field(into), int(1)),
                     2 => int(self.constant(into)),
                     _ => self.number(2),
                 },
@@ -2725,7 +2752,7 @@ mod tests {
             };
             self.locals = inputs.iter().map(|each| each.slot).collect();
             let guard = self.test(2);
-            let updates: Vec<Option<Expr>> = (0..self.fields.len())
+            let updates: Vec<Option<Expression>> = (0..self.fields.len())
                 .map(|into| (self.seed.below(3) == 0).then(|| self.update(into)))
                 .collect();
             self.locals.clear();
@@ -2823,8 +2850,11 @@ mod tests {
         );
     }
 
-    fn ranged(order: Order, field: usize, number: i64) -> Expr {
-        Expr::Apply(Op::Order(order), vec![Expr::Field(field), int(number)])
+    fn ranged(order: Order, field: usize, number: i64) -> Expression {
+        Expression::Apply(
+            Op::Order(order),
+            vec![Expression::Field(field), int(number)],
+        )
     }
 
     fn agrees_from_rows(case: &str, model: &Model, states: &[Vec<Value>]) {
@@ -2850,26 +2880,32 @@ mod tests {
      {
         let faulting = acting(
             Vec::new(),
-            Expr::Apply(
+            Expression::Apply(
                 Op::Order(Order::Less),
-                vec![math(Math::Divide, int(10), Expr::Field(1)), int(3)],
+                vec![math(Math::Divide, int(10), Expression::Field(1)), int(3)],
             ),
-            &[Some(plus(Expr::Field(0), int(1))), None],
+            &[Some(plus(Expression::Field(0), int(1))), None],
         );
         let up_to_the_top = acting(
             Vec::new(),
             ranged(Order::Less, 0, 99),
-            &[Some(plus(Expr::Field(0), int(1))), Some(Expr::Field(0))],
+            &[
+                Some(plus(Expression::Field(0), int(1))),
+                Some(Expression::Field(0)),
+            ],
         );
         let past_the_top = acting(
             Vec::new(),
             yes(),
-            &[None, Some(plus(Expr::Field(1), int(1)))],
+            &[None, Some(plus(Expression::Field(1), int(1)))],
         );
         let below_the_bottom = acting(
             Vec::new(),
             ranged(Order::Greater, 1, 49),
-            &[Some(math(Math::Subtract, Expr::Field(0), int(1))), None],
+            &[
+                Some(math(Math::Subtract, Expression::Field(0), int(1))),
+                None,
+            ],
         );
         let beyond_32_bits = acting(
             Vec::new(),
@@ -2877,7 +2913,7 @@ mod tests {
             &[
                 Some(math(
                     Math::Subtract,
-                    plus(Expr::Field(0), int(1 << 40)),
+                    plus(Expression::Field(0), int(1 << 40)),
                     int(1 << 40),
                 )),
                 None,
@@ -2902,7 +2938,10 @@ mod tests {
             model.ends = vec![End {
                 id: "top".to_owned(),
                 says: "x is at the top".to_owned(),
-                when: Code::new(Expr::Apply(Op::Equal, vec![Expr::Field(0), int(99)])),
+                when: Code::new(Expression::Apply(
+                    Op::Equal,
+                    vec![Expression::Field(0), int(99)],
+                )),
                 slots: SEARCH_SLOTS,
             }];
             agrees_from_rows(case, &model, &wheel_states());

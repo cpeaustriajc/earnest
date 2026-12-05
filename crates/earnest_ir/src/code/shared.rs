@@ -1,6 +1,6 @@
 use super::canon::{INPUT_TOKEN, INPUT_TOKENS};
 use super::val::Val;
-use crate::Expr;
+use crate::Expression;
 use crate::eval::NO_UNIT;
 use crate::parts::{Binder, Binders, Scope};
 use rustc_hash::FxHashMap;
@@ -41,12 +41,12 @@ pub(super) struct Recall {
 }
 
 impl Shared {
-    pub(super) fn of(exprs: &[Expr]) -> Self {
-        Self::of_each(&exprs.iter())
+    pub(super) fn of(expressions: &[Expression]) -> Self {
+        Self::of_each(&expressions.iter())
     }
 
-    fn of_each<'e>(exprs: &(impl Iterator<Item = &'e Expr> + Clone)) -> Self {
-        let binders = Binders::of(exprs.clone());
+    fn of_each<'e>(expressions: &(impl Iterator<Item = &'e Expression> + Clone)) -> Self {
+        let binders = Binders::of(expressions.clone());
         let mut shared = Self {
             unit: NEXT_UNIT.fetch_add(1, Ordering::Relaxed),
             kinds: binders
@@ -63,16 +63,19 @@ impl Shared {
             forms: RefCell::default(),
         };
         let mut scope = Scope::default();
-        while exprs.clone().any(|expr| shared.narrowed(expr, &mut scope)) {}
+        while expressions
+            .clone()
+            .any(|expression| shared.narrowed(expression, &mut scope))
+        {}
         shared
     }
 
-    pub(super) fn across(groups: &[Vec<Expr>]) -> Self {
-        let exprs = groups.iter().flatten();
-        let mut shared = Self::of_each(&exprs);
+    pub(super) fn across(groups: &[Vec<Expression>]) -> Self {
+        let expressions = groups.iter().flatten();
+        let mut shared = Self::of_each(&expressions);
         shared.set = NEXT_UNIT.fetch_add(1, Ordering::Relaxed);
-        let binders = Binders::of(exprs);
-        let values: FxHashMap<usize, &Expr> = binders
+        let binders = Binders::of(expressions);
+        let values: FxHashMap<usize, &Expression> = binders
             .of_slot()
             .filter(|(slot, _)| shared.steady(*slot))
             .filter_map(|(slot, all)| match all.first() {
@@ -139,7 +142,7 @@ impl Shared {
         self.steady(slot) && self.repeated.get(&slot).copied().unwrap_or(false)
     }
 
-    pub(super) fn form_of(&self, slot: usize, value: &Expr) -> Arc<Val> {
+    pub(super) fn form_of(&self, slot: usize, value: &Expression) -> Arc<Val> {
         if !self.steady(slot) {
             return Arc::new(Val::of(value, self));
         }
@@ -161,9 +164,9 @@ impl Shared {
             .is_some_and(|kind| *kind != Kind::Unbound)
     }
 
-    fn narrowed(&mut self, expr: &Expr, scope: &mut Scope) -> bool {
-        match expr {
-            Expr::Bind { slot, value, body } => {
+    fn narrowed(&mut self, expression: &Expression, scope: &mut Scope) -> bool {
+        match expression {
+            Expression::Bind { slot, value, body } => {
                 let mut changed = false;
                 if self.steady(*slot) && !self.settles(value, scope, &mut Scope::default()) {
                     if let Some(kind) = self.kinds.get_mut(slot) {
@@ -177,7 +180,7 @@ impl Shared {
                 scope.close();
                 changed
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 slot, source, body, ..
             } => {
                 let mut changed = self.narrowed(source, scope);
@@ -186,7 +189,7 @@ impl Shared {
                 scope.close();
                 changed
             }
-            Expr::Fold {
+            Expression::Fold {
                 source,
                 start,
                 total,
@@ -205,20 +208,20 @@ impl Shared {
             }
             _ => {
                 let mut changed = false;
-                expr.each_part(&mut |part| changed |= self.narrowed(part, scope));
+                expression.each_part(&mut |part| changed |= self.narrowed(part, scope));
                 changed
             }
         }
     }
 
-    fn settles(&self, expr: &Expr, scope: &mut Scope, looping: &mut Scope) -> bool {
-        match expr {
-            Expr::Local(slot) => {
+    fn settles(&self, expression: &Expression, scope: &mut Scope, looping: &mut Scope) -> bool {
+        match expression {
+            Expression::Local(slot) => {
                 looping.holds(*slot)
                     || !self.bound(*slot)
                     || (self.steady(*slot) && scope.holds(*slot))
             }
-            Expr::Bind { slot, value, body } => {
+            Expression::Bind { slot, value, body } => {
                 if !self.steady(*slot) || !self.settles(value, scope, looping) {
                     return false;
                 }
@@ -227,7 +230,7 @@ impl Shared {
                 scope.close();
                 settles
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 slot, source, body, ..
             } => {
                 if !self.settles(source, scope, looping) {
@@ -238,7 +241,7 @@ impl Shared {
                 looping.close();
                 settles
             }
-            Expr::Fold {
+            Expression::Fold {
                 source,
                 start,
                 total,
@@ -258,7 +261,7 @@ impl Shared {
             }
             _ => {
                 let mut settles = true;
-                expr.each_part(&mut |part| settles &= self.settles(part, scope, looping));
+                expression.each_part(&mut |part| settles &= self.settles(part, scope, looping));
                 settles
             }
         }
@@ -287,17 +290,20 @@ fn repeated(all: &[Binder<'_>]) -> bool {
     }
 }
 
-fn holds_a_loop(expr: &Expr) -> bool {
-    if matches!(expr, Expr::Sweep { .. } | Expr::Fold { .. }) {
+fn holds_a_loop(expression: &Expression) -> bool {
+    if matches!(
+        expression,
+        Expression::Sweep { .. } | Expression::Fold { .. }
+    ) {
         return true;
     }
     let mut found = false;
-    expr.each_part(&mut |part| found |= holds_a_loop(part));
+    expression.each_part(&mut |part| found |= holds_a_loop(part));
     found
 }
 
 struct Walk<'w, 'e> {
-    values: &'w FxHashMap<usize, &'e Expr>,
+    values: &'w FxHashMap<usize, &'e Expression>,
     binders: &'w Binders<'e>,
 }
 
@@ -315,8 +321,12 @@ impl Walk<'_, '_> {
         found
     }
 
-    fn inputs_in(&self, expr: &Expr, read: &mut FxHashMap<usize, Option<u64>>) -> Option<u64> {
-        if let Expr::Local(slot) = expr {
+    fn inputs_in(
+        &self,
+        expression: &Expression,
+        read: &mut FxHashMap<usize, Option<u64>>,
+    ) -> Option<u64> {
+        if let Expression::Local(slot) = expression {
             let token = slot.wrapping_sub(INPUT_TOKEN);
             return if token < INPUT_TOKENS {
                 Some(1_u64 << token)
@@ -329,7 +339,7 @@ impl Walk<'_, '_> {
             };
         }
         let mut found = Some(0_u64);
-        expr.each_part(&mut |part| {
+        expression.each_part(&mut |part| {
             found = found
                 .zip(self.inputs_in(part, read))
                 .map(|(one, other)| one | other);
@@ -342,41 +352,47 @@ impl Walk<'_, '_> {
 mod tests {
     use super::{Shared, Val};
     use crate::code::Code;
-    use crate::{Expr, Frame, Math, Op, Order};
+    use crate::{Expression, Frame, Math, Op, Order};
     use earnest_value::Value;
     use std::sync::Arc;
 
     const SLOT: usize = 5;
 
-    fn bound(value: Expr, body: Expr) -> Expr {
-        Expr::Bind {
+    fn bound(value: Expression, body: Expression) -> Expression {
+        Expression::Bind {
             slot: SLOT,
             value: Box::new(value),
             body: Box::new(body),
         }
     }
 
-    fn compared(order: Order, number: i64) -> Expr {
-        Expr::Apply(
+    fn compared(order: Order, number: i64) -> Expression {
+        Expression::Apply(
             Op::Order(order),
-            vec![Expr::Local(SLOT), Expr::Const(Value::Int(number))],
+            vec![
+                Expression::Local(SLOT),
+                Expression::Const(Value::Int(number)),
+            ],
         )
     }
 
-    fn equal(number: i64) -> Expr {
-        Expr::Apply(
+    fn equal(number: i64) -> Expression {
+        Expression::Apply(
             Op::Equal,
-            vec![Expr::Local(SLOT), Expr::Const(Value::Int(number))],
+            vec![
+                Expression::Local(SLOT),
+                Expression::Const(Value::Int(number)),
+            ],
         )
     }
 
     #[test]
     fn a_slot_bound_to_one_value_at_two_places_has_one_prepared_value() {
-        let value = Expr::Apply(
+        let value = Expression::Apply(
             Op::Math(Math::Add),
-            vec![Expr::Field(0), Expr::Const(Value::Int(1))],
+            vec![Expression::Field(0), Expression::Const(Value::Int(1))],
         );
-        let twice = Expr::And(
+        let twice = Expression::And(
             Box::new(bound(value.clone(), compared(Order::Greater, 0))),
             Box::new(bound(value, compared(Order::Less, 9))),
         );
@@ -396,9 +412,9 @@ mod tests {
 
     #[test]
     fn a_slot_bound_to_other_values_at_two_places_reads_each_value_where_it_is_bound() {
-        let both = Expr::And(
-            Box::new(bound(Expr::Const(Value::Int(1)), equal(1))),
-            Box::new(bound(Expr::Const(Value::Int(2)), equal(2))),
+        let both = Expression::And(
+            Box::new(bound(Expression::Const(Value::Int(1)), equal(1))),
+            Box::new(bound(Expression::Const(Value::Int(2)), equal(2))),
         );
         let state = [Value::Int(0)];
         assert_eq!(
@@ -411,14 +427,14 @@ mod tests {
     #[test]
     fn two_slots_each_bound_to_one_value_keep_a_prepared_value_each() {
         let other = SLOT + 1;
-        let both = Expr::And(
-            Box::new(bound(Expr::Field(0), equal(0))),
-            Box::new(Expr::Bind {
+        let both = Expression::And(
+            Box::new(bound(Expression::Field(0), equal(0))),
+            Box::new(Expression::Bind {
                 slot: other,
-                value: Box::new(Expr::Const(Value::Int(7))),
-                body: Box::new(Expr::Apply(
+                value: Box::new(Expression::Const(Value::Int(7))),
+                body: Box::new(Expression::Apply(
                     Op::Equal,
-                    vec![Expr::Local(other), Expr::Const(Value::Int(7))],
+                    vec![Expression::Local(other), Expression::Const(Value::Int(7))],
                 )),
             }),
         );
@@ -444,11 +460,11 @@ mod tests {
     #[test]
     fn groups_that_bind_one_slot_to_their_own_inputs_read_their_own_inputs() {
         let (first_input, second_input) = (1, 2);
-        let of_input = |input: usize| Expr::Bind {
+        let of_input = |input: usize| Expression::Bind {
             slot: SLOT,
-            value: Box::new(Expr::Apply(
+            value: Box::new(Expression::Apply(
                 Op::Math(Math::Add),
-                vec![Expr::Local(input), Expr::Const(Value::Int(1))],
+                vec![Expression::Local(input), Expression::Const(Value::Int(1))],
             )),
             body: Box::new(equal(2)),
         };

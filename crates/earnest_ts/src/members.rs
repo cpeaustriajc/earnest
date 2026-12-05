@@ -76,8 +76,8 @@ struct StateFunction {
     text: String,
 }
 
-fn without_parentheses<'p, 'a>(expr: &'p Expression<'a>) -> &'p Expression<'a> {
-    match expr {
+fn without_parentheses<'p, 'a>(expression: &'p Expression<'a>) -> &'p Expression<'a> {
+    match expression {
         Expression::ParenthesizedExpression(inner) => without_parentheses(&inner.expression),
         other => other,
     }
@@ -135,12 +135,16 @@ impl Reader<'_> {
     }
 
     pub(crate) fn sentence(&mut self, wrapped: &Expression<'_>) -> String {
-        let expr = bare(wrapped);
-        if let TermKind::Text(text) = self.term(expr).kind {
+        let expression = bare(wrapped);
+        if let TermKind::Text(text) = self.term(expression).kind {
             text
         } else {
-            let before = self.quoted(expr.span());
-            self.refuse(expr.span().start, &before, "text in quotes is needed here");
+            let before = self.quoted(expression.span());
+            self.refuse(
+                expression.span().start,
+                &before,
+                "text in quotes is needed here",
+            );
             String::new()
         }
     }

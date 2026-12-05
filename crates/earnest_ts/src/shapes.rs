@@ -47,9 +47,9 @@ impl Reader<'_> {
     }
 
     pub(crate) fn shape(&mut self, wrapped: &Expression<'_>) -> Shape {
-        let expr = bare(wrapped);
-        let place = self.place(expr.span().start);
-        if self.too_deep(expr.span()) {
+        let expression = bare(wrapped);
+        let place = self.place(expression.span().start);
+        if self.too_deep(expression.span()) {
             return Shape {
                 place,
                 kind: ShapeKind::Bool,
@@ -57,22 +57,22 @@ impl Reader<'_> {
             };
         }
         self.depth = self.depth.saturating_add(1);
-        let found = self.shape_of(expr, place);
+        let found = self.shape_of(expression, place);
         self.depth = self.depth.saturating_sub(1);
         found
     }
 
-    fn shape_of(&mut self, expr: &Expression<'_>, place: Place) -> Shape {
-        match expr {
+    fn shape_of(&mut self, expression: &Expression<'_>, place: Place) -> Shape {
+        match expression {
             Expression::Identifier(name) => match self.named_shape(&name.name) {
                 Some(found) => Shape {
                     place,
                     ..found.clone()
                 },
-                None => self.no_shape(expr),
+                None => self.no_shape(expression),
             },
-            Expression::CallExpression(call) => self.declared(call, expr, place),
-            _ => self.no_shape(expr),
+            Expression::CallExpression(call) => self.declared(call, expression, place),
+            _ => self.no_shape(expression),
         }
     }
 
@@ -116,11 +116,11 @@ impl Reader<'_> {
         &mut self,
         wrapped: &'p Expression<'a>,
     ) -> Vec<(String, u32, &'p Expression<'a>)> {
-        let expr = bare(wrapped);
-        let Expression::ObjectExpression(object) = expr else {
-            let written = self.quoted(expr.span());
+        let expression = bare(wrapped);
+        let Expression::ObjectExpression(object) = expression else {
+            let written = self.quoted(expression.span());
             self.refuse(
-                expr.span().start,
+                expression.span().start,
                 &written,
                 "an object written as `{ name: value }` is needed here",
             );
@@ -160,15 +160,15 @@ impl Reader<'_> {
             .map(|(_, shape)| shape)
     }
 
-    fn no_shape(&mut self, expr: &Expression<'_>) -> Shape {
-        let written = self.quoted(expr.span());
+    fn no_shape(&mut self, expression: &Expression<'_>) -> Shape {
+        let written = self.quoted(expression.span());
         self.refuse(
-            expr.span().start,
+            expression.span().start,
             &written,
             "a declaration from the library is needed here, such as `m.enum([...])`",
         );
         Shape {
-            place: self.place(expr.span().start),
+            place: self.place(expression.span().start),
             kind: ShapeKind::Bool,
             initial: None,
         }
@@ -177,11 +177,11 @@ impl Reader<'_> {
     fn declared(
         &mut self,
         call: &CallExpression<'_>,
-        expr: &Expression<'_>,
+        expression: &Expression<'_>,
         place: Place,
     ) -> Shape {
         let Expression::StaticMemberExpression(member) = bare(&call.callee) else {
-            return self.no_shape(expr);
+            return self.no_shape(expression);
         };
         let property = member.property.name.as_str();
         if let Expression::Identifier(root) = bare(&member.object)
@@ -220,7 +220,7 @@ impl Reader<'_> {
                     initial,
                 }
             }
-            _ => self.no_shape(expr),
+            _ => self.no_shape(expression),
         }
     }
 

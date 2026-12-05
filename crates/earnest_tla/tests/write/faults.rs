@@ -1,10 +1,10 @@
 use crate::build::{bind, body_of, both, choose, either, int, null, one, two, yes};
 use crate::ops::{Stage, stage};
-use earnest_ir::{Expr, Math, Op, Order, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Op, Order, Shelf, Sweep};
 use earnest_tla::Invariants;
 use earnest_value::{IntType, Value};
 
-fn asked_first(mut stage: Stage, guard: Expr) -> String {
+fn asked_first(mut stage: Stage, guard: Expression) -> String {
     stage.sketch.action("act", guard, &[]);
     let module = stage.sketch.written().module;
     body_of(&module, "Action_act")
@@ -13,15 +13,15 @@ fn asked_first(mut stage: Stage, guard: Expr) -> String {
         .unwrap_or_else(|| panic!("the action has a guard line: {module}"))
 }
 
-fn present(stage: &Stage) -> Expr {
+fn present(stage: &Stage) -> Expression {
     one(Op::Unwrap, &stage.maybe)
 }
 
-fn above_zero(value: &Expr) -> Expr {
+fn above_zero(value: &Expression) -> Expression {
     two(Op::Order(Order::Greater), value, int(0))
 }
 
-fn halves(value: &Expr) -> Expr {
+fn halves(value: &Expression) -> Expression {
     two(Op::Math(Math::Remainder), value, int(2))
 }
 
@@ -126,7 +126,7 @@ fn a_choice_with_a_test_that_can_fault_asks_about_the_test_first() {
 #[test]
 fn a_bound_value_is_asked_about_even_when_the_body_cannot_fault() {
     let stage = stage();
-    let guard = bind(0, present(&stage), above_zero(&Expr::Local(0)));
+    let guard = bind(0, present(&stage), above_zero(&Expression::Local(0)));
     assert_eq!(
         asked_first(stage, guard),
         "IF InRange /\\ (maybe # <<>>) /\\ (LET local == maybe[1] IN (local > 0))"
@@ -139,7 +139,7 @@ fn a_body_that_can_fault_is_asked_about_with_the_value_bound() {
     let guard = bind(
         0,
         stage.number.clone(),
-        two(Op::Equal, &halves(&Expr::Local(0)), int(0)),
+        two(Op::Equal, &halves(&Expression::Local(0)), int(0)),
     );
     assert_eq!(
         asked_first(stage, guard),
@@ -155,12 +155,12 @@ fn a_test_over_a_set_of_numbers_is_asked_about_until_an_item_decides() {
         Op::Equal,
         &two(
             Op::Math(Math::Remainder),
-            &Expr::Local(0),
+            &Expression::Local(0),
             stage.number.clone(),
         ),
         int(0),
     );
-    let guard = Expr::Sweep {
+    let guard = Expression::Sweep {
         sweep: Sweep::Some,
         shelf: Shelf::Set,
         slot: 0,
@@ -183,16 +183,19 @@ fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
         Op::Equal,
         &two(
             Op::Math(Math::Remainder),
-            &Expr::Local(0),
+            &Expression::Local(0),
             stage.number.clone(),
         ),
         int(0),
     );
-    let guard = Expr::Sweep {
+    let guard = Expression::Sweep {
         sweep: Sweep::Every,
         shelf: Shelf::Seq,
         slot: 0,
-        source: Box::new(Expr::Const(Value::seq(vec![Value::Int(3), Value::Int(1)]))),
+        source: Box::new(Expression::Const(Value::seq(vec![
+            Value::Int(3),
+            Value::Int(1),
+        ]))),
         body: Box::new(divides),
     };
     assert_eq!(
@@ -209,10 +212,10 @@ fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
 fn the_parts_of_a_built_value_are_asked_about() {
     let mut stage = stage();
     let symbol_x = stage.sketch.sym("x");
-    let record = Expr::Record(vec![(symbol_x, present(&stage))]);
-    let read = Expr::Get(Box::new(record), symbol_x);
-    let listed = Expr::SeqOf(vec![read, halves(&stage.number)]);
-    let guard = two(Op::Equal, &listed, Expr::SeqOf(Vec::new()));
+    let record = Expression::Record(vec![(symbol_x, present(&stage))]);
+    let read = Expression::Get(Box::new(record), symbol_x);
+    let listed = Expression::SeqOf(vec![read, halves(&stage.number)]);
+    let guard = two(Op::Equal, &listed, Expression::SeqOf(Vec::new()));
     assert_eq!(
         asked_first(stage, guard),
         "IF InRange /\\ ((maybe # <<>>) /\\ ((n >= 0) /\\ (2 >= 1))) /\\ \
@@ -353,7 +356,7 @@ fn the_second_invariant_of_a_rule_gets_a_name_nothing_else_has() {
     );
 }
 
-fn one_less(stage: &Stage, ty: IntType) -> Expr {
+fn one_less(stage: &Stage, ty: IntType) -> Expression {
     let less = two(Op::Math(Math::Subtract), &stage.number, int(1));
     two(
         Op::Order(Order::LessOrEqual),

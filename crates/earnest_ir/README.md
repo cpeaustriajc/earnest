@@ -3,8 +3,8 @@
 The typed expression language, its evaluator and the checked model.
 
 - `Model` is a model after lowering: fields with finite domains and start values, and actions,
-  rules and ends whose conditions are `Expr`s.
-- `Expr` reads state fields by position and local values by slot, so evaluating one needs no
+  rules and ends whose conditions are `Expression`s.
+- `Expression` reads state fields by position and local values by slot, so evaluating one needs no
   lookup by name.
 - `eval` gives an expression's value in one state, and `truth` its value as a condition. Both
   give a `Fault` when there is none: a read of `null`, a number too large to hold, a remainder of

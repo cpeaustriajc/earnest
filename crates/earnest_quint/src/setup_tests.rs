@@ -428,6 +428,6 @@ fn a_literal_past_two_to_the_63_is_read_as_written() {
     let source = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
     let read = crate::read_located("big", &source, &Runs::None)
         .unwrap_or_else(|refused| panic!("a literal beyond 64 bits is read: {refused:?}"));
-    let below = format!("{:?}", read.rules[0].holds.expr());
+    let below = format!("{:?}", read.rules[0].holds.expression());
     assert!(below.contains("18446744073709551615"), "{below}");
 }

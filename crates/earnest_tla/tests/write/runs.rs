@@ -1,9 +1,9 @@
 use crate::build::{Sketch, int, two, yes};
-use earnest_ir::{Code, Eventually, Expr, Math, Model, Op, Order, Setup};
+use earnest_ir::{Code, Eventually, Expression, Math, Model, Op, Order, Setup};
 use earnest_tla::{Files, Property, write};
 use earnest_value::Value;
 
-fn rule(id: &str, after: Option<Expr>, reaches: Expr) -> Eventually {
+fn rule(id: &str, after: Option<Expression>, reaches: Expression) -> Eventually {
     Eventually {
         id: id.to_owned(),
         says: format!("{id} comes"),
@@ -15,18 +15,18 @@ fn rule(id: &str, after: Option<Expr>, reaches: Expr) -> Eventually {
     }
 }
 
-fn kettle() -> (Sketch, Expr, Expr) {
+fn kettle() -> (Sketch, Expression, Expression) {
     let mut sketch = Sketch::new("Kettle");
     let heat = sketch.number("heat", 0, 2, 0);
     let on = sketch.field("on", earnest_value::Domain::Bool, vec![Value::Bool(false)]);
     sketch.action(
         "press",
-        Expr::Apply(Op::Not, vec![on.clone()]),
+        Expression::Apply(Op::Not, vec![on.clone()]),
         &[(&on, yes())],
     );
     sketch.action(
         "warm",
-        Expr::And(
+        Expression::And(
             Box::new(on.clone()),
             Box::new(two(Op::Order(Order::Less), &heat, int(2))),
         ),
@@ -36,7 +36,7 @@ fn kettle() -> (Sketch, Expr, Expr) {
     (sketch, heat, on)
 }
 
-fn with_runs(sketch: Sketch, heat: &Expr, on: &Expr) -> Model {
+fn with_runs(sketch: Sketch, heat: &Expression, on: &Expression) -> Model {
     let mut model = sketch.model();
     model.runs.fair = vec![1];
     model.runs.eventually = vec![

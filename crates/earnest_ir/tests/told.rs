@@ -4,7 +4,9 @@
 //! width. Fixed actions pin each rule by which values the table tells apart, and where a wrong
 //! table would make the search skip a value it must try, by the expansion that shows it.
 
-use earnest_ir::{Action, Code, Expr, Fault, Frame, Input, Math, Op, Order, SetOp, Shelf, Sweep};
+use earnest_ir::{
+    Action, Code, Expression, Fault, Frame, Input, Math, Op, Order, SetOp, Shelf, Sweep,
+};
 use earnest_value::{Domain, Sym, Symbols, Value};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -58,10 +60,10 @@ fn any_reading() -> impl Strategy<Value = Reading> {
     prop_oneof![Just(Reading::Plain), Just(Reading::Optional)]
 }
 
-fn local_read_as(slot: usize, reading: Reading) -> Expr {
+fn local_read_as(slot: usize, reading: Reading) -> Expression {
     match reading {
-        Reading::Plain => Expr::Local(slot),
-        Reading::Optional => Expr::Apply(Op::SomeOf, vec![Expr::Local(slot)]),
+        Reading::Plain => Expression::Local(slot),
+        Reading::Optional => Expression::Apply(Op::SomeOf, vec![Expression::Local(slot)]),
     }
 }
 
@@ -71,15 +73,15 @@ enum Walk<'told> {
     SkippingValuesNotToldApart(&'told [Vec<bool>]),
 }
 
-fn any_reading_expr() -> impl Strategy<Value = Expr> {
+fn any_reading_expression() -> impl Strategy<Value = Expression> {
     let leaf = prop_oneof![
-        2 => small().prop_map(Expr::Const),
-        2 => (0..FIELDS).prop_map(Expr::Field),
-        1 => (0..SLOTS).prop_map(Expr::Local),
+        2 => small().prop_map(Expression::Const),
+        2 => (0..FIELDS).prop_map(Expression::Field),
+        1 => (0..SLOTS).prop_map(Expression::Local),
         6 => (0..SLOTS, any_reading(), any_name())
-            .prop_map(|(slot, reading, name)| Expr::Get(Box::new(local_read_as(slot, reading)), name)),
-        2 => (0..SLOTS, any_name(), any_name()).prop_map(|(slot, outer, inner)| Expr::Get(
-            Box::new(Expr::Get(Box::new(Expr::Local(slot)), outer)),
+            .prop_map(|(slot, reading, name)| Expression::Get(Box::new(local_read_as(slot, reading)), name)),
+        2 => (0..SLOTS, any_name(), any_name()).prop_map(|(slot, outer, inner)| Expression::Get(
+            Box::new(Expression::Get(Box::new(Expression::Local(slot)), outer)),
             inner
         )),
     ];
@@ -100,43 +102,43 @@ fn any_reading_expr() -> impl Strategy<Value = Expr> {
         ];
         prop_oneof![
             4 => (ops, proptest::collection::vec(inner.clone(), 1..3))
-                .prop_map(|(op, arguments)| Expr::Apply(op, arguments)),
-            2 => (boxed(), boxed()).prop_map(|(left, right)| Expr::And(left, right)),
-            2 => (boxed(), boxed()).prop_map(|(left, right)| Expr::Or(left, right)),
-            1 => (boxed(), boxed(), boxed()).prop_map(|(test, yes, no)| Expr::Choose(test, yes, no)),
-            3 => (2..SLOTS, 0..SLOTS, any_reading(), boxed()).prop_map(|(slot, source, reading, body)| Expr::Bind {
+                .prop_map(|(op, arguments)| Expression::Apply(op, arguments)),
+            2 => (boxed(), boxed()).prop_map(|(left, right)| Expression::And(left, right)),
+            2 => (boxed(), boxed()).prop_map(|(left, right)| Expression::Or(left, right)),
+            1 => (boxed(), boxed(), boxed()).prop_map(|(test, yes, no)| Expression::Choose(test, yes, no)),
+            3 => (2..SLOTS, 0..SLOTS, any_reading(), boxed()).prop_map(|(slot, source, reading, body)| Expression::Bind {
                 slot,
                 value: Box::new(local_read_as(source, reading)),
                 body,
             }),
             2 => (2..SLOTS, boxed(), boxed())
-                .prop_map(|(slot, value, body)| Expr::Bind { slot, value, body }),
-            1 => (2..SLOTS, boxed(), boxed()).prop_map(|(slot, source, body)| Expr::Sweep {
+                .prop_map(|(slot, value, body)| Expression::Bind { slot, value, body }),
+            1 => (2..SLOTS, boxed(), boxed()).prop_map(|(slot, source, body)| Expression::Sweep {
                 sweep: Sweep::Some,
                 shelf: Shelf::Set,
                 slot,
                 source,
                 body,
             }),
-            1 => proptest::collection::vec(inner.clone(), 1..3).prop_map(Expr::SetOf),
-            1 => proptest::collection::vec((any_name(), inner.clone()), 1..3).prop_map(Expr::Record),
+            1 => proptest::collection::vec(inner.clone(), 1..3).prop_map(Expression::SetOf),
+            1 => proptest::collection::vec((any_name(), inner.clone()), 1..3).prop_map(Expression::Record),
             1 => (boxed(), proptest::collection::vec((any_name(), inner), 1..2))
-                .prop_map(|(base, changes)| Expr::With(base, changes)),
+                .prop_map(|(base, changes)| Expression::With(base, changes)),
         ]
     })
 }
 
-fn shared_unit() -> impl Strategy<Value = Vec<Expr>> {
+fn shared_unit() -> impl Strategy<Value = Vec<Expression>> {
     (
-        (2..SLOTS, any_reading_expr()),
-        proptest::collection::vec((any_reading_expr(), any::<bool>()), 1..4),
+        (2..SLOTS, any_reading_expression()),
+        proptest::collection::vec((any_reading_expression(), any::<bool>()), 1..4),
     )
         .prop_map(|((slot, value), parts)| {
             parts
                 .into_iter()
                 .map(|(body, wrapped)| {
                     if wrapped {
-                        Expr::Bind {
+                        Expression::Bind {
                             slot,
                             value: Box::new(value.clone()),
                             body: Box::new(body),
@@ -149,8 +151,8 @@ fn shared_unit() -> impl Strategy<Value = Vec<Expr>> {
         })
 }
 
-fn action_of(values: [Vec<Value>; 2], exprs: Vec<Expr>) -> (Action, Vec<Expr>) {
-    let mut codes = Code::together(exprs.clone()).into_iter();
+fn action_of(values: [Vec<Value>; 2], expressions: Vec<Expression>) -> (Action, Vec<Expression>) {
+    let mut codes = Code::together(expressions.clone()).into_iter();
     let guard = codes.next().expect("at least one expression");
     let action = Action {
         id: "act".to_owned(),
@@ -171,7 +173,7 @@ fn action_of(values: [Vec<Value>; 2], exprs: Vec<Expr>) -> (Action, Vec<Expr>) {
         updates: codes.map(Some).collect(),
         slots: SLOTS,
     };
-    (action, exprs)
+    (action, expressions)
 }
 
 #[derive(Debug, PartialEq)]
@@ -205,7 +207,7 @@ fn digits(action: &Action, combination: usize) -> Vec<usize> {
 
 fn expanded(
     action: &Action,
-    exprs: &[Expr],
+    expressions: &[Expression],
     state: &[Value],
     left_over: &[Value],
     walk: Walk<'_>,
@@ -230,11 +232,11 @@ fn expanded(
         .chain(action.updates.iter().flatten())
         .collect();
     let truth_of = |at: usize, frame: &mut Frame<'_>| match walk {
-        Walk::EveryCombination => earnest_ir::truth(&exprs[at], frame),
+        Walk::EveryCombination => earnest_ir::truth(&expressions[at], frame),
         Walk::SkippingValuesNotToldApart(_) => codes[at].truth(frame),
     };
     let value_of = |at: usize, frame: &mut Frame<'_>| match walk {
-        Walk::EveryCombination => earnest_ir::eval(&exprs[at], frame),
+        Walk::EveryCombination => earnest_ir::eval(&expressions[at], frame),
         Walk::SkippingValuesNotToldApart(_) => codes[at].eval(frame),
     };
     for combination in 0..total {
@@ -289,7 +291,7 @@ const LEAST_SHARE_SKIPPING: usize = 10;
 #[derive(Debug)]
 struct Case {
     action: Action,
-    exprs: Vec<Expr>,
+    expressions: Vec<Expression>,
     state: Vec<Value>,
     left_over: Vec<Value>,
 }
@@ -302,15 +304,17 @@ fn any_case() -> impl Strategy<Value = Case> {
         proptest::collection::vec(small(), FIELDS),
         proptest::collection::vec(small(), SLOTS),
     )
-        .prop_map(|(first_values, second_values, exprs, state, left_over)| {
-            let (action, exprs) = action_of([first_values, second_values], exprs);
-            Case {
-                action,
-                exprs,
-                state,
-                left_over,
-            }
-        })
+        .prop_map(
+            |(first_values, second_values, expressions, state, left_over)| {
+                let (action, expressions) = action_of([first_values, second_values], expressions);
+                Case {
+                    action,
+                    expressions,
+                    state,
+                    left_over,
+                }
+            },
+        )
 }
 
 proptest! {
@@ -320,17 +324,17 @@ proptest! {
     fn an_expansion_that_skips_values_not_told_apart_matches_the_walk_of_every_combination(
         case in any_case()
     ) {
-        let Case { action, exprs, state, left_over } = case;
+        let Case { action, expressions, state, left_over } = case;
         let told = action.told_apart();
         prop_assert_eq!(told.len(), action.inputs.len(), "one answer for each input");
         for (apart, input) in told.iter().zip(&action.inputs) {
             prop_assert_eq!(apart.len(), input.values.len(), "one answer for each value");
             prop_assert!(apart.first().copied().unwrap_or(true), "the first value is always new");
         }
-        let reference = expanded(&action, &exprs, &state, &left_over, Walk::EveryCombination);
+        let reference = expanded(&action, &expressions, &state, &left_over, Walk::EveryCombination);
         let skipping = expanded(
             &action,
-            &exprs,
+            &expressions,
             &state,
             &left_over,
             Walk::SkippingValuesNotToldApart(&told),
@@ -368,44 +372,47 @@ fn record(fields: &[(usize, i64)]) -> Value {
     )
 }
 
-fn number(value: i64) -> Expr {
-    Expr::Const(Value::Int(value))
+fn number(value: i64) -> Expression {
+    Expression::Const(Value::Int(value))
 }
 
-fn yes() -> Expr {
-    Expr::Const(Value::Bool(true))
+fn yes() -> Expression {
+    Expression::Const(Value::Bool(true))
 }
 
-fn read(slot: usize, field: usize) -> Expr {
-    Expr::Get(Box::new(Expr::Local(slot)), name(field))
+fn read(slot: usize, field: usize) -> Expression {
+    Expression::Get(Box::new(Expression::Local(slot)), name(field))
 }
 
-fn equal(left: Expr, right: Expr) -> Expr {
-    Expr::Apply(Op::Equal, vec![left, right])
+fn equal(left: Expression, right: Expression) -> Expression {
+    Expression::Apply(Op::Equal, vec![left, right])
 }
 
-fn bind(slot: usize, value: Expr, body: Expr) -> Expr {
-    Expr::Bind {
+fn bind(slot: usize, value: Expression, body: Expression) -> Expression {
+    Expression::Bind {
         slot,
         value: Box::new(value),
         body: Box::new(body),
     }
 }
 
-fn some_of(expr: Expr) -> Expr {
-    Expr::Apply(Op::SomeOf, vec![expr])
+fn some_of(expression: Expression) -> Expression {
+    Expression::Apply(Op::SomeOf, vec![expression])
 }
 
 fn lone_value() -> Vec<Value> {
     vec![Value::Int(0)]
 }
 
-fn action_over(first_values: Vec<Value>, exprs: Vec<Expr>) -> (Action, Vec<Expr>) {
-    action_of([first_values, lone_value()], exprs)
+fn action_over(
+    first_values: Vec<Value>,
+    expressions: Vec<Expression>,
+) -> (Action, Vec<Expression>) {
+    action_of([first_values, lone_value()], expressions)
 }
 
-fn told_for_first(first_values: Vec<Value>, exprs: Vec<Expr>) -> Vec<Vec<bool>> {
-    action_over(first_values, exprs).0.told_apart()
+fn told_for_first(first_values: Vec<Value>, expressions: Vec<Expression>) -> Vec<Vec<bool>> {
+    action_over(first_values, expressions).0.told_apart()
 }
 
 fn table(first: &[bool]) -> Vec<Vec<bool>> {
@@ -414,17 +421,23 @@ fn table(first: &[bool]) -> Vec<Vec<bool>> {
 
 fn expansions_with(
     first_values: Vec<Value>,
-    exprs: Vec<Expr>,
+    expressions: Vec<Expression>,
     skipping: &[Vec<bool>],
 ) -> (Expanded, Expanded) {
-    let (action, exprs) = action_over(first_values, exprs);
+    let (action, expressions) = action_over(first_values, expressions);
     let state = vec![Value::Int(0); FIELDS];
     let left_over = vec![Value::Null; SLOTS];
     (
-        expanded(&action, &exprs, &state, &left_over, Walk::EveryCombination),
         expanded(
             &action,
-            &exprs,
+            &expressions,
+            &state,
+            &left_over,
+            Walk::EveryCombination,
+        ),
+        expanded(
+            &action,
+            &expressions,
             &state,
             &left_over,
             Walk::SkippingValuesNotToldApart(skipping),
@@ -432,17 +445,21 @@ fn expansions_with(
     )
 }
 
-fn assert_the_table_skips_safely(first_values: Vec<Value>, exprs: Vec<Expr>) {
-    let told = told_for_first(first_values.clone(), exprs.clone());
-    let (every, skipping) = expansions_with(first_values, exprs, &told);
+fn assert_the_table_skips_safely(first_values: Vec<Value>, expressions: Vec<Expression>) {
+    let told = told_for_first(first_values.clone(), expressions.clone());
+    let (every, skipping) = expansions_with(first_values, expressions, &told);
     assert_eq!(
         every, skipping,
         "skipping by the table sees what every combination sees"
     );
 }
 
-fn assert_the_skip_is_seen(first_values: Vec<Value>, exprs: Vec<Expr>, skipping: &[Vec<bool>]) {
-    let (every, skipped) = expansions_with(first_values, exprs, skipping);
+fn assert_the_skip_is_seen(
+    first_values: Vec<Value>,
+    expressions: Vec<Expression>,
+    skipping: &[Vec<bool>],
+) {
+    let (every, skipped) = expansions_with(first_values, expressions, skipping);
     assert_ne!(
         every, skipped,
         "skipping by this table loses what a combination offers"
@@ -477,16 +494,16 @@ fn a_field_read_only_by_an_update_still_tells_values_apart() {
 #[test]
 fn reading_the_input_whole_tells_every_value_apart() {
     let values = vec![record(&[(0, 1), (1, 1)]), record(&[(0, 1), (1, 2)])];
-    let exprs = vec![
-        equal(Expr::Local(0), Expr::Const(values[1].clone())),
+    let expressions = vec![
+        equal(Expression::Local(0), Expression::Const(values[1].clone())),
         number(7),
     ];
     assert_eq!(
-        told_for_first(values.clone(), exprs.clone()),
+        told_for_first(values.clone(), expressions.clone()),
         table(&[true, true])
     );
-    assert_the_table_skips_safely(values.clone(), exprs.clone());
-    assert_the_skip_is_seen(values, exprs, &table(&[true, false]));
+    assert_the_table_skips_safely(values.clone(), expressions.clone());
+    assert_the_skip_is_seen(values, expressions, &table(&[true, false]));
 }
 
 #[test]
@@ -496,7 +513,7 @@ fn a_slot_bound_to_the_input_counts_as_the_input_for_a_field_read() {
         record(&[(0, 2), (1, 1)]),
         record(&[(0, 1), (1, 2)]),
     ];
-    let guard = bind(2, Expr::Local(0), equal(read(2, 0), number(1)));
+    let guard = bind(2, Expression::Local(0), equal(read(2, 0), number(1)));
     let told = told_for_first(values.clone(), vec![guard.clone()]);
     assert_eq!(told, table(&[true, true, false]));
     assert_the_table_skips_safely(values, vec![guard]);
@@ -511,8 +528,8 @@ fn a_slot_bound_to_a_slot_bound_to_the_input_counts_as_the_input() {
     ];
     let guard = bind(
         3,
-        Expr::Local(0),
-        bind(2, Expr::Local(3), equal(read(2, 0), number(1))),
+        Expression::Local(0),
+        bind(2, Expression::Local(3), equal(read(2, 0), number(1))),
     );
     assert_eq!(
         told_for_first(values, vec![guard]),
@@ -525,8 +542,8 @@ fn reading_a_copy_of_the_input_whole_tells_every_value_apart() {
     let values = vec![record(&[(0, 1), (1, 1)]), record(&[(0, 1), (1, 2)])];
     let guard = bind(
         2,
-        Expr::Local(0),
-        equal(Expr::Local(2), Expr::Const(values[1].clone())),
+        Expression::Local(0),
+        equal(Expression::Local(2), Expression::Const(values[1].clone())),
     );
     assert_eq!(told_for_first(values, vec![guard]), table(&[true, true]));
 }
@@ -538,7 +555,7 @@ fn a_slot_bound_to_a_computed_value_is_no_copy_of_the_input() {
         record(&[(0, 2), (1, 1)]),
         record(&[(0, 1), (1, 2)]),
     ];
-    let guard = bind(2, read(0, 0), equal(Expr::Local(2), number(1)));
+    let guard = bind(2, read(0, 0), equal(Expression::Local(2), number(1)));
     assert_eq!(
         told_for_first(values, vec![guard]),
         table(&[true, true, false])
@@ -549,51 +566,54 @@ fn a_slot_bound_to_a_computed_value_is_no_copy_of_the_input() {
 fn a_slot_bound_to_the_input_in_one_expression_and_to_a_computed_value_in_another_is_no_copy() {
     let nested = |inner: i64| Value::record(vec![(name(0), record(&[(1, inner)]))]);
     let values = vec![nested(1), nested(2)];
-    let exprs = vec![
-        bind(2, Expr::Local(0), yes()),
+    let expressions = vec![
+        bind(2, Expression::Local(0), yes()),
         bind(2, read(0, 0), equal(read(2, 1), number(1))),
     ];
     assert_eq!(
-        told_for_first(values.clone(), exprs.clone()),
+        told_for_first(values.clone(), expressions.clone()),
         table(&[true, true])
     );
-    assert_the_table_skips_safely(values.clone(), exprs.clone());
-    assert_the_skip_is_seen(values, exprs, &table(&[true, false]));
+    assert_the_table_skips_safely(values.clone(), expressions.clone());
+    assert_the_skip_is_seen(values, expressions, &table(&[true, false]));
 }
 
 #[test]
 fn what_the_value_of_a_computed_binding_reads_still_counts() {
     let values = vec![record(&[(0, 1)]), record(&[(0, 2)])];
-    let exprs = vec![
-        bind(2, read(0, 0), equal(Expr::Local(2), number(2))),
+    let expressions = vec![
+        bind(2, read(0, 0), equal(Expression::Local(2), number(2))),
         number(7),
     ];
     assert_eq!(
-        told_for_first(values.clone(), exprs.clone()),
+        told_for_first(values.clone(), expressions.clone()),
         table(&[true, true])
     );
-    assert_the_table_skips_safely(values.clone(), exprs.clone());
-    assert_the_skip_is_seen(values, exprs, &table(&[true, false]));
+    assert_the_table_skips_safely(values.clone(), expressions.clone());
+    assert_the_skip_is_seen(values, expressions, &table(&[true, false]));
 }
 
 #[test]
 fn a_slot_read_outside_its_binder_tells_every_value_apart() {
     let values = vec![record(&[(0, 1)]), record(&[(0, 2)]), record(&[(0, 1)])];
-    let exprs = vec![
-        Expr::Or(Box::new(equal(Expr::Local(2), number(99))), Box::new(yes())),
-        Expr::Choose(
-            Box::new(equal(Expr::Local(2), number(2))),
+    let expressions = vec![
+        Expression::Or(
+            Box::new(equal(Expression::Local(2), number(99))),
+            Box::new(yes()),
+        ),
+        Expression::Choose(
+            Box::new(equal(Expression::Local(2), number(2))),
             Box::new(number(100)),
             Box::new(number(200)),
         ),
         bind(2, read(0, 0), number(0)),
     ];
     assert_eq!(
-        told_for_first(values.clone(), exprs.clone()),
+        told_for_first(values.clone(), expressions.clone()),
         table(&[true, true, true])
     );
-    assert_the_table_skips_safely(values.clone(), exprs.clone());
-    assert_the_skip_is_seen(values, exprs, &table(&[true, true, false]));
+    assert_the_table_skips_safely(values.clone(), expressions.clone());
+    assert_the_skip_is_seen(values, expressions, &table(&[true, true, false]));
 }
 
 #[test]
@@ -611,7 +631,7 @@ fn a_field_read_through_an_optional_wrapper_counts_as_a_field_read() {
         record(&[(0, 1), (1, 2)]),
     ];
     let guard = equal(
-        Expr::Get(Box::new(some_of(Expr::Local(0))), name(0)),
+        Expression::Get(Box::new(some_of(Expression::Local(0))), name(0)),
         number(1),
     );
     assert_eq!(
@@ -627,7 +647,11 @@ fn a_binding_of_the_input_through_an_optional_wrapper_is_a_copy() {
         record(&[(0, 2), (1, 1)]),
         record(&[(0, 1), (1, 2)]),
     ];
-    let guard = bind(2, some_of(Expr::Local(0)), equal(read(2, 0), number(1)));
+    let guard = bind(
+        2,
+        some_of(Expression::Local(0)),
+        equal(read(2, 0), number(1)),
+    );
     assert_eq!(
         told_for_first(values, vec![guard]),
         table(&[true, true, false])

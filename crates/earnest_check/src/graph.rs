@@ -95,7 +95,7 @@ impl Search<'_> {
         for piece in &label.pieces {
             match piece {
                 Piece::Text(plain) => text.push_str(plain),
-                Piece::Shown(expr) => match expr.eval(&mut frame) {
+                Piece::Shown(expression) => match expression.eval(&mut frame) {
                     Ok(value) => self.write_value(&value, text),
                     Err(_) => text.push('?'),
                 },

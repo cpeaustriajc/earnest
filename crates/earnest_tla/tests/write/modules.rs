@@ -1,5 +1,5 @@
 use crate::build::{Sketch, both, boxed, either, input, int, null, one, two, yes};
-use earnest_ir::{Expr, Math, Op, Order, SeqOp, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Op, Order, SeqOp, Shelf, Sweep};
 use earnest_tla::{Files, Invariants};
 use earnest_value::{Domain, Value};
 
@@ -98,19 +98,26 @@ fn a_queue_of_two_letters_is_this_module() {
         "deliver",
         vec![input("letter", 0, letters)],
         one(Op::Not, &full),
-        &[(&inbox, two(Op::Seq(SeqOp::Push), &inbox, Expr::Local(0)))],
+        &[(
+            &inbox,
+            two(Op::Seq(SeqOp::Push), &inbox, Expression::Local(0)),
+        )],
     );
     sketch.action(
         "read",
         one(Op::Not, &empty),
         &[(&inbox, one(Op::Seq(SeqOp::Shift), &inbox))],
     );
-    let a_card = Expr::Sweep {
+    let a_card = Expression::Sweep {
         sweep: Sweep::Some,
         shelf: Shelf::Seq,
         slot: 0,
         source: Box::new(inbox.clone()),
-        body: Box::new(two(Op::Equal, &Expr::Local(0), Expr::Const(card))),
+        body: Box::new(two(
+            Op::Equal,
+            &Expression::Local(0),
+            Expression::Const(card),
+        )),
     };
     sketch.rule(
         "bills",
@@ -186,7 +193,10 @@ fn a_model_with_an_optional_record_is_this_module() {
     sketch.action(
         "price",
         two(Op::Equal, &total, int(0)),
-        &[(&total, Expr::Get(Box::new(one(Op::Unwrap, &chosen)), qty))],
+        &[(
+            &total,
+            Expression::Get(Box::new(one(Op::Unwrap, &chosen)), qty),
+        )],
     );
     sketch.rule("capped", two(Op::Order(Order::LessOrEqual), &total, int(2)));
     sketch.end("settled", two(Op::Equal, &chosen, null()));
@@ -244,8 +254,8 @@ fn a_model_with_two_ends_and_a_stuck_state_is_this_module() {
     let mut sketch = Sketch::new("Download");
     let phases = sketch.one_of(&["Idle", "Loading", "Done", "Failed"]);
     let [idle, loading, done, failed] =
-        ["Idle", "Loading", "Done", "Failed"].map(|phase| Expr::Const(sketch.text(phase)));
-    let Expr::Const(start) = idle.clone() else {
+        ["Idle", "Loading", "Done", "Failed"].map(|phase| Expression::Const(sketch.text(phase)));
+    let Expression::Const(start) = idle.clone() else {
         panic!("a phase is a constant");
     };
     let phase = sketch.field("phase", phases, vec![start]);
@@ -368,8 +378,11 @@ fn an_action_with_two_inputs_tries_every_pair_of_their_values() {
             input("to", 0, Domain::Int { lo: 0, hi: 1 }),
             input("on", 1, Domain::Bool),
         ],
-        two(Op::Differ, &x_variable, Expr::Local(0)),
-        &[(&x_variable, Expr::Local(0)), (&lit, Expr::Local(1))],
+        two(Op::Differ, &x_variable, Expression::Local(0)),
+        &[
+            (&x_variable, Expression::Local(0)),
+            (&lit, Expression::Local(1)),
+        ],
     );
     let module = sketch.written().module;
     let expected = "\

@@ -1,7 +1,7 @@
 //! The typed expression language, its evaluator and the checked model.
 //!
 //! A [`Model`] is what `earnest_semantic` makes of a draft: fields with finite domains, and
-//! actions, rules and ends whose conditions are [`Expr`]s. An expression reads state fields by
+//! actions, rules and ends whose conditions are [`Expression`]s. An expression reads state fields by
 //! position and local values by slot, and [`eval`] gives its value in one state. The model
 //! keeps each expression the search evaluates as a [`Code`], which gives the same answers faster.
 
@@ -155,7 +155,7 @@ pub enum SeqOp {
     ReplaceAt,
 }
 
-/// An operation on evaluated arguments, used in [`Expr::Apply`].
+/// An operation on evaluated arguments, used in [`Expression::Apply`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Op {
@@ -214,7 +214,7 @@ pub enum Op {
     Assert,
 }
 
-/// What an [`Expr::Sweep`] does with the test's answers.
+/// What an [`Expression::Sweep`] does with the test's answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Sweep {
@@ -243,7 +243,7 @@ pub enum Shelf {
 /// [`Code`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Expr {
+pub enum Expression {
     /// A fixed value.
     Const(Value),
     /// The state field at this position in [`Model::fields`].

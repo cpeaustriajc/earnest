@@ -1,5 +1,5 @@
 use crate::build::{Sketch, body_of, int, two};
-use earnest_ir::{Expr, Math, Op, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Op, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 use std::collections::BTreeSet;
 
@@ -13,7 +13,7 @@ fn sweeping_in(mut sketch: Sketch, items: Domain, start: Value, reach: Sweep) ->
     );
     sketch.rule(
         "every",
-        Expr::Sweep {
+        Expression::Sweep {
             sweep: reach,
             shelf: Shelf::Set,
             slot: 0,

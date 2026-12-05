@@ -1,7 +1,7 @@
 use super::Code;
 use super::num::Bound;
 use crate::eval::{arithmetic, compare};
-use crate::{Expr, Frame, Math, Op, Order};
+use crate::{Expression, Frame, Math, Op, Order};
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
 
@@ -148,26 +148,26 @@ struct Reads {
     sweeps: usize,
 }
 
-fn small_constant(source: &Expr) -> bool {
+fn small_constant(source: &Expression) -> bool {
     match source {
-        Expr::Const(Value::Seq(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
-        Expr::Const(Value::Set(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
+        Expression::Const(Value::Seq(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
+        Expression::Const(Value::Set(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
         _ => false,
     }
 }
 
 impl Reads {
-    fn of(expr: &Expr, bound: &mut Vec<usize>, reads: &mut Self) -> Option<()> {
-        match expr {
-            Expr::Field(index) => {
+    fn of(expression: &Expression, bound: &mut Vec<usize>, reads: &mut Self) -> Option<()> {
+        match expression {
+            Expression::Field(index) => {
                 if !reads.fields.contains(index) {
                     reads.fields.push(*index);
                 }
             }
-            Expr::Local(slot) => {
+            Expression::Local(slot) => {
                 bound.contains(slot).then_some(())?;
             }
-            Expr::Bind { slot, value, body } => {
+            Expression::Bind { slot, value, body } => {
                 Self::of(value, bound, reads)?;
                 reads.slots = reads.slots.max(slot.checked_add(1)?);
                 bound.push(*slot);
@@ -175,7 +175,7 @@ impl Reads {
                 bound.pop();
                 body?;
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 slot, source, body, ..
             } => {
                 let mut swept = Self::default();
@@ -200,10 +200,10 @@ impl Reads {
                     .max(slot.checked_add(1)?);
                 reads.sweeps = reads.sweeps + swept.sweeps + inside.sweeps + 1;
             }
-            Expr::Fold { .. } => return None,
+            Expression::Fold { .. } => return None,
             _ => {
                 let mut fine = true;
-                expr.each_part(&mut |part| {
+                expression.each_part(&mut |part| {
                     fine = fine && Self::of(part, bound, reads).is_some();
                 });
                 fine.then_some(())?;
@@ -214,8 +214,8 @@ impl Reads {
 }
 
 impl Fields<'_> {
-    fn slot(&self, expr: &Expr) -> Option<(Bits, &Coding)> {
-        let Expr::Field(index) = expr.plain() else {
+    fn slot(&self, expression: &Expression) -> Option<(Bits, &Coding)> {
+        let Expression::Field(index) = expression.plain() else {
             return None;
         };
         self.slot_at(*index)
@@ -228,11 +228,11 @@ impl Fields<'_> {
 
     fn each_value<T>(
         &self,
-        expr: &Expr,
+        expression: &Expression,
         mut answer: impl FnMut(&Code, &mut Frame<'_>) -> Option<T>,
     ) -> Option<(Bits, Vec<Option<T>>)> {
         let mut reads = Reads::default();
-        Reads::of(expr, &mut Vec::new(), &mut reads)?;
+        Reads::of(expression, &mut Vec::new(), &mut reads)?;
         let [field] = reads.fields.as_slice() else {
             return None;
         };
@@ -246,7 +246,7 @@ impl Fields<'_> {
         if u64::try_from(values.len()).ok()? > MOST_TABLED_CODES {
             return None;
         }
-        let code = Code::new(expr.clone());
+        let code = Code::new(expression.clone());
         let mut state = vec![Value::Null; field.checked_add(1)?];
         let answers = values
             .into_iter()
@@ -262,8 +262,8 @@ impl Fields<'_> {
         Some((bits, answers))
     }
 
-    fn whole(&self, expr: &Expr) -> Option<(Bits, Whole)> {
-        match self.slot(expr)? {
+    fn whole(&self, expression: &Expression) -> Option<(Bits, Whole)> {
+        match self.slot(expression)? {
             (bits, Coding::Whole { lowest, highest }) => {
                 Some((bits, Whole::of(*lowest, *highest)?))
             }
@@ -318,17 +318,17 @@ struct Arith {
 }
 
 impl Term {
-    fn of(expr: &Expr, fields: &Fields<'_>) -> Option<Self> {
-        match expr.plain() {
-            Expr::Const(Value::Int(number)) => Some(Self::Int(*number)),
-            Expr::Field(_) => {
-                let (bits, whole) = fields.whole(expr)?;
+    fn of(expression: &Expression, fields: &Fields<'_>) -> Option<Self> {
+        match expression.plain() {
+            Expression::Const(Value::Int(number)) => Some(Self::Int(*number)),
+            Expression::Field(_) => {
+                let (bits, whole) = fields.whole(expression)?;
                 Some(Self::Field {
                     bits,
                     lowest: whole.lowest,
                 })
             }
-            Expr::Apply(Op::Math(math), arguments) => match arguments.as_slice() {
+            Expression::Apply(Op::Math(math), arguments) => match arguments.as_slice() {
                 [left, right] => Some(Self::Math(Box::new(Arith {
                     math: *math,
                     left: Self::of(left, fields)?,
@@ -336,15 +336,15 @@ impl Term {
                 }))),
                 _ => None,
             },
-            Expr::Apply(Op::Safe, arguments) => Self::bounded(Bound::Safe, arguments, fields),
-            Expr::Apply(Op::Fit(ty), arguments) => {
+            Expression::Apply(Op::Safe, arguments) => Self::bounded(Bound::Safe, arguments, fields),
+            Expression::Apply(Op::Fit(ty), arguments) => {
                 Self::bounded(Bound::Fit(*ty), arguments, fields)
             }
             _ => None,
         }
     }
 
-    fn bounded(bound: Bound, arguments: &[Expr], fields: &Fields<'_>) -> Option<Self> {
+    fn bounded(bound: Bound, arguments: &[Expression], fields: &Fields<'_>) -> Option<Self> {
         let [inner] = arguments else {
             return None;
         };
@@ -441,12 +441,13 @@ fn flipped(order: Order) -> Order {
 }
 
 impl Test {
-    fn of(expr: &Expr, fields: &Fields<'_>) -> Option<Self> {
-        Self::shaped(expr, fields).or_else(|| Self::tabled(expr, fields))
+    fn of(expression: &Expression, fields: &Fields<'_>) -> Option<Self> {
+        Self::shaped(expression, fields).or_else(|| Self::tabled(expression, fields))
     }
 
-    fn tabled(expr: &Expr, fields: &Fields<'_>) -> Option<Self> {
-        let (bits, answers) = fields.each_value(expr, |code, frame| code.truth(frame).ok())?;
+    fn tabled(expression: &Expression, fields: &Fields<'_>) -> Option<Self> {
+        let (bits, answers) =
+            fields.each_value(expression, |code, frame| code.truth(frame).ok())?;
         answers.iter().any(Option::is_some).then_some(())?;
         let words = answers.len().div_ceil(64);
         let mut truth = vec![0_u64; words];
@@ -479,16 +480,16 @@ impl Test {
         })
     }
 
-    fn shaped(expr: &Expr, fields: &Fields<'_>) -> Option<Self> {
-        match expr.plain() {
-            Expr::Const(Value::Bool(flag)) => Some(Self::Const(*flag)),
-            Expr::Field(_) => Self::among(expr, fields, |value| match value {
+    fn shaped(expression: &Expression, fields: &Fields<'_>) -> Option<Self> {
+        match expression.plain() {
+            Expression::Const(Value::Bool(flag)) => Some(Self::Const(*flag)),
+            Expression::Field(_) => Self::among(expression, fields, |value| match value {
                 Value::Bool(flag) => Some(*flag),
                 _ => None,
             }),
-            Expr::And(..) => Some(Self::joined(expr, Self::All, fields)?),
-            Expr::Or(..) => Some(Self::joined(expr, Self::Any, fields)?),
-            Expr::Choose(test, yes, no) => Some(
+            Expression::And(..) => Some(Self::joined(expression, Self::All, fields)?),
+            Expression::Or(..) => Some(Self::joined(expression, Self::Any, fields)?),
+            Expression::Choose(test, yes, no) => Some(
                 match (
                     Self::of(test, fields)?,
                     Self::of(yes, fields)?,
@@ -498,7 +499,7 @@ impl Test {
                     branches => Self::Choose(Box::new(branches)),
                 },
             ),
-            Expr::Apply(op, arguments) => match (op, arguments.as_slice()) {
+            Expression::Apply(op, arguments) => match (op, arguments.as_slice()) {
                 (Op::Not, [inner]) => Some(match Self::of(inner, fields)? {
                     Self::Const(flag) => Self::Const(!flag),
                     other => Self::Not(Box::new(other)),
@@ -512,13 +513,18 @@ impl Test {
         }
     }
 
-    fn joined(expr: &Expr, join: fn(Box<[Self]>) -> Self, fields: &Fields<'_>) -> Option<Self> {
-        let decides = matches!(expr.plain(), Expr::Or(..));
+    fn joined(
+        expression: &Expression,
+        join: fn(Box<[Self]>) -> Self,
+        fields: &Fields<'_>,
+    ) -> Option<Self> {
+        let decides = matches!(expression.plain(), Expression::Or(..));
         let mut parts = Vec::new();
-        let mut pending = vec![expr.plain()];
+        let mut pending = vec![expression.plain()];
         while let Some(part) = pending.pop() {
-            match (expr.plain(), part) {
-                (Expr::And(..), Expr::And(left, right)) | (Expr::Or(..), Expr::Or(left, right)) => {
+            match (expression.plain(), part) {
+                (Expression::And(..), Expression::And(left, right))
+                | (Expression::Or(..), Expression::Or(left, right)) => {
                     pending.push(right.plain());
                     pending.push(left.plain());
                 }
@@ -557,11 +563,11 @@ impl Test {
     }
 
     fn among(
-        expr: &Expr,
+        expression: &Expression,
         fields: &Fields<'_>,
         truth: impl Fn(&Value) -> Option<bool>,
     ) -> Option<Self> {
-        let (bits, coding) = fields.slot(expr)?;
+        let (bits, coding) = fields.slot(expression)?;
         let values: &[Value] = match coding {
             Coding::Truth => &[Value::Bool(false), Value::Bool(true)],
             Coding::Listed(values) => values,
@@ -591,12 +597,17 @@ impl Test {
         })
     }
 
-    fn order(order: Order, left: &Expr, right: &Expr, fields: &Fields<'_>) -> Option<Self> {
+    fn order(
+        order: Order,
+        left: &Expression,
+        right: &Expression,
+        fields: &Fields<'_>,
+    ) -> Option<Self> {
         match (left.plain(), right.plain()) {
-            (Expr::Field(_), Expr::Const(Value::Int(number))) => {
+            (Expression::Field(_), Expression::Const(Value::Int(number))) => {
                 Self::range(order, left, *number, fields)
             }
-            (Expr::Const(Value::Int(number)), Expr::Field(_)) => {
+            (Expression::Const(Value::Int(number)), Expression::Field(_)) => {
                 Self::range(flipped(order), right, *number, fields)
             }
             _ => Some(Self::Order {
@@ -607,7 +618,7 @@ impl Test {
         }
     }
 
-    fn range(order: Order, field: &Expr, number: i64, fields: &Fields<'_>) -> Option<Self> {
+    fn range(order: Order, field: &Expression, number: i64, fields: &Fields<'_>) -> Option<Self> {
         let wide = i128::from(number);
         let (lowest, highest) = match order {
             Order::Less => (i128::MIN, wide - 1),
@@ -619,7 +630,7 @@ impl Test {
     }
 
     fn within(
-        field: &Expr,
+        field: &Expression,
         lowest: i128,
         highest: i128,
         sense: Sense,
@@ -642,28 +653,42 @@ impl Test {
         })
     }
 
-    fn equality(left: &Expr, right: &Expr, sense: Sense, fields: &Fields<'_>) -> Option<Self> {
+    fn equality(
+        left: &Expression,
+        right: &Expression,
+        sense: Sense,
+        fields: &Fields<'_>,
+    ) -> Option<Self> {
         match (left.plain(), right.plain()) {
-            (Expr::Field(_), Expr::Const(constant)) => Self::matches(left, constant, sense, fields),
-            (Expr::Const(constant), Expr::Field(_)) => {
+            (Expression::Field(_), Expression::Const(constant)) => {
+                Self::matches(left, constant, sense, fields)
+            }
+            (Expression::Const(constant), Expression::Field(_)) => {
                 Self::matches(right, constant, sense, fields)
             }
-            (Expr::Field(_), Expr::Field(_)) => match (fields.slot(left)?, fields.slot(right)?) {
-                ((_, Coding::Whole { .. }), (_, Coding::Whole { .. })) => {
-                    Self::terms(left, right, sense, fields)
+            (Expression::Field(_), Expression::Field(_)) => {
+                match (fields.slot(left)?, fields.slot(right)?) {
+                    ((_, Coding::Whole { .. }), (_, Coding::Whole { .. })) => {
+                        Self::terms(left, right, sense, fields)
+                    }
+                    ((first, one), (second, other)) if one == other => Some(Self::Same {
+                        first,
+                        second,
+                        sense,
+                    }),
+                    _ => None,
                 }
-                ((first, one), (second, other)) if one == other => Some(Self::Same {
-                    first,
-                    second,
-                    sense,
-                }),
-                _ => None,
-            },
+            }
             _ => Self::terms(left, right, sense, fields),
         }
     }
 
-    fn terms(left: &Expr, right: &Expr, sense: Sense, fields: &Fields<'_>) -> Option<Self> {
+    fn terms(
+        left: &Expression,
+        right: &Expression,
+        sense: Sense,
+        fields: &Fields<'_>,
+    ) -> Option<Self> {
         Some(Self::Equal {
             left: Term::of(left, fields)?,
             right: Term::of(right, fields)?,
@@ -671,7 +696,12 @@ impl Test {
         })
     }
 
-    fn matches(field: &Expr, constant: &Value, sense: Sense, fields: &Fields<'_>) -> Option<Self> {
+    fn matches(
+        field: &Expression,
+        constant: &Value,
+        sense: Sense,
+        fields: &Fields<'_>,
+    ) -> Option<Self> {
         match (fields.slot(field)?.1, constant) {
             (Coding::Whole { .. }, Value::Int(number)) => {
                 let wide = i128::from(*number);
@@ -766,30 +796,31 @@ const NO_CODE: u64 = u64::MAX;
 const MOST_MOVED_CODE: i128 = 1 << 62;
 
 impl Put {
-    fn of(expr: &Expr, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
-        Self::shaped(expr, into, fields)
-            .or_else(|| Self::tabled(expr, into, fields))
-            .or_else(|| Self::constant(expr, into))
+    fn of(expression: &Expression, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
+        Self::shaped(expression, into, fields)
+            .or_else(|| Self::tabled(expression, into, fields))
+            .or_else(|| Self::constant(expression, into))
     }
 
-    fn constant(expr: &Expr, into: &Coding) -> Option<Self> {
+    fn constant(expression: &Expression, into: &Coding) -> Option<Self> {
         let mut reads = Reads::default();
-        Reads::of(expr, &mut Vec::new(), &mut reads)?;
+        Reads::of(expression, &mut Vec::new(), &mut reads)?;
         if !reads.fields.is_empty() || reads.sweeps > 0 {
             return None;
         }
         let mut frame = Frame::new(&[], reads.slots);
-        let value = Code::new(expr.clone()).eval(&mut frame);
+        let value = Code::new(expression.clone()).eval(&mut frame);
         if frame.computed_beyond_32_bits() {
             return None;
         }
         Some(into.code(&value.ok()?).map_or(Self::Outside, Self::Code))
     }
 
-    fn tabled(expr: &Expr, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
+    fn tabled(expression: &Expression, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
         let codes = Codes::of(into);
-        let (from, answers) =
-            fields.each_value(expr, |code, frame| codes.code(&code.eval(frame).ok()?))?;
+        let (from, answers) = fields.each_value(expression, |code, frame| {
+            codes.code(&code.eval(frame).ok()?)
+        })?;
         answers.iter().any(Option::is_some).then_some(())?;
         Some(Self::Table {
             from,
@@ -800,16 +831,16 @@ impl Put {
         })
     }
 
-    fn shaped(expr: &Expr, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
-        let expr = expr.plain();
-        if let Expr::Choose(test, yes, no) = expr {
+    fn shaped(expression: &Expression, into: &Coding, fields: &Fields<'_>) -> Option<Self> {
+        let expression = expression.plain();
+        if let Expression::Choose(test, yes, no) = expression {
             return Some(Self::Choose(Box::new((
                 Test::of(test, fields)?,
                 Self::of(yes, into, fields)?,
                 Self::of(no, into, fields)?,
             ))));
         }
-        if let (Expr::Field(_), Some((from, coding))) = (expr, fields.slot(expr))
+        if let (Expression::Field(_), Some((from, coding))) = (expression, fields.slot(expression))
             && coding == into
             && !matches!(into, Coding::Whole { .. })
         {
@@ -818,24 +849,24 @@ impl Put {
         match into {
             Coding::Whole { lowest, highest } => {
                 let whole = Whole::of(*lowest, *highest)?;
-                match expr {
-                    Expr::Const(Value::Int(number)) => {
+                match expression {
+                    Expression::Const(Value::Int(number)) => {
                         Some(whole.code(*number).map_or(Self::Outside, Self::Code))
                     }
-                    _ => Self::moved(expr, whole, fields).or_else(|| {
+                    _ => Self::moved(expression, whole, fields).or_else(|| {
                         Some(Self::Number {
-                            term: Term::of(expr, fields)?,
+                            term: Term::of(expression, fields)?,
                             whole,
                         })
                     }),
                 }
             }
-            Coding::Truth => match expr {
-                Expr::Const(Value::Bool(flag)) => Some(Self::Code(u64::from(*flag))),
-                _ => Some(Self::Truth(Test::of(expr, fields)?)),
+            Coding::Truth => match expression {
+                Expression::Const(Value::Bool(flag)) => Some(Self::Code(u64::from(*flag))),
+                _ => Some(Self::Truth(Test::of(expression, fields)?)),
             },
-            Coding::Listed(_) => match expr {
-                Expr::Const(constant) => {
+            Coding::Listed(_) => match expression {
+                Expression::Const(constant) => {
                     Some(into.code(constant).map_or(Self::Outside, Self::Code))
                 }
                 _ => None,
@@ -843,22 +874,26 @@ impl Put {
         }
     }
 
-    fn moved(expr: &Expr, into: Whole, fields: &Fields<'_>) -> Option<Self> {
-        let (field, change) = match expr {
-            Expr::Field(_) => (expr, 0),
-            Expr::Apply(Op::Safe, arguments) if into.within(Bound::Safe) => {
+    fn moved(expression: &Expression, into: Whole, fields: &Fields<'_>) -> Option<Self> {
+        let (field, change) = match expression {
+            Expression::Field(_) => (expression, 0),
+            Expression::Apply(Op::Safe, arguments) if into.within(Bound::Safe) => {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
-            Expr::Apply(Op::Fit(ty), arguments) if into.within(Bound::Fit(*ty)) => {
+            Expression::Apply(Op::Fit(ty), arguments) if into.within(Bound::Fit(*ty)) => {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
-            Expr::Apply(Op::Math(Math::Add), arguments) => match arguments.as_slice() {
-                [field, Expr::Const(Value::Int(number))]
-                | [Expr::Const(Value::Int(number)), field] => (field.plain(), i128::from(*number)),
+            Expression::Apply(Op::Math(Math::Add), arguments) => match arguments.as_slice() {
+                [field, Expression::Const(Value::Int(number))]
+                | [Expression::Const(Value::Int(number)), field] => {
+                    (field.plain(), i128::from(*number))
+                }
                 _ => return None,
             },
-            Expr::Apply(Op::Math(Math::Subtract), arguments) => match arguments.as_slice() {
-                [field, Expr::Const(Value::Int(number))] => (field.plain(), -i128::from(*number)),
+            Expression::Apply(Op::Math(Math::Subtract), arguments) => match arguments.as_slice() {
+                [field, Expression::Const(Value::Int(number))] => {
+                    (field.plain(), -i128::from(*number))
+                }
                 _ => return None,
             },
             _ => return None,
@@ -915,7 +950,7 @@ impl Put {
     }
 }
 
-fn single(arguments: &[Expr]) -> Option<&Expr> {
+fn single(arguments: &[Expression]) -> Option<&Expression> {
     match arguments {
         [inner] => Some(inner),
         _ => None,
@@ -929,61 +964,61 @@ pub struct PackedTest {
     test: Test,
 }
 
-fn given(expr: &Expr, inputs: &[(usize, Value)]) -> Expr {
-    let each = |all: &[Expr]| all.iter().map(|part| given(part, inputs)).collect();
-    let named = |all: &[(earnest_value::Sym, Expr)]| {
+fn given(expression: &Expression, inputs: &[(usize, Value)]) -> Expression {
+    let each = |all: &[Expression]| all.iter().map(|part| given(part, inputs)).collect();
+    let named = |all: &[(earnest_value::Sym, Expression)]| {
         all.iter()
             .map(|(name, part)| (*name, given(part, inputs)))
             .collect()
     };
-    let boxed = |part: &Expr| Box::new(given(part, inputs));
-    match expr {
-        Expr::Local(slot) => inputs
-            .iter()
-            .find(|(input, _)| input == slot)
-            .map_or_else(|| expr.clone(), |(_, value)| Expr::Const(value.clone())),
-        Expr::Const(_) | Expr::Field(_) => expr.clone(),
-        Expr::Apply(op, arguments) => Expr::Apply(*op, each(arguments)),
-        Expr::And(left, right) => Expr::And(boxed(left), boxed(right)),
-        Expr::Or(left, right) => Expr::Or(boxed(left), boxed(right)),
-        Expr::Choose(test, yes, no) => Expr::Choose(boxed(test), boxed(yes), boxed(no)),
-        Expr::Bind { slot, value, body } => Expr::Bind {
+    let boxed = |part: &Expression| Box::new(given(part, inputs));
+    match expression {
+        Expression::Local(slot) => inputs.iter().find(|(input, _)| input == slot).map_or_else(
+            || expression.clone(),
+            |(_, value)| Expression::Const(value.clone()),
+        ),
+        Expression::Const(_) | Expression::Field(_) => expression.clone(),
+        Expression::Apply(op, arguments) => Expression::Apply(*op, each(arguments)),
+        Expression::And(left, right) => Expression::And(boxed(left), boxed(right)),
+        Expression::Or(left, right) => Expression::Or(boxed(left), boxed(right)),
+        Expression::Choose(test, yes, no) => Expression::Choose(boxed(test), boxed(yes), boxed(no)),
+        Expression::Bind { slot, value, body } => Expression::Bind {
             slot: *slot,
             value: boxed(value),
             body: boxed(body),
         },
-        Expr::Record(fields) => Expr::Record(named(fields)),
-        Expr::Get(inner, name) => Expr::Get(boxed(inner), *name),
-        Expr::With(base, changes) => Expr::With(boxed(base), named(changes)),
-        Expr::SetOf(items) => Expr::SetOf(each(items)),
-        Expr::SeqOf(items) => Expr::SeqOf(each(items)),
-        Expr::MapOf(entries) => Expr::MapOf(
+        Expression::Record(fields) => Expression::Record(named(fields)),
+        Expression::Get(inner, name) => Expression::Get(boxed(inner), *name),
+        Expression::With(base, changes) => Expression::With(boxed(base), named(changes)),
+        Expression::SetOf(items) => Expression::SetOf(each(items)),
+        Expression::SeqOf(items) => Expression::SeqOf(each(items)),
+        Expression::MapOf(entries) => Expression::MapOf(
             entries
                 .iter()
                 .map(|(key, value)| (given(key, inputs), given(value, inputs)))
                 .collect(),
         ),
-        Expr::Sweep {
+        Expression::Sweep {
             sweep,
             shelf,
             slot,
             source,
             body,
-        } => Expr::Sweep {
+        } => Expression::Sweep {
             sweep: *sweep,
             shelf: *shelf,
             slot: *slot,
             source: boxed(source),
             body: boxed(body),
         },
-        Expr::Fold {
+        Expression::Fold {
             shelf,
             source,
             start,
             total,
             item,
             body,
-        } => Expr::Fold {
+        } => Expression::Fold {
             shelf: *shelf,
             source: boxed(source),
             start: boxed(start),
@@ -994,21 +1029,24 @@ fn given(expr: &Expr, inputs: &[(usize, Value)]) -> Expr {
     }
 }
 
-fn with_inputs<'e>(expr: &'e Expr, inputs: &[(usize, Value)]) -> std::borrow::Cow<'e, Expr> {
+fn with_inputs<'e>(
+    expression: &'e Expression,
+    inputs: &[(usize, Value)],
+) -> std::borrow::Cow<'e, Expression> {
     if inputs.is_empty() {
-        std::borrow::Cow::Borrowed(expr)
+        std::borrow::Cow::Borrowed(expression)
     } else {
-        std::borrow::Cow::Owned(given(expr, inputs))
+        std::borrow::Cow::Owned(given(expression, inputs))
     }
 }
 
 impl PackedTest {
     pub(super) fn of(
-        expr: &Expr,
+        expression: &Expression,
         slots: &[Option<Slot>],
         inputs: &[(usize, Value)],
     ) -> Option<Self> {
-        Test::of(&with_inputs(expr, inputs), &Fields { slots }).map(|test| Self { test })
+        Test::of(&with_inputs(expression, inputs), &Fields { slots }).map(|test| Self { test })
     }
 
     /// Whether the expression is true in the state packed in `row`, laid out as the slots the
@@ -1035,13 +1073,17 @@ pub struct PackedUpdate {
 
 impl PackedUpdate {
     pub(super) fn of(
-        expr: &Expr,
+        expression: &Expression,
         slots: &[Option<Slot>],
         field: usize,
         inputs: &[(usize, Value)],
     ) -> Option<Self> {
         let slot = slots.get(field)?.as_ref()?;
-        let put = Put::of(&with_inputs(expr, inputs), &slot.coding, &Fields { slots })?;
+        let put = Put::of(
+            &with_inputs(expression, inputs),
+            &slot.coding,
+            &Fields { slots },
+        )?;
         (!matches!(put, Put::Outside)).then_some(Self {
             into: Bits::of(slot)?,
             put,

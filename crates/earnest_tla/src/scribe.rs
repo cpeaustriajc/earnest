@@ -1,7 +1,7 @@
 use crate::helper::Helper;
 use crate::kind::Kind;
 use crate::names::Names;
-use earnest_ir::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
 use earnest_value::{Domain, IntType, Notation, Sym, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -267,27 +267,27 @@ impl<'a> Scribe<'a> {
         }
     }
 
-    pub(crate) fn expr(&mut self, expr: &Expr, scope: &mut Scope) -> Written {
-        match expr {
-            Expr::Const(value) => {
+    pub(crate) fn expression(&mut self, expression: &Expression, scope: &mut Scope) -> Written {
+        match expression {
+            Expression::Const(value) => {
                 let kind = Kind::of_value(value);
                 Written::new(self.value(value, &kind), kind)
             }
-            Expr::Field(position) => match self.variables.get(*position) {
+            Expression::Field(position) => match self.variables.get(*position) {
                 Some(variable) => Written::new(variable.name.clone(), variable.kind.clone()),
                 None => unknown("a state field the model does not have"),
             },
-            Expr::Local(slot) => match scope.find(*slot) {
+            Expression::Local(slot) => match scope.find(*slot) {
                 Some(local) => Written::new(local.name.clone(), local.kind.clone()),
                 None => unknown("a local value that nothing binds"),
             },
-            Expr::Apply(op, arguments) => self.apply(*op, arguments, scope),
-            Expr::And(left, right) => self.both(left, AND, right, scope),
-            Expr::Or(left, right) => self.both(left, OR, right, scope),
-            Expr::Choose(test, yes, no) => {
-                let tested = self.expr(test, scope);
-                let first = self.expr(yes, scope);
-                let second = self.expr(no, scope);
+            Expression::Apply(op, arguments) => self.apply(*op, arguments, scope),
+            Expression::And(left, right) => self.both(left, AND, right, scope),
+            Expression::Or(left, right) => self.both(left, OR, right, scope),
+            Expression::Choose(test, yes, no) => {
+                let tested = self.expression(test, scope);
+                let first = self.expression(yes, scope);
+                let second = self.expression(no, scope);
                 let branches = (first.sound.is_some() || second.sound.is_some()).then(|| {
                     format!(
                         "(IF {} THEN {} ELSE {})",
@@ -305,10 +305,10 @@ impl<'a> Scribe<'a> {
                 )
                 .needing([tested.sound, branches])
             }
-            Expr::Bind { slot, value, body } => {
-                let bound = self.expr(value, scope);
+            Expression::Bind { slot, value, body } => {
+                let bound = self.expression(value, scope);
                 let name = scope.bind(*slot, "local", bound.kind.clone());
-                let inner = self.expr(body, scope);
+                let inner = self.expression(body, scope);
                 scope.release();
                 let later = inner
                     .sound
@@ -320,8 +320,8 @@ impl<'a> Scribe<'a> {
                 )
                 .needing([bound.sound, later])
             }
-            Expr::Get(inner, name) => {
-                let record = self.expr(inner, scope);
+            Expression::Get(inner, name) => {
+                let record = self.expression(inner, scope);
                 let label = self.label(*name);
                 Written::new(format!("{}.{label}", record.text), record.kind.field(*name))
                     .needing([record.sound])
@@ -330,32 +330,32 @@ impl<'a> Scribe<'a> {
         }
     }
 
-    fn built(&mut self, expr: &Expr, scope: &mut Scope) -> Written {
-        match expr {
-            Expr::Record(fields) => {
+    fn built(&mut self, expression: &Expression, scope: &mut Scope) -> Written {
+        match expression {
+            Expression::Record(fields) => {
                 let written = self.named(fields, scope);
                 let kind = Kind::Record(kinds_of(&written));
                 let needed: Vec<Option<String>> =
                     written.iter().map(|(_, each)| each.sound.clone()).collect();
                 Written::new(record_text(&self.labelled(&written)), kind).needing(needed)
             }
-            Expr::With(base, changes) => self.with(base, changes, scope),
-            Expr::SetOf(items) => {
+            Expression::With(base, changes) => self.with(base, changes, scope),
+            Expression::SetOf(items) => {
                 let all = self.each(items, scope);
                 Written::new(listed("{", &texts_of(&all), "}"), Kind::set(joined(&all)))
                     .needing(needs_of(&all))
             }
-            Expr::SeqOf(items) => {
+            Expression::SeqOf(items) => {
                 let all = self.each(items, scope);
                 Written::new(tuple_of(&texts_of(&all)), Kind::seq(joined(&all)))
                     .needing(needs_of(&all))
             }
-            Expr::MapOf(entries) => {
+            Expression::MapOf(entries) => {
                 let mut keys = Vec::with_capacity(entries.len());
                 let mut values = Vec::with_capacity(entries.len());
                 for (key, value) in entries {
-                    keys.push(self.expr(key, scope));
-                    values.push(self.expr(value, scope));
+                    keys.push(self.expression(key, scope));
+                    values.push(self.expression(value, scope));
                 }
                 let kind = Kind::map(joined(&keys), joined(&values));
                 let all: Vec<(String, String)> =
@@ -366,14 +366,14 @@ impl<'a> Scribe<'a> {
                     .collect();
                 Written::new(map_text(&all), kind).needing(needed)
             }
-            Expr::Sweep {
+            Expression::Sweep {
                 sweep,
                 shelf,
                 slot,
                 source,
                 body,
             } => self.sweep((*sweep, *shelf), *slot, source, body, scope),
-            Expr::Fold {
+            Expression::Fold {
                 shelf,
                 source,
                 start,
@@ -385,9 +385,15 @@ impl<'a> Scribe<'a> {
         }
     }
 
-    fn both(&mut self, left: &Expr, sign: &str, right: &Expr, scope: &mut Scope) -> Written {
-        let first = self.expr(left, scope);
-        let second = self.expr(right, scope);
+    fn both(
+        &mut self,
+        left: &Expression,
+        sign: &str,
+        right: &Expression,
+        scope: &mut Scope,
+    ) -> Written {
+        let first = self.expression(left, scope);
+        let second = self.expression(right, scope);
         let later = second.sound.as_ref().map(|needed| {
             if sign == AND {
                 format!("((~{}) {OR} {needed})", first.text)
@@ -399,14 +405,17 @@ impl<'a> Scribe<'a> {
             .needing([first.sound, later])
     }
 
-    fn each(&mut self, items: &[Expr], scope: &mut Scope) -> Vec<Written> {
-        items.iter().map(|item| self.expr(item, scope)).collect()
+    fn each(&mut self, items: &[Expression], scope: &mut Scope) -> Vec<Written> {
+        items
+            .iter()
+            .map(|item| self.expression(item, scope))
+            .collect()
     }
 
-    fn named(&mut self, fields: &[(Sym, Expr)], scope: &mut Scope) -> Vec<(Sym, Written)> {
+    fn named(&mut self, fields: &[(Sym, Expression)], scope: &mut Scope) -> Vec<(Sym, Written)> {
         fields
             .iter()
-            .map(|(name, inner)| (*name, self.expr(inner, scope)))
+            .map(|(name, inner)| (*name, self.expression(inner, scope)))
             .collect()
     }
 
@@ -417,8 +426,13 @@ impl<'a> Scribe<'a> {
             .collect()
     }
 
-    fn with(&mut self, base: &Expr, changes: &[(Sym, Expr)], scope: &mut Scope) -> Written {
-        let on = self.expr(base, scope);
+    fn with(
+        &mut self,
+        base: &Expression,
+        changes: &[(Sym, Expression)],
+        scope: &mut Scope,
+    ) -> Written {
+        let on = self.expression(base, scope);
         let replaced = self.named(changes, scope);
         if replaced.is_empty() {
             return on;
@@ -470,19 +484,19 @@ impl<'a> Scribe<'a> {
         &mut self,
         how: (Sweep, Shelf),
         slot: usize,
-        source: &Expr,
-        body: &Expr,
+        source: &Expression,
+        body: &Expression,
         scope: &mut Scope,
     ) -> Written {
         let (reach, gives) = how;
-        let over = self.expr(source, scope);
+        let over = self.expression(source, scope);
         let from_a_seq = match (&over.kind, gives) {
             (Kind::Seq(_), _) => true,
             (Kind::Set(_), _) => false,
             (_, found) => found == Shelf::Seq,
         };
         let item = scope.bind(slot, "item", over.kind.item());
-        let tested = self.expr(body, scope);
+        let tested = self.expression(body, scope);
         let test = &tested.text;
         scope.release();
         let selects = matches!((reach, gives), (Sweep::Filter, Shelf::Seq));
@@ -495,7 +509,7 @@ impl<'a> Scribe<'a> {
         let each = match (&tested.sound, stops) {
             (Some(needed), true) => {
                 let earlier = scope.bind(slot, "item", over.kind.item());
-                let again = self.expr(body, scope);
+                let again = self.expression(body, scope);
                 scope.release();
                 let stopping_value = match reach {
                     Sweep::Every => format!("(~{})", again.text),
@@ -559,17 +573,17 @@ impl<'a> Scribe<'a> {
 
     fn fold(
         &mut self,
-        (declared, source): (Shelf, &Expr),
-        start: &Expr,
+        (declared, source): (Shelf, &Expression),
+        start: &Expression,
         (total, item): (usize, usize),
-        body: &Expr,
+        body: &Expression,
         scope: &mut Scope,
     ) -> Written {
         let (declared, source, in_tlc_order, tuple_items) = match source {
-            Expr::Apply(Op::InTlcOrder, inner) if declared == Shelf::Seq => {
+            Expression::Apply(Op::InTlcOrder, inner) if declared == Shelf::Seq => {
                 match inner.as_slice() {
                     [set] => (Shelf::Set, set, true, Vec::new()),
-                    [set, Expr::Const(Value::Seq(items))] => (
+                    [set, Expression::Const(Value::Seq(items))] => (
                         Shelf::Set,
                         set,
                         true,
@@ -586,13 +600,13 @@ impl<'a> Scribe<'a> {
             }
             _ => (declared, source, false, Vec::new()),
         };
-        let over = self.expr(source, scope);
-        let first = self.expr(start, scope);
+        let over = self.expression(source, scope);
+        let first = self.expression(start, scope);
         let operator = scope.claim("Fold");
         let rest = scope.claim("rest");
         let so_far = scope.bind(total, "total", first.kind.clone());
         let each = scope.bind(item, "item", over.kind.item());
-        let step = self.expr(body, scope);
+        let step = self.expression(body, scope);
         scope.release();
         scope.release();
         let kind = match (&over.kind, declared) {
@@ -635,7 +649,7 @@ impl<'a> Scribe<'a> {
         Written::new(text, first.kind.join(&step.kind)).needing([over.sound, first.sound])
     }
 
-    fn apply(&mut self, op: Op, arguments: &[Expr], scope: &mut Scope) -> Written {
+    fn apply(&mut self, op: Op, arguments: &[Expression], scope: &mut Scope) -> Written {
         let given = self.each(arguments, scope);
         let mut needed = needs_of(&given);
         if matches!(self.symbols.notation(), Notation::Quint(_))

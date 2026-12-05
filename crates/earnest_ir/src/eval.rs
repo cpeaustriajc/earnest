@@ -1,4 +1,4 @@
-use crate::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use crate::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
 use earnest_value::{BigInt, IntType, MOST_SAFE_INTEGER, Notation, Sym, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -438,41 +438,43 @@ impl<'a> Frame<'a> {
 
 type Evaluated = Result<Value, Fault>;
 
-/// The value of `expr` in the state and locals of `frame`.
+/// The value of `expression` in the state and locals of `frame`.
 ///
 /// # Errors
 ///
 /// A [`Fault`] when the expression has no value in this state.
-pub fn eval(expr: &Expr, frame: &mut Frame<'_>) -> Result<Value, Fault> {
-    match expr {
-        Expr::Const(value) => Ok(value.clone()),
-        Expr::Field(index) => frame.state.get(*index).cloned().ok_or(Fault::WrongKind),
-        Expr::Local(slot) => frame.locals.get(*slot).cloned().ok_or(Fault::WrongKind),
-        Expr::Apply(op, arguments) => applied(*op, arguments, frame, eval),
-        Expr::And(left, right) => Ok(Value::Bool(truth(left, frame)? && truth(right, frame)?)),
-        Expr::Or(left, right) => Ok(Value::Bool(truth(left, frame)? || truth(right, frame)?)),
-        Expr::Choose(test, yes, no) => {
+pub fn eval(expression: &Expression, frame: &mut Frame<'_>) -> Result<Value, Fault> {
+    match expression {
+        Expression::Const(value) => Ok(value.clone()),
+        Expression::Field(index) => frame.state.get(*index).cloned().ok_or(Fault::WrongKind),
+        Expression::Local(slot) => frame.locals.get(*slot).cloned().ok_or(Fault::WrongKind),
+        Expression::Apply(op, arguments) => applied(*op, arguments, frame, eval),
+        Expression::And(left, right) => {
+            Ok(Value::Bool(truth(left, frame)? && truth(right, frame)?))
+        }
+        Expression::Or(left, right) => Ok(Value::Bool(truth(left, frame)? || truth(right, frame)?)),
+        Expression::Choose(test, yes, no) => {
             if truth(test, frame)? {
                 eval(yes, frame)
             } else {
                 eval(no, frame)
             }
         }
-        Expr::Bind { slot, value, body } => {
+        Expression::Bind { slot, value, body } => {
             let bound = eval(value, frame)?;
             frame.put(*slot, bound);
             eval(body, frame)
         }
-        Expr::Record(fields) => Ok(Value::record(named(fields, frame, eval)?)),
-        Expr::Get(inner, name) => field_of(&eval(inner, frame)?, *name),
-        Expr::With(base, changes) => {
+        Expression::Record(fields) => Ok(Value::record(named(fields, frame, eval)?)),
+        Expression::Get(inner, name) => field_of(&eval(inner, frame)?, *name),
+        Expression::With(base, changes) => {
             let fields = fields_of(eval(base, frame)?)?;
             Ok(changed(fields, named(changes, frame, eval)?))
         }
-        Expr::SetOf(items) => Ok(Value::set(each(items, frame, eval)?.into_iter().collect())),
-        Expr::SeqOf(items) => Ok(Value::seq(each(items, frame, eval)?)),
-        Expr::MapOf(entries) => mapped(entries, frame, eval),
-        Expr::Sweep {
+        Expression::SetOf(items) => Ok(Value::set(each(items, frame, eval)?.into_iter().collect())),
+        Expression::SeqOf(items) => Ok(Value::seq(each(items, frame, eval)?)),
+        Expression::MapOf(entries) => mapped(entries, frame, eval),
+        Expression::Sweep {
             sweep,
             shelf,
             slot,
@@ -488,7 +490,7 @@ pub fn eval(expr: &Expr, frame: &mut Frame<'_>) -> Result<Value, Fault> {
             };
             test.over(&eval(source, frame)?, frame, truth)
         }
-        Expr::Fold {
+        Expression::Fold {
             shelf,
             source,
             start,
@@ -553,14 +555,14 @@ impl<B> Folding<'_, B> {
     }
 }
 
-/// Whether `expr` is true in the state and locals of `frame`, for a guard or a rule.
+/// Whether `expression` is true in the state and locals of `frame`, for a guard or a rule.
 ///
 /// # Errors
 ///
 /// A [`Fault`] when the expression has no value in this state, and [`Fault::NullRead`] or
 /// [`Fault::WrongKind`] when its value is not a boolean.
-pub fn truth(expr: &Expr, frame: &mut Frame<'_>) -> Result<bool, Fault> {
-    as_bool(&eval(expr, frame)?)
+pub fn truth(expression: &Expression, frame: &mut Frame<'_>) -> Result<bool, Fault> {
+    as_bool(&eval(expression, frame)?)
 }
 
 pub(crate) fn each<T>(

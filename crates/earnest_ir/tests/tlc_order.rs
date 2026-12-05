@@ -2,20 +2,23 @@
 //! TLC's order, a map built from pairs that must not give one key two values, and ranges too
 //! wide to build. Each case is evaluated by the reference walk and by the prepared [`Code`].
 
-use earnest_ir::{Code, Expr, Fault, Frame, MOST_RANGE_VALUES, MapOp, Op, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, MOST_RANGE_VALUES, MapOp, Op, eval};
 use earnest_value::{Symbols, Value};
 
 struct Agreed(Result<Value, Fault>);
 
-fn agreed(expr: &Expr) -> Agreed {
-    let reference = eval(expr, &mut Frame::new(&[], 0));
-    let code = Code::new(expr.clone()).eval(&mut Frame::new(&[], 0));
-    assert_eq!(reference, code, "the walk and the code agree on {expr:?}");
+fn agreed(expression: &Expression) -> Agreed {
+    let reference = eval(expression, &mut Frame::new(&[], 0));
+    let code = Code::new(expression.clone()).eval(&mut Frame::new(&[], 0));
+    assert_eq!(
+        reference, code,
+        "the walk and the code agree on {expression:?}"
+    );
     Agreed(reference)
 }
 
-fn both(expr: &Expr) -> Result<Value, Fault> {
-    agreed(expr).0
+fn both(expression: &Expression) -> Result<Value, Fault> {
+    agreed(expression).0
 }
 
 fn int(number: i64) -> Value {
@@ -39,13 +42,16 @@ fn map(pairs: &[(Value, Value)]) -> Value {
 }
 
 fn in_tlc_order(items: &[Value]) -> Result<Value, Fault> {
-    both(&Expr::Apply(Op::InTlcOrder, vec![Expr::Const(set(items))]))
+    both(&Expression::Apply(
+        Op::InTlcOrder,
+        vec![Expression::Const(set(items))],
+    ))
 }
 
 fn apply(op: Op, arguments: &[Value]) -> Result<Value, Fault> {
-    both(&Expr::Apply(
+    both(&Expression::Apply(
         op,
-        arguments.iter().cloned().map(Expr::Const).collect(),
+        arguments.iter().cloned().map(Expression::Const).collect(),
     ))
 }
 
@@ -187,15 +193,21 @@ fn a_tuple_given_its_item_names_compares_its_items_by_position() {
     let items = set(&[second.clone(), tenth.clone()]);
     let positions = seq(&names.iter().copied().map(Value::Str).collect::<Vec<_>>());
     assert_eq!(
-        both(&Expr::Apply(
+        both(&Expression::Apply(
             Op::InTlcOrder,
-            vec![Expr::Const(items.clone()), Expr::Const(positions)]
+            vec![
+                Expression::Const(items.clone()),
+                Expression::Const(positions)
+            ]
         )),
         Ok(seq(&[tenth.clone(), second.clone()])),
         "TLC compares a tuple from its first item: a 1 in the tenth comes before a 1 in the second"
     );
     assert_eq!(
-        both(&Expr::Apply(Op::InTlcOrder, vec![Expr::Const(items)])),
+        both(&Expression::Apply(
+            Op::InTlcOrder,
+            vec![Expression::Const(items)]
+        )),
         Ok(seq(&[second, tenth])),
         "without the item names a record compares its fields by name, `_10` before `_2`"
     );

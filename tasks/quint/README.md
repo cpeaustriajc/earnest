@@ -327,7 +327,7 @@ as Quint" means TLC's answer for the verify jobs and the simulator's answer for 
 
 ### 4.2 Options
 
-**(a) Translate Quint JSON into `earnest_ir::Model` / `Expr`, extending the IR where it falls
+**(a) Translate Quint JSON into `earnest_ir::Model` / `Expression`, extending the IR where it falls
 short.**
 
 Mapping:
@@ -368,7 +368,7 @@ What does not fit today:
    - `get` on a missing key must be a fault, not `null` (`MapOp::Get` gives `null` today), so it
      needs a `MapOp::Must` or `Op::Unwrap` around it.
 
-   These are new `Expr`/`Op` variants on the general evaluator path only. The rules in
+   These are new `Expression`/`Op` variants on the general evaluator path only. The rules in
    `.claude/rules/speed/evaluator.md` say new forms start on the general path, so the packed
    paths and the instruction budgets do not move.
 5. Unfolding a monolithic `step` can multiply: `all { any{a,b}, any{c,d} }` gives 4 actions.
@@ -407,7 +407,7 @@ extensions:
   every `domain.values()` and `count()` caller: `earnest_semantic`, `store/codec.rs`
   (`Grown`), the input listing, the TLA writer and the chart.
 - **`earnest_ir`**:
-  - general-path `Expr`/`Op` additions for fold, set map, powerset, mapBy and setBy, and a
+  - general-path `Expression`/`Op` additions for fold, set map, powerset, mapBy and setBy, and a
     must-get;
   - `Model.starts: Option<Vec<Vec<Value>>>` for explicit start states;
   - `Runs.stutters: bool`: when true, the whole step is not fair;
@@ -878,7 +878,7 @@ and names the construct and the definition it is in.
 - The docs and the CLI's `--help` still say "TypeScript or Rust"; the user docs wait until the
   reader takes the app's models (slice 2 onward).
 - Next: slice 2 (records, sets, maps, lists, tuples, variants, text, must-get), which needs the
-  general-path `Expr`/`Op` additions of 4.3 and lifts the matching refusals in `builtins.rs` and
+  general-path `Expression`/`Op` additions of 4.3 and lifts the matching refusals in `builtins.rs` and
   `scan.rs`.
 
 ## Slice 2: what is checked
@@ -925,22 +925,22 @@ tuples, but a set of sets is ordered item by item, so `Set(1, 2).powerset()` pri
 ### The operators
 
 Each builtin is one of earnest's existing forms when it has exactly Quint's meaning, or one of the
-new general-path forms (`Expr::Fold`; `Op::Power`, `Op::Interval`, `Op::Ascending`;
+new general-path forms (`Expression::Fold`; `Op::Power`, `Op::Interval`, `Op::Ascending`;
 `MapOp::MustGet`, `MapOp::Replace`; `SeqOp::Nth`, `Head`, `Tail`, `Concat`, `Slice`,
 `ReplaceAt`; `Fault::Missing`, `Fault::Undefined`). None has a packed or chain form: `Reads::of`
 in `code/packed.rs` turns a fold away.
 
 | Quint | earnest |
 |---|---|
-| `Rec`, `field`, `with` | `Expr::Record`, `Expr::Get`, `Expr::With` |
-| `Tup`, `item` | a record of `_1`, `_2`, ...; `Expr::Get` of `_n` |
+| `Rec`, `field`, `with` | `Expression::Record`, `Expression::Get`, `Expression::With` |
+| `Tup`, `item` | a record of `_1`, `_2`, ...; `Expression::Get` of `_n` |
 | `tuples(S1, ..., Sn)` | nested folds that add each record of picked items to a set |
 | `variant`, `matchVariant` | the record `{tag, value}`; a `Bind` of the value and a `Choose` on its tag for each case, `_` the last; no case is `Fault::Missing` |
 | `Set`, `List`, `Map` | `SetOf`, `SeqOf`, `MapOf` of each pair's `_1` and `_2` |
 | `contains`, `in`, `union`, `intersect`, `exclude`, `subseteq`, `size` | `SetOp::Has` (twice), `Union`, `Intersect`, `Subtract`, `IsSubset`, `Size` |
 | `filter`, `exists`, `forall`, `select` | `Sweep` `Filter`/`Some`/`Every` over a set, `Filter` over a list |
 | `map`, `mapBy`, `setToMap`, `flatten` | a fold over the set that adds the image, sets the key, sets `_1` to `_2`, or takes the union |
-| `fold`, `foldl` | `Expr::Fold` over a set (in earnest's order) or a list |
+| `fold`, `foldl` | `Expression::Fold` over a set (in earnest's order) or a list |
 | `powerset` | worked out when the file is read, of a set that does not change and has at most 19 items (2^19 subsets, under the 1,000,000 values earnest lists) |
 | `isFinite` | `S == S`: every set earnest holds is finite, and `S` is still evaluated |
 | `to` | `Op::Interval`; inside a `nondet`, a listed input domain as before |
@@ -1072,7 +1072,7 @@ table), `crates/earnest_quint/src/tests.rs` (the reader), `crates/earnest_tla/sr
 
 ### Done
 
-- `earnest_ir`, general path only: `Expr::Fold` (a running value through a set, in its order, or a
+- `earnest_ir`, general path only: `Expression::Fold` (a running value through a set, in its order, or a
   list; it names the kind of collection it takes, and another kind is `WrongKind`), `Op::Power`,
   `Op::Interval`, `Op::Ascending`, `MapOp::MustGet`, `MapOp::Replace`, `SeqOp::Nth`, `Head`,
   `Tail`, `Concat`, `Slice`, `ReplaceAt`, and the faults `Fault::Missing` and `Fault::Undefined`.
@@ -3144,7 +3144,7 @@ On the tree after merging the integration head `6a0bb4f` (slice 4, second part):
   `EARNEST_TLC_JAR` naming the TLC inside Apalache's jar: 1 passed.
 
 `just counts` and `just benchmark` were not run: `earnest_ir` and `earnest_check` are unchanged,
-and no `Op` or `Expr` variant was added.
+and no `Op` or `Expression` variant was added.
 
 On merging: slice 4's second part renumbers the ids of an instance (`id_in`), so the types a built
 setup carries are keyed by the new id and inlined with that instance's aliases. A setup's own

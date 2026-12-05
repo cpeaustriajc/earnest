@@ -281,7 +281,7 @@ impl Reader<'_> {
 
     fn size(&mut self, span: Span, argument: &GenericArgument) -> Option<usize> {
         let number = match argument {
-            GenericArgument::Const(expr) => self.whole_number(expr),
+            GenericArgument::Const(expression) => self.whole_number(expression),
             GenericArgument::Type(Type::Path(name)) => name
                 .path
                 .get_ident()

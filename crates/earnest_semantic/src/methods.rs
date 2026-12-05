@@ -3,7 +3,7 @@ use super::types::{Binding, Scope, Type, Typed};
 use super::{Lowerer, Lowering};
 use earnest_ast::{Term, TermKind};
 use earnest_diagnostics::Place;
-use earnest_ir::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
+use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp, Shelf, Sweep};
 use earnest_value::{IntType, Value};
 
 #[derive(Clone, Copy)]
@@ -86,12 +86,12 @@ fn queue_signature(name: &str) -> Option<Signature> {
     })
 }
 
-fn is(expr: Expr, wanted: Expr) -> Expr {
-    apply(Op::Equal, vec![expr, wanted])
+fn is(expression: Expression, wanted: Expression) -> Expression {
+    apply(Op::Equal, vec![expression, wanted])
 }
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
 impl Lowerer<'_> {
@@ -109,7 +109,7 @@ impl Lowerer<'_> {
             place,
         };
         match on.ty.clone() {
-            Type::Optional(inner) => self.on_optional(on.expr, *inner, &call, scope),
+            Type::Optional(inner) => self.on_optional(on.expression, *inner, &call, scope),
             Type::Set(item) => {
                 let shelves = Shelves {
                     same: on.ty,
@@ -118,7 +118,7 @@ impl Lowerer<'_> {
                     value: Type::Unknown,
                 };
                 self.on_shelf(
-                    on.expr,
+                    on.expression,
                     &shelves,
                     Shelf::Set,
                     set_signature(name),
@@ -133,7 +133,7 @@ impl Lowerer<'_> {
                     key: *key,
                     value: *value,
                 };
-                self.on_map(on.expr, &shelves, &call, scope)
+                self.on_map(on.expression, &shelves, &call, scope)
             }
             Type::Seq(item) => {
                 let shelves = Shelves {
@@ -143,7 +143,7 @@ impl Lowerer<'_> {
                     value: Type::Unknown,
                 };
                 self.on_shelf(
-                    on.expr,
+                    on.expression,
                     &shelves,
                     Shelf::Seq,
                     seq_signature(name),
@@ -158,13 +158,13 @@ impl Lowerer<'_> {
                     key: Type::Unknown,
                     value: Type::Unknown,
                 };
-                self.on_queue(on.expr, &shelves, capacity, &call, scope)
+                self.on_queue(on.expression, &shelves, capacity, &call, scope)
             }
-            Type::Lock(Some(owner)) => self.on_owned_lock(on.expr, &owner, &call, scope),
-            Type::Lock(None) => self.on_plain_lock(on.expr, &call),
-            Type::Timer => self.on_timer(on.expr, &call),
-            Type::Request => self.on_request(on.expr, &call),
-            Type::Retry(most) => self.on_retry(on.expr, most, &call),
+            Type::Lock(Some(owner)) => self.on_owned_lock(on.expression, &owner, &call, scope),
+            Type::Lock(None) => self.on_plain_lock(on.expression, &call),
+            Type::Timer => self.on_timer(on.expression, &call),
+            Type::Request => self.on_request(on.expression, &call),
+            Type::Retry(most) => self.on_retry(on.expression, most, &call),
             Type::Unknown
             | Type::Null
             | Type::Bool
@@ -215,13 +215,13 @@ impl Lowerer<'_> {
         };
         let lowered = self.term(term, scope)?;
         let ty = want.merged(&lowered.ty);
-        let expr = self.coerce(lowered, want, term.place)?;
-        Ok(Typed::new(expr, ty))
+        let expression = self.coerce(lowered, want, term.place)?;
+        Ok(Typed::new(expression, ty))
     }
 
     fn signed(
         &mut self,
-        on: Expr,
+        on: Expression,
         shelves: &Shelves,
         signature: Signature,
         call: &Call<'_>,
@@ -247,15 +247,15 @@ impl Lowerer<'_> {
                 } else if matches!(takes, Takes::Same) {
                     same = passed.ty;
                 }
-                arguments.push(passed.expr);
+                arguments.push(passed.expression);
             }
             Takes::KeyAndValue => {
                 self.arity(call, 2)?;
                 let key = self.argument(call, 0, &shelves.key, scope)?;
                 let value = self.argument(call, 1, &shelves.value, scope)?;
                 same = Type::Map(Box::new(key.ty), Box::new(value.ty));
-                arguments.push(key.expr);
-                arguments.push(value.expr);
+                arguments.push(key.expression);
+                arguments.push(value.expression);
             }
         }
         let ty = match gives {
@@ -287,7 +287,7 @@ impl Lowerer<'_> {
 
     fn on_shelf(
         &mut self,
-        on: Expr,
+        on: Expression,
         shelves: &Shelves,
         kind: Shelf,
         signature: Option<Signature>,
@@ -321,7 +321,7 @@ impl Lowerer<'_> {
             Type::Bool
         };
         Ok(Typed::new(
-            Expr::Sweep {
+            Expression::Sweep {
                 sweep,
                 shelf: kind,
                 slot,
@@ -332,7 +332,12 @@ impl Lowerer<'_> {
         ))
     }
 
-    fn test(&mut self, call: &Call<'_>, item: &Type, scope: &mut Scope) -> Lowering<(usize, Expr)> {
+    fn test(
+        &mut self,
+        call: &Call<'_>,
+        item: &Type,
+        scope: &mut Scope,
+    ) -> Lowering<(usize, Expression)> {
         let lambda = call.arguments.first().and_then(|term| match &term.kind {
             TermKind::Lambda { parameters, body } => match parameters.as_slice() {
                 [parameter] => Some((parameter, body)),
@@ -358,7 +363,7 @@ impl Lowerer<'_> {
 
     fn on_map(
         &mut self,
-        on: Expr,
+        on: Expression,
         shelves: &Shelves,
         call: &Call<'_>,
         scope: &mut Scope,
@@ -376,7 +381,7 @@ impl Lowerer<'_> {
 
     fn on_queue(
         &mut self,
-        on: Expr,
+        on: Expression,
         shelves: &Shelves,
         capacity: usize,
         call: &Call<'_>,
@@ -395,7 +400,10 @@ impl Lowerer<'_> {
             }
             "clear" => {
                 self.arity(call, 0)?;
-                Ok(Typed::new(Expr::SeqOf(Vec::new()), shelves.same.clone()))
+                Ok(Typed::new(
+                    Expression::SeqOf(Vec::new()),
+                    shelves.same.clone(),
+                ))
             }
             _ => self.on_shelf(on, shelves, Shelf::Seq, None, call, scope),
         }
@@ -403,12 +411,12 @@ impl Lowerer<'_> {
 
     fn on_optional(
         &mut self,
-        on: Expr,
+        on: Expression,
         inner: Type,
         call: &Call<'_>,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
-        let null = Expr::Const(Value::Null);
+        let null = Expression::Const(Value::Null);
         match call.name {
             "is_none" => {
                 self.arity(call, 0)?;
@@ -422,13 +430,13 @@ impl Lowerer<'_> {
                 self.arity(call, 1)?;
                 let (slot, body) = self.test(call, &inner, scope)?;
                 let present = apply(Op::Differ, vec![on.clone(), null]);
-                let bound = Expr::Bind {
+                let bound = Expression::Bind {
                     slot,
                     value: Box::new(apply(Op::Unwrap, vec![on])),
                     body: Box::new(body),
                 };
                 Ok(Typed::new(
-                    Expr::And(Box::new(present), Box::new(bound)),
+                    Expression::And(Box::new(present), Box::new(bound)),
                     Type::Bool,
                 ))
             }
@@ -441,12 +449,12 @@ impl Lowerer<'_> {
 
     fn on_owned_lock(
         &mut self,
-        on: Expr,
+        on: Expression,
         owner: &Type,
         call: &Call<'_>,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
-        let null = Expr::Const(Value::Null);
+        let null = Expression::Const(Value::Null);
         let lock = Type::Lock(Some(Box::new(owner.clone())));
         let takes_owner = matches!(call.name, "is_held_by" | "acquire");
         if !takes_owner && !matches!(call.name, "is_free" | "is_held" | "holder" | "release") {
@@ -455,7 +463,7 @@ impl Lowerer<'_> {
         self.arity(call, usize::from(takes_owner))?;
         if takes_owner {
             let given = self.argument(call, 0, owner, scope)?;
-            let held = apply(Op::SomeOf, vec![given.expr]);
+            let held = apply(Op::SomeOf, vec![given.expression]);
             return Ok(if call.name == "acquire" {
                 Typed::new(held, lock)
             } else {
@@ -471,24 +479,24 @@ impl Lowerer<'_> {
         }
     }
 
-    fn on_plain_lock(&mut self, on: Expr, call: &Call<'_>) -> Lowering<Typed> {
+    fn on_plain_lock(&mut self, on: Expression, call: &Call<'_>) -> Lowering<Typed> {
         let lock = Type::Lock(None);
         let lowered = match call.name {
             "is_free" => Typed::new(apply(Op::Not, vec![on]), Type::Bool),
             "is_held" => Typed::new(on, Type::Bool),
-            "acquire" => Typed::new(Expr::Const(Value::Bool(true)), lock),
-            "release" => Typed::new(Expr::Const(Value::Bool(false)), lock),
+            "acquire" => Typed::new(Expression::Const(Value::Bool(true)), lock),
+            "release" => Typed::new(Expression::Const(Value::Bool(false)), lock),
             _ => return Err(self.unknown(&lock, call)),
         };
         self.arity(call, 0)?;
         Ok(lowered)
     }
 
-    fn stage(&mut self, name: &str) -> Expr {
-        self.text(name).expr
+    fn stage(&mut self, name: &str) -> Expression {
+        self.text(name).expression
     }
 
-    fn on_timer(&mut self, on: Expr, call: &Call<'_>) -> Lowering<Typed> {
+    fn on_timer(&mut self, on: Expression, call: &Call<'_>) -> Lowering<Typed> {
         let (stage, moves) = match call.name {
             "is_idle" => ("idle", false),
             "is_running" => ("running", false),
@@ -507,7 +515,7 @@ impl Lowerer<'_> {
         })
     }
 
-    fn on_request(&mut self, on: Expr, call: &Call<'_>) -> Lowering<Typed> {
+    fn on_request(&mut self, on: Expression, call: &Call<'_>) -> Lowering<Typed> {
         let (stage, moves) = match call.name {
             "is_idle" => ("idle", false),
             "is_pending" => ("pending", false),
@@ -522,7 +530,7 @@ impl Lowerer<'_> {
                 let succeeded = is(on.clone(), self.stage("succeeded"));
                 let failed = is(on, self.stage("failed"));
                 return Ok(Typed::new(
-                    Expr::Or(Box::new(succeeded), Box::new(failed)),
+                    Expression::Or(Box::new(succeeded), Box::new(failed)),
                     Type::Bool,
                 ));
             }
@@ -537,7 +545,7 @@ impl Lowerer<'_> {
         })
     }
 
-    fn on_retry(&mut self, on: Expr, most: i64, call: &Call<'_>) -> Lowering<Typed> {
+    fn on_retry(&mut self, on: Expression, most: i64, call: &Call<'_>) -> Lowering<Typed> {
         let retry = Type::Retry(most);
         let lowered = match call.name {
             "attempts" => Typed::new(on, Type::Int(self.size_type())),

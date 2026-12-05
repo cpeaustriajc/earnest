@@ -21,8 +21,8 @@ use earnest_ast::{
 };
 use earnest_diagnostics::{Place, Problem};
 use earnest_ir::{
-    Action, Code, End, Eventually, Expr, Field, Frame, Input, Label, Model, Piece, Played, Rule,
-    Runs, Setup, View, Witness, eval,
+    Action, Code, End, Eventually, Expression, Field, Frame, Input, Label, Model, Piece, Played,
+    Rule, Runs, Setup, View, Witness, eval,
 };
 use earnest_value::{Domain, MOST_VALUES_LISTED, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -385,9 +385,9 @@ impl Lowerer<'_> {
     ) -> Lowering<Value> {
         let mut scope = Scope::default();
         let lowered = self.term(term, &mut scope)?;
-        let expr = self.coerce(lowered, ty, term.place)?;
+        let expression = self.coerce(lowered, ty, term.place)?;
         let noun = fixed.noun();
-        let value = match eval(&expr, &mut Frame::new(&[], scope.slots)) {
+        let value = match eval(&expression, &mut Frame::new(&[], scope.slots)) {
             Ok(value) => value,
             Err(fault) => {
                 let article = if matches!(fixed, Fixed::Input) {
@@ -440,7 +440,7 @@ impl Lowerer<'_> {
                 self.enter(body, &mut scope)?;
                 self.truth(&body.term, &mut scope)?
             }
-            None => Expr::Const(Value::Bool(true)),
+            None => Expression::Const(Value::Bool(true)),
         };
         self.enter(&draft.change, &mut scope)?;
         let updates = self.changes(&draft.change.term, &mut scope)?;
@@ -483,7 +483,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    fn changes(&mut self, term: &Term, scope: &mut Scope) -> Lowering<Vec<Option<Expr>>> {
+    fn changes(&mut self, term: &Term, scope: &mut Scope) -> Lowering<Vec<Option<Expression>>> {
         if self.depth >= MOST_NESTING {
             return Err(self.stop(term.place, "a deeply nested expression", TOO_DEEP));
         }
@@ -493,7 +493,7 @@ impl Lowerer<'_> {
         lowered
     }
 
-    fn changes_of(&mut self, term: &Term, scope: &mut Scope) -> Lowering<Vec<Option<Expr>>> {
+    fn changes_of(&mut self, term: &Term, scope: &mut Scope) -> Lowering<Vec<Option<Expression>>> {
         if let TermKind::Record { base, fields, .. } = &term.kind {
             return self.changed_fields(base.as_deref(), fields, scope);
         }
@@ -534,10 +534,10 @@ impl Lowerer<'_> {
             return Ok(inner?
                 .into_iter()
                 .map(|update| {
-                    update.map(|expr| Expr::Bind {
+                    update.map(|expression| Expression::Bind {
                         slot,
-                        value: Box::new(bound.expr.clone()),
-                        body: Box::new(expr),
+                        value: Box::new(bound.expression.clone()),
+                        body: Box::new(expression),
                     })
                 })
                 .collect());
@@ -552,10 +552,10 @@ impl Lowerer<'_> {
                 .enumerate()
                 .map(|(index, pair)| match pair {
                     (None, None) => None,
-                    (yes_expr, no_expr) => Some(Expr::Choose(
+                    (yes_expression, no_expression) => Some(Expression::Choose(
                         Box::new(tested.clone()),
-                        Box::new(yes_expr.unwrap_or(Expr::Field(index))),
-                        Box::new(no_expr.unwrap_or(Expr::Field(index))),
+                        Box::new(yes_expression.unwrap_or(Expression::Field(index))),
+                        Box::new(no_expression.unwrap_or(Expression::Field(index))),
                     )),
                 })
                 .collect());
@@ -572,7 +572,7 @@ impl Lowerer<'_> {
         base: Option<&Term>,
         fields: &[(String, Term)],
         scope: &mut Scope,
-    ) -> Lowering<Vec<Option<Expr>>> {
+    ) -> Lowering<Vec<Option<Expression>>> {
         let mut updates = vec![None; self.fields.len()];
         if let Some(spread) = base {
             match &spread.kind {
@@ -612,7 +612,7 @@ impl Lowerer<'_> {
             let coerced = self.coerce(lowered, &wanted, value.place)?;
             if let Some(update) = updates.get_mut(index) {
                 *update = Some(match update.take() {
-                    Some(dropped) => Expr::Bind {
+                    Some(dropped) => Expression::Bind {
                         slot: scope.slot(),
                         value: Box::new(dropped),
                         body: Box::new(coerced),
@@ -650,7 +650,7 @@ impl Lowerer<'_> {
         })
     }
 
-    fn condition(&mut self, draft: &ConditionDraft, scope: &mut Scope) -> Lowering<Expr> {
+    fn condition(&mut self, draft: &ConditionDraft, scope: &mut Scope) -> Lowering<Expression> {
         scope.names.clear();
         bind_state(scope, draft.state_name.as_ref());
         self.truth(&draft.term, scope)
@@ -827,7 +827,7 @@ impl Lowerer<'_> {
                 (Type::Bool | Type::Int(_), Shown::Display | Shown::Debug)
                 | (Type::Text, Shown::Display | Shown::Owned)
                 | (Type::Variant(_), Shown::Debug) => {
-                    return Ok(Piece::Shown(Code::new(typed.expr)));
+                    return Ok(Piece::Shown(Code::new(typed.expression)));
                 }
                 (Type::Bool | Type::Int(_), Shown::Owned) => (
                     "`.to_owned()`",
@@ -856,7 +856,7 @@ impl Lowerer<'_> {
             };
             return Err(self.stop(term.place, feature, why));
         }
-        Ok(Piece::Shown(Code::new(typed.expr)))
+        Ok(Piece::Shown(Code::new(typed.expression)))
     }
 
     fn piece(&mut self, part: &TemplatePiece, place: Place, scope: &mut Scope) -> Lowering<Piece> {
@@ -1123,8 +1123,8 @@ fn bind_state(scope: &mut Scope, state_name: Option<&String>) {
     }
 }
 
-impl From<Typed> for Expr {
+impl From<Typed> for Expression {
     fn from(typed: Typed) -> Self {
-        typed.expr
+        typed.expression
     }
 }

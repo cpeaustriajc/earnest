@@ -1,6 +1,6 @@
 use crate::Runs as Chosen;
 use crate::code;
-use crate::json::{Compiled, Declaration, Def, Entry, Expr as Quint, Module};
+use crate::json::{Compiled, Declaration, Def, Entry, Expression as Quint, Module};
 use crate::names::Short;
 use crate::notation::notation;
 use crate::reach::variables_reached;
@@ -13,8 +13,8 @@ use crate::starts::{Asserts, start_states};
 use crate::temporal::{Step, temporal};
 use crate::view::{self, Views};
 use earnest_ir::{
-    Action, Code, End, Eventually, Expr, FairStep, Field, Input, Model, Pick, Rule, Runs, Script,
-    View, eval,
+    Action, Code, End, Eventually, Expression, FairStep, Field, Input, Model, Pick, Rule, Runs,
+    Script, View, eval,
 };
 use earnest_value::{Domain, Symbols, Value};
 use std::collections::{HashMap, HashSet};
@@ -59,9 +59,9 @@ struct Variable<'a> {
     domain: Domain,
 }
 
-pub(crate) fn assigned(path: &Path, fields: &[String], within: &str) -> Read<Vec<Expr>> {
-    let mut values: Vec<Option<Expr>> = vec![None; fields.len()];
-    for (position, expr) in &path.assigns {
+pub(crate) fn assigned(path: &Path, fields: &[String], within: &str) -> Read<Vec<Expression>> {
+    let mut values: Vec<Option<Expression>> = vec![None; fields.len()];
+    for (position, expression) in &path.assigns {
         let name = fields.get(*position).map_or("", String::as_str);
         match values.get_mut(*position) {
             Some(Some(_)) => {
@@ -71,7 +71,7 @@ pub(crate) fn assigned(path: &Path, fields: &[String], within: &str) -> Read<Vec
                 )
                 .within(within));
             }
-            Some(slot) => *slot = Some(expr.clone()),
+            Some(slot) => *slot = Some(expression.clone()),
             None => {}
         }
     }
@@ -157,7 +157,7 @@ pub(crate) fn picks(
 
 pub(crate) fn action(id: String, path: &Path, fields: &[String], slots: usize) -> Read<Action> {
     let mut unready = unready(id, path, fields, slots)?;
-    let codes = Code::together(std::mem::take(&mut unready.exprs));
+    let codes = Code::together(std::mem::take(&mut unready.expressions));
     Ok(unready.ready(codes))
 }
 
@@ -175,7 +175,7 @@ fn actions_across<'p>(
         .iter_mut()
         .map(|action| {
             let inputs = action.inputs.iter().map(|input| input.slot).collect();
-            (std::mem::take(&mut action.exprs), inputs)
+            (std::mem::take(&mut action.expressions), inputs)
         })
         .collect();
     unready
@@ -187,7 +187,7 @@ fn actions_across<'p>(
 
 struct Unready {
     id: String,
-    exprs: Vec<Expr>,
+    expressions: Vec<Expression>,
     changed: Vec<bool>,
     inputs: Vec<Input>,
     slots: usize,
@@ -198,10 +198,10 @@ fn unready(id: String, path: &Path, fields: &[String], slots: usize) -> Read<Unr
     let changed: Vec<bool> = updates
         .iter()
         .enumerate()
-        .map(|(position, update)| *update != Expr::Field(position))
+        .map(|(position, update)| *update != Expression::Field(position))
         .collect();
     let guard = all_of(path.guards.clone());
-    let exprs = std::iter::once(guard)
+    let expressions = std::iter::once(guard)
         .chain(
             updates
                 .into_iter()
@@ -219,7 +219,7 @@ fn unready(id: String, path: &Path, fields: &[String], slots: usize) -> Read<Unr
         .max(slots);
     Ok(Unready {
         id,
-        exprs,
+        expressions,
         changed,
         inputs: path
             .choices
@@ -240,7 +240,7 @@ impl Unready {
         let mut prepared = codes.into_iter().map(Code::of_any_size);
         let guard = prepared
             .next()
-            .unwrap_or_else(|| code(Expr::Const(Value::Bool(true))));
+            .unwrap_or_else(|| code(Expression::Const(Value::Bool(true))));
         Action {
             label: self.id.clone(),
             id: self.id,
@@ -261,11 +261,11 @@ fn kept<T>(read: Read<T>, refused: &mut Vec<Refusal>) -> Option<T> {
     read.map_err(|refusal| refused.push(refusal)).ok()
 }
 
-fn gives_no_boolean(expr: &Quint) -> bool {
-    match expr {
+fn gives_no_boolean(expression: &Quint) -> bool {
+    match expression {
         Quint::Int { .. } | Quint::Str { .. } | Quint::Lambda { .. } => true,
         Quint::App { opcode, .. } => NOT_BOOLEAN.contains(&opcode.as_str()),
-        Quint::Let { expr, .. } => gives_no_boolean(expr),
+        Quint::Let { expression, .. } => gives_no_boolean(expression),
         Quint::Bool { .. } | Quint::Name { .. } => false,
     }
 }
@@ -278,7 +278,7 @@ fn invariant_name(conjunct: &Quint, position: usize) -> String {
 }
 
 fn conjuncts_of<'a>(defs: &HashMap<u64, &'a Def>, name: &str) -> &'a [Quint] {
-    match named(defs, name).map(|def| &def.expr) {
+    match named(defs, name).map(|def| &def.expression) {
         Some(Quint::App { opcode, args, .. }) if opcode == "and" => args,
         Some(other) => std::slice::from_ref(other),
         None => &[],
@@ -344,7 +344,7 @@ fn rules<'a>(
 fn aliases<'a>(reader: &Reader<'a>, root: &'a Def) -> Vec<u64> {
     let mut chain = vec![root.id];
     let mut def = root;
-    while let Quint::Name { name, .. } = &def.expr
+    while let Quint::Name { name, .. } = &def.expression
         && let Some(found) = reader.top(name)
         && !chain.contains(&found.id)
     {
@@ -358,7 +358,7 @@ fn unfolded<'a>(reader: &mut Reader<'a>, root: &'a Def) -> Read<Vec<Path>> {
     let chain = aliases(reader, root);
     reader.unnamed.extend(chain);
     reader.within.clone_from(&root.name);
-    reader.paths(&root.expr)
+    reader.paths(&root.expression)
 }
 
 fn variables(declarations: &[Declaration]) -> Vec<Variable<'_>> {
@@ -439,7 +439,7 @@ fn parts<'a>(
         )
     });
     let (stepping, unread) = stepped(reader, step, &mut refused);
-    let fallback = match &step.expr {
+    let fallback = match &step.expression {
         Quint::Name { name, .. } => name.clone(),
         _ => step.name.clone(),
     };
@@ -729,7 +729,7 @@ fn layout<'a>(
         .iter()
         .filter(|_| wanted == Wanted::Search)
         .filter_map(|name| named(defs, name))
-        .map(|def| &def.expr)
+        .map(|def| &def.expression)
         .collect();
     let reached = variables_reached(&compiled.table, defs, &checked);
     let every = every_variable
@@ -1028,7 +1028,7 @@ fn built(
             ends: vec![End {
                 id: STOPS_ANYWHERE.to_owned(),
                 says: STOPS_ANYWHERE_SAYS.to_owned(),
-                when: code(Expr::Const(Value::Bool(true))),
+                when: code(Expression::Const(Value::Bool(true))),
                 slots: 0,
             }],
             view,

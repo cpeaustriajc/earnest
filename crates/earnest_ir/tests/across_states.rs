@@ -3,7 +3,7 @@
 //! each state, each answer, each fault and the note of a number beyond 32 bits that the
 //! reference walk gives in that state, also where a part repeats from an earlier state.
 
-use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, Shelf, Spare, eval};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Shelf, Spare, eval};
 use earnest_value::Value;
 
 const FIRST_INPUT: usize = 0;
@@ -18,16 +18,16 @@ const NUMBER: usize = 2;
 const MORE_STATES_THAN_ARE_KEPT: i64 = 20_000;
 const BEYOND_32_BITS: i64 = 1 << 33;
 
-fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-fn math(math: Math, left: Expr, right: Expr) -> Expr {
-    Expr::Apply(Op::Math(math), vec![left, right])
+fn math(math: Math, left: Expression, right: Expression) -> Expression {
+    Expression::Apply(Op::Math(math), vec![left, right])
 }
 
-fn fold_of(source: Expr, scale: Expr) -> Expr {
-    Expr::Fold {
+fn fold_of(source: Expression, scale: Expression) -> Expression {
+    Expression::Fold {
         shelf: Shelf::Seq,
         source: Box::new(source),
         start: Box::new(int(0)),
@@ -35,8 +35,8 @@ fn fold_of(source: Expr, scale: Expr) -> Expr {
         item: STEP,
         body: Box::new(math(
             Math::Add,
-            Expr::Local(TOTAL),
-            math(Math::Multiply, Expr::Local(STEP), scale),
+            Expression::Local(TOTAL),
+            math(Math::Multiply, Expression::Local(STEP), scale),
         )),
     }
 }
@@ -45,21 +45,21 @@ fn list(items: &[i64]) -> Value {
     Value::seq(items.iter().copied().map(Value::Int).collect())
 }
 
-fn groups() -> Vec<(Vec<Expr>, Vec<usize>)> {
-    let read_through_a_name = Expr::Bind {
+fn groups() -> Vec<(Vec<Expression>, Vec<usize>)> {
+    let read_through_a_name = Expression::Bind {
         slot: NAMED,
-        value: Box::new(Expr::Field(RIGHT)),
-        body: Box::new(fold_of(Expr::Local(NAMED), Expr::Field(NUMBER))),
+        value: Box::new(Expression::Field(RIGHT)),
+        body: Box::new(fold_of(Expression::Local(NAMED), Expression::Field(NUMBER))),
     };
     vec![
         (
             vec![
                 math(
                     Math::Add,
-                    fold_of(Expr::Field(LEFT), Expr::Local(FIRST_INPUT)),
+                    fold_of(Expression::Field(LEFT), Expression::Local(FIRST_INPUT)),
                     int(1),
                 ),
-                fold_of(Expr::Field(LEFT), Expr::Field(NUMBER)),
+                fold_of(Expression::Field(LEFT), Expression::Field(NUMBER)),
                 read_through_a_name.clone(),
             ],
             vec![FIRST_INPUT],
@@ -68,11 +68,11 @@ fn groups() -> Vec<(Vec<Expr>, Vec<usize>)> {
             vec![
                 math(
                     Math::Subtract,
-                    fold_of(Expr::Field(LEFT), Expr::Local(SECOND_INPUT)),
-                    Expr::Field(NUMBER),
+                    fold_of(Expression::Field(LEFT), Expression::Local(SECOND_INPUT)),
+                    Expression::Field(NUMBER),
                 ),
                 read_through_a_name,
-                fold_of(Expr::Field(RIGHT), Expr::Local(SECOND_INPUT)),
+                fold_of(Expression::Field(RIGHT), Expression::Local(SECOND_INPUT)),
             ],
             vec![SECOND_INPUT],
         ),
@@ -85,14 +85,18 @@ struct Seen {
     beyond_32_bits: bool,
 }
 
-fn reference(groups: &[(Vec<Expr>, Vec<usize>)], state: &[Value], inputs: &[i64]) -> Seen {
+fn reference(groups: &[(Vec<Expression>, Vec<usize>)], state: &[Value], inputs: &[i64]) -> Seen {
     let mut frame = Frame::new(state, SLOTS);
     let mut answers = Vec::new();
-    for ((exprs, slots), number) in groups.iter().zip(inputs) {
+    for ((expressions, slots), number) in groups.iter().zip(inputs) {
         for slot in slots {
             frame.put(*slot, Value::Int(*number));
         }
-        answers.extend(exprs.iter().map(|expr| eval(expr, &mut frame)));
+        answers.extend(
+            expressions
+                .iter()
+                .map(|expression| eval(expression, &mut frame)),
+        );
     }
     Seen {
         answers,
@@ -102,7 +106,7 @@ fn reference(groups: &[(Vec<Expr>, Vec<usize>)], state: &[Value], inputs: &[i64]
 
 fn prepared(
     codes: &[Vec<Code>],
-    groups: &[(Vec<Expr>, Vec<usize>)],
+    groups: &[(Vec<Expression>, Vec<usize>)],
     state: &[Value],
     inputs: &[i64],
     spare: Spare,
@@ -219,8 +223,14 @@ fn a_part_that_faulted_in_one_state_faults_again_in_the_next() {
 
 #[test]
 fn codes_prepared_in_two_calls_keep_their_own_answers_through_one_spare() {
-    let doubled = vec![(vec![fold_of(Expr::Field(LEFT), int(2))], vec![FIRST_INPUT])];
-    let tripled = vec![(vec![fold_of(Expr::Field(LEFT), int(3))], vec![FIRST_INPUT])];
+    let doubled = vec![(
+        vec![fold_of(Expression::Field(LEFT), int(2))],
+        vec![FIRST_INPUT],
+    )];
+    let tripled = vec![(
+        vec![fold_of(Expression::Field(LEFT), int(3))],
+        vec![FIRST_INPUT],
+    )];
     let first = Code::across(doubled.clone());
     let second = Code::across(tripled.clone());
     let state = vec![list(&[1, 2, 3]), list(&[4]), Value::Int(0)];
@@ -236,9 +246,12 @@ fn codes_prepared_in_two_calls_keep_their_own_answers_through_one_spare() {
 
 #[test]
 fn an_update_that_read_a_part_another_update_worked_out_notes_its_number_beyond_32_bits_later() {
-    let total = fold_of(Expr::Field(LEFT), int(1));
-    let when_asked = Expr::Choose(
-        Box::new(Expr::Apply(Op::Equal, vec![Expr::Field(NUMBER), int(1)])),
+    let total = fold_of(Expression::Field(LEFT), int(1));
+    let when_asked = Expression::Choose(
+        Box::new(Expression::Apply(
+            Op::Equal,
+            vec![Expression::Field(NUMBER), int(1)],
+        )),
         Box::new(math(Math::Multiply, total.clone(), int(2))),
         Box::new(int(0)),
     );
@@ -246,7 +259,7 @@ fn an_update_that_read_a_part_another_update_worked_out_notes_its_number_beyond_
         vec![
             when_asked,
             math(Math::Add, total, int(1)),
-            Expr::Field(RIGHT),
+            Expression::Field(RIGHT),
         ],
         vec![FIRST_INPUT],
     )];
@@ -266,19 +279,19 @@ fn an_update_that_reads_its_input_reads_it_anew_where_another_action_binds_that_
     let groups = vec![
         (
             vec![
-                Expr::Bind {
+                Expression::Bind {
                     slot: FIRST_INPUT,
                     value: Box::new(int(7)),
                     body: Box::new(int(0)),
                 },
-                Expr::Field(RIGHT),
+                Expression::Field(RIGHT),
             ],
             vec![FIRST_INPUT],
         ),
         (
             vec![
-                fold_of(Expr::Field(LEFT), Expr::Local(FIRST_INPUT)),
-                Expr::Field(NUMBER),
+                fold_of(Expression::Field(LEFT), Expression::Local(FIRST_INPUT)),
+                Expression::Field(NUMBER),
             ],
             vec![FIRST_INPUT],
         ),
@@ -299,17 +312,17 @@ fn an_update_that_reads_its_input_reads_it_anew_where_another_action_binds_that_
 fn a_part_that_reads_a_name_bound_around_it_is_worked_out_again_when_the_name_changes() {
     let twice = math(
         Math::Add,
-        fold_of(Expr::Field(LEFT), Expr::Local(NAMED)),
-        fold_of(Expr::Field(LEFT), Expr::Local(NAMED)),
+        fold_of(Expression::Field(LEFT), Expression::Local(NAMED)),
+        fold_of(Expression::Field(LEFT), Expression::Local(NAMED)),
     );
     let groups = vec![(
         vec![
-            Expr::Bind {
+            Expression::Bind {
                 slot: NAMED,
-                value: Box::new(Expr::Field(NUMBER)),
+                value: Box::new(Expression::Field(NUMBER)),
                 body: Box::new(twice),
             },
-            Expr::Field(RIGHT),
+            Expression::Field(RIGHT),
         ],
         vec![FIRST_INPUT],
     )];
@@ -326,12 +339,19 @@ fn a_part_that_reads_a_name_bound_around_it_is_worked_out_again_when_the_name_ch
 
 #[test]
 fn an_update_that_binds_a_slot_a_later_code_reads_unbound_binds_it_in_each_state() {
-    let binds_the_input = Expr::Bind {
+    let binds_the_input = Expression::Bind {
         slot: FIRST_INPUT,
-        value: Box::new(Expr::Field(NUMBER)),
-        body: Box::new(fold_of(Expr::Field(LEFT), Expr::Local(FIRST_INPUT))),
+        value: Box::new(Expression::Field(NUMBER)),
+        body: Box::new(fold_of(
+            Expression::Field(LEFT),
+            Expression::Local(FIRST_INPUT),
+        )),
     };
-    let reads_the_input = math(Math::Add, Expr::Local(FIRST_INPUT), Expr::Field(RIGHT));
+    let reads_the_input = math(
+        Math::Add,
+        Expression::Local(FIRST_INPUT),
+        Expression::Field(RIGHT),
+    );
     let groups = vec![(vec![binds_the_input, reads_the_input], vec![FIRST_INPUT])];
     let codes = Code::across(groups.clone());
     let left = list(&[1, 2, 3]);
@@ -350,9 +370,9 @@ fn an_update_that_binds_a_slot_a_later_code_reads_unbound_binds_it_in_each_state
 
 #[test]
 fn a_name_two_codes_bind_alike_that_another_action_puts_as_its_input_is_worked_out_in_each_state() {
-    let named = |body: Expr| Expr::Bind {
+    let named = |body: Expression| Expression::Bind {
         slot: NAMED,
-        value: Box::new(fold_of(Expr::Field(LEFT), int(1))),
+        value: Box::new(fold_of(Expression::Field(LEFT), int(1))),
         body: Box::new(body),
     };
     let groups = vec![
@@ -360,15 +380,19 @@ fn a_name_two_codes_bind_alike_that_another_action_puts_as_its_input_is_worked_o
             vec![
                 named(math(
                     Math::Add,
-                    Expr::Local(NAMED),
-                    Expr::Local(FIRST_INPUT),
+                    Expression::Local(NAMED),
+                    Expression::Local(FIRST_INPUT),
                 )),
-                named(math(Math::Multiply, Expr::Local(NAMED), int(2))),
+                named(math(Math::Multiply, Expression::Local(NAMED), int(2))),
             ],
             vec![FIRST_INPUT],
         ),
         (
-            vec![math(Math::Add, Expr::Local(NAMED), Expr::Field(NUMBER))],
+            vec![math(
+                Math::Add,
+                Expression::Local(NAMED),
+                Expression::Field(NUMBER),
+            )],
             vec![NAMED],
         ),
     ];

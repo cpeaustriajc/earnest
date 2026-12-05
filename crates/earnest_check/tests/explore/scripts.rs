@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, int, is, plus, steps, texts, yes};
 use earnest_check::{Limits, Outcome, RuleKind, RuleOutcome, Status, Verdict, explore};
-use earnest_ir::{Code, Expr, Field, Math, Model, Op, Order, Plan, Script, Stage, Witness};
+use earnest_ir::{Code, Expression, Field, Math, Model, Op, Order, Plan, Script, Stage, Witness};
 use earnest_value::{Domain, Value};
 
 const UP: usize = 0;
@@ -12,11 +12,11 @@ fn numbers(all: &[i64]) -> Vec<Value> {
     all.iter().copied().map(Value::Int).collect()
 }
 
-fn ladder(starts: &[i64]) -> (Sketch, Expr) {
+fn ladder(starts: &[i64]) -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let number = sketch.number("n", 0, 3, starts);
     sketch.action("up", below(&number, 3), &[(&number, plus(&number, 1))]);
-    let landed = apply(Op::Math(Math::Add), &number, Expr::Local(0));
+    let landed = apply(Op::Math(Math::Add), &number, Expression::Local(0));
     sketch.action_with(
         "jump",
         &[("by", numbers(&[1, 2]))],
@@ -36,7 +36,7 @@ fn stage(choices: &[usize]) -> Stage {
     }
 }
 
-fn expecting(choices: &[usize], expect: Expr) -> Stage {
+fn expecting(choices: &[usize], expect: Expression) -> Stage {
     Stage {
         expect: Some(Code::new(expect)),
         ..stage(choices)
@@ -332,7 +332,7 @@ fn wide_run() -> Model {
         yes(),
         &[(
             &m_variable,
-            apply(Op::Math(Math::Add), &m_variable, Expr::Local(0)),
+            apply(Op::Math(Math::Add), &m_variable, Expression::Local(0)),
         )],
     );
     sketch.end("anywhere", yes());

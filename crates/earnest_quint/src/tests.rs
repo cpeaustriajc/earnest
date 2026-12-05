@@ -1,6 +1,6 @@
 use crate::{is_compiled_quint, read};
 use earnest_diagnostics::Problem;
-use earnest_ir::{Expr, Model, Op, SetOp};
+use earnest_ir::{Expression, Model, Op, SetOp};
 use earnest_value::{Domain, Notation, Value};
 use std::collections::BTreeSet;
 
@@ -205,8 +205,8 @@ fn every_state_is_an_end_so_none_is_stuck() {
     let counter = model(COUNTER);
     assert_eq!(counter.ends.len(), 1, "one end covers every state");
     assert_eq!(
-        counter.ends[0].when.expr(),
-        &Expr::Const(Value::Bool(true)),
+        counter.ends[0].when.expression(),
+        &Expression::Const(Value::Bool(true)),
         "the end holds in every state, as TLC is started without a deadlock check"
     );
 }
@@ -247,20 +247,20 @@ fn a_run_whose_name_ends_in_test_is_read_and_listed_after_the_rules() {
 fn text_is_read_as_a_value() {
     let text = model(TEXT);
     assert_eq!(
-        text.rules[0].holds.expr(),
-        &Expr::Choose(
-            Box::new(Expr::Apply(
+        text.rules[0].holds.expression(),
+        &Expression::Choose(
+            Box::new(Expression::Apply(
                 Op::Equal,
                 vec![
-                    Expr::Const(Value::Str(text.symbols.find("a").expect("a is a text"))),
-                    Expr::Const(Value::Str(text.symbols.find("a").expect("a is a text"))),
+                    Expression::Const(Value::Str(text.symbols.find("a").expect("a is a text"))),
+                    Expression::Const(Value::Str(text.symbols.find("a").expect("a is a text"))),
                 ]
             )),
-            Box::new(Expr::Apply(
+            Box::new(Expression::Apply(
                 Op::Order(earnest_ir::Order::GreaterOrEqual),
-                vec![Expr::Field(0), Expr::Const(Value::Int(0))]
+                vec![Expression::Field(0), Expression::Const(Value::Int(0))]
             )),
-            Box::new(Expr::Const(Value::Bool(false))),
+            Box::new(Expression::Const(Value::Bool(false))),
         ),
         "named compares two texts"
     );
@@ -282,12 +282,12 @@ fn a_set_variable_infers_its_element_domain_and_its_step_is_read() {
     assert_eq!(
         sets.actions[0].updates[0]
             .as_ref()
-            .map(earnest_ir::Code::expr),
-        Some(&Expr::Apply(
+            .map(earnest_ir::Code::expression),
+        Some(&Expression::Apply(
             Op::Set(SetOp::Union),
             vec![
-                Expr::Field(0),
-                Expr::SetOf(vec![Expr::Const(Value::Int(1))])
+                Expression::Field(0),
+                Expression::SetOf(vec![Expression::Const(Value::Int(1))])
             ]
         )),
         "the step is s.union(Set(1))"
@@ -423,10 +423,10 @@ fn a_nondet_over_a_set_computed_from_the_state_is_an_input_worked_out_in_each_st
     );
     assert_eq!((picks[0].action, picks[0].input), (0, 0), "the step's `y`");
     assert_eq!(
-        picks[0].from.expr(),
-        &Expr::Apply(
+        picks[0].from.expression(),
+        &Expression::Apply(
             Op::Interval,
-            vec![Expr::Const(Value::Int(0)), Expr::Field(0)]
+            vec![Expression::Const(Value::Int(0)), Expression::Field(0)]
         ),
         "0.to(x)"
     );
@@ -479,10 +479,10 @@ fn an_integer_power_is_read() {
     assert_eq!(
         power.actions[0].updates[0]
             .as_ref()
-            .map(earnest_ir::Code::expr),
-        Some(&Expr::Apply(
+            .map(earnest_ir::Code::expression),
+        Some(&Expression::Apply(
             Op::Power,
-            vec![Expr::Field(0), Expr::Const(Value::Int(2))]
+            vec![Expression::Field(0), Expression::Const(Value::Int(2))]
         )),
         "x ^ 2"
     );

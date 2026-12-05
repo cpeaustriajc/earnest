@@ -1590,7 +1590,7 @@ where `{1, 2, 3}` comes before `{2}` (lexicographic, as Rust orders a `BTreeSet`
 `head()` or an index. Texts and variants are a third order (TLC `"a", "b", "ab", "B"`, earnest
 `"B", "a", "ab", "b"`), not written as a test because the two backends differ there. Quint leaves
 the order of `fold` unspecified, but a check here gives the verdict neither backend gives.
-Cause: `Expr::Fold` over a set walks earnest's `Value` order (`crates/earnest_value`). Right
+Cause: `Expression::Fold` over a set walks earnest's `Value` order (`crates/earnest_value`). Right
 result: each holds, or the file refused naming `fold`. Test:
 `a_fold_over_maps_sets_and_lists_takes_the_order_both_backends_take`.
 

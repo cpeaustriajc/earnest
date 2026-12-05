@@ -4,7 +4,7 @@ use crate::build::{
     seq_of, seq_shape, spread, starting, take, text,
 };
 use earnest_ast::{ActionDraft, Draft, Shape, Term};
-use earnest_ir::{Expr, Model, Op};
+use earnest_ir::{Expression, Model, Op};
 use earnest_value::Value;
 
 fn guest() -> Shape {
@@ -33,31 +33,33 @@ fn chosen_by(model: &Model, guest: &str) -> String {
     model.symbols.show(&state[0])
 }
 
-fn wrapped(expr: &Expr) -> usize {
-    let inside = |all: &[Expr]| all.iter().map(wrapped).sum::<usize>();
-    let named = |all: &[(earnest_value::Sym, Expr)]| -> usize {
+fn wrapped(expression: &Expression) -> usize {
+    let inside = |all: &[Expression]| all.iter().map(wrapped).sum::<usize>();
+    let named = |all: &[(earnest_value::Sym, Expression)]| -> usize {
         all.iter().map(|(_, each)| wrapped(each)).sum()
     };
-    match expr {
-        Expr::Apply(Op::SomeOf, operands) => 1 + inside(operands),
-        Expr::Apply(_, operands) | Expr::SetOf(operands) | Expr::SeqOf(operands) => {
-            inside(operands)
+    match expression {
+        Expression::Apply(Op::SomeOf, operands) => 1 + inside(operands),
+        Expression::Apply(_, operands)
+        | Expression::SetOf(operands)
+        | Expression::SeqOf(operands) => inside(operands),
+        Expression::And(left, right) | Expression::Or(left, right) => {
+            wrapped(left) + wrapped(right)
         }
-        Expr::And(left, right) | Expr::Or(left, right) => wrapped(left) + wrapped(right),
-        Expr::Choose(test, yes, no) => wrapped(test) + wrapped(yes) + wrapped(no),
-        Expr::Bind { value, body, .. } => wrapped(value) + wrapped(body),
-        Expr::Record(fields) => named(fields),
-        Expr::Get(inner, _) => wrapped(inner),
-        Expr::With(base, changes) => wrapped(base) + named(changes),
+        Expression::Choose(test, yes, no) => wrapped(test) + wrapped(yes) + wrapped(no),
+        Expression::Bind { value, body, .. } => wrapped(value) + wrapped(body),
+        Expression::Record(fields) => named(fields),
+        Expression::Get(inner, _) => wrapped(inner),
+        Expression::With(base, changes) => wrapped(base) + named(changes),
         _ => 0,
     }
 }
 
-fn update(model: &Model) -> &Expr {
+fn update(model: &Model) -> &Expression {
     model.actions[0].updates[0]
         .as_ref()
         .expect("the action sets `chosen`")
-        .expr()
+        .expression()
 }
 
 fn named_item(who: Term) -> Term {

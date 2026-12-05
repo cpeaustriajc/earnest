@@ -1,5 +1,5 @@
 use super::{
-    Action, Asked, Base, Clock, Enabling, Expand, Expansion, Expr, Flat, FromRow, FromRows,
+    Action, Asked, Base, Clock, Enabling, Expand, Expansion, Expression, Flat, FromRow, FromRows,
     Machine, Mark, Model, Move, Origin, RowLayout, Scratch, Slot, Store, Successors, Tally, Timer,
     Values, Wanted, Whence, asked, digits_of, every_input_told_apart, hash_words, input_count,
     released, set_inputs, told_apart_at,
@@ -42,7 +42,7 @@ impl OnFlat {
             .enumerate()
             .map(|(position, rule)| {
                 packed.rules.get(position).is_some_and(Option::is_none)
-                    && reads_structured(rule.holds.expr(), layout)
+                    && reads_structured(rule.holds.expression(), layout)
             })
             .collect();
         let mut ends: Box<[bool]> = model
@@ -51,7 +51,7 @@ impl OnFlat {
             .enumerate()
             .map(|(position, end)| {
                 packed.ends.get(position).is_some_and(Option::is_none)
-                    && reads_structured(end.when.expr(), layout)
+                    && reads_structured(end.when.expression(), layout)
             })
             .collect();
         let structured = model.actions.iter().enumerate().any(|(position, action)| {
@@ -60,7 +60,7 @@ impl OnFlat {
             });
             let read = std::iter::once(&action.guard)
                 .chain(action.updates.iter().flatten())
-                .any(|code| reads_structured(code.expr(), layout));
+                .any(|code| reads_structured(code.expression(), layout));
             let general = moves.get(position).is_some_and(|planned| {
                 matches!(planned.from_row, FromRow::Not) && planned.picked.is_none()
             });
@@ -134,31 +134,37 @@ fn marks_of(action: &Action) -> Option<Marks> {
 
 const MOST_MARKED_COMBINATIONS: usize = 1 << 16;
 
-fn reads_structured(expr: &Expr, layout: &RowLayout) -> bool {
-    let any = |parts: &mut dyn Iterator<Item = &Expr>| {
+fn reads_structured(expression: &Expression, layout: &RowLayout) -> bool {
+    let any = |parts: &mut dyn Iterator<Item = &Expression>| {
         let mut found = false;
         for part in parts {
             found |= reads_structured(part, layout);
         }
         found
     };
-    match expr {
-        Expr::Field(position) => {
+    match expression {
+        Expression::Field(position) => {
             layout.number(*position).is_none() && layout.truth(*position).is_none()
         }
-        Expr::Const(_) | Expr::Local(_) => false,
-        Expr::Apply(_, items) | Expr::SetOf(items) | Expr::SeqOf(items) => any(&mut items.iter()),
-        Expr::And(left, right) | Expr::Or(left, right) => any(&mut [&**left, &**right].into_iter()),
-        Expr::Choose(test, yes, no) => any(&mut [&**test, &**yes, &**no].into_iter()),
-        Expr::Bind { value, body, .. } => any(&mut [&**value, &**body].into_iter()),
-        Expr::Record(fields) => any(&mut fields.iter().map(|(_, inner)| inner)),
-        Expr::Get(inner, _) => reads_structured(inner, layout),
-        Expr::With(base, changes) => {
+        Expression::Const(_) | Expression::Local(_) => false,
+        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SeqOf(items) => {
+            any(&mut items.iter())
+        }
+        Expression::And(left, right) | Expression::Or(left, right) => {
+            any(&mut [&**left, &**right].into_iter())
+        }
+        Expression::Choose(test, yes, no) => any(&mut [&**test, &**yes, &**no].into_iter()),
+        Expression::Bind { value, body, .. } => any(&mut [&**value, &**body].into_iter()),
+        Expression::Record(fields) => any(&mut fields.iter().map(|(_, inner)| inner)),
+        Expression::Get(inner, _) => reads_structured(inner, layout),
+        Expression::With(base, changes) => {
             reads_structured(base, layout) || any(&mut changes.iter().map(|(_, inner)| inner))
         }
-        Expr::MapOf(entries) => any(&mut entries.iter().flat_map(|(key, value)| [key, value])),
-        Expr::Sweep { source, body, .. } => any(&mut [&**source, &**body].into_iter()),
-        Expr::Fold {
+        Expression::MapOf(entries) => {
+            any(&mut entries.iter().flat_map(|(key, value)| [key, value]))
+        }
+        Expression::Sweep { source, body, .. } => any(&mut [&**source, &**body].into_iter()),
+        Expression::Fold {
             source,
             start,
             body,

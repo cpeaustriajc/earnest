@@ -1,4 +1,4 @@
-use earnest_ir::{Expr, MapOp, Math, Op, SeqOp};
+use earnest_ir::{Expression, MapOp, Math, Op, SeqOp};
 use earnest_value::Value;
 
 pub(crate) const MOST_NODES_COPIED: usize = 64;
@@ -9,12 +9,12 @@ const MOST_NODES_IN_A_CONDITION: usize = 16;
 enum Reached {
     First,
     Clean,
-    When(Expr),
+    When(Expression),
     Unsure,
 }
 
 impl Reached {
-    fn condition(self) -> Option<Expr> {
+    fn condition(self) -> Option<Expression> {
         match self {
             Self::First => Some(ALWAYS),
             Self::Clean => Some(NEVER),
@@ -25,25 +25,30 @@ impl Reached {
 }
 
 pub(crate) trait Holds {
-    fn place(&mut self, slot: usize, value: &Expr, faulting: &[usize]);
+    fn place(&mut self, slot: usize, value: &Expression, faulting: &[usize]);
 }
 
-impl Holds for Expr {
-    fn place(&mut self, slot: usize, value: &Expr, faulting: &[usize]) {
-        let body = std::mem::replace(self, Expr::Const(Value::Null));
+impl Holds for Expression {
+    fn place(&mut self, slot: usize, value: &Expression, faulting: &[usize]) {
+        let body = std::mem::replace(self, Expression::Const(Value::Null));
         *self = placed(body, slot, value, faulting);
     }
 }
 
-pub(crate) fn can_fault(value: &Expr, slot: usize, faulting: &[usize]) -> bool {
+pub(crate) fn can_fault(value: &Expression, slot: usize, faulting: &[usize]) -> bool {
     reached(value, slot, faulting) != Reached::Clean
 }
 
-pub(crate) fn copied_while_read(value: &Expr) -> bool {
+pub(crate) fn copied_while_read(value: &Expression) -> bool {
     nodes(value, MOST_NODES_COPIED_WHILE_READ) <= MOST_NODES_COPIED_WHILE_READ
 }
 
-pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usize]) -> Expr {
+pub(crate) fn placed(
+    mut body: Expression,
+    slot: usize,
+    value: &Expression,
+    faulting: &[usize],
+) -> Expression {
     let reads = reads(&body, slot, MOST_NODES_COPIED + 2);
     if reads == 0 {
         return body;
@@ -59,41 +64,49 @@ pub(crate) fn placed(mut body: Expr, slot: usize, value: &Expr, faulting: &[usiz
     descend(body, slot, value, &free, faulting)
 }
 
-fn descend(mut expr: Expr, slot: usize, value: &Expr, free: &[usize], faulting: &[usize]) -> Expr {
-    match reads(&expr, slot, 2) {
-        0 => return expr,
+fn descend(
+    mut expression: Expression,
+    slot: usize,
+    value: &Expression,
+    free: &[usize],
+    faulting: &[usize],
+) -> Expression {
+    match reads(&expression, slot, 2) {
+        0 => return expression,
         1 => {
-            substitute(&mut expr, slot, value);
-            return expr;
+            substitute(&mut expression, slot, value);
+            return expression;
         }
         _ => {}
     }
-    if !binds_any(&expr, free) {
-        let held = match reached(&expr, slot, faulting) {
+    if !binds_any(&expression, free) {
+        let held = match reached(&expression, slot, faulting) {
             Reached::First => Some(value.clone()),
-            Reached::When(condition) if holds_at_entry(&condition, &expr) => Some(Expr::Choose(
-                Box::new(condition),
-                Box::new(value.clone()),
-                Box::new(Expr::SetOf(Vec::new())),
-            )),
+            Reached::When(condition) if holds_at_entry(&condition, &expression) => {
+                Some(Expression::Choose(
+                    Box::new(condition),
+                    Box::new(value.clone()),
+                    Box::new(Expression::SetOf(Vec::new())),
+                ))
+            }
             _ => None,
         };
         if let Some(held) = held {
-            return Expr::Bind {
+            return Expression::Bind {
                 slot,
                 value: Box::new(held),
-                body: Box::new(expr),
+                body: Box::new(expression),
             };
         }
     }
-    each_part_mut(&mut expr, &mut |part| {
-        let taken = std::mem::replace(part, Expr::Const(Value::Null));
+    each_part_mut(&mut expression, &mut |part| {
+        let taken = std::mem::replace(part, Expression::Const(Value::Null));
         *part = descend(taken, slot, value, free, faulting);
     });
-    expr
+    expression
 }
 
-fn holds_at_entry(condition: &Expr, within: &Expr) -> bool {
+fn holds_at_entry(condition: &Expression, within: &Expression) -> bool {
     if nodes(condition, MOST_NODES_IN_A_CONDITION) > MOST_NODES_IN_A_CONDITION {
         return false;
     }
@@ -102,57 +115,61 @@ fn holds_at_entry(condition: &Expr, within: &Expr) -> bool {
     !binds_any(within, &read)
 }
 
-fn binds_any(expr: &Expr, slots: &[usize]) -> bool {
-    let binds = match expr {
-        Expr::Bind { slot, .. } | Expr::Sweep { slot, .. } => slots.contains(slot),
-        Expr::Fold { total, item, .. } => slots.contains(total) || slots.contains(item),
+fn binds_any(expression: &Expression, slots: &[usize]) -> bool {
+    let binds = match expression {
+        Expression::Bind { slot, .. } | Expression::Sweep { slot, .. } => slots.contains(slot),
+        Expression::Fold { total, item, .. } => slots.contains(total) || slots.contains(item),
         _ => false,
     };
     if binds || slots.is_empty() {
         return binds;
     }
     let mut found = false;
-    expr.each_part(&mut |part| found = found || binds_any(part, slots));
+    expression.each_part(&mut |part| found = found || binds_any(part, slots));
     found
 }
 
-const ALWAYS: Expr = Expr::Const(Value::Bool(true));
-const NEVER: Expr = Expr::Const(Value::Bool(false));
+const ALWAYS: Expression = Expression::Const(Value::Bool(true));
+const NEVER: Expression = Expression::Const(Value::Bool(false));
 
-fn either(first: Expr, second: Expr) -> Expr {
+fn either(first: Expression, second: Expression) -> Expression {
     if first == ALWAYS || second == NEVER {
         return first;
     }
     if first == NEVER || second == ALWAYS {
         return second;
     }
-    Expr::Or(Box::new(first), Box::new(second))
+    Expression::Or(Box::new(first), Box::new(second))
 }
 
-fn both(first: Expr, second: Expr) -> Expr {
+fn both(first: Expression, second: Expression) -> Expression {
     if first == NEVER || second == ALWAYS {
         return first;
     }
     if first == ALWAYS || second == NEVER {
         return second;
     }
-    Expr::And(Box::new(first), Box::new(second))
+    Expression::And(Box::new(first), Box::new(second))
 }
 
-fn negated(expr: Expr) -> Expr {
-    Expr::Apply(Op::Not, vec![expr])
+fn negated(expression: Expression) -> Expression {
+    Expression::Apply(Op::Not, vec![expression])
 }
 
-fn chosen(test: &Expr, then: Expr, otherwise: Expr) -> Expr {
+fn chosen(test: &Expression, then: Expression, otherwise: Expression) -> Expression {
     match (&then, &otherwise) {
         _ if then == otherwise => then,
-        (Expr::Const(Value::Bool(true)), Expr::Const(Value::Bool(false))) => test.clone(),
-        (Expr::Const(Value::Bool(false)), Expr::Const(Value::Bool(true))) => negated(test.clone()),
-        _ => Expr::Choose(Box::new(test.clone()), Box::new(then), Box::new(otherwise)),
+        (Expression::Const(Value::Bool(true)), Expression::Const(Value::Bool(false))) => {
+            test.clone()
+        }
+        (Expression::Const(Value::Bool(false)), Expression::Const(Value::Bool(true))) => {
+            negated(test.clone())
+        }
+        _ => Expression::Choose(Box::new(test.clone()), Box::new(then), Box::new(otherwise)),
     }
 }
 
-fn when(condition: Expr) -> Reached {
+fn when(condition: Expression) -> Reached {
     if condition == NEVER {
         Reached::Clean
     } else if condition == ALWAYS {
@@ -163,7 +180,7 @@ fn when(condition: Expr) -> Reached {
 }
 
 fn in_order<'e>(
-    parts: impl IntoIterator<Item = &'e Expr>,
+    parts: impl IntoIterator<Item = &'e Expression>,
     slot: usize,
     faulting: &[usize],
 ) -> Reached {
@@ -214,14 +231,16 @@ fn never_faults(op: Op) -> bool {
     )
 }
 
-fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
-    match expr {
-        Expr::Local(read) if *read == slot => Reached::First,
-        Expr::Local(read) if faulting.contains(read) => Reached::Unsure,
-        Expr::Const(_) | Expr::Field(_) | Expr::Local(_) => Reached::Clean,
-        Expr::Apply(op, arguments) if never_faults(*op) => in_order(arguments, slot, faulting),
-        Expr::Apply(_, arguments) => then_faults(&in_order(arguments, slot, faulting)),
-        Expr::And(first, second) => match (
+fn reached(expression: &Expression, slot: usize, faulting: &[usize]) -> Reached {
+    match expression {
+        Expression::Local(read) if *read == slot => Reached::First,
+        Expression::Local(read) if faulting.contains(read) => Reached::Unsure,
+        Expression::Const(_) | Expression::Field(_) | Expression::Local(_) => Reached::Clean,
+        Expression::Apply(op, arguments) if never_faults(*op) => {
+            in_order(arguments, slot, faulting)
+        }
+        Expression::Apply(_, arguments) => then_faults(&in_order(arguments, slot, faulting)),
+        Expression::And(first, second) => match (
             reached(first, slot, faulting),
             reached(second, slot, faulting),
         ) {
@@ -233,7 +252,7 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
             (Reached::When(condition), Reached::Clean) => Reached::When(condition),
             _ => Reached::Unsure,
         },
-        Expr::Or(first, second) => match (
+        Expression::Or(first, second) => match (
             reached(first, slot, faulting),
             reached(second, slot, faulting),
         ) {
@@ -245,7 +264,7 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
             (Reached::When(condition), Reached::Clean) => Reached::When(condition),
             _ => Reached::Unsure,
         },
-        Expr::Choose(test, then, otherwise) => match reached(test, slot, faulting) {
+        Expression::Choose(test, then, otherwise) => match reached(test, slot, faulting) {
             Reached::Clean => {
                 match (
                     reached(then, slot, faulting).condition(),
@@ -258,21 +277,21 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
             Reached::First => Reached::First,
             _ => Reached::Unsure,
         },
-        Expr::Bind { value, body, .. } => in_order([&**value, &**body], slot, faulting),
-        Expr::Record(fields) => in_order(fields.iter().map(|(_, each)| each), slot, faulting),
-        Expr::SetOf(items) | Expr::SeqOf(items) => in_order(items, slot, faulting),
-        Expr::MapOf(entries) => in_order(
+        Expression::Bind { value, body, .. } => in_order([&**value, &**body], slot, faulting),
+        Expression::Record(fields) => in_order(fields.iter().map(|(_, each)| each), slot, faulting),
+        Expression::SetOf(items) | Expression::SeqOf(items) => in_order(items, slot, faulting),
+        Expression::MapOf(entries) => in_order(
             entries.iter().flat_map(|(key, each)| [key, each]),
             slot,
             faulting,
         ),
-        Expr::Get(inner, _) => then_faults(&reached(inner, slot, faulting)),
-        Expr::With(base, _) => then_faults(&reached(base, slot, faulting)),
-        Expr::Sweep { source, body, .. } => match reached(source, slot, faulting) {
+        Expression::Get(inner, _) => then_faults(&reached(inner, slot, faulting)),
+        Expression::With(base, _) => then_faults(&reached(base, slot, faulting)),
+        Expression::Sweep { source, body, .. } => match reached(source, slot, faulting) {
             Reached::Clean if reached(body, slot, faulting) == Reached::Clean => Reached::Clean,
             source => then_faults(&source),
         },
-        Expr::Fold {
+        Expression::Fold {
             source,
             start,
             body,
@@ -285,12 +304,12 @@ fn reached(expr: &Expr, slot: usize, faulting: &[usize]) -> Reached {
     }
 }
 
-fn reads(expr: &Expr, slot: usize, most: usize) -> usize {
-    if let Expr::Local(read) = expr {
+fn reads(expression: &Expression, slot: usize, most: usize) -> usize {
+    if let Expression::Local(read) = expression {
         return usize::from(*read == slot);
     }
     let mut count = 0_usize;
-    expr.each_part(&mut |part| {
+    expression.each_part(&mut |part| {
         if count < most {
             count = count.saturating_add(reads(part, slot, most - count));
         }
@@ -298,9 +317,9 @@ fn reads(expr: &Expr, slot: usize, most: usize) -> usize {
     count
 }
 
-fn nodes(expr: &Expr, most: usize) -> usize {
+fn nodes(expression: &Expression, most: usize) -> usize {
     let mut count = 1_usize;
-    expr.each_part(&mut |part| {
+    expression.each_part(&mut |part| {
         if count <= most {
             count = count.saturating_add(nodes(part, most.saturating_sub(count)));
         }
@@ -308,27 +327,27 @@ fn nodes(expr: &Expr, most: usize) -> usize {
     count
 }
 
-fn substitute(expr: &mut Expr, slot: usize, value: &Expr) {
-    match expr {
-        Expr::Local(read) if *read == slot => value.clone_into(expr),
-        _ => each_part_mut(expr, &mut |part| substitute(part, slot, value)),
+fn substitute(expression: &mut Expression, slot: usize, value: &Expression) {
+    match expression {
+        Expression::Local(read) if *read == slot => value.clone_into(expression),
+        _ => each_part_mut(expression, &mut |part| substitute(part, slot, value)),
     }
 }
 
-fn free_slots(expr: &Expr, open: &mut Vec<usize>, free: &mut Vec<usize>) {
-    match expr {
-        Expr::Local(slot) => {
+fn free_slots(expression: &Expression, open: &mut Vec<usize>, free: &mut Vec<usize>) {
+    match expression {
+        Expression::Local(slot) => {
             if !open.contains(slot) && !free.contains(slot) {
                 free.push(*slot);
             }
         }
-        Expr::Bind { slot, value, body } => {
+        Expression::Bind { slot, value, body } => {
             free_slots(value, open, free);
             open.push(*slot);
             free_slots(body, open, free);
             open.pop();
         }
-        Expr::Sweep {
+        Expression::Sweep {
             slot, source, body, ..
         } => {
             free_slots(source, open, free);
@@ -336,7 +355,7 @@ fn free_slots(expr: &Expr, open: &mut Vec<usize>, free: &mut Vec<usize>) {
             free_slots(body, open, free);
             open.pop();
         }
-        Expr::Fold {
+        Expression::Fold {
             source,
             start,
             total,
@@ -352,49 +371,49 @@ fn free_slots(expr: &Expr, open: &mut Vec<usize>, free: &mut Vec<usize>) {
             open.pop();
             open.pop();
         }
-        _ => expr.each_part(&mut |part| free_slots(part, open, free)),
+        _ => expression.each_part(&mut |part| free_slots(part, open, free)),
     }
 }
 
-fn each_part_mut(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
-    match expr {
-        Expr::Apply(_, items) | Expr::SetOf(items) | Expr::SeqOf(items) => {
+fn each_part_mut(expression: &mut Expression, visit: &mut impl FnMut(&mut Expression)) {
+    match expression {
+        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SeqOf(items) => {
             items.iter_mut().for_each(visit);
         }
-        Expr::And(first, second) | Expr::Or(first, second) => {
+        Expression::And(first, second) | Expression::Or(first, second) => {
             visit(first);
             visit(second);
         }
-        Expr::Choose(test, then, otherwise) => {
+        Expression::Choose(test, then, otherwise) => {
             visit(test);
             visit(then);
             visit(otherwise);
         }
-        Expr::Bind { value, body, .. } => {
+        Expression::Bind { value, body, .. } => {
             visit(value);
             visit(body);
         }
-        Expr::Record(fields) => {
+        Expression::Record(fields) => {
             for (_, each) in fields {
                 visit(each);
             }
         }
-        Expr::Get(inner, _) => visit(inner),
-        Expr::With(base, changes) => {
+        Expression::Get(inner, _) => visit(inner),
+        Expression::With(base, changes) => {
             visit(base);
             for (_, each) in changes {
                 visit(each);
             }
         }
-        Expr::MapOf(entries) => entries.iter_mut().for_each(|(key, each)| {
+        Expression::MapOf(entries) => entries.iter_mut().for_each(|(key, each)| {
             visit(key);
             visit(each);
         }),
-        Expr::Sweep { source, body, .. } => {
+        Expression::Sweep { source, body, .. } => {
             visit(source);
             visit(body);
         }
-        Expr::Fold {
+        Expression::Fold {
             source,
             start,
             body,

@@ -1,17 +1,17 @@
 use crate::build::{SMALL, Sketch, boxed, helpers_of, int, null, one, two};
-use earnest_ir::{Expr, MapOp, Math, Op, Order, SeqOp, SetOp};
+use earnest_ir::{Expression, MapOp, Math, Op, Order, SeqOp, SetOp};
 use earnest_value::{Domain, Value};
 
 pub(crate) struct Stage {
     pub(crate) sketch: Sketch,
-    pub(crate) number: Expr,
-    pub(crate) flag: Expr,
-    pub(crate) maybe: Expr,
-    pub(crate) seen: Expr,
-    pub(crate) book: Expr,
-    pub(crate) loose: Expr,
-    pub(crate) line: Expr,
-    pub(crate) gaps: Expr,
+    pub(crate) number: Expression,
+    pub(crate) flag: Expression,
+    pub(crate) maybe: Expression,
+    pub(crate) seen: Expression,
+    pub(crate) book: Expression,
+    pub(crate) loose: Expression,
+    pub(crate) line: Expression,
+    pub(crate) gaps: Expression,
 }
 
 pub(crate) fn stage() -> Stage {
@@ -60,12 +60,12 @@ pub(crate) fn stage() -> Stage {
     }
 }
 
-fn a_key(stage: &mut Stage) -> Expr {
-    Expr::Const(stage.sketch.text("a"))
+fn a_key(stage: &mut Stage) -> Expression {
+    Expression::Const(stage.sketch.text("a"))
 }
 
-fn some_numbers() -> Expr {
-    Expr::SetOf(vec![int(1), int(2)])
+fn some_numbers() -> Expression {
+    Expression::SetOf(vec![int(1), int(2)])
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn a_division_is_a_fault_where_the_engine_has_one() {
 
 #[test]
 fn set_primitives_are_the_set_operators() {
-    let cases: [(SetOp, Expr, &str); 7] = [
+    let cases: [(SetOp, Expression, &str); 7] = [
         (SetOp::Has, int(1), "(1 \\in seen)"),
         (SetOp::Add, int(1), "(seen \\cup {1})"),
         (SetOp::Delete, int(1), "(seen \\ {1})"),
@@ -281,7 +281,7 @@ fn a_map_read_wraps_a_plain_value_and_leaves_an_optional_one() {
 fn a_map_is_changed_by_building_a_new_function() {
     let mut first = stage();
     let key = a_key(&mut first);
-    let set = Expr::Apply(Op::Map(MapOp::Set), vec![first.book.clone(), key, int(1)]);
+    let set = Expression::Apply(Op::Map(MapOp::Set), vec![first.book.clone(), key, int(1)]);
     first.sketch.rule("set", set);
     let module = first.sketch.written().module;
     assert!(
@@ -403,14 +403,14 @@ fn a_sequence_includes_an_item_through_a_helper_over_its_positions() {
 fn an_operation_without_its_arguments_stops_the_checker_instead_of_guessing() {
     let first = stage();
     assert_eq!(
-        first.sketch.shown(Expr::Apply(Op::Not, Vec::new())),
+        first.sketch.shown(Expression::Apply(Op::Not, Vec::new())),
         "Fault(\"the TLA+ export does not know an operation without an argument\")"
     );
     let second = stage();
     assert_eq!(
         second
             .sketch
-            .shown(Expr::Apply(Op::Equal, vec![second.number])),
+            .shown(Expression::Apply(Op::Equal, vec![second.number])),
         "Fault(\"the TLA+ export does not know an operation that lacks its second argument\")"
     );
     let mut third = stage();
@@ -426,7 +426,7 @@ fn an_operation_without_its_arguments_stops_the_checker_instead_of_guessing() {
 #[test]
 fn an_argument_past_the_ones_an_operation_takes_is_left_out_as_the_engine_ignores_it() {
     let stage = stage();
-    let extra = Expr::Apply(Op::Not, vec![stage.flag.clone(), int(1)]);
+    let extra = Expression::Apply(Op::Not, vec![stage.flag.clone(), int(1)]);
     assert_eq!(stage.sketch.shown(extra), "(~flag)");
 }
 

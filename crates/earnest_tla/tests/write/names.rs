@@ -1,5 +1,5 @@
 use crate::build::{Sketch, bind, body_of, helpers_of, input, int, no, one, two, yes};
-use earnest_ir::{Expr, Math, Op, Order, SeqOp, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Op, Order, SeqOp, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 
 fn small() -> Domain {
@@ -96,25 +96,25 @@ fn an_input_or_a_local_named_like_a_field_gets_a_number() {
     let item = sketch.field("item", Domain::Set(Box::new(small())), Vec::new());
     sketch.number("local", 0, 1, 0);
     sketch.number("Keep", 0, 1, 0);
-    let tested = Expr::Sweep {
+    let tested = Expression::Sweep {
         sweep: Sweep::Every,
         shelf: Shelf::Set,
         slot: 1,
         source: Box::new(item),
-        body: Box::new(two(Op::Equal, &Expr::Local(1), Expr::Local(0))),
+        body: Box::new(two(Op::Equal, &Expression::Local(1), Expression::Local(0))),
     };
     sketch.action_with(
         "pick",
         vec![input("who", 0, small())],
         tested,
-        &[(&who, bind(2, int(1), Expr::Local(2)))],
+        &[(&who, bind(2, int(1), Expression::Local(2)))],
     );
-    let kept = Expr::Sweep {
+    let kept = Expression::Sweep {
         sweep: Sweep::Filter,
         shelf: Shelf::Seq,
         slot: 0,
-        source: Box::new(Expr::SeqOf(vec![int(1)])),
-        body: Box::new(two(Op::Order(Order::Less), &Expr::Local(0), int(1))),
+        source: Box::new(Expression::SeqOf(vec![int(1)])),
+        body: Box::new(two(Op::Order(Order::Less), &Expression::Local(0), int(1))),
     };
     sketch.rule("kept", kept);
     let module = sketch.written().module;
@@ -143,7 +143,7 @@ fn the_same_input_name_is_free_again_in_the_next_action() {
             id,
             vec![input("to", 0, small())],
             yes(),
-            &[(&number, Expr::Local(0))],
+            &[(&number, Expression::Local(0))],
         );
     }
     let module = sketch.written().module;
@@ -242,8 +242,8 @@ fn a_record_field_keeps_its_name_unless_the_language_owns_the_word() {
         (spaced, Value::Int(0)),
     ]);
     let field = sketch.field("x", domain, vec![start]);
-    sketch.rule("read", Expr::Get(Box::new(field.clone()), symbol_x));
-    sketch.rule("word", Expr::Get(Box::new(field), keyword));
+    sketch.rule("read", Expression::Get(Box::new(field.clone()), symbol_x));
+    sketch.rule("word", Expression::Get(Box::new(field), keyword));
     let module = sketch.written().module;
     assert_eq!(
         body_of(&module, "Init"),

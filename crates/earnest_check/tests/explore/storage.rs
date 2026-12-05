@@ -3,7 +3,7 @@ use crate::build::{
     plus, size_of,
 };
 use earnest_check::{FindingKind, Limits, Outcome, Status, Verdict, explore};
-use earnest_ir::{Expr, Model, Op, Order, SeqOp};
+use earnest_ir::{Expression, Model, Op, Order, SeqOp};
 use earnest_value::Value;
 
 fn queue_of_up_to(most: i64, max: usize) -> Model {
@@ -12,9 +12,9 @@ fn queue_of_up_to(most: i64, max: usize) -> Model {
     let below_three = apply(
         Op::Order(Order::Less),
         &size_of(&queue),
-        Expr::Const(Value::Int(most)),
+        Expression::Const(Value::Int(most)),
     );
-    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expr::Local(0));
+    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expression::Local(0));
     sketch.action_with(
         "send",
         &[("message", messages)],
@@ -182,8 +182,12 @@ fn queue_and_clock() -> Model {
     let (queue, messages) = message_queue(&mut sketch, 20);
     let clock = sketch.number("clock", 0, 3, &[0]);
     let size = size_of(&queue);
-    let short = apply(Op::Order(Order::Less), &size, Expr::Const(Value::Int(12)));
-    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expr::Local(0));
+    let short = apply(
+        Op::Order(Order::Less),
+        &size,
+        Expression::Const(Value::Int(12)),
+    );
+    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expression::Local(0));
     sketch.action("tick", below(&clock, 3), &[(&clock, plus(&clock, 1))]);
     sketch.action_with("send", &[("message", messages)], short, &[(&queue, sent)]);
     let late = both(is(&size, 10), is(&clock, 0));
@@ -294,8 +298,12 @@ fn queue_and_clock_broken_in_a_wide_level() -> Model {
     let (queue, messages) = message_queue(&mut sketch, 20);
     let clock = sketch.number("clock", 0, 3, &[0]);
     let size = size_of(&queue);
-    let short = apply(Op::Order(Order::Less), &size, Expr::Const(Value::Int(12)));
-    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expr::Local(0));
+    let short = apply(
+        Op::Order(Order::Less),
+        &size,
+        Expression::Const(Value::Int(12)),
+    );
+    let sent = apply(Op::Seq(SeqOp::Push), &queue, Expression::Local(0));
     sketch.action("tick", below(&clock, 3), &[(&clock, plus(&clock, 1))]);
     sketch.action_with("send", &[("message", messages)], short, &[(&queue, sent)]);
     let late = both(is(&size, 12), is(&clock, 0));

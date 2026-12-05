@@ -9,7 +9,7 @@ use earnest_chart::{
 };
 use earnest_check::{Graph, Limits, Outcome, Outline, explore};
 use earnest_ir::Model;
-use earnest_ir::{Expr, Op};
+use earnest_ir::{Expression, Op};
 use earnest_value::Value;
 use models::{Dice, random_model};
 
@@ -180,13 +180,16 @@ fn an_outline_says_nothing_of_a_box_or_arrow_it_does_not_have() {
 fn with_premises(model: &mut Model, dice: &mut Dice) {
     let fields = model.fields.len();
     for rule in &mut model.rules {
-        let given = Expr::Apply(
+        let given = Expression::Apply(
             Op::Equal,
-            vec![Expr::Field(dice.below(fields)), Expr::Const(Value::Int(1))],
+            vec![
+                Expression::Field(dice.below(fields)),
+                Expression::Const(Value::Int(1)),
+            ],
         );
-        let implied = Expr::Or(
-            Box::new(Expr::Apply(Op::Not, vec![given])),
-            Box::new(rule.holds.expr().clone()),
+        let implied = Expression::Or(
+            Box::new(Expression::Apply(Op::Not, vec![given])),
+            Box::new(rule.holds.expression().clone()),
         );
         rule.holds = implied.into();
     }

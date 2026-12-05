@@ -1,4 +1,4 @@
-use earnest_ir::{Expr, Op};
+use earnest_ir::{Expression, Op};
 use earnest_value::{IntType, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,38 +242,40 @@ impl Type {
     }
 }
 
-pub(crate) fn fitted(expr: Expr, ty: IntType) -> Expr {
-    match expr {
-        Expr::Const(Value::Int(number)) if ty.holds(number) => Expr::Const(Value::Int(number)),
-        Expr::Apply(Op::Fit(known), inner) => Expr::Apply(Op::Fit(known), inner),
-        Expr::Apply(op @ (Op::Math(_) | Op::Negate), operands) => {
+pub(crate) fn fitted(expression: Expression, ty: IntType) -> Expression {
+    match expression {
+        Expression::Const(Value::Int(number)) if ty.holds(number) => {
+            Expression::Const(Value::Int(number))
+        }
+        Expression::Apply(Op::Fit(known), inner) => Expression::Apply(Op::Fit(known), inner),
+        Expression::Apply(op @ (Op::Math(_) | Op::Negate), operands) => {
             let within = operands.into_iter().map(|each| fitted(each, ty)).collect();
-            Expr::Apply(Op::Fit(ty), vec![Expr::Apply(op, within)])
+            Expression::Apply(Op::Fit(ty), vec![Expression::Apply(op, within)])
         }
-        Expr::Choose(test, yes, no) => {
-            Expr::Choose(test, Box::new(fitted(*yes, ty)), Box::new(fitted(*no, ty)))
+        Expression::Choose(test, yes, no) => {
+            Expression::Choose(test, Box::new(fitted(*yes, ty)), Box::new(fitted(*no, ty)))
         }
-        Expr::Bind { slot, value, body } => Expr::Bind {
+        Expression::Bind { slot, value, body } => Expression::Bind {
             slot,
             value,
             body: Box::new(fitted(*body, ty)),
         },
-        other => Expr::Apply(Op::Fit(ty), vec![other]),
+        other => Expression::Apply(Op::Fit(ty), vec![other]),
     }
 }
 
-pub(crate) fn fitted_when_present(expr: Expr, ty: IntType) -> Expr {
-    match expr {
-        Expr::Apply(Op::SomeOf, inner) => Expr::Apply(
+pub(crate) fn fitted_when_present(expression: Expression, ty: IntType) -> Expression {
+    match expression {
+        Expression::Apply(Op::SomeOf, inner) => Expression::Apply(
             Op::SomeOf,
             inner.into_iter().map(|each| fitted(each, ty)).collect(),
         ),
-        Expr::Choose(test, yes, no) => Expr::Choose(
+        Expression::Choose(test, yes, no) => Expression::Choose(
             test,
             Box::new(fitted_when_present(*yes, ty)),
             Box::new(fitted_when_present(*no, ty)),
         ),
-        Expr::Bind { slot, value, body } => Expr::Bind {
+        Expression::Bind { slot, value, body } => Expression::Bind {
             slot,
             value,
             body: Box::new(fitted_when_present(*body, ty)),
@@ -296,13 +298,13 @@ fn field_fits(pair: (&(String, Type), &(String, Type))) -> bool {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Typed {
-    pub(crate) expr: Expr,
+    pub(crate) expression: Expression,
     pub(crate) ty: Type,
 }
 
 impl Typed {
-    pub(crate) fn new(expr: Expr, ty: Type) -> Self {
-        Self { expr, ty }
+    pub(crate) fn new(expression: Expression, ty: Type) -> Self {
+        Self { expression, ty }
     }
 }
 

@@ -5,7 +5,7 @@ use crate::limits::asked;
 use crate::outcome::{Path, RuleKind, RuleOutcome, Step, Verdict};
 use crate::store::Store;
 use earnest_ir::{
-    Action, Alone, Code, Eventually, Expr, FairStep, Fairness, Fault, Flat, Frame, PackedTest,
+    Action, Alone, Code, Eventually, Expression, FairStep, Fairness, Fault, Flat, Frame, PackedTest,
 };
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
@@ -736,12 +736,12 @@ impl Search<'_> {
 
     fn quick_tests<'a>(&self, rules: &[&'a Eventually]) -> (Vec<(Option<Quick>, Quick)>, Flat) {
         let slots = self.store.slots();
-        let mut on_flat: Vec<&Expr> = Vec::new();
+        let mut on_flat: Vec<&Expression> = Vec::new();
         let mut quick = |code: &'a Code| {
             if let Some(test) = code.packed_test(&slots, &[]) {
                 Quick::Packed(test)
             } else {
-                on_flat.push(code.expr());
+                on_flat.push(code.expression());
                 Quick::Flat(on_flat.len().saturating_sub(1))
             }
         };

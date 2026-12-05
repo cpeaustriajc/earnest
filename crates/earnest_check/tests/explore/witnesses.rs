@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, int, is, not, plus, steps, texts, yes};
 use earnest_check::{Limits, Outcome, RuleKind, RuleOutcome, Status, Verdict, explore};
-use earnest_ir::{Code, Expr, Math, Model, Op, Order, Played, Witness};
+use earnest_ir::{Code, Expression, Math, Model, Op, Order, Played, Witness};
 use earnest_value::{Domain, Value};
 
 const UP: usize = 0;
@@ -10,8 +10,8 @@ const SHUT: usize = 3;
 
 struct Lift {
     sketch: Sketch,
-    floor: Expr,
-    doors: Expr,
+    floor: Expression,
+    doors: Expression,
 }
 
 fn lift() -> Lift {
@@ -21,12 +21,12 @@ fn lift() -> Lift {
     let closed = not(&doors);
     sketch.action(
         "up",
-        Expr::And(Box::new(closed.clone()), Box::new(below(&floor, 2))),
+        Expression::And(Box::new(closed.clone()), Box::new(below(&floor, 2))),
         &[(&floor, plus(&floor, 1))],
     );
     sketch.action(
         "down",
-        Expr::And(
+        Expression::And(
             Box::new(closed.clone()),
             Box::new(apply(Op::Order(Order::Greater), &floor, int(0))),
         ),
@@ -41,8 +41,8 @@ fn lift() -> Lift {
     }
 }
 
-fn no() -> Expr {
-    Expr::Const(Value::Bool(false))
+fn no() -> Expression {
+    Expression::Const(Value::Bool(false))
 }
 
 fn played(action: usize) -> Played {
@@ -52,7 +52,7 @@ fn played(action: usize) -> Played {
     }
 }
 
-fn witness(id: &str, steps: Vec<Played>, expect: Expr) -> Witness {
+fn witness(id: &str, steps: Vec<Played>, expect: Expression) -> Witness {
     Witness {
         id: id.to_owned(),
         says: format!("{id} can be done"),
@@ -224,7 +224,7 @@ fn a_step_with_inputs_shows_them_in_the_path() {
         "press",
         &[("by", vec![key, mouse.clone()])],
         yes(),
-        &[(&last, Expr::Local(0))],
+        &[(&last, Expression::Local(0))],
     );
     let pressed = witness(
         "pressed",

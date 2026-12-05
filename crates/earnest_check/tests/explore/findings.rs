@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, counter, int, is, not, plus, steps, texts, yes};
 use earnest_check::{Finding, FindingKind, Outcome, Status, Verdict};
-use earnest_ir::{Expr, Math, Op, Order, SeqOp};
+use earnest_ir::{Expression, Math, Op, Order, SeqOp};
 use earnest_value::{Domain, IntType, Value};
 
 const STUCK: &str = "no action can happen here, and the model does not mark it as an end";
@@ -11,13 +11,13 @@ fn the_finding(outcome: &Outcome) -> &Finding {
     &outcome.findings[0]
 }
 
-fn optional_number(sketch: &mut Sketch) -> Expr {
+fn optional_number(sketch: &mut Sketch) -> Expression {
     let domain = Domain::Optional(Box::new(Domain::Int { lo: 0, hi: 1 }));
     sketch.field("picked", domain, vec![Value::Null])
 }
 
-fn unwrapped(optional: &Expr) -> Expr {
-    Expr::Apply(Op::Unwrap, vec![optional.clone()])
+fn unwrapped(optional: &Expression) -> Expression {
+    Expression::Apply(Op::Unwrap, vec![optional.clone()])
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn a_remainder_of_a_negative_number_is_a_fault_with_the_path_to_it() {
 fn a_number_outside_its_integer_type_is_a_fault_that_names_the_type() {
     let (mut sketch, number) = counter(3);
     sketch.end("full", is(&number, 3));
-    let one_below = Expr::Apply(Op::Fit(IntType::U8), vec![plus(&number, -1)]);
+    let one_below = Expression::Apply(Op::Fit(IntType::U8), vec![plus(&number, -1)]);
     sketch.rule(
         "below",
         apply(Op::Order(Order::LessOrEqual), &one_below, int(2)),
@@ -347,7 +347,7 @@ fn a_stuck_state_a_value_out_of_range_and_a_fault_are_each_reported_once() {
     let reads_null = apply(Op::Order(Order::Less), &unwrapped(&picked), int(5));
     sketch.rule(
         "smallPick",
-        Expr::Or(Box::new(is(&number, 0)), Box::new(reads_null)),
+        Expression::Or(Box::new(is(&number, 0)), Box::new(reads_null)),
     );
     let outcome = sketch.explored();
     assert_eq!(outcome.status, Status::Fail);

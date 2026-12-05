@@ -3,7 +3,7 @@
 //! exact arithmetic gives, where a plain code gives [`Fault::Overflow`].
 
 use earnest_ir::Scalar;
-use earnest_ir::{Code, Expr, Fault, Frame, Math, Op, Order, SeqOp, eval, truth};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Op, Order, SeqOp, eval, truth};
 use earnest_value::{BigInt, Notation, Quint, Value};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
@@ -22,35 +22,38 @@ fn number(text: &str) -> Value {
     Value::whole(big(text))
 }
 
-fn apply(op: Op, arguments: Vec<Expr>) -> Expr {
-    Expr::Apply(op, arguments)
+fn apply(op: Op, arguments: Vec<Expression>) -> Expression {
+    Expression::Apply(op, arguments)
 }
 
-fn constant(value: Value) -> Expr {
-    Expr::Const(value)
+fn constant(value: Value) -> Expression {
+    Expression::Const(value)
 }
 
 #[derive(Debug)]
 struct Gave(Result<Value, Fault>);
 
-fn both(expr: &Expr, state: &[Value]) -> Gave {
-    let reference = eval(expr, &mut Frame::new(state, SLOTS).numbers_of(quint()));
-    let prepared = Code::new(expr.clone())
+fn both(expression: &Expression, state: &[Value]) -> Gave {
+    let reference = eval(
+        expression,
+        &mut Frame::new(state, SLOTS).numbers_of(quint()),
+    );
+    let prepared = Code::new(expression.clone())
         .of_any_size()
         .eval(&mut Frame::new(state, SLOTS));
     assert_eq!(
         reference, prepared,
-        "the walk and the code agree on {expr:?}"
+        "the walk and the code agree on {expression:?}"
     );
-    let tested = Code::new(expr.clone())
+    let tested = Code::new(expression.clone())
         .of_any_size()
         .scalar(&mut Frame::new(state, SLOTS));
     assert_eq!(
         tested.is_err(),
         reference.is_err(),
-        "`scalar` faults exactly when `eval` does on {expr:?}"
+        "`scalar` faults exactly when `eval` does on {expression:?}"
     );
-    let code = Code::new(expr.clone()).of_any_size();
+    let code = Code::new(expression.clone()).of_any_size();
     let mut valued = Frame::new(state, SLOTS);
     let mut scalar = Frame::new(state, SLOTS);
     let _ = code.eval(&mut valued);
@@ -61,12 +64,12 @@ fn both(expr: &Expr, state: &[Value]) -> Gave {
             Value::Bool(flag) => Scalar::Bool(flag),
             _ => Scalar::Other,
         }),
-        "`scalar` gives the number or `Other` for one past 64 bits on {expr:?}"
+        "`scalar` gives the number or `Other` for one past 64 bits on {expression:?}"
     );
     assert_eq!(
         scalar.computed_beyond_32_bits(),
         valued.computed_beyond_32_bits(),
-        "`scalar` notes a number beyond 32 bits as `eval` does on {expr:?}"
+        "`scalar` notes a number beyond 32 bits as `eval` does on {expression:?}"
     );
     Gave(reference)
 }
@@ -102,7 +105,12 @@ fn floored_laws(left: &BigInt, right: &BigInt, quotient: &BigInt, remainder: &Bi
 fn divided(left: &BigInt, right: &BigInt) -> (Result<Value, Fault>, Result<Value, Fault>) {
     let (first, second) = (Value::whole(left.clone()), Value::whole(right.clone()));
     let state = [first, second];
-    let of = |math| apply(Op::Math(math), vec![Expr::Field(0), Expr::Field(1)]);
+    let of = |math| {
+        apply(
+            Op::Math(math),
+            vec![Expression::Field(0), Expression::Field(1)],
+        )
+    };
     (
         both(&of(Math::Divide), &state).0,
         both(&of(Math::Remainder), &state).0,
@@ -153,9 +161,9 @@ proptest! {
         left in edges(),
         right in edges(),
     ) {
-        let expr = apply(Op::Math(math), vec![Expr::Field(0), Expr::Field(1)]);
+        let expression = apply(Op::Math(math), vec![Expression::Field(0), Expression::Field(1)]);
         let state = [Value::Int(left), Value::Int(right)];
-        let found = both(&expr, &state).0;
+        let found = both(&expression, &state).0;
         if let Some(answer) = exact(math, left, right) {
             prop_assert_eq!(found, Ok(Value::whole(answer)));
         }
@@ -180,9 +188,9 @@ proptest! {
         right in edges(),
     ) {
         let wide = BigInt::from(i64::MAX) * 4;
-        let expr = apply(Op::Math(math), vec![Expr::Field(0), Expr::Field(1)]);
+        let expression = apply(Op::Math(math), vec![Expression::Field(0), Expression::Field(1)]);
         let state = [Value::whole(&wide + left), Value::whole(&wide + right)];
-        let found = both(&expr, &state).0;
+        let found = both(&expression, &state).0;
         let (first, second) = (&wide + left, &wide + right);
         let answer = match math {
             Math::Add => Some(first + second),
@@ -197,9 +205,9 @@ proptest! {
 
     #[test]
     fn a_plain_code_still_faults_past_64_bits(left in edges(), right in edges()) {
-        let expr = apply(Op::Math(Math::Multiply), vec![Expr::Field(0), Expr::Field(1)]);
+        let expression = apply(Op::Math(Math::Multiply), vec![Expression::Field(0), Expression::Field(1)]);
         let state = [Value::Int(left), Value::Int(right)];
-        let found = Code::new(expr).eval(&mut Frame::new(&state, SLOTS));
+        let found = Code::new(expression).eval(&mut Frame::new(&state, SLOTS));
         let expected = left.checked_mul(right).map(Value::Int).ok_or(Fault::Overflow);
         prop_assert_eq!(found, expected);
     }
@@ -213,14 +221,14 @@ proptest! {
             Value::whole(first.clone()).cmp(&Value::whole(second.clone())),
             first.cmp(&second)
         );
-        let expr = apply(
+        let expression = apply(
             Op::Order(Order::Less),
-            vec![constant(Value::whole(first.clone())), Expr::Field(0)],
+            vec![constant(Value::whole(first.clone())), Expression::Field(0)],
         );
         let state = [Value::whole(second.clone())];
-        prop_assert_eq!(both(&expr, &state).0, Ok(Value::Bool(first < second)));
+        prop_assert_eq!(both(&expression, &state).0, Ok(Value::Bool(first < second)));
         prop_assert_eq!(
-            Code::new(expr).of_any_size().truth(&mut Frame::new(&state, SLOTS)),
+            Code::new(expression).of_any_size().truth(&mut Frame::new(&state, SLOTS)),
             Ok(first < second)
         );
     }
@@ -287,7 +295,7 @@ fn a_negative_field_by_a_constant_floors_in_values_and_in_tests() {
     for (math, answer) in [(Math::Divide, -4), (Math::Remainder, 1)] {
         let part = apply(
             Op::Math(math),
-            vec![Expr::Field(0), constant(Value::Int(2))],
+            vec![Expression::Field(0), constant(Value::Int(2))],
         );
         let state = [Value::Int(-7)];
         assert_eq!(both(&part, &state).0, Ok(Value::Int(answer)));
@@ -319,16 +327,16 @@ fn division_by_zero_stays_a_fault_at_every_size() {
 
 #[test]
 fn a_plain_code_still_faults_on_a_negative_division() {
-    let expr = apply(
+    let expression = apply(
         Op::Math(Math::Divide),
         vec![constant(Value::Int(-7)), constant(Value::Int(2))],
     );
     assert_eq!(
-        Code::new(expr.clone()).eval(&mut Frame::new(&[], SLOTS)),
+        Code::new(expression.clone()).eval(&mut Frame::new(&[], SLOTS)),
         Err(Fault::Division)
     );
     assert_eq!(
-        eval(&expr, &mut Frame::new(&[], SLOTS)),
+        eval(&expression, &mut Frame::new(&[], SLOTS)),
         Err(Fault::Division)
     );
 }
@@ -386,8 +394,11 @@ fn a_position_past_64_bits_is_not_in_a_list() {
 #[test]
 fn a_number_past_64_bits_equals_only_itself_and_is_beyond_32_bits() {
     let big = number("18446744073709551616");
-    let same = apply(Op::Equal, vec![Expr::Field(0), constant(big.clone())]);
-    let small = apply(Op::Equal, vec![Expr::Field(0), constant(Value::Int(5))]);
+    let same = apply(Op::Equal, vec![Expression::Field(0), constant(big.clone())]);
+    let small = apply(
+        Op::Equal,
+        vec![Expression::Field(0), constant(Value::Int(5))],
+    );
     let state = [big];
     assert_eq!(truth(&same, &mut Frame::new(&state, SLOTS)), Ok(true));
     assert_eq!(
@@ -412,14 +423,17 @@ fn a_number_past_64_bits_equals_only_itself_and_is_beyond_32_bits() {
 #[derive(Debug)]
 struct Judged(Result<bool, Fault>);
 
-fn truths(expr: &Expr, state: &[Value]) -> Judged {
-    let reference = truth(expr, &mut Frame::new(state, SLOTS).numbers_of(quint()));
-    let prepared = Code::new(expr.clone())
+fn truths(expression: &Expression, state: &[Value]) -> Judged {
+    let reference = truth(
+        expression,
+        &mut Frame::new(state, SLOTS).numbers_of(quint()),
+    );
+    let prepared = Code::new(expression.clone())
         .of_any_size()
         .truth(&mut Frame::new(state, SLOTS));
     assert_eq!(
         reference, prepared,
-        "the walk and the code agree on {expr:?}"
+        "the walk and the code agree on {expression:?}"
     );
     Judged(reference)
 }
@@ -428,34 +442,40 @@ fn truths(expr: &Expr, state: &[Value]) -> Judged {
 fn a_code_answers_a_value_and_a_test_alike_whatever_its_top() {
     let past = apply(
         Op::Math(Math::Add),
-        vec![Expr::Field(0), constant(Value::Int(1))],
+        vec![Expression::Field(0), constant(Value::Int(1))],
     );
-    let held = |body: Expr| Expr::Bind {
+    let held = |body: Expression| Expression::Bind {
         slot: 1,
         value: Box::new(past.clone()),
         body: Box::new(body),
     };
     let above = apply(
         Op::Order(Order::Greater),
-        vec![Expr::Local(1), constant(Value::Int(0))],
+        vec![Expression::Local(1), constant(Value::Int(0))],
     );
     let state = [Value::Int(i64::MAX), Value::Bool(true)];
-    let test = held(Expr::And(Box::new(above.clone()), Box::new(Expr::Field(1))));
+    let test = held(Expression::And(
+        Box::new(above.clone()),
+        Box::new(Expression::Field(1)),
+    ));
     assert_eq!(both(&test, &state).0, Ok(Value::Bool(true)));
     assert_eq!(truths(&test, &state).0, Ok(true));
-    let number = held(Expr::Local(1));
+    let number = held(Expression::Local(1));
     assert_eq!(both(&number, &state).0, Ok(number_past_max()));
     assert_eq!(truths(&number, &state).0, Err(Fault::WrongKind));
-    let chosen = Expr::Choose(
-        Box::new(Expr::Field(1)),
+    let chosen = Expression::Choose(
+        Box::new(Expression::Field(1)),
         Box::new(held(above)),
         Box::new(constant(Value::Int(3))),
     );
     assert_eq!(both(&chosen, &state).0, Ok(Value::Bool(true)));
     assert_eq!(truths(&chosen, &state).0, Ok(true));
-    let read = Expr::Field(1);
+    let read = Expression::Field(1);
     assert_eq!(truths(&read, &state).0, Ok(true));
-    assert_eq!(truths(&Expr::Field(0), &state).0, Err(Fault::WrongKind));
+    assert_eq!(
+        truths(&Expression::Field(0), &state).0,
+        Err(Fault::WrongKind)
+    );
 }
 
 fn number_past_max() -> Value {

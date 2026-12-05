@@ -33,7 +33,7 @@ mod typecheck_read;
 mod view;
 
 use earnest_diagnostics::{Place, Problem};
-use earnest_ir::{Code, Expr, Frame, Model};
+use earnest_ir::{Code, Expression, Frame, Model};
 use earnest_value::{Notation, Quint, Value};
 use serde::Deserialize;
 
@@ -424,8 +424,8 @@ mod setup_tests;
 #[cfg(test)]
 mod table;
 
-fn code(expr: Expr) -> Code {
-    Code::new(expr).of_any_size()
+fn code(expression: Expression) -> Code {
+    Code::new(expression).of_any_size()
 }
 
 fn frame(state: &[Value], slots: usize) -> Frame<'_> {

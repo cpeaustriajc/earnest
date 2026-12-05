@@ -1,10 +1,10 @@
 use crate::builtins::{Builtin, builtin, not_read};
 use crate::data::{ANY_OTHER_TAG, TAG, VALUE, data_builtin};
 use crate::held::{Holds, can_fault, copied_while_read, placed};
-use crate::json::{Compiled, Declaration, Def, Entry, Expr as Quint, Param, Scheme};
+use crate::json::{Compiled, Declaration, Def, Entry, Expression as Quint, Param, Scheme};
 use crate::names::shortest;
 use crate::reach::variables_reached;
-use earnest_ir::{Expr, Fault, Op, eval};
+use earnest_ir::{Expression, Fault, Op, eval};
 use earnest_value::{Domain, MOST_VALUES_LISTED, Symbols, Value};
 use std::collections::{BTreeSet, HashMap};
 
@@ -92,27 +92,27 @@ pub(crate) struct Choice {
     pub(crate) slot: usize,
     pub(crate) domain: Domain,
     pub(crate) values: Vec<Value>,
-    pub(crate) from: Option<Expr>,
+    pub(crate) from: Option<Expression>,
 }
 
 pub(crate) enum Picked {
     Listed(Domain, Vec<Value>),
-    Computed(Expr),
+    Computed(Expression),
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Path {
     pub(crate) name: Option<String>,
     pub(crate) choices: Vec<Choice>,
-    pub(crate) guards: Vec<Expr>,
-    pub(crate) assigns: Vec<(usize, Expr)>,
-    pub(crate) given: Vec<Option<Expr>>,
+    pub(crate) guards: Vec<Expression>,
+    pub(crate) assigns: Vec<(usize, Expression)>,
+    pub(crate) given: Vec<Option<Expression>>,
     pub(crate) branch: Vec<String>,
     named_branches: usize,
 }
 
 impl Holds for Vec<Path> {
-    fn place(&mut self, slot: usize, value: &Expr, faulting: &[usize]) {
+    fn place(&mut self, slot: usize, value: &Expression, faulting: &[usize]) {
         for path in self {
             for choice in &mut path.choices {
                 if let Some(set) = &mut choice.from {
@@ -133,20 +133,20 @@ impl Holds for Vec<Path> {
 }
 
 impl Path {
-    fn guarded(guard: Expr) -> Self {
+    fn guarded(guard: Expression) -> Self {
         Self {
             guards: vec![guard],
             ..Self::default()
         }
     }
 
-    fn behind(&mut self, guard: &Expr) {
+    fn behind(&mut self, guard: &Expression) {
         for choice in &mut self.choices {
             if let Some(set) = choice.from.take() {
-                choice.from = Some(Expr::Choose(
+                choice.from = Some(Expression::Choose(
                     Box::new(guard.clone()),
                     Box::new(set),
-                    Box::new(Expr::SetOf(Vec::new())),
+                    Box::new(Expression::SetOf(Vec::new())),
                 ));
             }
         }
@@ -206,7 +206,7 @@ enum Acting {
 
 #[derive(Clone)]
 pub(crate) enum Bound<'a> {
-    Value(Expr),
+    Value(Expression),
     Operator(&'a Def),
     Lambda(&'a [Param], &'a Quint),
     Action(&'a Quint),
@@ -227,9 +227,9 @@ pub(crate) fn endless(name: &str) -> Option<&'static str> {
 
 struct Held {
     slot: usize,
-    value: Expr,
+    value: Expression,
     can_fault: bool,
-    call: Option<(u64, Vec<Expr>)>,
+    call: Option<(u64, Vec<Expression>)>,
 }
 
 fn faulting<'h>(held: impl IntoIterator<Item = &'h Held>) -> Vec<usize> {
@@ -273,37 +273,39 @@ pub(crate) fn base_name(parameter: &str) -> &str {
     }
 }
 
-pub(crate) fn reads_state(expr: &Expr, bound: &[usize]) -> bool {
-    let any = |all: &[Expr]| all.iter().any(|each| reads_state(each, bound));
-    let within = |slots: &[usize], body: &Expr| {
+pub(crate) fn reads_state(expression: &Expression, bound: &[usize]) -> bool {
+    let any = |all: &[Expression]| all.iter().any(|each| reads_state(each, bound));
+    let within = |slots: &[usize], body: &Expression| {
         let inner: Vec<usize> = bound.iter().chain(slots).copied().collect();
         reads_state(body, &inner)
     };
-    match expr {
-        Expr::Const(_) => false,
-        Expr::Local(slot) => !bound.contains(slot),
-        Expr::Apply(_, arguments) | Expr::SetOf(arguments) | Expr::SeqOf(arguments) => {
-            any(arguments)
-        }
-        Expr::And(first, second) | Expr::Or(first, second) => {
+    match expression {
+        Expression::Const(_) => false,
+        Expression::Local(slot) => !bound.contains(slot),
+        Expression::Apply(_, arguments)
+        | Expression::SetOf(arguments)
+        | Expression::SeqOf(arguments) => any(arguments),
+        Expression::And(first, second) | Expression::Or(first, second) => {
             reads_state(first, bound) || reads_state(second, bound)
         }
-        Expr::Choose(test, then, otherwise) => {
+        Expression::Choose(test, then, otherwise) => {
             reads_state(test, bound) || reads_state(then, bound) || reads_state(otherwise, bound)
         }
-        Expr::Record(fields) => fields.iter().any(|(_, each)| reads_state(each, bound)),
-        Expr::Get(inner, _) => reads_state(inner, bound),
-        Expr::With(base, changes) => {
+        Expression::Record(fields) => fields.iter().any(|(_, each)| reads_state(each, bound)),
+        Expression::Get(inner, _) => reads_state(inner, bound),
+        Expression::With(base, changes) => {
             reads_state(base, bound) || changes.iter().any(|(_, each)| reads_state(each, bound))
         }
-        Expr::MapOf(entries) => entries
+        Expression::MapOf(entries) => entries
             .iter()
             .any(|(key, value)| reads_state(key, bound) || reads_state(value, bound)),
-        Expr::Bind { slot, value, body } => reads_state(value, bound) || within(&[*slot], body),
-        Expr::Sweep {
+        Expression::Bind { slot, value, body } => {
+            reads_state(value, bound) || within(&[*slot], body)
+        }
+        Expression::Sweep {
             slot, source, body, ..
         } => reads_state(source, bound) || within(&[*slot], body),
-        Expr::Fold {
+        Expression::Fold {
             source,
             start,
             total,
@@ -319,15 +321,19 @@ pub(crate) fn reads_state(expr: &Expr, bound: &[usize]) -> bool {
     }
 }
 
-fn fold(exprs: Vec<Expr>, empty: Value, join: fn(Box<Expr>, Box<Expr>) -> Expr) -> Expr {
-    exprs
+fn fold(
+    expressions: Vec<Expression>,
+    empty: Value,
+    join: fn(Box<Expression>, Box<Expression>) -> Expression,
+) -> Expression {
+    expressions
         .into_iter()
         .reduce(|first, second| join(Box::new(first), Box::new(second)))
-        .unwrap_or(Expr::Const(empty))
+        .unwrap_or(Expression::Const(empty))
 }
 
-pub(crate) fn all_of(exprs: Vec<Expr>) -> Expr {
-    fold(exprs, Value::Bool(true), Expr::And)
+pub(crate) fn all_of(expressions: Vec<Expression>) -> Expression {
+    fold(expressions, Value::Bool(true), Expression::And)
 }
 
 fn fault_refusal(fault: Fault) -> Refusal {
@@ -352,22 +358,22 @@ pub(crate) enum Settled {
 
 /// [`constant`] for a run that is one condition, which keeps a false `assert` apart from a
 /// false condition.
-pub(crate) fn constant_of_a_run(expr: &Expr, slots: usize) -> Read<Option<Settled>> {
-    if reads_state(expr, &[]) {
+pub(crate) fn constant_of_a_run(expression: &Expression, slots: usize) -> Read<Option<Settled>> {
+    if reads_state(expression, &[]) {
         return Ok(None);
     }
-    match eval(expr, &mut crate::frame(&[], slots)) {
+    match eval(expression, &mut crate::frame(&[], slots)) {
         Ok(value) => Ok(Some(Settled::Value(value))),
         Err(Fault::Asserted) => Ok(Some(Settled::Asserted)),
         Err(fault) => Err(fault_refusal(fault)),
     }
 }
 
-pub(crate) fn constant(expr: &Expr, slots: usize) -> Read<Option<Value>> {
-    if reads_state(expr, &[]) {
+pub(crate) fn constant(expression: &Expression, slots: usize) -> Read<Option<Value>> {
+    if reads_state(expression, &[]) {
         return Ok(None);
     }
-    eval(expr, &mut crate::frame(&[], slots))
+    eval(expression, &mut crate::frame(&[], slots))
         .map(Some)
         .map_err(fault_refusal)
 }
@@ -486,9 +492,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn builtin_set(&self, name: &str) -> Read<Expr> {
+    fn builtin_set(&self, name: &str) -> Read<Expression> {
         match endless(name) {
-            None => Ok(Expr::Const(Value::set(
+            None => Ok(Expression::Const(Value::set(
                 [Value::Bool(false), Value::Bool(true)]
                     .into_iter()
                     .collect(),
@@ -534,7 +540,7 @@ impl<'a> Reader<'a> {
         self.operator(entry, name)
     }
 
-    pub(crate) fn hold(&mut self, id: u64, value: Expr) -> Option<Bound<'a>> {
+    pub(crate) fn hold(&mut self, id: u64, value: Expression) -> Option<Bound<'a>> {
         self.bound.insert(id, Bound::Value(value))
     }
 
@@ -560,7 +566,7 @@ impl<'a> Reader<'a> {
         Ok(result)
     }
 
-    fn kept(&mut self, value: Expr, call: Option<(u64, Vec<Expr>)>) -> Expr {
+    fn kept(&mut self, value: Expression, call: Option<(u64, Vec<Expression>)>) -> Expression {
         if self.scopes == 0 || copied_while_read(&value) {
             return value;
         }
@@ -573,7 +579,7 @@ impl<'a> Reader<'a> {
             can_fault,
             call,
         });
-        Expr::Local(slot)
+        Expression::Local(slot)
     }
 
     fn kept_arguments(&mut self, arguments: Vec<Bound<'a>>) -> Vec<Bound<'a>> {
@@ -586,7 +592,7 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    fn called(&self, id: u64, given: &[Expr]) -> Option<Expr> {
+    fn called(&self, id: u64, given: &[Expression]) -> Option<Expression> {
         self.held
             .iter()
             .rev()
@@ -595,23 +601,26 @@ impl<'a> Reader<'a> {
                     .as_ref()
                     .is_some_and(|(def, arguments)| *def == id && arguments == given)
             })
-            .map(|held| Expr::Local(held.slot))
+            .map(|held| Expression::Local(held.slot))
     }
 
-    pub(crate) fn settled(&self, expr: &Expr) -> Expr {
+    pub(crate) fn settled(&self, expression: &Expression) -> Expression {
         let mut faulting = faulting(&self.held);
-        self.held.iter().rev().fold(expr.clone(), |settled, held| {
-            faulting.retain(|slot| *slot != held.slot);
-            placed(settled, held.slot, &held.value, &faulting)
-        })
+        self.held
+            .iter()
+            .rev()
+            .fold(expression.clone(), |settled, held| {
+                faulting.retain(|slot| *slot != held.slot);
+                placed(settled, held.slot, &held.value, &faulting)
+            })
     }
 
-    pub(crate) fn constant(&self, expr: &Expr) -> Read<Option<Value>> {
-        constant(&self.settled(expr), self.slots)
+    pub(crate) fn constant(&self, expression: &Expression) -> Read<Option<Value>> {
+        constant(&self.settled(expression), self.slots)
     }
 
-    fn call(&mut self, def: &'a Def, arguments: Vec<Bound<'a>>) -> Read<Expr> {
-        let given: Option<Vec<Expr>> = if self.defs.contains_key(&def.id) {
+    fn call(&mut self, def: &'a Def, arguments: Vec<Bound<'a>>) -> Read<Expression> {
+        let given: Option<Vec<Expression>> = if self.defs.contains_key(&def.id) {
             arguments
                 .iter()
                 .map(|argument| match argument {
@@ -667,7 +676,7 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn with_values<T>(
         &mut self,
-        values: Vec<(u64, Expr)>,
+        values: Vec<(u64, Expression)>,
         read: impl FnOnce(&mut Self) -> Read<T>,
     ) -> Read<T> {
         let outer: Vec<(u64, Option<Bound<'a>>)> = values
@@ -703,7 +712,7 @@ impl<'a> Reader<'a> {
         let mut outer = Vec::with_capacity(parameters.len());
         for (parameter, argument) in parameters.iter().zip(arguments) {
             if qualifier == ACTION
-                && let Bound::Value(Expr::Local(slot)) = argument
+                && let Bound::Value(Expression::Local(slot)) = argument
             {
                 self.parameters
                     .insert(slot, base_name(&parameter.name).to_owned());
@@ -732,8 +741,8 @@ impl<'a> Reader<'a> {
         arguments: Vec<Bound<'a>>,
         read: impl FnOnce(&mut Self, &'a Quint) -> Read<T>,
     ) -> Read<T> {
-        let (parameters, body): (&[_], &Quint) = match &def.expr {
-            Quint::Lambda { params, expr } => (params, expr),
+        let (parameters, body): (&[_], &Quint) = match &def.expression {
+            Quint::Lambda { params, expression } => (params, expression),
             body => (&[], body),
         };
         self.scoped(|reader| {
@@ -751,7 +760,7 @@ impl<'a> Reader<'a> {
         name: &str,
         (parameters, body): (&'a [Param], &'a Quint),
         arguments: Vec<Bound<'a>>,
-    ) -> Read<Expr> {
+    ) -> Read<Expression> {
         self.scoped(|reader| {
             let arguments = reader.kept_arguments(arguments);
             let outer = reader.bind_parameters((name, LAMBDA), parameters, arguments)?;
@@ -779,7 +788,7 @@ impl<'a> Reader<'a> {
     fn passed(&mut self, args: &'a [Quint]) -> Read<Vec<Bound<'a>>> {
         args.iter()
             .map(|each| match each {
-                Quint::Lambda { params, expr } => Ok(Bound::Lambda(params, expr)),
+                Quint::Lambda { params, expression } => Ok(Bound::Lambda(params, expression)),
                 Quint::Name { id, .. } => match self.callable(*id) {
                     Some(operator) => Ok(operator),
                     None if self.is_action(each) => Ok(Bound::Action(each)),
@@ -800,7 +809,7 @@ impl<'a> Reader<'a> {
                 let def = self.defs.get(&entry.id).copied()?;
                 (entry.kind == "def"
                     && def.qualifier != "action"
-                    && matches!(def.expr, Quint::Lambda { .. }))
+                    && matches!(def.expression, Quint::Lambda { .. }))
                 .then_some(Bound::Operator(def))
             }
         }
@@ -832,7 +841,7 @@ impl<'a> Reader<'a> {
         opdef: &'a Def,
         read: impl FnOnce(&mut Self) -> Read<T>,
     ) -> Read<T> {
-        match (opdef.qualifier.as_str(), &opdef.expr) {
+        match (opdef.qualifier.as_str(), &opdef.expression) {
             ("nondet", _) => self.refuse(
                 &format!("`nondet {}`", opdef.name),
                 "a `nondet` is read only where an action picks a value",
@@ -851,27 +860,27 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn pure(&mut self, expr: &'a Quint) -> Read<Expr> {
-        match expr {
+    pub(crate) fn pure(&mut self, expression: &'a Quint) -> Read<Expression> {
+        match expression {
             Quint::Int { value } => match value.whole() {
-                Some(number) => Ok(Expr::Const(Value::whole(number))),
+                Some(number) => Ok(Expression::Const(Value::whole(number))),
                 None => self.refuse(&format!("`{value}`"), "a number that is not a whole number"),
             },
-            Quint::Bool { value } => Ok(Expr::Const(Value::Bool(*value))),
-            Quint::Str { value } => Ok(Expr::Const(Value::Str(self.text(value)))),
+            Quint::Bool { value } => Ok(Expression::Const(Value::Bool(*value))),
+            Quint::Str { value } => Ok(Expression::Const(Value::Str(self.text(value)))),
             Quint::Lambda { .. } => self.refuse(
                 "an operator as a value",
                 "an operator kept as a value, which the checker does not hold: an operator is \
                  read where it is called, or given as an argument to a definition or a builtin \
                  such as `map` or `filter`",
             ),
-            Quint::Let { opdef, expr } => self.local(opdef, |reader| reader.pure(expr)),
+            Quint::Let { opdef, expression } => self.local(opdef, |reader| reader.pure(expression)),
             Quint::Name { id, name } => self.name(*id, name),
             Quint::App { id, opcode, args } => self.apply(*id, opcode, args),
         }
     }
 
-    fn name(&mut self, id: u64, name: &str) -> Read<Expr> {
+    fn name(&mut self, id: u64, name: &str) -> Read<Expression> {
         if self.is_builtin_set(id, name) {
             return self.builtin_set(name);
         }
@@ -879,7 +888,7 @@ impl<'a> Reader<'a> {
         match entry.kind.as_str() {
             "var" => match self.fields.get(&entry.id) {
                 Some(_) if self.in_init => self.refuse(&format!("`{name}`"), READ_BEFORE_SET),
-                Some(position) => Ok(Expr::Field(*position)),
+                Some(position) => Ok(Expression::Field(*position)),
                 None => self.refuse(&format!("`{name}`"), "an unknown variable"),
             },
             "const" => self.refuse(
@@ -901,7 +910,7 @@ impl<'a> Reader<'a> {
                 if def.qualifier == "action" {
                     return self.refuse(&format!("`{name}`"), NAMED_ACTION);
                 }
-                if matches!(def.expr, Quint::Lambda { .. }) {
+                if matches!(def.expression, Quint::Lambda { .. }) {
                     return self.refuse(&format!("`{name}`"), OPERATOR_AS_VALUE);
                 }
                 self.call(def, Vec::new())
@@ -909,7 +918,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn apply(&mut self, id: u64, opcode: &str, args: &'a [Quint]) -> Read<Expr> {
+    fn apply(&mut self, id: u64, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
         if let Some(data) = data_builtin(opcode) {
             return self.data(data, opcode, args);
         }
@@ -942,23 +951,29 @@ impl<'a> Reader<'a> {
         }
         let mut arguments = self.arguments(args)?;
         let built = match (found, arguments.len()) {
-            (Builtin::Unary(op), 1) | (Builtin::Binary(op), 2) => Expr::Apply(op, arguments),
+            (Builtin::Unary(op), 1) | (Builtin::Binary(op), 2) => Expression::Apply(op, arguments),
             (Builtin::And | Builtin::ActionAll, _) => all_of(arguments),
-            (Builtin::Or | Builtin::ActionAny, _) => fold(arguments, Value::Bool(false), Expr::Or),
+            (Builtin::Or | Builtin::ActionAny, _) => {
+                fold(arguments, Value::Bool(false), Expression::Or)
+            }
             (Builtin::Implies, 2) => {
-                let second = arguments.pop().unwrap_or(Expr::Const(Value::Bool(true)));
-                let first = arguments.pop().unwrap_or(Expr::Const(Value::Bool(true)));
-                Expr::Or(
-                    Box::new(Expr::Apply(Op::Not, vec![first])),
+                let second = arguments
+                    .pop()
+                    .unwrap_or(Expression::Const(Value::Bool(true)));
+                let first = arguments
+                    .pop()
+                    .unwrap_or(Expression::Const(Value::Bool(true)));
+                Expression::Or(
+                    Box::new(Expression::Apply(Op::Not, vec![first])),
                     Box::new(second),
                 )
             }
-            (Builtin::Iff, 2) => Expr::Apply(Op::Equal, arguments),
+            (Builtin::Iff, 2) => Expression::Apply(Op::Equal, arguments),
             (Builtin::Ite, 3) => {
-                let otherwise = arguments.pop().unwrap_or(Expr::Const(Value::Null));
-                let then = arguments.pop().unwrap_or(Expr::Const(Value::Null));
-                let test = arguments.pop().unwrap_or(Expr::Const(Value::Null));
-                Expr::Choose(Box::new(test), Box::new(then), Box::new(otherwise))
+                let otherwise = arguments.pop().unwrap_or(Expression::Const(Value::Null));
+                let then = arguments.pop().unwrap_or(Expression::Const(Value::Null));
+                let test = arguments.pop().unwrap_or(Expression::Const(Value::Null));
+                Expression::Choose(Box::new(test), Box::new(then), Box::new(otherwise))
             }
             (Builtin::OneOf, _) => {
                 return self.refuse(
@@ -995,23 +1010,23 @@ impl<'a> Reader<'a> {
             .err()
     }
 
-    fn arguments(&mut self, args: &'a [Quint]) -> Read<Vec<Expr>> {
+    fn arguments(&mut self, args: &'a [Quint]) -> Read<Vec<Expression>> {
         args.iter().map(|each| self.pure(each)).collect()
     }
 
-    pub(crate) fn is_action(&self, expr: &Quint) -> bool {
-        self.acts(expr, Acting::AllAndAny)
+    pub(crate) fn is_action(&self, expression: &Quint) -> bool {
+        self.acts(expression, Acting::AllAndAny)
     }
 
-    pub(crate) fn assigns(&self, expr: &Quint) -> bool {
-        self.acts(expr, Acting::Assignments)
+    pub(crate) fn assigns(&self, expression: &Quint) -> bool {
+        self.acts(expression, Acting::Assignments)
     }
 
-    fn acts(&self, expr: &Quint, counted: Acting) -> bool {
-        match expr {
+    fn acts(&self, expression: &Quint, counted: Acting) -> bool {
+        match expression {
             Quint::App { opcode, args, .. } if opcode == MATCH => {
                 args.iter().skip(1).any(|case| match case {
-                    Quint::Lambda { expr, .. } => self.acts(expr, counted),
+                    Quint::Lambda { expression, .. } => self.acts(expression, counted),
                     _ => self.acts(case, counted),
                 })
             }
@@ -1028,7 +1043,9 @@ impl<'a> Reader<'a> {
                 None => self.is_action_name(*id),
             },
             Quint::Name { id, .. } => self.is_action_name(*id),
-            Quint::Let { opdef, expr } => opdef.qualifier == "nondet" || self.acts(expr, counted),
+            Quint::Let { opdef, expression } => {
+                opdef.qualifier == "nondet" || self.acts(expression, counted)
+            }
             Quint::Int { .. } | Quint::Bool { .. } | Quint::Str { .. } | Quint::Lambda { .. } => {
                 false
             }
@@ -1056,11 +1073,11 @@ impl<'a> Reader<'a> {
         Ok(paths)
     }
 
-    pub(crate) fn paths(&mut self, expr: &'a Quint) -> Read<Vec<Path>> {
-        if !self.is_action(expr) {
-            return Ok(vec![Path::guarded(self.pure(expr)?)]);
+    pub(crate) fn paths(&mut self, expression: &'a Quint) -> Read<Vec<Path>> {
+        if !self.is_action(expression) {
+            return Ok(vec![Path::guarded(self.pure(expression)?)]);
         }
-        match expr {
+        match expression {
             Quint::App { opcode, args, .. } if opcode == MATCH => self.cases(args),
             Quint::App { id, opcode, args } => match builtin(opcode) {
                 Some(Builtin::ActionAll | Builtin::And) => self.all_paths(args),
@@ -1097,23 +1114,27 @@ impl<'a> Reader<'a> {
                 let def = self.operator(entry, name)?;
                 self.action(def, Vec::new())
             }
-            Quint::Let { opdef, expr } if opdef.qualifier == "nondet" => self.nondet(opdef, expr),
-            Quint::Let { opdef, expr } => self.local(opdef, |reader| reader.paths(expr)),
+            Quint::Let { opdef, expression } if opdef.qualifier == "nondet" => {
+                self.nondet(opdef, expression)
+            }
+            Quint::Let { opdef, expression } => {
+                self.local(opdef, |reader| reader.paths(expression))
+            }
             Quint::Int { .. } | Quint::Bool { .. } | Quint::Str { .. } | Quint::Lambda { .. } => {
-                Ok(vec![Path::guarded(self.pure(expr)?)])
+                Ok(vec![Path::guarded(self.pure(expression)?)])
             }
         }
     }
 
     pub(crate) fn alternatives(&mut self, def: &'a Def) -> Vec<(&'a Quint, Read<Vec<Path>>)> {
         self.enter(def, |reader| {
-            let alias = match &def.expr {
+            let alias = match &def.expression {
                 Quint::Name { name, .. } => reader
                     .top(name)
                     .filter(|found| found.qualifier == ACTION && found.id != def.id),
                 _ => None,
             };
-            Ok(match (alias, &def.expr) {
+            Ok(match (alias, &def.expression) {
                 (Some(alias), _) => reader.alternatives(alias),
                 (None, Quint::App { opcode, args, .. })
                     if builtin(opcode) == Some(Builtin::ActionAny) =>
@@ -1142,7 +1163,7 @@ impl<'a> Reader<'a> {
     }
 
     fn action(&mut self, def: &'a Def, arguments: Vec<Bound<'a>>) -> Read<Vec<Path>> {
-        let given: Vec<Option<Expr>> = arguments
+        let given: Vec<Option<Expression>> = arguments
             .iter()
             .map(|argument| match argument {
                 Bound::Value(value) => Some(value.clone()),
@@ -1168,8 +1189,8 @@ impl<'a> Reader<'a> {
         Self::checked(paths)
     }
 
-    fn written_arguments(&self, def: &Def, given: &[Option<Expr>]) -> Option<String> {
-        let Quint::Lambda { params, .. } = &def.expr else {
+    fn written_arguments(&self, def: &Def, given: &[Option<Expression>]) -> Option<String> {
+        let Quint::Lambda { params, .. } = &def.expression else {
             return None;
         };
         let shown: Vec<String> = params
@@ -1177,7 +1198,7 @@ impl<'a> Reader<'a> {
             .zip(given)
             .filter_map(|(param, passed)| {
                 let passed = self.settled(passed.as_ref()?);
-                if matches!(passed, Expr::Local(_)) {
+                if matches!(passed, Expression::Local(_)) {
                     return None;
                 }
                 let value = constant(&passed, self.slots).ok().flatten()?;
@@ -1223,7 +1244,7 @@ impl<'a> Reader<'a> {
         let mut all = Vec::new();
         for (branch, holds) in [
             (then, test.clone()),
-            (otherwise, Expr::Apply(Op::Not, vec![test])),
+            (otherwise, Expression::Apply(Op::Not, vec![test])),
         ] {
             for mut path in self.paths(branch)? {
                 path.behind(&holds);
@@ -1240,14 +1261,17 @@ impl<'a> Reader<'a> {
         };
         let subject = self.pure(subject)?;
         let (tag_name, value_name) = (self.text(TAG), self.text(VALUE));
-        let tag = Expr::Get(Box::new(subject.clone()), tag_name);
-        let value = Expr::Get(Box::new(subject), value_name);
-        let mut earlier: Vec<Expr> = Vec::new();
+        let tag = Expression::Get(Box::new(subject.clone()), tag_name);
+        let value = Expression::Get(Box::new(subject), value_name);
+        let mut earlier: Vec<Expression> = Vec::new();
         let mut all = Vec::new();
         for case in cases.chunks(2) {
             let [
                 Quint::Str { value: name },
-                Quint::Lambda { params, expr: body },
+                Quint::Lambda {
+                    params,
+                    expression: body,
+                },
             ] = case
             else {
                 return self.refuse(
@@ -1260,17 +1284,17 @@ impl<'a> Reader<'a> {
             };
             let others_fail = earlier
                 .iter()
-                .map(|each| Expr::Apply(Op::Differ, vec![tag.clone(), each.clone()]))
+                .map(|each| Expression::Apply(Op::Differ, vec![tag.clone(), each.clone()]))
                 .collect();
             let holds = if name == ANY_OTHER_TAG {
                 all_of(others_fail)
             } else {
-                let this = Expr::Const(Value::Str(self.text(name)));
+                let this = Expression::Const(Value::Str(self.text(name)));
                 if earlier.contains(&this) {
                     continue;
                 }
                 earlier.push(this.clone());
-                Expr::Apply(Op::Equal, vec![tag.clone(), this])
+                Expression::Apply(Op::Equal, vec![tag.clone(), this])
             };
             let never = self.constant(&holds)? == Some(Value::Bool(false));
             let paths = if never {
@@ -1294,7 +1318,7 @@ impl<'a> Reader<'a> {
         Ok(all)
     }
 
-    pub(crate) fn in_tlc_order(&self, set: Expr) -> Expr {
+    pub(crate) fn in_tlc_order(&self, set: Expression) -> Expression {
         let tuple_items: Vec<Value> = (1..)
             .map_while(|position| self.symbols.find(&format!("_{position}")))
             .map(Value::Str)
@@ -1302,13 +1326,13 @@ impl<'a> Reader<'a> {
         let arguments = if tuple_items.len() < TUPLE_ITEMS_OUT_OF_NAME_ORDER {
             vec![set]
         } else {
-            vec![set, Expr::Const(Value::seq(tuple_items))]
+            vec![set, Expression::Const(Value::seq(tuple_items))]
         };
-        Expr::Apply(Op::InTlcOrder, arguments)
+        Expression::Apply(Op::InTlcOrder, arguments)
     }
 
     pub(crate) fn picked_from(&mut self, opdef: &'a Def) -> Read<Picked> {
-        let id = match &opdef.expr {
+        let id = match &opdef.expression {
             Quint::App { id, .. } => *id,
             _ => opdef.id,
         };
@@ -1321,7 +1345,7 @@ impl<'a> Reader<'a> {
 
     fn picked_from_set(&mut self, opdef: &'a Def) -> Read<Picked> {
         let feature = format!("`nondet {}`", opdef.name);
-        let Quint::App { opcode, args, .. } = &opdef.expr else {
+        let Quint::App { opcode, args, .. } = &opdef.expression else {
             return self.refuse(&feature, "a `nondet` whose value is not `oneOf` a set");
         };
         let [source] = args.as_slice() else {
@@ -1359,7 +1383,7 @@ impl<'a> Reader<'a> {
                     Some(Value::Int(number)) => numbers.push(number),
                     Some(Value::Big(_)) => past_64_bits = true,
                     None => {
-                        return Ok(Picked::Computed(Expr::Apply(Op::Interval, ends)));
+                        return Ok(Picked::Computed(Expression::Apply(Op::Interval, ends)));
                     }
                     Some(_) => {
                         return self.refuse("`to`", "a range whose ends are not integers");
@@ -1397,7 +1421,7 @@ impl<'a> Reader<'a> {
                     );
                 }
                 let listed =
-                    self.in_tlc_order(Expr::Const(Value::Set(std::sync::Arc::clone(&items))));
+                    self.in_tlc_order(Expression::Const(Value::Set(std::sync::Arc::clone(&items))));
                 let values = match self.constant(&listed)? {
                     Some(Value::Seq(values)) => values.to_vec(),
                     _ => items.iter().cloned().collect(),
@@ -1416,9 +1440,10 @@ impl<'a> Reader<'a> {
         };
         let slot = self.slots;
         self.slots += 1;
-        let mut paths = self.with_bound(opdef.id, Bound::Value(Expr::Local(slot)), |reader| {
-            reader.paths(body)
-        })?;
+        let mut paths =
+            self.with_bound(opdef.id, Bound::Value(Expression::Local(slot)), |reader| {
+                reader.paths(body)
+            })?;
         let name = self
             .parameters
             .get(&slot)

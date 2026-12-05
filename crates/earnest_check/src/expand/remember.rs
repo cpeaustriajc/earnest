@@ -1,6 +1,6 @@
 use super::{Base, Clock, Mark, Move, Origin, Picking, Successors, Tally, Width, Work, every_pick};
 use crate::store::{RowLayout, hash_words};
-use earnest_ir::{Code, Expr};
+use earnest_ir::{Code, Expression};
 use earnest_value::Value;
 use hashbrown::HashTable;
 use rustc_hash::FxBuildHasher;
@@ -41,12 +41,12 @@ enum Recalled {
     Off,
 }
 
-fn parts_and_fields(expr: &Expr, parts: &mut usize, fields: &mut Vec<usize>) {
+fn parts_and_fields(expression: &Expression, parts: &mut usize, fields: &mut Vec<usize>) {
     *parts = parts.saturating_add(1);
-    if let Expr::Field(field) = expr {
+    if let Expression::Field(field) = expression {
         fields.push(*field);
     }
-    expr.each_part(&mut |part| parts_and_fields(part, parts, fields));
+    expression.each_part(&mut |part| parts_and_fields(part, parts, fields));
 }
 
 fn entry_key(words: &[u64], at: u32, width: usize) -> Option<&[u64]> {
@@ -71,12 +71,12 @@ impl Answers {
         let mut parts = 0_usize;
         let mut fields = Vec::new();
         let mut written = vec![0_u64; layout.words()];
-        parts_and_fields(planned.action.guard.expr(), &mut parts, &mut fields);
+        parts_and_fields(planned.action.guard.expression(), &mut parts, &mut fields);
         for (field, code) in &planned.updates {
-            if matches!(code.expr(), Expr::Field(own) if own == field) {
+            if matches!(code.expression(), Expression::Field(own) if own == field) {
                 continue;
             }
-            parts_and_fields(code.expr(), &mut parts, &mut fields);
+            parts_and_fields(code.expression(), &mut parts, &mut fields);
             let (from, width) = layout.bits_of(*field)?;
             let width = usize::try_from(width).ok()?;
             for bit in from..from.checked_add(width)? {
@@ -84,7 +84,7 @@ impl Answers {
             }
         }
         for set in sets.iter().flatten() {
-            parts_and_fields(set.expr(), &mut parts, &mut fields);
+            parts_and_fields(set.expression(), &mut parts, &mut fields);
         }
         if parts < LEAST_PARTS {
             return None;

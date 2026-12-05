@@ -1,4 +1,4 @@
-use earnest_ir::{Action, Code, End, Expr, Field, Input, Model, Op, Rule, View};
+use earnest_ir::{Action, Code, End, Expression, Field, Input, Model, Op, Rule, View};
 use earnest_tla::{Files, write};
 use earnest_value::{Domain, Sym, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,7 +49,7 @@ impl Sketch {
         Domain::Record(all)
     }
 
-    pub(crate) fn field(&mut self, name: &str, domain: Domain, starts: Vec<Value>) -> Expr {
+    pub(crate) fn field(&mut self, name: &str, domain: Domain, starts: Vec<Value>) -> Expression {
         let sym = self.sym(name);
         self.fields.push(Field {
             name: name.to_owned(),
@@ -58,14 +58,19 @@ impl Sketch {
             starts,
             guess: None,
         });
-        Expr::Field(self.fields.len() - 1)
+        Expression::Field(self.fields.len() - 1)
     }
 
-    pub(crate) fn number(&mut self, name: &str, lo: i64, hi: i64, start: i64) -> Expr {
+    pub(crate) fn number(&mut self, name: &str, lo: i64, hi: i64, start: i64) -> Expression {
         self.field(name, Domain::Int { lo, hi }, vec![Value::Int(start)])
     }
 
-    pub(crate) fn action(&mut self, id: &str, guard: Expr, updates: &[(&Expr, Expr)]) {
+    pub(crate) fn action(
+        &mut self,
+        id: &str,
+        guard: Expression,
+        updates: &[(&Expression, Expression)],
+    ) {
         self.action_with(id, Vec::new(), guard, updates);
     }
 
@@ -73,12 +78,12 @@ impl Sketch {
         &mut self,
         id: &str,
         inputs: Vec<Input>,
-        guard: Expr,
-        updates: &[(&Expr, Expr)],
+        guard: Expression,
+        updates: &[(&Expression, Expression)],
     ) {
         let mut changed = vec![None; self.fields.len()];
         for (target, value) in updates {
-            let Expr::Field(position) = target else {
+            let Expression::Field(position) = target else {
                 panic!("an update names a state field");
             };
             changed[*position] = Some(value.clone());
@@ -97,7 +102,7 @@ impl Sketch {
         });
     }
 
-    pub(crate) fn rule(&mut self, id: &str, holds: Expr) {
+    pub(crate) fn rule(&mut self, id: &str, holds: Expression) {
         self.rules.push(Rule {
             id: id.to_owned(),
             says: format!("{id} always"),
@@ -108,7 +113,7 @@ impl Sketch {
         });
     }
 
-    pub(crate) fn end(&mut self, id: &str, when: Expr) {
+    pub(crate) fn end(&mut self, id: &str, when: Expression) {
         self.ends.push(End {
             id: id.to_owned(),
             says: format!("{id} is reached"),
@@ -136,8 +141,8 @@ impl Sketch {
         write(&self.model())
     }
 
-    pub(crate) fn shown(mut self, expr: Expr) -> String {
-        self.rule("shown", expr);
+    pub(crate) fn shown(mut self, expression: Expression) -> String {
+        self.rule("shown", expression);
         let module = self.written().module;
         let judged_in_range = |name: &str| -> Option<String> {
             let lines = body_of(&module, name);
@@ -194,48 +199,48 @@ pub(crate) fn input(name: &str, slot: usize, domain: Domain) -> Input {
     }
 }
 
-pub(crate) fn int(number: i64) -> Expr {
-    Expr::Const(Value::Int(number))
+pub(crate) fn int(number: i64) -> Expression {
+    Expression::Const(Value::Int(number))
 }
 
-pub(crate) fn yes() -> Expr {
-    Expr::Const(Value::Bool(true))
+pub(crate) fn yes() -> Expression {
+    Expression::Const(Value::Bool(true))
 }
 
-pub(crate) fn no() -> Expr {
-    Expr::Const(Value::Bool(false))
+pub(crate) fn no() -> Expression {
+    Expression::Const(Value::Bool(false))
 }
 
-pub(crate) fn null() -> Expr {
-    Expr::Const(Value::Null)
+pub(crate) fn null() -> Expression {
+    Expression::Const(Value::Null)
 }
 
-pub(crate) fn constant(value: Value) -> Expr {
-    Expr::Const(value)
+pub(crate) fn constant(value: Value) -> Expression {
+    Expression::Const(value)
 }
 
-pub(crate) fn one(op: Op, on: &Expr) -> Expr {
-    Expr::Apply(op, vec![on.clone()])
+pub(crate) fn one(op: Op, on: &Expression) -> Expression {
+    Expression::Apply(op, vec![on.clone()])
 }
 
-pub(crate) fn two(op: Op, left: &Expr, right: Expr) -> Expr {
-    Expr::Apply(op, vec![left.clone(), right])
+pub(crate) fn two(op: Op, left: &Expression, right: Expression) -> Expression {
+    Expression::Apply(op, vec![left.clone(), right])
 }
 
-pub(crate) fn both(left: Expr, right: Expr) -> Expr {
-    Expr::And(Box::new(left), Box::new(right))
+pub(crate) fn both(left: Expression, right: Expression) -> Expression {
+    Expression::And(Box::new(left), Box::new(right))
 }
 
-pub(crate) fn either(left: Expr, right: Expr) -> Expr {
-    Expr::Or(Box::new(left), Box::new(right))
+pub(crate) fn either(left: Expression, right: Expression) -> Expression {
+    Expression::Or(Box::new(left), Box::new(right))
 }
 
-pub(crate) fn choose(test: Expr, yes: Expr, no: Expr) -> Expr {
-    Expr::Choose(Box::new(test), Box::new(yes), Box::new(no))
+pub(crate) fn choose(test: Expression, yes: Expression, no: Expression) -> Expression {
+    Expression::Choose(Box::new(test), Box::new(yes), Box::new(no))
 }
 
-pub(crate) fn bind(slot: usize, value: Expr, body: Expr) -> Expr {
-    Expr::Bind {
+pub(crate) fn bind(slot: usize, value: Expression, body: Expression) -> Expression {
+    Expression::Bind {
         slot,
         value: Box::new(value),
         body: Box::new(body),
