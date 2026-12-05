@@ -229,7 +229,8 @@ impl Parser {
             only: self.eat_word("ONLY"),
             ..Usage::default()
         };
-        if !self.is_word("DEF") && !self.is_word("DEFS") && self.starts_fact() {
+        let at_definitions = self.is_word("DEF") || self.is_word("DEFS");
+        if !at_definitions && self.starts_fact() {
             usage.facts.push(self.fact()?);
             while self.eat_op(",") {
                 usage.facts.push(self.fact()?);
@@ -247,9 +248,8 @@ impl Parser {
     fn starts_fact(&self) -> bool {
         match self.kind() {
             Kind::Word(word) => {
-                word == "MODULE"
-                    || !crate::ops::RESERVED.contains(&word.as_str())
-                    || is_expression_word(word)
+                let keyword = crate::ops::RESERVED.contains(&word.as_str());
+                word == "MODULE" || !keyword || is_expression_word(word)
             }
             Kind::Number(_) | Kind::Text(_) | Kind::Step(_) => true,
             Kind::Op(symbol) => !matches!(*symbol, ")" | "]" | "}" | "," | "==" | ">>"),

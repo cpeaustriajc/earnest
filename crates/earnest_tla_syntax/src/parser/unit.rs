@@ -66,10 +66,9 @@ impl Parser {
                 ..definition
             })]);
         };
-        if local
-            && !matches!(word.as_str(), "INSTANCE")
-            && crate::ops::RESERVED.contains(&word.as_str())
-        {
+        let keyword = crate::ops::RESERVED.contains(&word.as_str());
+        let local_allowed = word == "INSTANCE" || !keyword;
+        if local && !local_allowed {
             return self.fail("a definition or an instance after `LOCAL`");
         }
         let unit = match word.as_str() {
@@ -148,13 +147,16 @@ impl Parser {
                     return self.closing_then_defines(1, open, close);
                 }
             }
-            if self.operator_symbol_at(1).is_some()
-                && (self.is_op_at(2, "==") || self.is_identifier_at(2) && self.is_op_at(3, "=="))
-            {
+            let operator_next = self.operator_symbol_at(1).is_some();
+            let postfix_definition = operator_next && self.is_op_at(2, "==");
+            let infix_definition =
+                operator_next && self.is_identifier_at(2) && self.is_op_at(3, "==");
+            if postfix_definition || infix_definition {
                 return true;
             }
         }
-        self.operator_symbol_at(0).is_some() && self.is_identifier_at(1) && self.is_op_at(2, "==")
+        let operator_first = self.operator_symbol_at(0).is_some();
+        operator_first && self.is_identifier_at(1) && self.is_op_at(2, "==")
     }
 
     fn closing_then_defines(&self, start: usize, open: &str, close: &str) -> bool {

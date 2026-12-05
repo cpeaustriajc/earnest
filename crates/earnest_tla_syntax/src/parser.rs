@@ -31,7 +31,11 @@ impl Parser {
 
     fn token(&self, ahead: usize) -> &Token {
         let last = self.tokens.len() - 1;
-        &self.tokens[(self.at + ahead).min(last)]
+        let wanted = self.at + ahead;
+        if wanted > last {
+            return &self.tokens[last];
+        }
+        &self.tokens[wanted]
     }
 
     fn fenced(&self, token: &Token) -> bool {
@@ -165,11 +169,14 @@ impl Parser {
         match self.kind_at(ahead) {
             Kind::Op(symbol) => {
                 let symbol = crate::ops::canonical(symbol);
-                (crate::ops::infix(symbol).is_some()
-                    || crate::ops::prefix(symbol).is_some()
-                    || crate::ops::POSTFIX.contains(&symbol)
-                    || symbol == "-.")
-                    .then_some(symbol)
+                let infix = crate::ops::infix(symbol).is_some();
+                let prefix = crate::ops::prefix(symbol).is_some() || symbol == "-.";
+                let postfix = crate::ops::POSTFIX.contains(&symbol);
+                if infix || prefix || postfix {
+                    Some(symbol)
+                } else {
+                    None
+                }
             }
             _ => None,
         }

@@ -137,7 +137,7 @@ impl Parser {
                 };
                 continue;
             }
-            if self.is_op(".") && self.is_identifier_or_word_at(1) {
+            if self.at_field_access() {
                 self.bump();
                 let field = self.field_name()?;
                 let at = expr.place;
@@ -163,8 +163,9 @@ impl Parser {
         }
     }
 
-    fn is_identifier_or_word_at(&self, ahead: usize) -> bool {
-        matches!(self.kind_at(ahead), Kind::Word(_))
+    fn at_field_access(&self) -> bool {
+        let field_follows = matches!(self.kind_at(1), Kind::Word(_));
+        self.is_op(".") && field_follows
     }
 
     fn field_name(&mut self) -> Parse<Name> {
@@ -212,11 +213,12 @@ impl Parser {
     }
 
     pub(crate) fn argument(&mut self) -> Parse<Expr> {
+        let operand_follows = matches!(
+            self.kind_at(1),
+            Kind::Word(_) | Kind::Number(_) | Kind::Text(_) | Kind::Op("(" | "{" | "[" | "<<")
+        );
         if let Some(symbol) = self.operator_symbol_at(0)
-            && !matches!(
-                self.kind_at(1),
-                Kind::Word(_) | Kind::Number(_) | Kind::Text(_) | Kind::Op("(" | "{" | "[" | "<<")
-            )
+            && !operand_follows
         {
             let place = self.bump().place;
             return Ok(Expr {
@@ -278,68 +280,20 @@ impl Parser {
                 self.expect_op(")")?;
                 ExprKind::Parens(boxed(inner))
             }
-            Kind::Op(symbol)
-                if self.is_op_at(1, "(") && ops::infix(ops::canonical(symbol)).is_some() =>
-            {
+            Kind::Op(symbol) if self.infix_called_like_a_function(symbol) => {
                 return self.name_or_label(Calls::Allowed);
             }
             Kind::Op("{") => return self.braces(),
             Kind::Op("[") => return self.brackets(),
             Kind::Op("<<") => return self.angles(),
-            Kind::Op(symbol @ ("\\A" | "\\E" | "\\AA" | "\\EE")) => {
-                self.bump();
-                let quantifier = match symbol {
-                    "\\A" => Quantifier::Forall,
-                    "\\E" => Quantifier::Exists,
-                    "\\AA" => Quantifier::TemporalForall,
-                    _ => Quantifier::TemporalExists,
-                };
-                let bounds = self.bounds(Sets::Optional)?;
-                self.expect_op(":")?;
-                let body = self.expr()?;
-                ExprKind::Quantified(quantifier, bounds, boxed(body))
-            }
+            Kind::Op(symbol @ ("\\A" | "\\E" | "\\AA" | "\\EE")) => self.quantified(symbol)?,
             Kind::Word(word) => match word.as_str() {
-                "IF" => {
-                    self.bump();
-                    let condition = self.expr()?;
-                    self.expect_word("THEN")?;
-                    let then = self.expr()?;
-                    self.expect_word("ELSE")?;
-                    let otherwise = self.expr()?;
-                    ExprKind::If(boxed(condition), boxed(then), boxed(otherwise))
-                }
+                "IF" => self.if_then_else()?,
                 "CASE" => return self.case(),
-                "LET" => {
-                    self.bump();
-                    let mut units = Vec::new();
-                    while !self.is_word("IN") {
-                        units.push(self.let_unit()?);
-                    }
-                    self.bump();
-                    let body = self.expr()?;
-                    ExprKind::Let(units, boxed(body))
-                }
-                "CHOOSE" => {
-                    self.bump();
-                    let mut bounds = self.bounds(Sets::Optional)?;
-                    if bounds.len() != 1 || bounds[0].names.len() != 1 && !bounds[0].tuple {
-                        return Err(Problem::at("CHOOSE binds one name or one tuple", place));
-                    }
-                    self.expect_op(":")?;
-                    let body = self.expr()?;
-                    ExprKind::Choose(Box::new(bounds.remove(0)), boxed(body))
-                }
+                "LET" => self.let_in()?,
+                "CHOOSE" => self.choose()?,
                 "LAMBDA" => return self.lambda(),
-                "WF_" | "SF_" => {
-                    let strong = word == "SF_";
-                    self.bump();
-                    let subscript = self.subscript()?;
-                    self.expect_op("(")?;
-                    let action = self.expr()?;
-                    self.expect_op(")")?;
-                    ExprKind::Fair(strong, boxed(subscript), boxed(action))
-                }
+                "WF_" | "SF_" => self.fairness()?,
                 "MODULE" => {
                     self.bump();
                     ExprKind::ModuleName(self.identifier()?)
@@ -350,6 +304,74 @@ impl Parser {
             _ => return self.fail("an expression"),
         };
         Ok(Expr { kind, place })
+    }
+
+    fn infix_called_like_a_function(&self, symbol: &'static str) -> bool {
+        let infix = ops::infix(ops::canonical(symbol)).is_some();
+        infix && self.is_op_at(1, "(")
+    }
+
+    fn quantified(&mut self, symbol: &str) -> Parse<ExprKind> {
+        self.bump();
+        let quantifier = match symbol {
+            "\\A" => Quantifier::Forall,
+            "\\E" => Quantifier::Exists,
+            "\\AA" => Quantifier::TemporalForall,
+            _ => Quantifier::TemporalExists,
+        };
+        let bounds = self.bounds(Sets::Optional)?;
+        self.expect_op(":")?;
+        let body = self.expr()?;
+        Ok(ExprKind::Quantified(quantifier, bounds, boxed(body)))
+    }
+
+    fn if_then_else(&mut self) -> Parse<ExprKind> {
+        self.bump();
+        let condition = self.expr()?;
+        self.expect_word("THEN")?;
+        let then = self.expr()?;
+        self.expect_word("ELSE")?;
+        let otherwise = self.expr()?;
+        Ok(ExprKind::If(
+            boxed(condition),
+            boxed(then),
+            boxed(otherwise),
+        ))
+    }
+
+    fn let_in(&mut self) -> Parse<ExprKind> {
+        self.bump();
+        let mut units = Vec::new();
+        while !self.is_word("IN") {
+            units.push(self.let_unit()?);
+        }
+        self.bump();
+        let body = self.expr()?;
+        Ok(ExprKind::Let(units, boxed(body)))
+    }
+
+    fn choose(&mut self) -> Parse<ExprKind> {
+        let place = self.bump().place;
+        let mut bounds = self.bounds(Sets::Optional)?;
+        let one_bound = bounds.len() == 1;
+        let binds_one_name = one_bound && bounds[0].names.len() == 1;
+        let binds_one_tuple = one_bound && bounds[0].tuple;
+        if !binds_one_name && !binds_one_tuple {
+            return Err(Problem::at("CHOOSE binds one name or one tuple", place));
+        }
+        self.expect_op(":")?;
+        let body = self.expr()?;
+        Ok(ExprKind::Choose(Box::new(bounds.remove(0)), boxed(body)))
+    }
+
+    fn fairness(&mut self) -> Parse<ExprKind> {
+        let strong = self.is_word("SF_");
+        self.bump();
+        let subscript = self.subscript()?;
+        self.expect_op("(")?;
+        let action = self.expr()?;
+        self.expect_op(")")?;
+        Ok(ExprKind::Fair(strong, boxed(subscript), boxed(action)))
     }
 
     fn case(&mut self) -> Parse<Expr> {
@@ -454,7 +476,7 @@ impl Parser {
             });
         }
         let mut expr = self.name_or_label(Calls::Forbidden)?;
-        while self.is_op("[") || self.is_op(".") && self.is_identifier_or_word_at(1) {
+        while self.is_op("[") || self.at_field_access() {
             if self.eat_op("[") {
                 let arguments = self.comma_list("]")?;
                 let at = expr.place;
@@ -601,10 +623,10 @@ impl Parser {
 
     fn brackets(&mut self) -> Parse<Expr> {
         let place = self.bump().place;
-        if matches!(self.kind(), Kind::Word(_))
-            && (self.is_op_at(1, "|->") || self.is_op_at(1, ":"))
-        {
-            let record = self.is_op_at(1, "|->");
+        let starts_with_field = matches!(self.kind(), Kind::Word(_));
+        let record = starts_with_field && self.is_op_at(1, "|->");
+        let record_set = starts_with_field && self.is_op_at(1, ":");
+        if record || record_set {
             let separator = if record { "|->" } else { ":" };
             let mut fields = Vec::new();
             loop {
