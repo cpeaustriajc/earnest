@@ -7,22 +7,22 @@ export const Grid = m.model("Grid", {
 });
 
 export const east = m.action(Grid, "the point moves east", {
-	when: (s) => s.x < 29,
-	changes: (s) => ({ x: s.x + 1 }),
+	when: (state) => state.x < 29,
+	changes: (state) => ({ x: state.x + 1 }),
 });
 
 export const north = m.action(Grid, "the point moves north", {
-	when: (s) => s.y < 29,
-	changes: (s) => ({ y: s.y + 1 }),
+	when: (state) => state.y < 29,
+	changes: (state) => ({ y: state.y + 1 }),
 });
 
 export const up = m.action(Grid, "the point moves up", {
-	when: (s) => s.z < 29,
-	changes: (s) => ({ z: s.z + 1 }),
+	when: (state) => state.z < 29,
+	changes: (state) => ({ z: state.z + 1 }),
 });
 
-export const inside = m.rule(Grid, "The point stays inside the grid", (s) => s.x + s.y + s.z <= 87);
+export const inside = m.rule(Grid, "The point stays inside the grid", (state) => state.x + state.y + state.z <= 87);
 
-export const corner = m.end(Grid, "The point is at the far corner", (s) => s.x === 29 && s.y === 29 && s.z === 29);
+export const corner = m.end(Grid, "The point is at the far corner", (state) => state.x === 29 && state.y === 29 && state.z === 29);
 
 export type State = m.Infer<typeof Grid>;

@@ -5,8 +5,8 @@ export const Bill = m.model("Bill", {
 });
 
 export const charge = m.action(Bill, "the till adds the tax", {
-	when: (s) => s.total < 3,
-	changes: (s) => ({ total: s.total + surcharge }),
+	when: (state) => state.total < 3,
+	changes: (state) => ({ total: state.total + surcharge }),
 });
 
-export const low = m.rule(Bill, "The bill is never above three", (s) => s.total <= 3);
+export const low = m.rule(Bill, "The bill is never above three", (state) => state.total <= 3);

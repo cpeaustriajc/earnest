@@ -5,9 +5,9 @@ export const Dice = m.model("Dice", {
 });
 
 export const roll = m.action(Dice, "the player rolls", {
-	when: (s) => s.rolls < 2,
+	when: (state) => state.rolls < 2,
 
-	changes: (s) => ({ rolls: Math.random() < 1 ? s.rolls + 1 : s.rolls }),
+	changes: (state) => ({ rolls: Math.random() < 1 ? state.rolls + 1 : state.rolls }),
 });
 
-export const few = m.rule(Dice, "The player rolls at most twice", (s) => s.rolls <= 2);
+export const few = m.rule(Dice, "The player rolls at most twice", (state) => state.rolls <= 2);

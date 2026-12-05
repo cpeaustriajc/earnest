@@ -184,9 +184,10 @@ fn the_json_lists_each_witness_after_the_rules_with_its_kind_and_reason() {
 #[test]
 fn a_step_with_an_input_is_played_with_the_value_written() {
     let sandbox = Sandbox::with_runs(&["panel.model.ts"]);
-    let broken = sandbox
-        .read("runs/panel.model.ts")
-        .replace("s.open && s.page === 1,", "s.open && s.page === 2,");
+    let broken = sandbox.read("runs/panel.model.ts").replace(
+        "state.open && state.page === 1,",
+        "state.open && state.page === 2,",
+    );
     sandbox.write("runs/panel.model.ts", &broken);
     let run = sandbox.earnest(&["verify", "--json"]);
     run.exits(1);

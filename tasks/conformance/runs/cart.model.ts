@@ -7,29 +7,29 @@ export const Cart = m.model("Cart", {
 });
 
 export const approve = m.action(Cart, "the shop approves the cart", {
-	when: (s) => !s.approved,
+	when: (state) => !state.approved,
 	changes: () => ({ approved: true }),
 });
 
 export const offer = m.action(Cart, "the cart offers checkout", {
-	when: (s) => s.approved && !s.offers,
+	when: (state) => state.approved && !state.offers,
 	changes: () => ({ offers: true }),
 });
 
 export const pay = m.action(Cart, "the buyer pays", {
-	when: (s) => s.offers && !s.paid,
+	when: (state) => state.offers && !state.paid,
 	changes: () => ({ paid: true }),
 });
 
-export const paidFor = m.end(Cart, "The cart is paid for", (s) => s.paid);
+export const paidFor = m.end(Cart, "The cart is paid for", (state) => state.paid);
 
 export const offered = m.eventually(Cart, "Once approved, the cart offers checkout", {
-	after: (s) => s.approved,
-	reaches: (s) => s.offers,
+	after: (state) => state.approved,
+	reaches: (state) => state.offers,
 });
 
 export const approvedSoon = m.eventually(Cart, "The cart is approved", {
-	reaches: (s) => s.approved,
+	reaches: (state) => state.approved,
 });
 
 export type State = m.Infer<typeof Cart>;

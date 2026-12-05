@@ -14,8 +14,8 @@ fn quint(math: Math) -> String {
     let mut sketch = Sketch::new("Floors");
     sketch.symbols =
         std::mem::take(&mut sketch.symbols).written_in(Notation::Quint(Quint::default()));
-    let n = sketch.number("n", -3, 3, 0);
-    sketch.rule("part", two(Op::Math(math), &n, int(-2)));
+    let number = sketch.number("n", -3, 3, 0);
+    sketch.rule("part", two(Op::Math(math), &number, int(-2)));
     sketch.written().module
 }
 

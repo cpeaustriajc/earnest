@@ -67,8 +67,8 @@ enum Noise {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 enum Job {
-    A,
-    B,
+    First,
+    Second,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
@@ -203,7 +203,7 @@ fn refused(flags: Flags) -> bool {
 }
 
 fn checks(job: Job, flags: Flags) -> bool {
-    if job == Job::A {
+    if job == Job::First {
         flags.picked == Picked::Every
     } else {
         flags.only == Only::EveryRule
@@ -222,8 +222,8 @@ fn key_of(flags: Flags) -> Key {
 
 fn stops(job: Job, timing: Timing) -> bool {
     timing == Timing::BothStop
-        || (job == Job::A && timing == Timing::AStops)
-        || (job == Job::B && timing == Timing::BStops)
+        || (job == Job::First && timing == Timing::AStops)
+        || (job == Job::Second && timing == Timing::BStops)
 }
 
 fn fresh(job: Job, flags: Flags) -> Made {
@@ -250,7 +250,7 @@ fn answers(made: &Made, job: Job, asked: &Asked) -> bool {
 }
 
 fn stored_of(cache: &Cache, job: Job) -> Option<Made> {
-    if job == Job::A {
+    if job == Job::First {
         cache.stored_a.clone()
     } else {
         cache.stored_b.clone()
@@ -258,7 +258,7 @@ fn stored_of(cache: &Cache, job: Job) -> Option<Made> {
 }
 
 fn shown_of(cache: &Cache, job: Job) -> Option<Made> {
-    if job == Job::A {
+    if job == Job::First {
         cache.shown_a.clone()
     } else {
         cache.shown_b.clone()
@@ -266,7 +266,7 @@ fn shown_of(cache: &Cache, job: Job) -> Option<Made> {
 }
 
 fn served_of(cache: &Cache, job: Job) -> Served {
-    if job == Job::A {
+    if job == Job::First {
         cache.served_a
     } else {
         cache.served_b
@@ -274,7 +274,7 @@ fn served_of(cache: &Cache, job: Job) -> Served {
 }
 
 fn lasting_of(cache: &Cache, job: Job) -> Option<Asked> {
-    if job == Job::A {
+    if job == Job::First {
         cache.lasting_a.clone()
     } else {
         cache.lasting_b.clone()
@@ -282,7 +282,7 @@ fn lasting_of(cache: &Cache, job: Job) -> Option<Asked> {
 }
 
 fn due_of(cache: &Cache, job: Job) -> bool {
-    if job == Job::A {
+    if job == Job::First {
         cache.due_a
     } else {
         cache.due_b
@@ -400,9 +400,9 @@ impl Cache {
             };
         }
         let key = key_of(flags);
-        let a = pass_for(self, Job::A, flags);
-        let b = pass_for(self, Job::B, flags);
-        let stores = a.fresh.is_some() || b.fresh.is_some();
+        let first_pass = pass_for(self, Job::First, flags);
+        let second_pass = pass_for(self, Job::Second, flags);
+        let stores = first_pass.fresh.is_some() || second_pass.fresh.is_some();
         Self {
             seen: Seen::Ran,
             entry: if stores {
@@ -411,24 +411,24 @@ impl Cache {
                 self.entry.clone()
             },
             stored_a: if stores {
-                kept(&a, &key)
+                kept(&first_pass, &key)
             } else {
                 self.stored_a.clone()
             },
             stored_b: if stores {
-                kept(&b, &key)
+                kept(&second_pass, &key)
             } else {
                 self.stored_b.clone()
             },
             asked: Some(asked_of(flags)),
-            served_a: served(&a),
-            shown_a: shown(&a),
-            served_b: served(&b),
-            shown_b: shown(&b),
-            lasting_a: lasting_after(self, Job::A, flags, &a),
-            lasting_b: lasting_after(self, Job::B, flags, &b),
-            due_a: due(self, Job::A, flags),
-            due_b: due(self, Job::B, flags),
+            served_a: served(&first_pass),
+            shown_a: shown(&first_pass),
+            served_b: served(&second_pass),
+            shown_b: shown(&second_pass),
+            lasting_a: lasting_after(self, Job::First, flags, &first_pass),
+            lasting_b: lasting_after(self, Job::Second, flags, &second_pass),
+            due_a: due(self, Job::First, flags),
+            due_b: due(self, Job::Second, flags),
             forced: flags.caching == Caching::NoCache,
         }
     }
@@ -437,7 +437,7 @@ impl Cache {
         "A cached result is served only for the same model, source, build, state limit and rule, and never one a time limit stopped"
     )]
     fn served_for_the_same_input(&self) -> bool {
-        served_right(self, Job::A) && served_right(self, Job::B)
+        served_right(self, Job::First) && served_right(self, Job::Second)
     }
 
     #[rule("A run with --no-cache serves nothing from the cache")]
@@ -447,14 +447,14 @@ impl Cache {
 
     #[rule("A result that a time limit stopped is never stored")]
     fn timed_out_never_stored(&self) -> bool {
-        never_timed_out(self, Job::A) && never_timed_out(self, Job::B)
+        never_timed_out(self, Job::First) && never_timed_out(self, Job::Second)
     }
 
     #[rule(
         "A run that differs from the last check of a model only in what can't change its result is served from the cache"
     )]
     fn reused_when_nothing_changed(&self) -> bool {
-        reused(self, Job::A) && reused(self, Job::B)
+        reused(self, Job::First) && reused(self, Job::Second)
     }
 }
 

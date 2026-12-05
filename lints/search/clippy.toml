@@ -2,6 +2,8 @@ max-fn-params-bools = 0
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
+min-ident-chars-threshold = 1
+allowed-idents-below-min-chars = ["i", "j", "k"]
 disallowed-methods = [
     { path = "std::thread::spawn", reason = "start threads with `earnest_threads::start`, which joins them" },
     { path = "std::thread::Builder::spawn", reason = "start threads with `earnest_threads::start`, which joins them" },

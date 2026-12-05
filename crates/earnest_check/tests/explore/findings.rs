@@ -37,8 +37,8 @@ fn a_state_without_an_action_or_an_end_is_stuck() {
 
 #[test]
 fn a_state_without_an_action_that_an_end_marks_is_not_stuck() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
     let outcome = sketch.explored();
     assert_eq!(outcome.status, Status::Pass);
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
@@ -46,8 +46,8 @@ fn a_state_without_an_action_that_an_end_marks_is_not_stuck() {
 
 #[test]
 fn an_end_that_marks_another_state_does_not_help_the_stuck_one() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("halfway", is(&n, 2));
+    let (mut sketch, number) = counter(3);
+    sketch.end("halfway", is(&number, 2));
     let outcome = sketch.explored();
     assert_eq!(the_finding(&outcome).kind, FindingKind::Stuck);
     assert_eq!(steps(&the_finding(&outcome).path).len(), 3);
@@ -55,9 +55,9 @@ fn an_end_that_marks_another_state_does_not_help_the_stuck_one() {
 
 #[test]
 fn one_of_several_ends_is_enough() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("halfway", is(&n, 2));
-    sketch.end("full", is(&n, 3));
+    let (mut sketch, number) = counter(3);
+    sketch.end("halfway", is(&number, 2));
+    sketch.end("full", is(&number, 3));
     assert_eq!(sketch.explored().status, Status::Pass);
 }
 
@@ -75,9 +75,9 @@ fn a_stuck_start_state_has_a_path_without_steps() {
 #[test]
 fn only_the_first_stuck_state_is_reported() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
-    sketch.action("left", is(&n, 0), &[(&n, int(1))]);
-    sketch.action("right", is(&n, 0), &[(&n, int(2))]);
+    let number = sketch.number("n", 0, 2, &[0]);
+    sketch.action("left", is(&number, 0), &[(&number, int(1))]);
+    sketch.action("right", is(&number, 0), &[(&number, int(2))]);
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 3);
     assert_eq!(steps(&the_finding(&outcome).path), ["left  n: 0 -> 1"]);
@@ -86,8 +86,8 @@ fn only_the_first_stuck_state_is_reported() {
 #[test]
 fn counting_past_a_range_is_out_of_range_with_the_path_to_it() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 3, &[0]);
-    sketch.action("inc", yes(), &[(&n, plus(&n, 1))]);
+    let number = sketch.number("n", 0, 3, &[0]);
+    sketch.action("inc", yes(), &[(&number, plus(&number, 1))]);
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 5);
     let finding = the_finding(&outcome);
@@ -110,10 +110,17 @@ fn counting_past_a_range_is_out_of_range_with_the_path_to_it() {
 #[test]
 fn an_update_that_fits_beside_one_that_leaves_its_range_still_ends_out_of_range() {
     let mut sketch = Sketch::new();
-    let x = sketch.number("x", 0, 4, &[0]);
-    let y = sketch.number("y", 0, 2, &[0]);
+    let x_variable = sketch.number("x", 0, 4, &[0]);
+    let y_variable = sketch.number("y", 0, 2, &[0]);
     let on = sketch.boolean("on", &[true]);
-    sketch.action("both", yes(), &[(&x, plus(&x, 1)), (&y, plus(&y, 1))]);
+    sketch.action(
+        "both",
+        yes(),
+        &[
+            (&x_variable, plus(&x_variable, 1)),
+            (&y_variable, plus(&y_variable, 1)),
+        ],
+    );
     sketch.action("flip", on.clone(), &[(&on, not(&on))]);
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 8, "x and y at 0 to 3, the flag on or off");
@@ -129,9 +136,9 @@ fn an_update_that_fits_beside_one_that_leaves_its_range_still_ends_out_of_range(
 #[test]
 fn a_state_out_of_range_is_not_searched_further_and_its_rules_are_not_judged() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 3, &[0]);
-    sketch.action("inc", yes(), &[(&n, plus(&n, 1))]);
-    sketch.rule("small", below(&n, 4));
+    let number = sketch.number("n", 0, 3, &[0]);
+    sketch.action("inc", yes(), &[(&number, plus(&number, 1))]);
+    sketch.rule("small", below(&number, 4));
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 5);
     assert_eq!(
@@ -236,8 +243,8 @@ fn a_rule_is_unknown_when_a_fault_in_an_action_or_an_end_cut_a_branch_short() {
         "a guard that faults"
     );
     let mut update = Sketch::new();
-    let n = update.number("n", 0, i64::MAX, &[i64::MAX]);
-    update.action("inc", yes(), &[(&n, plus(&n, 1))]);
+    let number = update.number("n", 0, i64::MAX, &[i64::MAX]);
+    update.action("inc", yes(), &[(&number, plus(&number, 1))]);
     update.rule("fine", yes());
     assert_eq!(
         update.explored().rules[0].verdict,
@@ -258,8 +265,8 @@ fn a_rule_is_unknown_when_a_fault_in_an_action_or_an_end_cut_a_branch_short() {
 #[test]
 fn a_result_too_large_to_hold_is_a_fault() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, i64::MAX, &[i64::MAX]);
-    sketch.action("inc", yes(), &[(&n, plus(&n, 1))]);
+    let number = sketch.number("n", 0, i64::MAX, &[i64::MAX]);
+    sketch.action("inc", yes(), &[(&number, plus(&number, 1))]);
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 1);
     let finding = the_finding(&outcome);
@@ -273,11 +280,11 @@ fn a_result_too_large_to_hold_is_a_fault() {
 #[test]
 fn a_remainder_of_a_negative_number_is_a_fault_with_the_path_to_it() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", -1, 1, &[1]);
-    sketch.action("dec", is(&n, 1), &[(&n, plus(&n, -1))]);
-    sketch.action("drop", is(&n, 0), &[(&n, plus(&n, -1))]);
-    sketch.end("bottom", is(&n, -1));
-    let remainder = apply(Op::Math(Math::Remainder), &n, int(2));
+    let number = sketch.number("n", -1, 1, &[1]);
+    sketch.action("dec", is(&number, 1), &[(&number, plus(&number, -1))]);
+    sketch.action("drop", is(&number, 0), &[(&number, plus(&number, -1))]);
+    sketch.end("bottom", is(&number, -1));
+    let remainder = apply(Op::Math(Math::Remainder), &number, int(2));
     sketch.rule("even", apply(Op::Order(Order::Less), &remainder, int(2)));
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 3);
@@ -293,9 +300,9 @@ fn a_remainder_of_a_negative_number_is_a_fault_with_the_path_to_it() {
 
 #[test]
 fn a_number_outside_its_integer_type_is_a_fault_that_names_the_type() {
-    let (mut sketch, n) = counter(3);
-    sketch.end("full", is(&n, 3));
-    let one_below = Expr::Apply(Op::Fit(IntType::U8), vec![plus(&n, -1)]);
+    let (mut sketch, number) = counter(3);
+    sketch.end("full", is(&number, 3));
+    let one_below = Expr::Apply(Op::Fit(IntType::U8), vec![plus(&number, -1)]);
     sketch.rule(
         "below",
         apply(Op::Order(Order::LessOrEqual), &one_below, int(2)),
@@ -333,14 +340,14 @@ fn an_end_that_can_not_be_evaluated_is_a_fault_and_the_state_is_not_called_stuck
 #[test]
 fn a_stuck_state_a_value_out_of_range_and_a_fault_are_each_reported_once() {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 2, &[0]);
+    let number = sketch.number("n", 0, 2, &[0]);
     let picked = optional_number(&mut sketch);
-    sketch.action("left", is(&n, 0), &[(&n, int(1))]);
-    sketch.action("right", is(&n, 0), &[(&n, int(3))]);
+    sketch.action("left", is(&number, 0), &[(&number, int(1))]);
+    sketch.action("right", is(&number, 0), &[(&number, int(3))]);
     let reads_null = apply(Op::Order(Order::Less), &unwrapped(&picked), int(5));
     sketch.rule(
         "smallPick",
-        Expr::Or(Box::new(is(&n, 0)), Box::new(reads_null)),
+        Expr::Or(Box::new(is(&number, 0)), Box::new(reads_null)),
     );
     let outcome = sketch.explored();
     assert_eq!(outcome.status, Status::Fail);

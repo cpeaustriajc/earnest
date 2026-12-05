@@ -31,13 +31,13 @@ An action has a sentence, an optional `when` that says when it can happen, and `
 
 ```ts title="src/turnstile.model.ts" ins={1-9}
 export const pay = m.action(Turnstile, "the visitor pays", {
-	when: (s) => !s.paid,
+	when: (state) => !state.paid,
 	changes: () => ({ paid: true }),
 });
 
 export const push = m.action(Turnstile, "the visitor pushes", {
-	when: (s) => s.visitors < 3,
-	changes: (s) => ({ gate: "open", visitors: s.visitors + 1 }),
+	when: (state) => state.visitors < 3,
+	changes: (state) => ({ gate: "open", visitors: state.visitors + 1 }),
 });
 ```
 
@@ -51,10 +51,10 @@ A rule must hold in every reachable state. An end marks a state where it is corr
 export const staysLocked = m.rule(
 	Turnstile,
 	"The gate stays locked until the visitor pays",
-	(s) => s.gate === "locked" || s.paid,
+	(state) => state.gate === "locked" || state.paid,
 );
 
-export const full = m.end(Turnstile, "Three visitors went through", (s) => s.visitors === 3);
+export const full = m.end(Turnstile, "Three visitors went through", (state) => state.visitors === 3);
 ```
 
 The id of each action, rule and end is the name of its exported constant, so `staysLocked` is the rule's id. A rule that you do not export makes the file unreadable.
@@ -88,9 +88,9 @@ Make `push` need a payment:
 
 ```ts title="src/turnstile.model.ts" del={2} ins={3}
 export const push = m.action(Turnstile, "the visitor pushes", {
-	when: (s) => s.visitors < 3,
-	when: (s) => s.paid && s.visitors < 3,
-	changes: (s) => ({ gate: "open", visitors: s.visitors + 1 }),
+	when: (state) => state.visitors < 3,
+	when: (state) => state.paid && state.visitors < 3,
+	changes: (state) => ({ gate: "open", visitors: state.visitors + 1 }),
 });
 ```
 

@@ -8,42 +8,42 @@ export const Trail = m.model("Trail", {
 
 export const visit = m.action(Trail, "the walker reaches a stop", {
 	input: { stop: Stop },
-	when: (s) => s.visited.size < 2,
-	changes: (s, { stop }) => ({ visited: s.visited.push(stop) }),
+	when: (state) => state.visited.size < 2,
+	changes: (state, { stop }) => ({ visited: state.visited.push(stop) }),
 });
 
 export const back = m.action(Trail, "the walker forgets the newest stop", {
-	when: (s) => !s.visited.isEmpty,
-	changes: (s) => ({ visited: s.visited.pop() }),
+	when: (state) => !state.visited.isEmpty,
+	changes: (state) => ({ visited: state.visited.pop() }),
 });
 
 export const skip = m.action(Trail, "the walker forgets the oldest stop", {
-	when: (s) => !s.visited.isEmpty,
-	changes: (s) => ({ visited: s.visited.shift() }),
+	when: (state) => !state.visited.isEmpty,
+	changes: (state) => ({ visited: state.visited.shift() }),
 });
 
 export const ends = m.rule(
 	Trail,
 	"The first and last stops are the ones at each end",
-	(s) =>
-		(s.visited.isEmpty || s.visited.first === s.visited.get(0)) &&
-		(s.visited.size < 2 || s.visited.last === s.visited.get(1)),
+	(state) =>
+		(state.visited.isEmpty || state.visited.first === state.visited.get(0)) &&
+		(state.visited.size < 2 || state.visited.last === state.visited.get(1)),
 );
 
 export const kept = m.rule(
 	Trail,
 	"Includes, every, some and filter see exactly the stops visited",
-	(s) =>
-		s.visited.every((stop) => s.visited.includes(stop)) &&
-		(!s.visited.includes("North") || s.visited.some((stop) => stop === "North")) &&
-		s.visited.filter((stop) => stop === "North").size <= s.visited.size &&
+	(state) =>
+		state.visited.every((stop) => state.visited.includes(stop)) &&
+		(!state.visited.includes("North") || state.visited.some((stop) => stop === "North")) &&
+		state.visited.filter((stop) => stop === "North").size <= state.visited.size &&
 		m.seqOf("South", "North").last === "North",
 );
 
 export const ordered = m.rule(
 	Trail,
 	"North is never visited right after South",
-	(s) => !(s.visited.size === 2 && s.visited.first === "South" && s.visited.last === "North"),
+	(state) => !(state.visited.size === 2 && state.visited.first === "South" && state.visited.last === "North"),
 );
 
 export type State = m.Infer<typeof Trail>;

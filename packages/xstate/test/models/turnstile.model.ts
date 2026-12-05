@@ -1,13 +1,13 @@
 import { m } from "@earnestjs/model";
 
-const ENTER_next_state = (s: State): State["state"] => {
-  if (s.visitors === 1) return "full";
+const ENTER_next_state = (state: State): State["state"] => {
+  if (state.visitors === 1) return "full";
   return "locked";
 };
 
-const ENTER_next_visitors = (s: State): State["visitors"] => {
-  if (s.visitors === 1) return 2;
-  if (s.visitors === 2) return 3;
+const ENTER_next_visitors = (state: State): State["visitors"] => {
+  if (state.visitors === 1) return 2;
+  if (state.visitors === 2) return 3;
   return 1;
 };
 
@@ -17,18 +17,18 @@ export const Turnstile = m.model("Turnstile", {
 });
 
 export const PAY = m.action(Turnstile, "PAY", {
-  when: (s) => s.state === "locked",
+  when: (state) => state.state === "locked",
   changes: () => ({ state: "paid" }),
 });
 
 export const PUSH = m.action(Turnstile, "PUSH", {
-  when: (s) => s.state === "paid",
+  when: (state) => state.state === "paid",
   changes: () => ({ state: "open" }),
 });
 
 export const ENTER = m.action(Turnstile, "ENTER", {
-  when: (s) => s.state === "open",
-  changes: (s) => ({ state: ENTER_next_state(s), visitors: ENTER_next_visitors(s) }),
+  when: (state) => state.state === "open",
+  changes: (state) => ({ state: ENTER_next_state(state), visitors: ENTER_next_visitors(state) }),
 });
 
 export const capped = m.rule(Turnstile, "The count never passes the capacity", () => true);
@@ -36,7 +36,7 @@ export const capped = m.rule(Turnstile, "The count never passes the capacity", (
 export const done = m.end(
   Turnstile,
   "The machine is in a top-level final state",
-  (s) => s.state === "full",
+  (state) => state.state === "full",
 );
 
 export type State = m.Infer<typeof Turnstile>;

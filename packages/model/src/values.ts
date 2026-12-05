@@ -113,7 +113,7 @@ export const toJson = (value: unknown): Json => {
  * Makes a record, and every record inside it, read-only, and gives the same value back. Other
  * values are already immutable.
  */
-export const frozen = <T>(value: T): T => {
+export const frozen = <Item>(value: Item): Item => {
   if (isRecord(value) && !Object.isFrozen(value)) {
     Object.values(value).forEach(frozen);
     Object.freeze(value);
@@ -199,10 +199,13 @@ const forgotten = new FinalizationRegistry<string>((key) => {
   }
 });
 
-const isSameValue = <V extends ModelValue>(found: ModelValue | undefined, made: V): found is V =>
+const isSameValue = <Made extends ModelValue>(
+  found: ModelValue | undefined,
+  made: Made,
+): found is Made =>
   found !== undefined && found.constructor === made.constructor && found.key === made.key;
 
-const one = <V extends ModelValue>(made: V): V => {
+const one = <Made extends ModelValue>(made: Made): Made => {
   const found = shared.get(made.key)?.deref();
   if (isSameValue(found, made)) {
     return found;
@@ -212,13 +215,13 @@ const one = <V extends ModelValue>(made: V): V => {
   return made;
 };
 
-interface Member<T> {
-  readonly item: T;
+interface Member<Item> {
+  readonly item: Item;
   readonly key: string;
   readonly json: Json;
 }
 
-const member = <T>(item: T): Member<T> => ({
+const member = <Item>(item: Item): Member<Item> => ({
   item: frozen(item),
   key: keyOf(item),
   json: toJson(item),
@@ -227,14 +230,16 @@ const member = <T>(item: T): Member<T> => ({
 const inOrder = (left: Member<unknown>, right: Member<unknown>): number =>
   compareJson(left.json, right.json) || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
 
-const sortedMembers = <T>(items: Iterable<T>): Member<T>[] => {
-  const byKey = new Map<string, Member<T>>([...items].map(member).map((each) => [each.key, each]));
+const sortedMembers = <Item>(items: Iterable<Item>): Member<Item>[] => {
+  const byKey = new Map<string, Member<Item>>(
+    [...items].map(member).map((each) => [each.key, each]),
+  );
   return [...byKey.values()].sort(inOrder);
 };
 
-const listed = <T>(items: Iterable<T>): readonly T[] => [...items].map(frozen);
+const listed = <Item>(items: Iterable<Item>): readonly Item[] => [...items].map(frozen);
 
-const orNull = <T>(found: T | undefined): T | null => (found === undefined ? null : found);
+const orNull = <Item>(found: Item | undefined): Item | null => (found === undefined ? null : found);
 
 /**
  * An immutable set. Members are compared by content and kept in the order of `compareJson`,
@@ -242,12 +247,12 @@ const orNull = <T>(found: T | undefined): T | null => (found === undefined ? nul
  * read the set; `add`, `delete`, `union`, `intersect`, `subtract` and `filter` give back another
  * set and leave this one as it was.
  */
-export class SetValue<T> extends ModelValue implements Iterable<T> {
-  readonly #items: readonly T[];
+export class SetValue<Item> extends ModelValue implements Iterable<Item> {
+  readonly #items: readonly Item[];
   readonly #keys: ReadonlySet<string>;
   override readonly key: string;
 
-  private constructor(members: readonly Member<T>[]) {
+  private constructor(members: readonly Member<Item>[]) {
     super();
     this.#items = members.map((each) => each.item);
     this.#keys = new Set(members.map((each) => each.key));
@@ -255,7 +260,7 @@ export class SetValue<T> extends ModelValue implements Iterable<T> {
   }
 
   /** The set of the given items; an item given twice is in the set once. */
-  static of<T>(items: Iterable<T>): SetValue<T> {
+  static of<Item>(items: Iterable<Item>): SetValue<Item> {
     return one(new SetValue(sortedMembers(items)));
   }
 
@@ -267,48 +272,48 @@ export class SetValue<T> extends ModelValue implements Iterable<T> {
     return this.#items.length === 0;
   }
 
-  has(item: T): boolean {
+  has(item: Item): boolean {
     return this.#keys.has(keyOf(item));
   }
 
-  add(item: T): SetValue<T> {
+  add(item: Item): SetValue<Item> {
     return SetValue.of([...this.#items, item]);
   }
 
-  delete(item: T): SetValue<T> {
+  delete(item: Item): SetValue<Item> {
     const gone = keyOf(item);
     return SetValue.of(this.#items.filter((each) => keyOf(each) !== gone));
   }
 
-  union(other: SetValue<T>): SetValue<T> {
+  union(other: SetValue<Item>): SetValue<Item> {
     return SetValue.of([...this.#items, ...other]);
   }
 
-  intersect(other: SetValue<T>): SetValue<T> {
+  intersect(other: SetValue<Item>): SetValue<Item> {
     return SetValue.of(this.#items.filter((each) => other.has(each)));
   }
 
-  subtract(other: SetValue<T>): SetValue<T> {
+  subtract(other: SetValue<Item>): SetValue<Item> {
     return SetValue.of(this.#items.filter((each) => !other.has(each)));
   }
 
-  isSubset(other: SetValue<T>): boolean {
+  isSubset(other: SetValue<Item>): boolean {
     return this.#items.every((each) => other.has(each));
   }
 
-  every(test: (item: T) => boolean): boolean {
+  every(test: (item: Item) => boolean): boolean {
     return this.#items.every((each) => test(each));
   }
 
-  some(test: (item: T) => boolean): boolean {
+  some(test: (item: Item) => boolean): boolean {
     return this.#items.some((each) => test(each));
   }
 
-  filter(test: (item: T) => boolean): SetValue<T> {
+  filter(test: (item: Item) => boolean): SetValue<Item> {
     return SetValue.of(this.#items.filter((each) => test(each)));
   }
 
-  [Symbol.iterator](): Iterator<T> {
+  [Symbol.iterator](): Iterator<Item> {
     return this.#items[Symbol.iterator]();
   }
 
@@ -322,13 +327,13 @@ export class SetValue<T> extends ModelValue implements Iterable<T> {
  * `get` gives `null` for a key the map does not have. `set` and `delete` give back another map
  * and leave this one as it was. Iterating gives `[key, value]` pairs.
  */
-export class MapValue<K, V> extends ModelValue implements Iterable<readonly [K, V]> {
-  readonly #entries: ReadonlyMap<string, readonly [K, V]>;
+export class MapValue<Key, Item> extends ModelValue implements Iterable<readonly [Key, Item]> {
+  readonly #entries: ReadonlyMap<string, readonly [Key, Item]>;
   override readonly key: string;
 
-  private constructor(entries: readonly (readonly [K, V])[]) {
+  private constructor(entries: readonly (readonly [Key, Item])[]) {
     super();
-    this.#entries = new Map<string, readonly [K, V]>(
+    this.#entries = new Map<string, readonly [Key, Item]>(
       entries.map((entry) => [keyOf(entry[0]), entry]),
     );
     const shown = entries.map(([key, value]) => `${keyOf(key)}=>${keyOf(value)}`);
@@ -336,8 +341,8 @@ export class MapValue<K, V> extends ModelValue implements Iterable<readonly [K, 
   }
 
   /** The map of the given pairs; when a key is given twice, the later pair wins. */
-  static of<K, V>(entries: Iterable<readonly [K, V]>): MapValue<K, V> {
-    const latest = new Map<string, readonly [K, V]>(
+  static of<Key, Item>(entries: Iterable<readonly [Key, Item]>): MapValue<Key, Item> {
+    const latest = new Map<string, readonly [Key, Item]>(
       [...entries].map((entry) => [keyOf(entry[0]), entry]),
     );
     const ordered = [...latest.values()]
@@ -354,31 +359,31 @@ export class MapValue<K, V> extends ModelValue implements Iterable<readonly [K, 
     return this.#entries.size === 0;
   }
 
-  get keys(): SetValue<K> {
+  get keys(): SetValue<Key> {
     return SetValue.of([...this.#entries.values()].map(([key]) => key));
   }
 
-  has(key: K): boolean {
+  has(key: Key): boolean {
     return this.#entries.has(keyOf(key));
   }
 
-  get(key: K): V | null {
+  get(key: Key): Item | null {
     const found = this.#entries.get(keyOf(key));
     return found === undefined ? null : found[1];
   }
 
-  set(key: K, value: V): MapValue<K, V> {
+  set(key: Key, value: Item): MapValue<Key, Item> {
     return MapValue.of([...this.#entries.values(), [key, value]]);
   }
 
-  delete(key: K): MapValue<K, V> {
+  delete(key: Key): MapValue<Key, Item> {
     const gone = keyOf(key);
     return MapValue.of(
       [...this.#entries].filter(([known]) => known !== gone).map(([, entry]) => entry),
     );
   }
 
-  [Symbol.iterator](): Iterator<readonly [K, V]> {
+  [Symbol.iterator](): Iterator<readonly [Key, Item]> {
     return this.#entries.values();
   }
 
@@ -393,18 +398,18 @@ export class MapValue<K, V> extends ModelValue implements Iterable<readonly [K, 
  * another sequence, and `shift` and `pop` on an empty sequence give the empty sequence. Pushing
  * past the declared `max` is not an error here: the checker reports the state as out of range.
  */
-export class SeqValue<T> extends ModelValue implements Iterable<T> {
-  readonly #items: readonly T[];
+export class SeqValue<Item> extends ModelValue implements Iterable<Item> {
+  readonly #items: readonly Item[];
   override readonly key: string;
 
-  private constructor(items: readonly T[]) {
+  private constructor(items: readonly Item[]) {
     super();
     this.#items = items;
     this.key = `seq(${items.map(keyOf).join(",")})`;
   }
 
   /** The sequence of the given items, in the order given. */
-  static of<T>(items: Iterable<T>): SeqValue<T> {
+  static of<Item>(items: Iterable<Item>): SeqValue<Item> {
     return one(new SeqValue(listed(items)));
   }
 
@@ -416,48 +421,48 @@ export class SeqValue<T> extends ModelValue implements Iterable<T> {
     return this.#items.length === 0;
   }
 
-  get first(): T | null {
+  get first(): Item | null {
     return orNull(this.#items[0]);
   }
 
-  get last(): T | null {
+  get last(): Item | null {
     return orNull(this.#items[this.#items.length - 1]);
   }
 
-  get(position: number): T | null {
+  get(position: number): Item | null {
     return orNull(this.#items[position]);
   }
 
-  push(item: T): SeqValue<T> {
+  push(item: Item): SeqValue<Item> {
     return SeqValue.of([...this.#items, item]);
   }
 
-  shift(): SeqValue<T> {
+  shift(): SeqValue<Item> {
     return SeqValue.of(this.#items.slice(1));
   }
 
-  pop(): SeqValue<T> {
+  pop(): SeqValue<Item> {
     return SeqValue.of(this.#items.slice(0, -1));
   }
 
-  includes(item: T): boolean {
+  includes(item: Item): boolean {
     const wanted = keyOf(item);
     return this.#items.some((each) => keyOf(each) === wanted);
   }
 
-  every(test: (item: T) => boolean): boolean {
+  every(test: (item: Item) => boolean): boolean {
     return this.#items.every((each) => test(each));
   }
 
-  some(test: (item: T) => boolean): boolean {
+  some(test: (item: Item) => boolean): boolean {
     return this.#items.some((each) => test(each));
   }
 
-  filter(test: (item: T) => boolean): SeqValue<T> {
+  filter(test: (item: Item) => boolean): SeqValue<Item> {
     return SeqValue.of(this.#items.filter((each) => test(each)));
   }
 
-  [Symbol.iterator](): Iterator<T> {
+  [Symbol.iterator](): Iterator<Item> {
     return this.#items[Symbol.iterator]();
   }
 
@@ -471,12 +476,12 @@ export class SeqValue<T> extends ModelValue implements Iterable<T> {
  * drop, or `null`. `send`, `receive` and `clear` give back another queue. Sending to a full
  * queue is not an error here: the checker reports the state as out of range.
  */
-export class QueueValue<T> extends ModelValue implements Iterable<T> {
-  readonly #items: readonly T[];
+export class QueueValue<Item> extends ModelValue implements Iterable<Item> {
+  readonly #items: readonly Item[];
   readonly #capacity: number;
   override readonly key: string;
 
-  private constructor(capacity: number, items: readonly T[]) {
+  private constructor(capacity: number, items: readonly Item[]) {
     super();
     this.#capacity = capacity;
     this.#items = items;
@@ -484,7 +489,7 @@ export class QueueValue<T> extends ModelValue implements Iterable<T> {
   }
 
   /** The queue of the given capacity holding the given items, the first of them at the head. */
-  static of<T>(capacity: number, items: Iterable<T>): QueueValue<T> {
+  static of<Item>(capacity: number, items: Iterable<Item>): QueueValue<Item> {
     return one(new QueueValue(capacity, listed(items)));
   }
 
@@ -504,36 +509,36 @@ export class QueueValue<T> extends ModelValue implements Iterable<T> {
     return this.#items.length >= this.#capacity;
   }
 
-  get head(): T | null {
+  get head(): Item | null {
     return orNull(this.#items[0]);
   }
 
-  send(item: T): QueueValue<T> {
+  send(item: Item): QueueValue<Item> {
     return QueueValue.of(this.#capacity, [...this.#items, item]);
   }
 
-  receive(): QueueValue<T> {
+  receive(): QueueValue<Item> {
     return QueueValue.of(this.#capacity, this.#items.slice(1));
   }
 
-  includes(item: T): boolean {
+  includes(item: Item): boolean {
     const wanted = keyOf(item);
     return this.#items.some((each) => keyOf(each) === wanted);
   }
 
-  clear(): QueueValue<T> {
-    return QueueValue.of<T>(this.#capacity, []);
+  clear(): QueueValue<Item> {
+    return QueueValue.of<Item>(this.#capacity, []);
   }
 
-  every(test: (item: T) => boolean): boolean {
+  every(test: (item: Item) => boolean): boolean {
     return this.#items.every((each) => test(each));
   }
 
-  some(test: (item: T) => boolean): boolean {
+  some(test: (item: Item) => boolean): boolean {
     return this.#items.some((each) => test(each));
   }
 
-  [Symbol.iterator](): Iterator<T> {
+  [Symbol.iterator](): Iterator<Item> {
     return this.#items[Symbol.iterator]();
   }
 
@@ -807,14 +812,15 @@ export class RetryValue extends ModelValue {
 }
 
 /** Writes a set value: `m.setOf("a", "b")`. Members keep their literal types. */
-export const setOf = <const T>(...items: readonly T[]): SetValue<T> => SetValue.of(items);
+export const setOf = <const Item>(...items: readonly Item[]): SetValue<Item> => SetValue.of(items);
 
 /** Writes a sequence value: `m.seqOf("a", "b")`. It is also how a queue's `.initial` is written. */
-export const seqOf = <const T>(...items: readonly T[]): SeqValue<T> => SeqValue.of(items);
+export const seqOf = <const Item>(...items: readonly Item[]): SeqValue<Item> => SeqValue.of(items);
 
 /** Writes a map value from `[key, value]` pairs: `m.mapOf(["a", 1], ["b", 2])`. */
-export const mapOf = <const K, const V>(...entries: readonly (readonly [K, V])[]): MapValue<K, V> =>
-  MapValue.of(entries);
+export const mapOf = <const Key, const Item>(
+  ...entries: readonly (readonly [Key, Item])[]
+): MapValue<Key, Item> => MapValue.of(entries);
 
 const BY_ZERO = "takes a division or a remainder by zero";
 
@@ -847,15 +853,15 @@ export class NullFault extends Error {
  * `earnest verify`, because JavaScript would go on with `null` as a number. Use it where
  * TypeScript would want a postfix `!`, which a model file may not have.
  */
-export const some = <T>(value: T | null): T => {
+export const some = <Item>(value: Item | null): Item => {
   if (value === null || value === undefined) {
     throw new NullFault();
   }
   return value;
 };
 
-const numbers = (a: number, b: number): void => {
-  if (Number.isNaN(a) || Number.isNaN(b)) {
+const numbers = (dividend: number, divisor: number): void => {
+  if (Number.isNaN(dividend) || Number.isNaN(divisor)) {
     throw new TypeError("m.div and m.rem take numbers, and NaN is not one");
   }
 };
@@ -867,12 +873,12 @@ const numbers = (a: number, b: number): void => {
  * would go on with `NaN`, and so is a `NaN`. Use it where JavaScript would use `%`, which a model
  * file may not.
  */
-export const rem = (a: number, b: number): number => {
-  numbers(a, b);
-  if (b === 0) {
+export const rem = (dividend: number, divisor: number): number => {
+  numbers(dividend, divisor);
+  if (divisor === 0) {
     throw new RemainderFault();
   }
-  return (a % b) + 0;
+  return (dividend % divisor) + 0;
 };
 
 /**
@@ -882,10 +888,10 @@ export const rem = (a: number, b: number): number => {
  * `earnest verify` and as Rust panics, and so is a `NaN`. Use it where JavaScript would use
  * `/`, which a model file may not, since it gives a fraction.
  */
-export const div = (a: number, b: number): number => {
-  numbers(a, b);
-  if (b === 0) {
+export const div = (dividend: number, divisor: number): number => {
+  numbers(dividend, divisor);
+  if (divisor === 0) {
     throw new DivisionFault();
   }
-  return Math.trunc(a / b) + 0;
+  return Math.trunc(dividend / divisor) + 0;
 };

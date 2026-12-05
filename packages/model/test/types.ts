@@ -18,7 +18,9 @@ import {
 import type { AddToCartFocus, State, press } from "./models/cart.model.ts";
 
 type Same<Left, Right> =
-  (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2 ? true : false;
+  (<Probe>() => Probe extends Left ? 1 : 2) extends <Probe>() => Probe extends Right ? 1 : 2
+    ? true
+    : false;
 
 type Accepts<Target, Value> = [Value] extends [Target] ? true : false;
 
@@ -62,7 +64,7 @@ const Cart = m.model("Cart", {
 
 const cartPress = m.action(Cart, "the buyer presses Add", {
   input: { by: Press },
-  when: (s, { by }) => s.cta === "Add" && by !== "virtual",
+  when: (state, { by }) => state.cta === "Add" && by !== "virtual",
   changes: (_, { by }) => ({ cta: "Adding", pressBy: by }),
 });
 
@@ -87,13 +89,17 @@ const inputLast = m.action(Cart, "input written last", {
 const noInput = m.action(Cart, "no input", { changes: () => ({ cta: "InCart" }) });
 
 const bothMembers = m.action(Cart, "when and changes without input", {
-  changes: (s) => ({ count: s.count + 1 }),
-  when: (s) => s.count < 3,
+  changes: (state) => ({ count: state.count + 1 }),
+  when: (state) => state.count < 3,
 });
 
-const pressed = m.rule(Cart, "A press is recorded", (s) => s.cta === "Add" || s.pressBy !== null);
+const pressed = m.rule(
+  Cart,
+  "A press is recorded",
+  (state) => state.cta === "Add" || state.pressBy !== null,
+);
 
-const inCart = m.end(Cart, "The item is in the cart", (s) => s.cta === "InCart");
+const inCart = m.end(Cart, "The item is in the cart", (state) => state.cta === "InCart");
 
 const cartView = m.view(Cart, { title: "Cart", step: { press: "press Add" } });
 

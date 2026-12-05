@@ -8,11 +8,11 @@ export const Pile = m.model("Pile", {
 });
 
 export const stack = m.action(Pile, "the mover stacks what is waiting", {
-	when: (s) => s.height < 2,
-	changes: (s) => {
-		for (const size of s.waiting) return { height: s.height + size };
-		return { height: s.height };
+	when: (state) => state.height < 2,
+	changes: (state) => {
+		for (const size of state.waiting) return { height: state.height + size };
+		return { height: state.height };
 	},
 });
 
-export const low = m.rule(Pile, "The pile is never above three", (s) => s.height <= 3);
+export const low = m.rule(Pile, "The pile is never above three", (state) => state.height <= 3);

@@ -56,10 +56,10 @@ const FIELD_TYPES: [Ty; 8] = [
 
 struct Names {
     colours: Vec<Value>,
-    a: Sym,
-    b: Sym,
-    x: Sym,
-    y: Sym,
+    name_a: Sym,
+    name_b: Sym,
+    name_x: Sym,
+    name_y: Sym,
 }
 
 struct Gen<'n> {
@@ -111,7 +111,7 @@ impl Gen<'_> {
                 _ => Expr::Const(self.colour()),
             },
             Ty::Maybe => match self.seed.below(3) {
-                0 => Expr::Get(Box::new(Expr::Field(6)), self.names.b),
+                0 => Expr::Get(Box::new(Expr::Field(6)), self.names.name_b),
                 1 => Expr::Const(Value::Null),
                 _ => apply(Op::SomeOf, vec![self.leaf(Ty::Colour)]),
             },
@@ -121,9 +121,9 @@ impl Gen<'_> {
             Ty::Rec => Expr::Field(6),
             Ty::Bag => Expr::Field(7),
             Ty::Item => Expr::Record(vec![
-                (self.names.y, self.leaf(Ty::Colour)),
+                (self.names.name_y, self.leaf(Ty::Colour)),
                 (
-                    self.names.x,
+                    self.names.name_x,
                     apply(
                         Op::Math(Math::Multiply),
                         vec![
@@ -165,7 +165,10 @@ impl Gen<'_> {
         let body = if item == Ty::Item && self.seed.below(2) == 0 {
             apply(
                 Op::Order(Order::Less),
-                vec![Expr::Get(Box::new(Expr::Local(slot)), self.names.x), int(9)],
+                vec![
+                    Expr::Get(Box::new(Expr::Local(slot)), self.names.name_x),
+                    int(9),
+                ],
             )
         } else {
             body
@@ -206,10 +209,13 @@ impl Gen<'_> {
             Ty::Int => self.number(less),
             Ty::Colour => apply(
                 Op::Unwrap,
-                vec![Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.b)],
+                vec![Expr::Get(
+                    Box::new(self.expr(Ty::Rec, less)),
+                    self.names.name_b,
+                )],
             ),
             Ty::Maybe => match self.seed.below(2) {
-                0 => Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.b),
+                0 => Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.name_b),
                 _ => apply(Op::SomeOf, vec![self.expr(Ty::Colour, less)]),
             },
             Ty::Map => self.map(less),
@@ -300,7 +306,7 @@ impl Gen<'_> {
                 1 => apply(Op::Set(SetOp::Size), vec![self.expr(Ty::Set, less)]),
                 _ => apply(Op::Set(SetOp::Size), vec![self.expr(Ty::Bag, less)]),
             },
-            6 => Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.a),
+            6 => Expr::Get(Box::new(self.expr(Ty::Rec, less)), self.names.name_a),
             _ => apply(
                 Op::Seq(SeqOp::Nth),
                 vec![self.expr(Ty::Seq, less), self.expr(Ty::Int, less)],
@@ -394,15 +400,15 @@ impl Gen<'_> {
         match self.seed.below(3) {
             0 => Expr::With(
                 Box::new(self.expr(Ty::Rec, less)),
-                vec![(self.names.a, self.expr(Ty::Int, less))],
+                vec![(self.names.name_a, self.expr(Ty::Int, less))],
             ),
             1 => Expr::With(
                 Box::new(self.expr(Ty::Rec, less)),
-                vec![(self.names.b, self.expr(Ty::Maybe, less))],
+                vec![(self.names.name_b, self.expr(Ty::Maybe, less))],
             ),
             _ => Expr::Record(vec![
-                (self.names.b, self.expr(Ty::Maybe, less)),
-                (self.names.a, self.expr(Ty::Int, less)),
+                (self.names.name_b, self.expr(Ty::Maybe, less)),
+                (self.names.name_a, self.expr(Ty::Int, less)),
             ]),
         }
     }
@@ -440,13 +446,13 @@ fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
     let widest = Domain::Int { lo: 0, hi: WIDEST };
     let item = Domain::Record(vec![
         (
-            names.x,
+            names.name_x,
             Domain::Int {
                 lo: 0,
                 hi: WIDEST_X,
             },
         ),
-        (names.y, colour.clone()),
+        (names.name_y, colour.clone()),
     ]);
     let domains = [
         Domain::Bool,
@@ -459,8 +465,8 @@ fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
             max: 3,
         },
         Domain::Record(vec![
-            (names.a, widest),
-            (names.b, Domain::Optional(Box::new(colour))),
+            (names.name_a, widest),
+            (names.name_b, Domain::Optional(Box::new(colour))),
         ]),
         Domain::Set(Box::new(item)),
     ];
@@ -511,13 +517,16 @@ fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
             } else {
                 colour(seed)
             };
-            Value::record(vec![(names.a, small(seed)), (names.b, maybe)])
+            Value::record(vec![(names.name_a, small(seed)), (names.name_b, maybe)])
         }
         Ty::Bag => Value::set(
             (0..seed.below(4))
                 .map(|_| {
-                    let x = i64::try_from(seed.below(10)).expect("small");
-                    Value::record(vec![(names.x, Value::Int(x)), (names.y, colour(seed))])
+                    let number = i64::try_from(seed.below(10)).expect("small");
+                    Value::record(vec![
+                        (names.name_x, Value::Int(number)),
+                        (names.name_y, colour(seed)),
+                    ])
                 })
                 .collect(),
         ),
@@ -532,10 +541,10 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
         .map(|name| Value::Str(symbols.intern(name)))
         .collect();
     let names = Names {
-        a: symbols.intern("a"),
-        b: symbols.intern("b"),
-        x: symbols.intern("x"),
-        y: symbols.intern("y"),
+        name_a: symbols.intern("a"),
+        name_b: symbols.intern("b"),
+        name_x: symbols.intern("x"),
+        name_y: symbols.intern("y"),
         colours,
     };
     let fields = fields(&names, &mut symbols);

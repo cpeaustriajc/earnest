@@ -16,14 +16,22 @@ fn chain(arrows: usize) -> Graph {
 fn dial() -> Graph {
     let mut nodes: Vec<Node> = Vec::new();
     let mut edges: Vec<Edge> = Vec::new();
-    for x in 0..SIDE {
-        for y in 0..SIDE {
-            nodes.push(node(&format!("x{x} y{y}")));
-            if x + 1 < SIDE {
-                edges.push(edge(x * SIDE + y, (x + 1) * SIDE + y, &["east"]));
+    for column in 0..SIDE {
+        for row in 0..SIDE {
+            nodes.push(node(&format!("x{column} y{row}")));
+            if column + 1 < SIDE {
+                edges.push(edge(
+                    column * SIDE + row,
+                    (column + 1) * SIDE + row,
+                    &["east"],
+                ));
             }
-            if y + 1 < SIDE {
-                edges.push(edge(x * SIDE + y, x * SIDE + y + 1, &["north"]));
+            if row + 1 < SIDE {
+                edges.push(edge(
+                    column * SIDE + row,
+                    column * SIDE + row + 1,
+                    &["north"],
+                ));
             }
         }
     }

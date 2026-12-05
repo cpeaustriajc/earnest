@@ -14,17 +14,17 @@ fn numbers(all: &[i64]) -> Vec<Value> {
 
 fn ladder(starts: &[i64]) -> (Sketch, Expr) {
     let mut sketch = Sketch::new();
-    let n = sketch.number("n", 0, 3, starts);
-    sketch.action("up", below(&n, 3), &[(&n, plus(&n, 1))]);
-    let landed = apply(Op::Math(Math::Add), &n, Expr::Local(0));
+    let number = sketch.number("n", 0, 3, starts);
+    sketch.action("up", below(&number, 3), &[(&number, plus(&number, 1))]);
+    let landed = apply(Op::Math(Math::Add), &number, Expr::Local(0));
     sketch.action_with(
         "jump",
         &[("by", numbers(&[1, 2]))],
         apply(Op::Order(Order::LessOrEqual), &landed, int(3)),
-        &[(&n, landed.clone())],
+        &[(&number, landed.clone())],
     );
-    sketch.action("reset", yes(), &[(&n, int(0))]);
-    (sketch, n)
+    sketch.action("reset", yes(), &[(&number, int(0))]);
+    (sketch, number)
 }
 
 fn stage(choices: &[usize]) -> Stage {
@@ -117,13 +117,13 @@ fn broken(outcome: &Outcome, id: &str) -> (Vec<String>, Vec<String>, String) {
 
 #[test]
 fn a_step_of_alternatives_plays_each_action_with_each_input_that_can_happen() {
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let outcome = searched(
         sketch,
         "climbs",
         vec![plan(vec![expecting(
             &[UP, JUMP],
-            apply(Op::Order(Order::GreaterOrEqual), &n, int(1)),
+            apply(Op::Order(Order::GreaterOrEqual), &number, int(1)),
         )])],
     );
     holds(&outcome, "climbs");
@@ -131,11 +131,11 @@ fn a_step_of_alternatives_plays_each_action_with_each_input_that_can_happen() {
         the_run(&outcome, "climbs").says,
         "The Quint run `climbs` passes"
     );
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let outcome = searched(
         sketch,
         "one",
-        vec![plan(vec![expecting(&[UP, JUMP], is(&n, 1))])],
+        vec![plan(vec![expecting(&[UP, JUMP], is(&number, 1))])],
     );
     assert_eq!(
         broken(&outcome, "one"),
@@ -172,24 +172,24 @@ fn a_step_that_no_alternative_can_take_breaks_the_run_and_names_them() {
 
 #[test]
 fn a_condition_after_a_middle_step_is_checked_where_it_is_written() {
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let outcome = searched(
         sketch,
         "middle",
         vec![plan(vec![
             stage(&[UP]),
-            expecting(&[UP], is(&n, 2)),
+            expecting(&[UP], is(&number, 2)),
             stage(&[UP]),
         ])],
     );
     holds(&outcome, "middle");
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let outcome = searched(
         sketch,
         "early",
         vec![plan(vec![
             stage(&[UP]),
-            expecting(&[UP], is(&n, 3)),
+            expecting(&[UP], is(&number, 3)),
             stage(&[UP]),
         ])],
     );
@@ -248,13 +248,13 @@ fn a_run_is_played_from_every_start_state_and_a_broken_one_names_the_values_it_c
 
 #[test]
 fn every_plan_must_hold() {
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let outcome = searched(
         sketch,
         "plans",
         vec![
-            plan(vec![expecting(&[UP], is(&n, 1))]),
-            plan(vec![expecting(&[RESET], is(&n, 1))]),
+            plan(vec![expecting(&[UP], is(&number, 1))]),
+            plan(vec![expecting(&[RESET], is(&number, 1))]),
         ],
     );
     let (_, path, reason) = broken(&outcome, "plans");
@@ -268,11 +268,11 @@ fn every_plan_must_hold() {
 
 #[test]
 fn an_assertion_a_start_condition_and_a_run_that_must_not_finish_each_say_so() {
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let mut asserted = stage(&[UP]);
-    asserted.asserts = Some(Code::new(is(&n, 1)));
+    asserted.asserts = Some(Code::new(is(&number, 1)));
     let mut started = plan(vec![stage(&[UP])]);
-    started.start = Some(Code::new(is(&n, 1)));
+    started.start = Some(Code::new(is(&number, 1)));
     let mut through = plan(vec![stage(&[UP])]);
     through.must_not_finish = true;
     let mut false_run = plan(Vec::new());
@@ -317,7 +317,7 @@ fn an_assertion_a_start_condition_and_a_run_that_must_not_finish_each_say_so() {
 
 fn wide_run() -> Model {
     let mut sketch = Sketch::new();
-    let m = sketch.field(
+    let m_variable = sketch.field(
         "m",
         Domain::Int {
             lo: 0,
@@ -330,7 +330,10 @@ fn wide_run() -> Model {
         "add",
         &[("d", numbers(&digits))],
         yes(),
-        &[(&m, apply(Op::Math(Math::Add), &m, Expr::Local(0)))],
+        &[(
+            &m_variable,
+            apply(Op::Math(Math::Add), &m_variable, Expr::Local(0)),
+        )],
     );
     sketch.end("anywhere", yes());
     let mut model = played(
@@ -358,8 +361,8 @@ fn a_run_with_more_branches_than_the_cap_is_unknown_and_says_so() {
 
 #[test]
 fn only_rule_plays_only_the_run_it_names_and_runs_come_after_the_rules() {
-    let (mut sketch, n) = ladder(&[0]);
-    sketch.rule("low", below(&n, 4));
+    let (mut sketch, number) = ladder(&[0]);
+    sketch.rule("low", below(&number, 4));
     let model = played(
         sketch,
         vec![
@@ -441,7 +444,7 @@ fn a_search_stopped_at_its_state_limit_keeps_its_own_reason() {
 
 #[test]
 fn a_witness_with_more_start_states_than_the_limit_leaves_the_model_unfinished() {
-    let (sketch, n) = ladder(&[0, 1, 2]);
+    let (sketch, number) = ladder(&[0, 1, 2]);
     let mut model = sketch.model();
     model.runs.witnesses = vec![Witness {
         id: "low".to_owned(),
@@ -449,7 +452,7 @@ fn a_witness_with_more_start_states_than_the_limit_leaves_the_model_unfinished()
         line: 1,
         setup: None,
         steps: Vec::new(),
-        expect: Code::new(below(&n, 3)),
+        expect: Code::new(below(&number, 3)),
         slots: 0,
     }];
     let limits = Limits {
@@ -494,13 +497,13 @@ fn starting(starts: &[i64], plan: Plan) -> Plan {
 
 #[test]
 fn a_script_with_fields_of_its_own_plays_from_its_plan_s_starts_and_prints_its_own_fields() {
-    let (sketch, n) = ladder(&[0]);
+    let (sketch, number) = ladder(&[0]);
     let model = played(
         sketch,
         vec![
             (
                 "own",
-                vec![starting(&[2], plan(vec![expecting(&[UP], is(&n, 3))]))],
+                vec![starting(&[2], plan(vec![expecting(&[UP], is(&number, 3))]))],
             ),
             ("past", vec![starting(&[2, 3], plan(vec![stage(&[UP])]))]),
         ],

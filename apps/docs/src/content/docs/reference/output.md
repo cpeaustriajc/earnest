@@ -178,8 +178,8 @@ rule changes since origin/main
   added      Cart.totalNeverNegative  "The total is never below zero"  src/cart.model.ts
   removed    Cart.focusLands  "After a keyboard add lands, focus is on In cart"  src/cart.model.ts
   loosened   Cart.oneAddAtATime  src/cart.model.ts
-    was  "At most one add is in flight"  s.inFlight <= 1
-    now  "At most two adds are in flight"  s.inFlight <= 2
+    was  "At most one add is in flight"  state.inFlight <= 1
+    now  "At most two adds are in flight"  state.inFlight <= 2
 ```
 
 JSON output populates `ruleChanges`:
@@ -190,8 +190,8 @@ JSON output populates `ruleChanges`:
   "id": "oneAddAtATime",
   "file": "src/cart.model.ts",
   "change": "loosened",
-  "was": { "says": "...", "holds": "s.inFlight <= 1" },
-  "now": { "says": "...", "holds": "s.inFlight <= 2" }
+  "was": { "says": "...", "holds": "state.inFlight <= 1" },
+  "now": { "says": "...", "holds": "state.inFlight <= 2" }
 }
 ```
 

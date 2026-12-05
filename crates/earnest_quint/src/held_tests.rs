@@ -164,7 +164,7 @@ fn a_chain_of_values_each_read_three_times_grows_with_its_length_not_with_its_re
         printed < LEVELS * MOST_PRINTED_PER_LEVEL,
         "printed {printed} bytes"
     );
-    assert_eq!(answers, [1, 2, 3].map(|n| Ok(Value::Int(n))));
+    assert_eq!(answers, [1, 2, 3].map(|number| Ok(Value::Int(number))));
 }
 
 #[test]
@@ -174,5 +174,5 @@ fn a_chain_of_definitions_each_called_three_times_grows_with_its_length_not_with
         printed < LEVELS * MOST_PRINTED_PER_LEVEL,
         "printed {printed} bytes"
     );
-    assert_eq!(answers, [1, 2, 3].map(|n| Ok(Value::Int(n))));
+    assert_eq!(answers, [1, 2, 3].map(|number| Ok(Value::Int(number))));
 }

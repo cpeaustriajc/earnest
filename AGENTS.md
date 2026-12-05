@@ -1,6 +1,8 @@
 # Rules for agents
 
 - Never silence a lint. Change the code.
+- Use full, descriptive names: no abbreviations, and no single-letter names except the loop
+  indices `i`, `j` and `k`. Prefer clear statements over several lines to compressed one-liners.
 - Never write a comment, except the doc comment a lint requires on a public item. Never write a
   doc attribute in its place. Comments go stale: `// keep 3 weeks` above code that keeps 5
   misleads the next agent. Use names: `const WEEKS_KEPT: usize = 5;`

@@ -348,7 +348,7 @@ test("-0 and 0 are one state, as they are to explore and to every rule", () => {
 
 test("a value whose toJSON gives itself back is read as an object, once", () => {
   class Self {
-    n = 1;
+    count = 1;
     toJSON(): this {
       return this;
     }
@@ -380,21 +380,21 @@ test("the open turnstile as an Earnest model gives the same count and verdicts",
     paid: m.boolean().initial(false),
   });
   const pay = m.action(Turnstile, "the visitor pays", {
-    when: (s) => !s.paid && s.gate === "Locked",
+    when: (state) => !state.paid && state.gate === "Locked",
     changes: () => ({ paid: true }),
   });
   const push = m.action(Turnstile, "the visitor pushes", {
-    when: (s) => s.gate === "Locked",
+    when: (state) => state.gate === "Locked",
     changes: () => ({ gate: "Open" }),
   });
   const enter = m.action(Turnstile, "the visitor walks through", {
-    when: (s) => s.gate === "Open",
+    when: (state) => state.gate === "Open",
     changes: () => ({ gate: "Locked", paid: false }),
   });
   const locked = m.rule(
     Turnstile,
     "The gate stays locked until the visitor pays",
-    (s) => s.gate === "Locked" || s.paid,
+    (state) => state.gate === "Locked" || state.paid,
   );
   const explored = explore(Turnstile, { exports: { pay, push, enter, locked } });
   const checked = checkMachine(openTurnstile, { events: visitorEvents, rules: openUnpaid });

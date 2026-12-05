@@ -176,10 +176,10 @@ fn a_nondeterministic_init_lists_every_start_state() {
     let starts = model(STARTS);
     let expected: Vec<Vec<Value>> = [0, 2, 4]
         .iter()
-        .flat_map(|a| {
+        .flat_map(|first| {
             [false, true]
                 .iter()
-                .map(move |b| vec![Value::Int(*a), Value::Bool(*b)])
+                .map(move |second| vec![Value::Int(*first), Value::Bool(*second)])
         })
         .collect();
     assert_eq!(

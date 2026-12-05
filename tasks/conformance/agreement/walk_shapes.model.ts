@@ -40,56 +40,56 @@ export const Shapes = m.model("Shapes", {
 });
 
 export const open = m.action(Shapes, "the shapes are opened", {
-	when: (s) => s.n === 0,
+	when: (state) => state.n === 0,
 	changes: () => ({ n: 1 }),
 });
 
-export const shown = m.rule(Shapes, "The shapes are open", (s) => s.n === 1);
+export const shown = m.rule(Shapes, "The shapes are open", (state) => state.n === 1);
 
-export const numsAscend = m.rule(Shapes, "The least number is walked first", (s) =>
-	m.exists(s.nums, (x) => x === 1 || m.div(6, s.n) > 1),
+export const numsAscend = m.rule(Shapes, "The least number is walked first", (state) =>
+	m.exists(state.nums, (item) => item === 1 || m.div(6, state.n) > 1),
 );
 
-export const numsDoNotDescend = m.rule(Shapes, "The greatest number is walked first", (s) =>
-	m.exists(s.nums, (x) => x === 3 || m.div(6, s.n) > 1),
+export const numsDoNotDescend = m.rule(Shapes, "The greatest number is walked first", (state) =>
+	m.exists(state.nums, (item) => item === 3 || m.div(6, state.n) > 1),
 );
 
-export const falseFirst = m.rule(Shapes, "False is walked first", (s) =>
-	m.exists(s.flags, (x) => !x || m.div(6, s.n) > 1),
+export const falseFirst = m.rule(Shapes, "False is walked first", (state) =>
+	m.exists(state.flags, (item) => !item || m.div(6, state.n) > 1),
 );
 
 export const spotsByNames = m.rule(
 	Shapes,
 	"The record with the least apple, then zebra, then tone is walked first",
-	(s) => m.exists(s.spots, (x) => (x.apple === 1 && x.zebra === 1 && x.tone === "Bright") || m.div(6, s.n) > 1),
+	(state) => m.exists(state.spots, (item) => (item.apple === 1 && item.zebra === 1 && item.tone === "Bright") || m.div(6, state.n) > 1),
 );
 
-export const spotsNotInDeclaredOrder = m.rule(Shapes, "The record with the least zebra is walked first", (s) =>
-	m.exists(s.spots, (x) => x.zebra === 0 || m.div(6, s.n) > 1),
+export const spotsNotInDeclaredOrder = m.rule(Shapes, "The record with the least zebra is walked first", (state) =>
+	m.exists(state.spots, (item) => item.zebra === 0 || m.div(6, state.n) > 1),
 );
 
-export const emptyGroupFirst = m.rule(Shapes, "The empty group is walked first", (s) =>
-	m.exists(s.groups, (x) => x.isEmpty || m.div(6, s.n) > 1),
+export const emptyGroupFirst = m.rule(Shapes, "The empty group is walked first", (state) =>
+	m.exists(state.groups, (item) => item.isEmpty || m.div(6, state.n) > 1),
 );
 
-export const prefixFirst = m.rule(Shapes, "A group is walked before every group that starts with it", (s) =>
-	m.forall(s.groups, (x) => x.isEmpty || x.has(1) || x.has(2) || m.div(6, s.n) > 1),
+export const prefixFirst = m.rule(Shapes, "A group is walked before every group that starts with it", (state) =>
+	m.forall(state.groups, (item) => item.isEmpty || item.has(1) || item.has(2) || m.div(6, state.n) > 1),
 );
 
-export const shortLineFirst = m.rule(Shapes, "The empty line is walked first", (s) =>
-	m.exists(s.lines, (x) => x.isEmpty || m.div(6, s.n) > 1),
+export const shortLineFirst = m.rule(Shapes, "The empty line is walked first", (state) =>
+	m.exists(state.lines, (item) => item.isEmpty || m.div(6, state.n) > 1),
 );
 
 export const lowLineBeforeMid = m.rule(
 	Shapes,
 	"The line of Low alone is walked before the line of Mid alone",
-	(s) =>
-		m.exists(s.lines, (x) => x.first === "Mid" || m.div(6, s.n) > 1) &&
-		m.exists(s.lines, (x) => x.first === "Low" || m.div(6, s.n) > 1),
+	(state) =>
+		m.exists(state.lines, (item) => item.first === "Mid" || m.div(6, state.n) > 1) &&
+		m.exists(state.lines, (item) => item.first === "Low" || m.div(6, state.n) > 1),
 );
 
-export const brightMapFirst = m.rule(Shapes, "The map of Bright to 1 alone is walked first", (s) =>
-	m.exists(s.maps, (x) => x.size === 1 && x.get("Bright") === 1 || m.div(6, s.n) > 1),
+export const brightMapFirst = m.rule(Shapes, "The map of Bright to 1 alone is walked first", (state) =>
+	m.exists(state.maps, (item) => item.size === 1 && item.get("Bright") === 1 || m.div(6, state.n) > 1),
 );
 
-export const done = m.end(Shapes, "The shapes are open", (s) => s.n === 1);
+export const done = m.end(Shapes, "The shapes are open", (state) => state.n === 1);

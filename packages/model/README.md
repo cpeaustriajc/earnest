@@ -33,22 +33,26 @@ export const Turnstile = m.model("Turnstile", {
 });
 
 export const pay = m.action(Turnstile, "the visitor pays", {
-  when: (s) => !s.paid,
+  when: (state) => !state.paid,
   changes: () => ({ paid: true }),
 });
 
 export const push = m.action(Turnstile, "the visitor pushes", {
-  when: (s) => s.paid && s.visitors < 3,
-  changes: (s) => ({ gate: "open", visitors: s.visitors + 1 }),
+  when: (state) => state.paid && state.visitors < 3,
+  changes: (state) => ({ gate: "open", visitors: state.visitors + 1 }),
 });
 
 export const staysLocked = m.rule(
   Turnstile,
   "The gate stays locked until the visitor pays",
-  (s) => s.gate === "locked" || s.paid,
+  (state) => state.gate === "locked" || state.paid,
 );
 
-export const full = m.end(Turnstile, "Three visitors went through", (s) => s.visitors === 3);
+export const full = m.end(
+  Turnstile,
+  "Three visitors went through",
+  (state) => state.visitors === 3,
+);
 
 export type State = m.Infer<typeof Turnstile>;
 ```
@@ -210,11 +214,11 @@ import { search } from "@earnestjs/model";
 
 const found = search({
   starts: [{ gate: "Locked", paid: false }],
-  key: (s) => `${s.gate};${s.paid}`,
-  moves: (s) =>
-    s.gate === "Locked"
+  key: (state) => `${state.gate};${state.paid}`,
+  moves: (state) =>
+    state.gate === "Locked"
       ? [
-          ...(s.paid ? [] : [{ move: "pay", next: { ...s, paid: true } }]),
+          ...(state.paid ? [] : [{ move: "pay", next: { ...s, paid: true } }]),
           { move: "push", next: { ...s, gate: "Open" } },
         ]
       : [{ move: "enter", next: { gate: "Locked", paid: false } }],
@@ -222,7 +226,7 @@ const found = search({
     {
       id: "locked",
       says: "The gate stays locked until the visitor pays",
-      holds: (s) => s.gate === "Locked" || s.paid,
+      holds: (state) => state.gate === "Locked" || state.paid,
     },
   ],
 });
@@ -252,8 +256,8 @@ caller's own values, `{ start, steps: [{ move, state }] }`.
   wherever a model computes it. In Node the library sees only the numbers it is given back: a
   next state that holds one is the same fault in the change of its action. A number computed
   inside a rule, an end or a `when`, or by a helper on the way to a value that is not a number,
-  is the rounded value JavaScript computes, so `s.n + 9007199254740992 - 9007199254740992 ===
-  s.n` is judged by what JavaScript makes of it. `m.int` throws on a bound outside the safe
+  is the rounded value JavaScript computes, so `state.n + 9007199254740992 - 9007199254740992 ===
+  state.n` is judged by what JavaScript makes of it. `m.int` throws on a bound outside the safe
   integers, and `m.oneOf` on a number outside them or one that is not whole, as the checker
   refuses the same file.
 - `===` on two records compares the objects in Node. Compare records field by field. Sets, maps,

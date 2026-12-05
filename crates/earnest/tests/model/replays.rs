@@ -47,7 +47,7 @@ fn a_replay_gives_every_state_on_the_way_start_first() {
         .map(|state| {
             [Ann, Bob]
                 .into_iter()
-                .filter(|g| state.inside.has(*g))
+                .filter(|guest| state.inside.has(*guest))
                 .collect()
         })
         .collect();

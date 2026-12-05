@@ -238,7 +238,7 @@ export const keyOf = (value: unknown): string => {
     if (isPlain(value)) {
       const fields = Object.entries(value)
         .filter(([, field]) => field !== undefined)
-        .sort(([a], [b]) => compareText(a, b));
+        .sort(([left], [right]) => compareText(left, right));
       return `{${fields.map(([name, field]) => `${JSON.stringify(name)}:${keyOf(field)}`).join(",")}}`;
     }
   }
