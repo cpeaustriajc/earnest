@@ -8,37 +8,37 @@ use std::fmt;
 /// Going past `MAX` is not an error here: the value just grows, and the checker reports the
 /// state as out of range. `Debug` prints the items front to back: `[North, South]`.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Seq<T, const MAX: usize> {
+pub struct Sequence<T, const MAX: usize> {
     items: Vec<T>,
 }
 
-impl<T: fmt::Debug, const MAX: usize> fmt::Debug for Seq<T, MAX> {
+impl<T: fmt::Debug, const MAX: usize> fmt::Debug for Sequence<T, MAX> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_list().entries(&self.items).finish()
     }
 }
 
-impl<T, const MAX: usize> Default for Seq<T, MAX> {
+impl<T, const MAX: usize> Default for Sequence<T, MAX> {
     fn default() -> Self {
         Self { items: Vec::new() }
     }
 }
 
-impl<T, const MAX: usize> Start for Seq<T, MAX> {
+impl<T, const MAX: usize> Start for Sequence<T, MAX> {
     fn starts() -> Vec<Self> {
         vec![Self::default()]
     }
 }
 
-impl<T, const MAX: usize> Seq<T, MAX> {
+impl<T, const MAX: usize> Sequence<T, MAX> {
     pub(super) fn walked(&self) -> impl ExactSizeIterator<Item = &T> {
         self.items.iter()
     }
 }
 
-impl<T: Clone + PartialEq, const MAX: usize> Seq<T, MAX> {
-    /// The sequence of the listed items, in that order: `Seq::of([Stop::North, Stop::South])`.
-    /// `Seq::of([])` is the empty sequence.
+impl<T: Clone + PartialEq, const MAX: usize> Sequence<T, MAX> {
+    /// The sequence of the listed items, in that order: `Sequence::of([Stop::North, Stop::South])`.
+    /// `Sequence::of([])` is the empty sequence.
     pub fn of(items: impl IntoIterator<Item = T>) -> Self {
         Self {
             items: items.into_iter().collect(),

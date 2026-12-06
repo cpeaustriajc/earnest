@@ -1,7 +1,7 @@
 use crate::bodies::Body;
 use crate::reader::{Reader, attribute, name_of, path_text, place_of, why_outside};
 use crate::runs::{ActionShape, Known, input_names};
-use crate::ty::Ty;
+use crate::rust_type::RustType;
 use crate::typing::plain;
 use earnest_ast::{
     ActionBody, ActionDraft, Draft, EndDraft, FieldDraft, HelperDraft, HelperKind, Language,
@@ -19,7 +19,7 @@ use syn::{
 const ROLES: [&str; 6] = ["action", "rule", "end", "eventually", "witness", "setup"];
 const NEEDS_A_START: &str = "write the starting value in the brackets, `#[initial(value)]`, or \
     each value the field starts at, `#[initial(A, B)]`";
-const LIBRARY_NAMES: [&str; 7] = ["forall", "exists", "Some", "None", "Set", "Seq", "Map"];
+const LIBRARY_NAMES: [&str; 7] = ["forall", "exists", "Some", "None", "Set", "Sequence", "Map"];
 const STATE: &str = "self";
 const PLAIN_ROLE: &str = "`#[model]` knows an action, a rule, an end, a rule about runs, a \
     witness and a setup only by the plain attribute: write `#[action(\"...\")]`, \
@@ -185,10 +185,10 @@ impl Reader<'_> {
         let constants: Vec<(String, Term)> = found
             .constants
             .iter()
-            .map(|(name, ty, value)| {
-                self.walk_constant(ty, value, "the value of this constant");
+            .map(|(name, value_type, value)| {
+                self.walk_constant(value_type, value, "the value of this constant");
                 let read = self.term(value);
-                (name.clone(), self.of_type(ty, read))
+                (name.clone(), self.of_type(value_type, read))
             })
             .collect();
         let helpers: Vec<HelperDraft> = found
@@ -284,10 +284,11 @@ impl Reader<'_> {
                     let name = name_of(&function.sig.ident);
                     values.push((name.clone(), function.sig.ident.span()));
                     self.refuse_library_name(&function.sig.ident, "fn");
-                    if let ReturnType::Type(_, ty) = &function.sig.output {
-                        self.fn_types.insert(name.clone(), ty.as_ref().clone());
+                    if let ReturnType::Type(_, value_type) = &function.sig.output {
+                        self.fn_types
+                            .insert(name.clone(), value_type.as_ref().clone());
                     }
-                    self.fn_params
+                    self.fn_parameters
                         .insert(name.clone(), typed_parameter_types(&function.sig));
                     self.functions.insert(name);
                     found.functions.push(function);
@@ -487,7 +488,7 @@ impl Reader<'_> {
             .map(|method| name_of(&method.sig.ident))
             .collect();
         self.model_name = Some(name.clone());
-        self.method_params = own
+        self.method_parameters = own
             .iter()
             .map(|method| {
                 (
@@ -504,7 +505,9 @@ impl Reader<'_> {
         self.method_types = own
             .iter()
             .filter_map(|method| match &method.sig.output {
-                ReturnType::Type(_, ty) => Some((name_of(&method.sig.ident), ty.as_ref().clone())),
+                ReturnType::Type(_, value_type) => {
+                    Some((name_of(&method.sig.ident), value_type.as_ref().clone()))
+                }
                 ReturnType::Default => None,
             })
             .collect();
@@ -529,7 +532,7 @@ impl Reader<'_> {
         self.view_of(state, found, &mut draft);
         self.methods.clear();
         self.method_types.clear();
-        self.method_params.clear();
+        self.method_parameters.clear();
         self.method_texts.clear();
         self.model_name = None;
         draft
@@ -629,7 +632,9 @@ impl Reader<'_> {
                 known.setups.insert(name);
             } else if role == "action" {
                 let gives = match &method.sig.output {
-                    ReturnType::Type(_, ty) => self.text(ty.span()).replace(' ', ""),
+                    ReturnType::Type(_, value_type) => {
+                        self.text(value_type.span()).replace(' ', "")
+                    }
                     ReturnType::Default => String::new(),
                 };
                 let gives_self = match gives.as_str() {
@@ -673,7 +678,7 @@ impl Reader<'_> {
         let returns = if role == "action" {
             self.returns_of(signature)
         } else {
-            Ty::Bool
+            RustType::Bool
         };
         self.walk_body(signature, &method.block, returns);
         if role == "action" {
@@ -702,7 +707,7 @@ impl Reader<'_> {
             self.bound.extend(
                 typed_inputs
                     .iter()
-                    .map(|(name, ty)| plain(name.clone(), Some(ty.clone()))),
+                    .map(|(name, value_type)| plain(name.clone(), Some(value_type.clone()))),
             );
             let guard = self.guard(&method.block.stmts).map(body);
             let close = method.block.brace_token.span.close();
@@ -763,7 +768,7 @@ impl Reader<'_> {
     fn action_returns(&mut self, signature: &Signature) -> Option<bool> {
         let given = match &signature.output {
             ReturnType::Default => String::new(),
-            ReturnType::Type(_, ty) => self.text(ty.span()).replace(' ', ""),
+            ReturnType::Type(_, value_type) => self.text(value_type.span()).replace(' ', ""),
         };
         if given == "Self" {
             return Some(true);
@@ -776,7 +781,10 @@ impl Reader<'_> {
     pub(crate) fn returns(&mut self, signature: &Signature, wanted: &str, what: &str) {
         let (span, given) = match &signature.output {
             ReturnType::Default => (signature.ident.span(), String::new()),
-            ReturnType::Type(_, ty) => (ty.span(), self.text(ty.span()).replace(' ', "")),
+            ReturnType::Type(_, value_type) => (
+                value_type.span(),
+                self.text(value_type.span()).replace(' ', ""),
+            ),
         };
         if given != wanted {
             self.refuse(
@@ -909,8 +917,8 @@ impl Reader<'_> {
         self.helper(HelperKind::Function, &function.sig, &function.block)
     }
 
-    fn is_the_state(&self, ty: &Type) -> bool {
-        match ty {
+    fn is_the_state(&self, value_type: &Type) -> bool {
+        match value_type {
             Type::Reference(borrowed) => self.is_the_state(&borrowed.elem),
             Type::Paren(inner) => self.is_the_state(&inner.elem),
             Type::Group(inner) => self.is_the_state(&inner.elem),
@@ -921,11 +929,11 @@ impl Reader<'_> {
         }
     }
 
-    fn names_the_state(&self, ty: &Type) -> bool {
-        match ty {
+    fn names_the_state(&self, value_type: &Type) -> bool {
+        match value_type {
             Type::Paren(inner) => self.names_the_state(&inner.elem),
             Type::Group(inner) => self.names_the_state(&inner.elem),
-            Type::Path(named) => named.qself.is_none() && self.is_the_state(ty),
+            Type::Path(named) => named.qself.is_none() && self.is_the_state(value_type),
             _ => false,
         }
     }
@@ -987,25 +995,25 @@ impl Reader<'_> {
         self.walk_body(signature, block, returns);
         let mut body = self.value_of(block);
         self.bound.truncate(kept);
-        if let ReturnType::Type(_, ty) = &signature.output {
-            body = if self.names_the_state(ty) {
+        if let ReturnType::Type(_, value_type) = &signature.output {
+            body = if self.names_the_state(value_type) {
                 Term::new(body.place, TermKind::Updates(Box::new(body)))
             } else {
-                if self.is_the_state(ty) {
-                    let feature = self.short_text(ty.span());
+                if self.is_the_state(value_type) {
+                    let feature = self.short_text(value_type.span());
                     self.refuse(
-                        ty.span(),
+                        value_type.span(),
                         &feature,
                         "a helper gives the state back by value: write `Self` as the result, \
                          and build it as `Self { changed fields, ..self.clone() }`",
                     );
                 }
-                self.of_type(ty, body)
+                self.of_type(value_type, body)
             };
         }
-        for (name, span, ty) in typed_parameters.into_iter().rev() {
+        for (name, span, value_type) in typed_parameters.into_iter().rev() {
             let given = Term::new(place_of(span), TermKind::Name(name.clone()));
-            let value = self.of_type(ty, given);
+            let value = self.of_type(value_type, given);
             body = Term::new(
                 body.place,
                 TermKind::Bind {

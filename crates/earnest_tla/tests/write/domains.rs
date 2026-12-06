@@ -176,13 +176,13 @@ fn a_map_is_in_range_when_each_key_and_its_value_are() {
 fn a_sequence_is_in_range_when_it_is_short_enough_and_each_item_is() {
     let mut sketch = Sketch::new("Declared");
     let stops = sketch.one_of(&["North", "South"]);
-    let trail = Domain::Seq {
+    let trail = Domain::Sequence {
         item: boxed(stops),
         max: 2,
     };
     let starts = vec![
-        Value::seq(Vec::new()),
-        Value::seq(sketch.texts(&["South", "North"])),
+        Value::sequence(Vec::new()),
+        Value::sequence(sketch.texts(&["South", "North"])),
     ];
     sketch.field("trail", trail, starts);
     assert_eq!(
@@ -211,15 +211,15 @@ fn a_collection_in_a_collection_gives_each_level_its_own_name() {
 
 #[test]
 fn an_optional_sequence_of_optional_items_keeps_absent_and_empty_apart() {
-    let rows = Domain::Optional(boxed(Domain::Seq {
+    let rows = Domain::Optional(boxed(Domain::Sequence {
         item: boxed(Domain::Optional(boxed(SMALL))),
         max: 1,
     }));
     let starts = vec![
         Value::Null,
-        Value::seq(Vec::new()),
-        Value::seq(vec![Value::Null]),
-        Value::seq(vec![Value::Int(1)]),
+        Value::sequence(Vec::new()),
+        Value::sequence(vec![Value::Null]),
+        Value::sequence(vec![Value::Int(1)]),
     ];
     assert_eq!(
         declared("rows", rows, starts),

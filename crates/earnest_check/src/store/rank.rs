@@ -28,7 +28,7 @@ enum Shape {
         key: Box<Ranks>,
         value: Box<Ranks>,
     },
-    Seq {
+    Sequence {
         item: Box<Ranks>,
         most: usize,
     },
@@ -70,7 +70,7 @@ impl Ranks {
                 key: Box::new(Self::of(key)?),
                 value: Box::new(Self::of(value)?),
             },
-            Domain::Seq { item, max } => Shape::Seq {
+            Domain::Sequence { item, max } => Shape::Sequence {
                 item: Box::new(Self::of(item)?),
                 most: *max,
             },
@@ -100,7 +100,9 @@ impl Ranks {
                 })?
             }
             (Shape::Map { key, value }, Value::Map(found)) => rank_map(key, value, found)?,
-            (Shape::Seq { item, most }, Value::Seq(found)) => rank_seq(item, *most, found)?,
+            (Shape::Sequence { item, most }, Value::Sequence(found)) => {
+                rank_sequence(item, *most, found)?
+            }
             _ => return None,
         };
         (code < self.count).then_some(code)
@@ -129,7 +131,7 @@ impl Ranks {
                 Value::Set(Arc::new(items))
             }
             Shape::Map { key, value } => unrank_map(key, value, code)?,
-            Shape::Seq { item, most } => unrank_seq(item, *most, code)?,
+            Shape::Sequence { item, most } => unrank_sequence(item, *most, code)?,
         })
     }
 }
@@ -182,7 +184,7 @@ fn unrank_map(key: &Ranks, value: &Ranks, code: u64) -> Option<Value> {
     Some(Value::Map(Arc::new(entries)))
 }
 
-fn rank_seq(item: &Ranks, most: usize, found: &[Value]) -> Option<u64> {
+fn rank_sequence(item: &Ranks, most: usize, found: &[Value]) -> Option<u64> {
     if found.len() > most {
         return None;
     }
@@ -193,7 +195,7 @@ fn rank_seq(item: &Ranks, most: usize, found: &[Value]) -> Option<u64> {
     shorter.checked_add(within)
 }
 
-fn unrank_seq(item: &Ranks, most: usize, code: u64) -> Option<Value> {
+fn unrank_sequence(item: &Ranks, most: usize, code: u64) -> Option<Value> {
     let mut left = code;
     let mut length = 0;
     let mut of_length = 1_u64;
@@ -211,7 +213,7 @@ fn unrank_seq(item: &Ranks, most: usize, code: u64) -> Option<Value> {
         left = left.checked_div(item.count)?;
     }
     items.reverse();
-    Some(Value::Seq(Arc::new(items)))
+    Some(Value::Sequence(Arc::new(items)))
 }
 
 fn shorter_than(each: u64, length: usize) -> Option<u64> {
@@ -251,14 +253,14 @@ mod tests {
         vec![
             proc.clone(),
             Domain::Map(Box::new(pick.clone()), Box::new(proc)),
-            Domain::Seq {
+            Domain::Sequence {
                 item: Box::new(Domain::Optional(Box::new(pick.clone()))),
                 max: 3,
             },
             Domain::Set(Box::new(Domain::Optional(Box::new(pick)))),
             Domain::Map(
                 Box::new(Domain::Int { low: 0, high: 2 }),
-                Box::new(Domain::Seq {
+                Box::new(Domain::Sequence {
                     item: Box::new(Domain::Bool),
                     max: 2,
                 }),
@@ -292,18 +294,18 @@ mod tests {
 
     #[test]
     fn a_value_outside_the_domain_has_no_code() {
-        let ranks = Ranks::of(&Domain::Seq {
+        let ranks = Ranks::of(&Domain::Sequence {
             item: Box::new(Domain::Int { low: 0, high: 2 }),
             max: 2,
         })
         .expect("fits");
         assert_eq!(
-            ranks.rank(&Value::seq(vec![Value::Int(3)])),
+            ranks.rank(&Value::sequence(vec![Value::Int(3)])),
             None,
             "an item too large"
         );
         assert_eq!(
-            ranks.rank(&Value::seq(vec![Value::Int(0); 3])),
+            ranks.rank(&Value::sequence(vec![Value::Int(0); 3])),
             None,
             "too many items"
         );

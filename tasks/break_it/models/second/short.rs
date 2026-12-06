@@ -1,8 +1,8 @@
-use earnest::model::{Model, Seq, model, require};
+use earnest::model::{Model, Sequence, model, require};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Short {
-    items: Seq<bool, 2>,
+    items: Sequence<bool, 2>,
 }
 
 #[model]

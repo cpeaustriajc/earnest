@@ -228,7 +228,7 @@ impl Building {
             (Operator::Safe, [inner]) => {
                 self.bounded(inner, MOST_SAFE_INTEGER.saturating_neg(), MOST_SAFE_INTEGER)
             }
-            (Operator::Fit(ty), [inner]) => self.fitted(inner, *ty),
+            (Operator::Fit(value_type), [inner]) => self.fitted(inner, *value_type),
             (Operator::Negate, [inner]) => {
                 let inner = self.part(inner)?;
                 self.begin(inner)?;
@@ -260,8 +260,8 @@ impl Building {
         Some(Part::Computed)
     }
 
-    fn fitted(&mut self, inner: &Expression, ty: IntType) -> Option<Part> {
-        self.bounded(inner, ty.lowest(), ty.highest())
+    fn fitted(&mut self, inner: &Expression, value_type: IntType) -> Option<Part> {
+        self.bounded(inner, value_type.lowest(), value_type.highest())
     }
 
     fn bounded(&mut self, inner: &Expression, lowest: i64, highest: i64) -> Option<Part> {

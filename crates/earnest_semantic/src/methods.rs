@@ -4,7 +4,7 @@ use super::{Lowerer, Lowering};
 use earnest_ast::{Term, TermKind};
 use earnest_diagnostics::Place;
 use earnest_ir::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{IntType, Value};
 
@@ -87,33 +87,45 @@ fn map_signature(name: &str) -> Option<Signature> {
     })
 }
 
-fn seq_signature(name: &str) -> Option<Signature> {
+fn sequence_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Operator::Seq(SeqOperator::Size), Takes::Nothing, Gives::Int),
+        "size" => (
+            Operator::Sequence(SequenceOperator::Size),
+            Takes::Nothing,
+            Gives::Int,
+        ),
         "get" => (
-            Operator::Seq(SeqOperator::Get),
+            Operator::Sequence(SequenceOperator::Get),
             Takes::Number,
             Gives::OptionalItem,
         ),
         "first" => (
-            Operator::Seq(SeqOperator::First),
+            Operator::Sequence(SequenceOperator::First),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
         "last" => (
-            Operator::Seq(SeqOperator::Last),
+            Operator::Sequence(SequenceOperator::Last),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
-        "push" => (Operator::Seq(SeqOperator::Push), Takes::Item, Gives::Same),
+        "push" => (
+            Operator::Sequence(SequenceOperator::Push),
+            Takes::Item,
+            Gives::Same,
+        ),
         "shift" => (
-            Operator::Seq(SeqOperator::Shift),
+            Operator::Sequence(SequenceOperator::Shift),
             Takes::Nothing,
             Gives::Same,
         ),
-        "pop" => (Operator::Seq(SeqOperator::Pop), Takes::Nothing, Gives::Same),
+        "pop" => (
+            Operator::Sequence(SequenceOperator::Pop),
+            Takes::Nothing,
+            Gives::Same,
+        ),
         "includes" => (
-            Operator::Seq(SeqOperator::Includes),
+            Operator::Sequence(SequenceOperator::Includes),
             Takes::Item,
             Gives::Bool,
         ),
@@ -123,20 +135,28 @@ fn seq_signature(name: &str) -> Option<Signature> {
 
 fn queue_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Operator::Seq(SeqOperator::Size), Takes::Nothing, Gives::Int),
+        "size" => (
+            Operator::Sequence(SequenceOperator::Size),
+            Takes::Nothing,
+            Gives::Int,
+        ),
         "head" => (
-            Operator::Seq(SeqOperator::First),
+            Operator::Sequence(SequenceOperator::First),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
-        "send" => (Operator::Seq(SeqOperator::Push), Takes::Item, Gives::Same),
+        "send" => (
+            Operator::Sequence(SequenceOperator::Push),
+            Takes::Item,
+            Gives::Same,
+        ),
         "receive" => (
-            Operator::Seq(SeqOperator::Shift),
+            Operator::Sequence(SequenceOperator::Shift),
             Takes::Nothing,
             Gives::Same,
         ),
         "includes" => (
-            Operator::Seq(SeqOperator::Includes),
+            Operator::Sequence(SequenceOperator::Includes),
             Takes::Item,
             Gives::Bool,
         ),
@@ -166,11 +186,11 @@ impl Lowerer<'_> {
             arguments,
             place,
         };
-        match on.ty.clone() {
+        match on.value_type.clone() {
             Type::Optional(inner) => self.on_optional(on.expression, *inner, &call, scope),
             Type::Set(item) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: *item,
                     key: Type::Unknown,
                     value: Type::Unknown,
@@ -186,16 +206,16 @@ impl Lowerer<'_> {
             }
             Type::Map(key, value) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: Type::Unknown,
                     key: *key,
                     value: *value,
                 };
                 self.on_map(on.expression, &shelves, &call, scope)
             }
-            Type::Seq(item) => {
+            Type::Sequence(item) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: *item,
                     key: Type::Unknown,
                     value: Type::Unknown,
@@ -203,15 +223,15 @@ impl Lowerer<'_> {
                 self.on_shelf(
                     on.expression,
                     &shelves,
-                    Shelf::Seq,
-                    seq_signature(name),
+                    Shelf::Sequence,
+                    sequence_signature(name),
                     &call,
                     scope,
                 )
             }
             Type::Queue(item, capacity) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: *item,
                     key: Type::Unknown,
                     value: Type::Unknown,
@@ -229,14 +249,14 @@ impl Lowerer<'_> {
             | Type::Int(_)
             | Type::Text
             | Type::Variant(_)
-            | Type::Record { .. } => Err(self.unknown(&on.ty, &call)),
+            | Type::Record { .. } => Err(self.unknown(&on.value_type, &call)),
         }
     }
 
-    fn unknown(&mut self, ty: &Type, call: &Call<'_>) -> super::Stop {
+    fn unknown(&mut self, value_type: &Type, call: &Call<'_>) -> super::Stop {
         self.stop(
             call.place,
-            &format!("`{}` on {}", call.name, ty.kind()),
+            &format!("`{}` on {}", call.name, value_type.kind()),
             "it is not one of the primitives of this kind of value, so the checker can't know \
              what it does: \"The primitives\" in the README lists what each kind of value can do",
         )
@@ -272,9 +292,9 @@ impl Lowerer<'_> {
             ));
         };
         let lowered = self.term(term, scope)?;
-        let ty = want.merged(&lowered.ty);
+        let value_type = want.merged(&lowered.value_type);
         let expression = self.coerce(lowered, want, term.place)?;
-        Ok(Typed::new(expression, ty))
+        Ok(Typed::new(expression, value_type))
     }
 
     fn signed(
@@ -301,9 +321,9 @@ impl Lowerer<'_> {
                 };
                 let passed = self.argument(call, 0, want, scope)?;
                 if matches!(takes, Takes::Item) {
-                    same = with_item(&same, passed.ty);
+                    same = with_item(&same, passed.value_type);
                 } else if matches!(takes, Takes::Same) {
-                    same = passed.ty;
+                    same = passed.value_type;
                 }
                 arguments.push(passed.expression);
             }
@@ -311,12 +331,12 @@ impl Lowerer<'_> {
                 self.arity(call, 2)?;
                 let key = self.argument(call, 0, &shelves.key, scope)?;
                 let value = self.argument(call, 1, &shelves.value, scope)?;
-                same = Type::Map(Box::new(key.ty), Box::new(value.ty));
+                same = Type::Map(Box::new(key.value_type), Box::new(value.value_type));
                 arguments.push(key.expression);
                 arguments.push(value.expression);
             }
         }
-        let ty = match gives {
+        let value_type = match gives {
             Gives::Bool => Type::Bool,
             Gives::Int => size,
             Gives::Same => same,
@@ -324,7 +344,7 @@ impl Lowerer<'_> {
             Gives::OptionalValue => self.found(&shelves.value, call)?,
             Gives::KeySet => Type::Set(Box::new(shelves.key.clone())),
         };
-        Ok(Typed::new(apply(operator, arguments), ty))
+        Ok(Typed::new(apply(operator, arguments), value_type))
     }
 
     pub(super) fn size_type(&self) -> Option<IntType> {
@@ -358,7 +378,7 @@ impl Lowerer<'_> {
         let size = if kind == Shelf::Set {
             Operator::Set(SetOperator::Size)
         } else {
-            Operator::Seq(SeqOperator::Size)
+            Operator::Sequence(SequenceOperator::Size)
         };
         let sweep = match call.name {
             "is_empty" => {
@@ -373,7 +393,7 @@ impl Lowerer<'_> {
         };
         self.arity(call, 1)?;
         let (slot, body) = self.test(call, &shelves.item, scope)?;
-        let ty = if sweep == Sweep::Filter {
+        let value_type = if sweep == Sweep::Filter {
             shelves.same.clone()
         } else {
             Type::Bool
@@ -386,7 +406,7 @@ impl Lowerer<'_> {
                 source: Box::new(on),
                 body: Box::new(body),
             },
-            ty,
+            value_type,
         ))
     }
 
@@ -452,7 +472,7 @@ impl Lowerer<'_> {
         match call.name {
             "is_full" => {
                 self.arity(call, 0)?;
-                let size = apply(Operator::Seq(SeqOperator::Size), vec![on]);
+                let size = apply(Operator::Sequence(SequenceOperator::Size), vec![on]);
                 let at_capacity = apply(
                     Operator::Order(Order::GreaterOrEqual),
                     vec![size, int(full)],
@@ -462,11 +482,11 @@ impl Lowerer<'_> {
             "clear" => {
                 self.arity(call, 0)?;
                 Ok(Typed::new(
-                    Expression::SeqOf(Vec::new()),
+                    Expression::SequenceOf(Vec::new()),
                     shelves.same.clone(),
                 ))
             }
-            _ => self.on_shelf(on, shelves, Shelf::Seq, None, call, scope),
+            _ => self.on_shelf(on, shelves, Shelf::Sequence, None, call, scope),
         }
     }
 
@@ -642,7 +662,7 @@ struct Call<'a> {
 fn with_item(same: &Type, given: Type) -> Type {
     match same {
         Type::Set(_) => Type::Set(Box::new(given)),
-        Type::Seq(_) => Type::Seq(Box::new(given)),
+        Type::Sequence(_) => Type::Sequence(Box::new(given)),
         Type::Queue(_, capacity) => Type::Queue(Box::new(given), *capacity),
         Type::Unknown
         | Type::Null

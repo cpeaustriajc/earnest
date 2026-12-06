@@ -65,7 +65,7 @@ test("libraryKind names the first part that holds library values", () => {
     [
       m.set(m.boolean()),
       m.map(m.boolean(), m.int(0, 1)),
-      m.seq(m.boolean(), { max: 1 }),
+      m.sequence(m.boolean(), { max: 1 }),
       m.queue(m.boolean(), { capacity: 1 }),
       m.lock(),
       m.lock(m.enum(["a"])),

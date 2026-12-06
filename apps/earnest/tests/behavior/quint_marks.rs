@@ -587,7 +587,7 @@ fn each_new_way_a_mark_is_unreadable_is_reported_at_its_line_and_a_later_doc_lin
 }
 
 #[test]
-fn an_entry_that_writes_a_property_as_an_expression_is_given_the_val_to_add_with_its_mark() {
+fn an_entry_that_writes_a_property_as_an_expression_is_given_the_value_to_add_with_its_mark() {
     let quint = Quint::new();
     let run = quint.earnest(&["verify", "written", "--json"]);
     run.exits(1);
@@ -731,7 +731,7 @@ fn a_name_listed_twice_in_one_mark_is_refused_as_listed_twice_not_as_two_marks()
 }
 
 #[test]
-fn a_mark_on_a_val_that_is_not_a_boolean_is_a_fault_that_names_the_definition_and_the_mark() {
+fn a_mark_on_a_value_that_is_not_a_boolean_is_a_fault_that_names_the_definition_and_the_mark() {
     let quint = Quint::new();
     let run = quint.earnest(&["verify", "nonbool", "--json"]);
     run.exits(1);

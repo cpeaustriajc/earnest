@@ -1,6 +1,6 @@
 use crate::code;
-use crate::json::{Def, Entry, Expression as Quint, Param};
-use crate::reach::defs_reached;
+use crate::json::{Definition, Entry, Expression as Quint, Parameter};
+use crate::reach::definitions_reached;
 use crate::reader::{Choice, Path, Read, Reader, Refusal, all_of, constant, reads_state};
 use earnest_ir::{
     Action, Alone, Eventually, Expression, FairStep, Fairness, Input, Operator, Pick, Rule, truth,
@@ -52,14 +52,14 @@ type Named<'a> = Vec<(usize, &'a str)>;
 enum Fair<'a> {
     Step,
     Actions {
-        def: &'a Def,
+        definition: &'a Definition,
         given: Vec<Value>,
         part: Vec<(usize, Vec<(usize, Value)>)>,
     },
 }
 
 pub(crate) struct Step<'s> {
-    pub(crate) defs: Vec<u64>,
+    pub(crate) definitions: Vec<u64>,
     pub(crate) parts: &'s HashMap<String, Vec<usize>>,
     pub(crate) fields: &'s [String],
     pub(crate) paths: &'s [Path],
@@ -78,13 +78,15 @@ enum Goal {
 struct Properties<'r, 'a> {
     reader: &'r mut Reader<'a>,
     table: &'a HashMap<String, Entry>,
-    defs: &'r HashMap<u64, &'a Def>,
+    definitions: &'r HashMap<u64, &'a Definition>,
     fair_steps: Vec<FairStep>,
 }
 
 fn conjuncts(expression: &Quint) -> &[Quint] {
     match expression {
-        Quint::App { opcode, args, .. } if opcode == "and" => args,
+        Quint::App {
+            opcode, arguments, ..
+        } if opcode == "and" => arguments,
         other => std::slice::from_ref(other),
     }
 }
@@ -95,23 +97,25 @@ fn written(expression: &Quint) -> String {
         Quint::Int { value } => value.to_string(),
         Quint::Bool { value } => value.to_string(),
         Quint::Str { value } => format!("\"{value}\""),
-        Quint::App { opcode, args, .. } => {
-            let each: Vec<String> = args
+        Quint::App {
+            opcode, arguments, ..
+        } => {
+            let each: Vec<String> = arguments
                 .iter()
-                .map(|arg| match arg {
-                    Quint::App { opcode, args, .. }
-                        if args.len() == 2 && INFIX.iter().any(|(name, _)| name == opcode) =>
-                    {
-                        format!("({})", written(arg))
+                .map(|argument| match argument {
+                    Quint::App {
+                        opcode, arguments, ..
+                    } if arguments.len() == 2 && INFIX.iter().any(|(name, _)| name == opcode) => {
+                        format!("({})", written(argument))
                     }
-                    _ => written(arg),
+                    _ => written(argument),
                 })
                 .collect();
             let sign = INFIX
                 .iter()
                 .find(|(name, _)| name == opcode)
                 .map(|(_, sign)| *sign);
-            match (opcode.as_str(), sign, args.as_slice(), each.as_slice()) {
+            match (opcode.as_str(), sign, arguments.as_slice(), each.as_slice()) {
                 (_, Some(sign), [_, _], [left, right]) => format!("{left} {sign} {right}"),
                 ("item", _, [_, Quint::Int { value }], [tuple, _]) => format!("{tuple}._{value}"),
                 ("field", _, [_, Quint::Str { value }], [record, _]) => format!("{record}.{value}"),
@@ -153,20 +157,21 @@ fn numbered(name: &str, number: usize) -> String {
 }
 
 impl<'a> Properties<'_, 'a> {
-    fn def_of(&self, id: u64) -> Option<&'a Def> {
+    fn definition_of(&self, id: u64) -> Option<&'a Definition> {
         let entry = self.table.get(&id.to_string())?;
         if entry.kind != "def" {
             return None;
         }
-        self.defs.get(&entry.id).copied()
+        self.definitions.get(&entry.id).copied()
     }
 
-    fn temporal_def(&self, expression: &Quint) -> Option<&'a Def> {
+    fn temporal_definition(&self, expression: &Quint) -> Option<&'a Definition> {
         let Quint::Name { id, .. } = expression else {
             return None;
         };
-        self.def_of(*id).filter(|def| {
-            def.qualifier == "temporal" && !matches!(def.expression, Quint::Lambda { .. })
+        self.definition_of(*id).filter(|definition| {
+            definition.qualifier == "temporal"
+                && !matches!(definition.expression, Quint::Lambda { .. })
         })
     }
 
@@ -174,32 +179,37 @@ impl<'a> Properties<'_, 'a> {
     where
         'a: 'e,
     {
-        match self.temporal_def(expression) {
-            Some(def) => self.unfolded(&def.expression),
+        match self.temporal_definition(expression) {
+            Some(definition) => self.unfolded(&definition.expression),
             None => expression,
         }
     }
 
     fn first_temporal(&self, expression: &Quint, depth: usize) -> Option<String> {
-        if depth > self.defs.len() {
+        if depth > self.definitions.len() {
             return None;
         }
         match expression {
-            Quint::App { id, opcode, args } => {
+            Quint::App {
+                id,
+                opcode,
+                arguments,
+            } => {
                 if TEMPORAL.contains(&opcode.as_str()) {
                     return Some(opcode.clone());
                 }
-                let called = self
-                    .def_of(*id)
-                    .and_then(|def| self.first_temporal(&def.expression, depth.saturating_add(1)));
+                let called = self.definition_of(*id).and_then(|definition| {
+                    self.first_temporal(&definition.expression, depth.saturating_add(1))
+                });
                 called.or_else(|| {
-                    args.iter()
+                    arguments
+                        .iter()
                         .find_map(|each| self.first_temporal(each, depth))
                 })
             }
-            Quint::Name { id, .. } => self
-                .def_of(*id)
-                .and_then(|def| self.first_temporal(&def.expression, depth.saturating_add(1))),
+            Quint::Name { id, .. } => self.definition_of(*id).and_then(|definition| {
+                self.first_temporal(&definition.expression, depth.saturating_add(1))
+            }),
             Quint::Lambda { expression, .. } => self.first_temporal(expression, depth),
             Quint::Let { opdef, expression } => self
                 .first_temporal(&opdef.expression, depth)
@@ -234,10 +244,13 @@ impl<'a> Properties<'_, 'a> {
         parts: &mut Vec<(Fairness, Goal)>,
     ) -> Read<()> {
         let expression = self.unfolded(expression);
-        if let Quint::App { opcode, args, .. } = expression {
-            match (opcode.as_str(), args.as_slice()) {
+        if let Quint::App {
+            opcode, arguments, ..
+        } = expression
+        {
+            match (opcode.as_str(), arguments.as_slice()) {
                 ("and", _) => {
-                    for each in args {
+                    for each in arguments {
                         self.property(each, step, fair, parts)?;
                     }
                     return Ok(());
@@ -261,12 +274,12 @@ impl<'a> Properties<'_, 'a> {
                     [
                         set,
                         Quint::Lambda {
-                            params,
+                            parameters,
                             expression: body,
                         },
                     ],
                 ) if self.first_temporal(body, 0).is_some() => {
-                    if let Some(items) = self.items_of(set, params)? {
+                    if let Some(items) = self.items_of(set, parameters)? {
                         for (id, item) in items {
                             let was = self.reader.hold(id, Expression::Const(item));
                             let read = self.property(body, step, fair, parts);
@@ -321,8 +334,12 @@ impl<'a> Properties<'_, 'a> {
         )
     }
 
-    fn items_of(&mut self, set: &'a Quint, params: &[Param]) -> Read<Option<Vec<(u64, Value)>>> {
-        let [param] = params else {
+    fn items_of(
+        &mut self,
+        set: &'a Quint,
+        parameters: &[Parameter],
+    ) -> Read<Option<Vec<(u64, Value)>>> {
+        let [parameter] = parameters else {
             return Ok(None);
         };
         let read = self.reader.pure(set)?;
@@ -339,15 +356,22 @@ impl<'a> Properties<'_, 'a> {
             );
         }
         Ok(Some(
-            items.iter().map(|item| (param.id, item.clone())).collect(),
+            items
+                .iter()
+                .map(|item| (parameter.id, item.clone()))
+                .collect(),
         ))
     }
 
     fn is_fairness(&self, expression: &Quint) -> bool {
         match self.unfolded(expression) {
-            Quint::App { opcode, args, .. } => match (opcode.as_str(), args.as_slice()) {
+            Quint::App {
+                opcode, arguments, ..
+            } => match (opcode.as_str(), arguments.as_slice()) {
                 ("weakFair" | "strongFair", _) => true,
-                ("and", _) => !args.is_empty() && args.iter().all(|each| self.is_fairness(each)),
+                ("and", _) => {
+                    !arguments.is_empty() && arguments.iter().all(|each| self.is_fairness(each))
+                }
                 ("forall" | "exists", [_, Quint::Lambda { expression, .. }]) => {
                     self.is_fairness(expression)
                 }
@@ -363,12 +387,15 @@ impl<'a> Properties<'_, 'a> {
         step: &Step<'_>,
         fairness: &mut Fairness,
     ) -> Read<()> {
-        let Quint::App { opcode, args, .. } = self.unfolded(expression) else {
+        let Quint::App {
+            opcode, arguments, ..
+        } = self.unfolded(expression)
+        else {
             return self.reader.refuse("fairness", ONLY_WEAK_FAIRNESS);
         };
-        match (opcode.as_str(), args.as_slice()) {
+        match (opcode.as_str(), arguments.as_slice()) {
             ("and", _) => {
-                for each in args {
+                for each in arguments {
                     self.fairness(each, step, fairness)?;
                 }
                 return Ok(());
@@ -378,12 +405,12 @@ impl<'a> Properties<'_, 'a> {
                 [
                     set,
                     Quint::Lambda {
-                        params,
+                        parameters,
                         expression: body,
                     },
                 ],
             ) => {
-                let Some(items) = self.items_of(set, params)? else {
+                let Some(items) = self.items_of(set, parameters)? else {
                     return self.reader.refuse(
                         "`forall`",
                         "fairness under a `forall` over a set that changes with the state is \
@@ -413,7 +440,7 @@ impl<'a> Properties<'_, 'a> {
                 );
             }
         }
-        let [action, vars] = args.as_slice() else {
+        let [action, vars] = arguments.as_slice() else {
             return self.reader.refuse("`weakFair`", ONLY_WEAK_FAIRNESS);
         };
         let (listed, over) = self.variables_of(vars, step.fields)?;
@@ -430,13 +457,17 @@ impl<'a> Properties<'_, 'a> {
                     alone: None,
                 })
                 .collect(),
-            Fair::Actions { def, given, part } => {
-                let paths = self.assigns_every_variable(def, &given, &listed)?;
+            Fair::Actions {
+                definition,
+                given,
+                part,
+            } => {
+                let paths = self.assigns_every_variable(definition, &given, &listed)?;
                 vec![FairStep {
                     action: part.first().map_or(0, |(action, _)| *action),
                     inputs: Vec::new(),
                     over,
-                    alone: Some(self.alone(def, &given, &paths, step.fields.len())),
+                    alone: Some(self.alone(definition, &given, &paths, step.fields.len())),
                 }]
             }
         };
@@ -462,16 +493,16 @@ impl<'a> Properties<'_, 'a> {
 
     fn named_value(&self, expression: &'a Quint) -> &'a Quint {
         let mut found = expression;
-        for _ in 0..=self.defs.len() {
+        for _ in 0..=self.definitions.len() {
             let Quint::Name { id, .. } = found else {
                 break;
             };
-            match self.def_of(*id) {
-                Some(def)
-                    if def.qualifier != "action"
-                        && !matches!(def.expression, Quint::Lambda { .. }) =>
+            match self.definition_of(*id) {
+                Some(definition)
+                    if definition.qualifier != "action"
+                        && !matches!(definition.expression, Quint::Lambda { .. }) =>
                 {
-                    found = &def.expression;
+                    found = &definition.expression;
                 }
                 _ => break,
             }
@@ -506,10 +537,12 @@ impl<'a> Properties<'_, 'a> {
     ) -> Read<()> {
         let expression = self.named_value(expression);
         let parts: &'a [Quint] = match expression {
-            Quint::App { opcode, args, .. } => match (opcode.as_str(), args.as_slice()) {
-                ("Tup" | "List", _) | ("Set", [_]) => args,
+            Quint::App {
+                opcode, arguments, ..
+            } => match (opcode.as_str(), arguments.as_slice()) {
+                ("Tup" | "List", _) | ("Set", [_]) => arguments,
                 ("Rec", _) => {
-                    for value in args.iter().skip(1).step_by(2) {
+                    for value in arguments.iter().skip(1).step_by(2) {
                         self.mentioned(value, named, depth.saturating_add(1))?;
                     }
                     return Ok(());
@@ -525,7 +558,7 @@ impl<'a> Properties<'_, 'a> {
             }
             _ => return self.not_one_to_one(expression),
         };
-        if depth > self.defs.len() {
+        if depth > self.definitions.len() {
             return self.not_one_to_one(expression);
         }
         for each in parts {
@@ -546,7 +579,13 @@ impl<'a> Properties<'_, 'a> {
         )
     }
 
-    fn alone(&self, def: &Def, given: &[Value], paths: &[Path], fields: usize) -> Alone {
+    fn alone(
+        &self,
+        definition: &Definition,
+        given: &[Value],
+        paths: &[Path],
+        fields: usize,
+    ) -> Alone {
         let shown: Vec<String> = given
             .iter()
             .map(|value| self.reader.symbols.show(value))
@@ -573,8 +612,8 @@ impl<'a> Properties<'_, 'a> {
                     }
                 }
                 Action {
-                    id: def.name.clone(),
-                    label: def.name.clone(),
+                    id: definition.name.clone(),
+                    label: definition.name.clone(),
                     line: DECLARED_ON,
                     inputs: path
                         .choices
@@ -593,7 +632,7 @@ impl<'a> Properties<'_, 'a> {
             })
             .collect();
         Alone {
-            named: format!("{}({})", def.name, shown.join(", ")),
+            named: format!("{}({})", definition.name, shown.join(", ")),
             actions,
             picks,
         }
@@ -601,17 +640,20 @@ impl<'a> Properties<'_, 'a> {
 
     fn assigns_every_variable(
         &mut self,
-        def: &'a Def,
+        definition: &'a Definition,
         given: &[Value],
         listed: &[(usize, &str)],
     ) -> Read<Vec<Path>> {
-        let name = &def.name;
-        let paths = match &def.expression {
-            Quint::Lambda { params, expression } => {
-                let values = params
+        let name = &definition.name;
+        let paths = match &definition.expression {
+            Quint::Lambda {
+                parameters,
+                expression,
+            } => {
+                let values = parameters
                     .iter()
                     .zip(given)
-                    .map(|(param, value)| (param.id, Expression::Const(value.clone())))
+                    .map(|(parameter, value)| (parameter.id, Expression::Const(value.clone())))
                     .collect();
                 self.reader
                     .with_values(values, |reader| reader.paths(expression))?
@@ -638,9 +680,13 @@ impl<'a> Properties<'_, 'a> {
     }
 
     fn fair_part(&mut self, action: &'a Quint, step: &Step<'_>) -> Read<Fair<'a>> {
-        let (id, name, args): (u64, &str, &'a [Quint]) = match action {
+        let (id, name, arguments): (u64, &str, &'a [Quint]) = match action {
             Quint::Name { id, name } => (*id, name, &[]),
-            Quint::App { id, opcode, args } => (*id, opcode, args),
+            Quint::App {
+                id,
+                opcode,
+                arguments,
+            } => (*id, opcode, arguments),
             _ => {
                 return self.reader.refuse(
                     "`weakFair`",
@@ -649,29 +695,29 @@ impl<'a> Properties<'_, 'a> {
                 );
             }
         };
-        let Some(def) = self.def_of(id) else {
+        let Some(definition) = self.definition_of(id) else {
             return self.reader.refuse(
                 &format!("`{name}`"),
                 "fairness of something that is not the step or one of its top-level actions",
             );
         };
-        if step.defs.contains(&def.id) && args.is_empty() {
+        if step.definitions.contains(&definition.id) && arguments.is_empty() {
             return Ok(Fair::Step);
         }
-        let takes = match &def.expression {
-            Quint::Lambda { params, .. } => params.len(),
+        let takes = match &definition.expression {
+            Quint::Lambda { parameters, .. } => parameters.len(),
             _ => 0,
         };
-        if takes != args.len() {
+        if takes != arguments.len() {
             return self.reader.refuse(
                 &format!("`{name}`"),
                 "fairness of an action that takes arguments, without them, is not read: give \
                  it its arguments, as `weakFair(A(c), vars)`",
             );
         }
-        let mut given = Vec::with_capacity(args.len());
-        for arg in args {
-            let read = self.reader.pure(arg)?;
+        let mut given = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            let read = self.reader.pure(argument)?;
             let Some(value) = constant(&read, self.reader.slots)? else {
                 return self.reader.refuse(
                     &format!("`{name}`"),
@@ -682,10 +728,10 @@ impl<'a> Properties<'_, 'a> {
             };
             given.push(value);
         }
-        let Some(paths) = step.parts.get(&def.name) else {
-            if self.step_reaches(def, step) {
+        let Some(paths) = step.parts.get(&definition.name) else {
+            if self.step_reaches(definition, step) {
                 return Ok(Fair::Actions {
-                    def,
+                    definition,
                     given,
                     part: Vec::new(),
                 });
@@ -725,17 +771,21 @@ impl<'a> Properties<'_, 'a> {
                 ),
             );
         }
-        Ok(Fair::Actions { def, given, part })
+        Ok(Fair::Actions {
+            definition,
+            given,
+            part,
+        })
     }
 
-    fn step_reaches(&self, def: &Def, step: &Step<'_>) -> bool {
+    fn step_reaches(&self, definition: &Definition, step: &Step<'_>) -> bool {
         let roots: Vec<&Quint> = step
-            .defs
+            .definitions
             .iter()
-            .filter_map(|id| self.defs.get(id))
+            .filter_map(|id| self.definitions.get(id))
             .map(|each| &each.expression)
             .collect();
-        defs_reached(self.table, self.defs, &roots).contains(&def.id)
+        definitions_reached(self.table, self.definitions, &roots).contains(&definition.id)
     }
 
     fn inputs_of(
@@ -865,10 +915,13 @@ impl<'a> Properties<'_, 'a> {
         if self.first_temporal(each, 0).is_none() {
             return Ok(Goal::Initially(self.reader.pure(each)?));
         }
-        let Quint::App { opcode, args, .. } = each else {
+        let Quint::App {
+            opcode, arguments, ..
+        } = each
+        else {
             return self.not_a_goal(each);
         };
-        Ok(match (opcode.as_str(), args.as_slice()) {
+        Ok(match (opcode.as_str(), arguments.as_slice()) {
             ("eventually", [reaches]) => Goal::Reaches {
                 after: None,
                 reaches: self.state(reaches, "eventually")?,
@@ -885,8 +938,11 @@ impl<'a> Properties<'_, 'a> {
 
     fn always(&mut self, inner: &'a Quint) -> Read<Goal> {
         let inner = self.unfolded(inner);
-        if let Quint::App { opcode, args, .. } = inner {
-            match (opcode.as_str(), args.as_slice()) {
+        if let Quint::App {
+            opcode, arguments, ..
+        } = inner
+        {
+            match (opcode.as_str(), arguments.as_slice()) {
                 ("eventually", [reaches]) => {
                     return Ok(Goal::Reaches {
                         after: Some(Expression::Const(Value::Bool(true))),
@@ -894,9 +950,11 @@ impl<'a> Properties<'_, 'a> {
                     });
                 }
                 ("implies", [after, later]) => {
-                    if let Quint::App { opcode, args, .. } = self.unfolded(later)
+                    if let Quint::App {
+                        opcode, arguments, ..
+                    } = self.unfolded(later)
                         && opcode == "eventually"
-                        && let [reaches] = args.as_slice()
+                        && let [reaches] = arguments.as_slice()
                     {
                         return Ok(Goal::Reaches {
                             after: Some(self.state(after, "always")?),
@@ -912,8 +970,10 @@ impl<'a> Properties<'_, 'a> {
 
     fn negated(&mut self, whole: &'a Quint, inner: &'a Quint) -> Read<Goal> {
         let not = |holds: Expression| Expression::Apply(Operator::Not, vec![holds]);
-        if let Quint::App { opcode, args, .. } = self.unfolded(inner)
-            && let [over] = args.as_slice()
+        if let Quint::App {
+            opcode, arguments, ..
+        } = self.unfolded(inner)
+            && let [over] = arguments.as_slice()
             && self.first_temporal(over, 0).is_none()
         {
             match opcode.as_str() {
@@ -972,7 +1032,7 @@ impl<'a> Properties<'_, 'a> {
 pub(crate) fn temporal<'a>(
     reader: &mut Reader<'a>,
     table: &'a HashMap<String, Entry>,
-    defs: &HashMap<u64, &'a Def>,
+    definitions: &HashMap<u64, &'a Definition>,
     step: &Step<'_>,
 ) -> Result<Temporal, Vec<Refusal>> {
     let mut read = Temporal {
@@ -980,18 +1040,21 @@ pub(crate) fn temporal<'a>(
         rules: Vec::new(),
         fair_steps: Vec::new(),
     };
-    let Some(listed) = defs.values().find(|def| def.name == PROPERTIES) else {
+    let Some(listed) = definitions
+        .values()
+        .find(|definition| definition.name == PROPERTIES)
+    else {
         return Ok(read);
     };
     let mut properties = Properties {
         reader,
         table,
-        defs,
+        definitions,
         fair_steps: Vec::new(),
     };
     let mut refused = Vec::new();
     for conjunct in conjuncts(&listed.expression) {
-        let Some(def) = properties.temporal_def(conjunct) else {
+        let Some(definition) = properties.temporal_definition(conjunct) else {
             properties.reader.unread.whole = true;
             PROPERTIES.clone_into(&mut properties.reader.within);
             refused.extend(
@@ -1005,13 +1068,13 @@ pub(crate) fn temporal<'a>(
             );
             continue;
         };
-        let name = &def.name;
+        let name = &definition.name;
         if properties.reader.left.temporal.contains(name) {
             continue;
         }
         name.clone_into(&mut properties.reader.within);
         let mut parts = Vec::new();
-        if let Err(refusal) = properties.property(&def.expression, step, None, &mut parts) {
+        if let Err(refusal) = properties.property(&definition.expression, step, None, &mut parts) {
             refused.push(refusal);
             properties.reader.unread.temporal.push(name.clone());
             continue;

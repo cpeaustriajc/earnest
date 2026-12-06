@@ -3,7 +3,7 @@ use earnest_value::IntType;
 use syn::{GenericArgument, PathArguments, Type};
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Ty {
+pub(crate) enum RustType {
     Unknown,
     Never,
     Bool,
@@ -11,19 +11,19 @@ pub(crate) enum Ty {
     Text,
     Enum(String),
     Record(String),
-    Option(Box<Ty>),
-    Set(Box<Ty>),
-    Seq(Box<Ty>),
-    Queue(Box<Ty>),
-    Map(Box<Ty>, Box<Ty>),
-    Lock(Option<Box<Ty>>),
+    Option(Box<RustType>),
+    Set(Box<RustType>),
+    Sequence(Box<RustType>),
+    Queue(Box<RustType>),
+    Map(Box<RustType>, Box<RustType>),
+    Lock(Option<Box<RustType>>),
     Timer,
     Request,
     Retry,
-    Ref(Box<Ty>),
+    Ref(Box<RustType>),
 }
 
-impl Ty {
+impl RustType {
     pub(crate) fn peeled(&self) -> &Self {
         match self {
             Self::Ref(inner) => inner.peeled(),
@@ -56,7 +56,7 @@ impl Ty {
 
     pub(crate) fn item(&self) -> Self {
         match self.peeled() {
-            Self::Set(item) | Self::Seq(item) | Self::Queue(item) => (**item).clone(),
+            Self::Set(item) | Self::Sequence(item) | Self::Queue(item) => (**item).clone(),
             Self::Map(key, _) => (**key).clone(),
             _ => Self::Unknown,
         }
@@ -88,7 +88,7 @@ impl Ty {
             }
             (Self::Option(left), Self::Option(right))
             | (Self::Set(left), Self::Set(right))
-            | (Self::Seq(left), Self::Seq(right))
+            | (Self::Sequence(left), Self::Sequence(right))
             | (Self::Queue(left), Self::Queue(right)) => left.compatible(right),
             (Self::Lock(left), Self::Lock(right)) => match (left, right) {
                 (Some(left), Some(right)) => left.compatible(right),
@@ -106,13 +106,13 @@ impl Ty {
         match self {
             Self::Unknown | Self::Never => "a value".to_owned(),
             Self::Bool => "a `bool`".to_owned(),
-            Self::Int(Some(ty)) => format!("a `{}`", ty.name()),
+            Self::Int(Some(value_type)) => format!("a `{}`", value_type.name()),
             Self::Int(None) => "a number".to_owned(),
             Self::Text => "a `&'static str`".to_owned(),
             Self::Enum(name) | Self::Record(name) => format!("a `{name}`"),
             Self::Option(inner) => format!("an `Option` of {}", inner.shown()),
             Self::Set(item) => format!("a `Set` of {}", item.shown()),
-            Self::Seq(item) => format!("a `Seq` of {}", item.shown()),
+            Self::Sequence(item) => format!("a `Sequence` of {}", item.shown()),
             Self::Queue(item) => format!("a `Queue` of {}", item.shown()),
             Self::Map(key, value) => format!("a `Map` of {} to {}", key.shown(), value.shown()),
             Self::Lock(_) => "a `Lock`".to_owned(),
@@ -125,76 +125,81 @@ impl Ty {
 }
 
 impl Reader<'_> {
-    pub(crate) fn ty_of(&self, ty: &Type) -> Ty {
-        match ty {
-            Type::Paren(inner) => self.ty_of(&inner.elem),
-            Type::Group(inner) => self.ty_of(&inner.elem),
+    pub(crate) fn type_of(&self, value_type: &Type) -> RustType {
+        match value_type {
+            Type::Paren(inner) => self.type_of(&inner.elem),
+            Type::Group(inner) => self.type_of(&inner.elem),
             Type::Reference(borrowed) => match borrowed.elem.as_ref() {
-                Type::Path(named) if named.path.is_ident("str") => Ty::Text,
-                other => Ty::Ref(Box::new(self.ty_of(other))),
+                Type::Path(named) if named.path.is_ident("str") => RustType::Text,
+                other => RustType::Ref(Box::new(self.type_of(other))),
             },
-            Type::Path(named) if named.qself.is_none() => self.path_ty(named),
-            _ => Ty::Unknown,
+            Type::Path(named) if named.qself.is_none() => self.rust_type_of_path(named),
+            _ => RustType::Unknown,
         }
     }
 
-    fn path_ty(&self, named: &syn::TypePath) -> Ty {
+    fn rust_type_of_path(&self, named: &syn::TypePath) -> RustType {
         let Some(last) = named.path.segments.last() else {
-            return Ty::Unknown;
+            return RustType::Unknown;
         };
         let name = name_of(&last.ident);
-        let arguments: Vec<Ty> = match &last.arguments {
+        let arguments: Vec<RustType> = match &last.arguments {
             PathArguments::AngleBracketed(listed) => listed
                 .args
                 .iter()
                 .filter_map(|argument| match argument {
-                    GenericArgument::Type(inner) => Some(self.ty_of(inner)),
+                    GenericArgument::Type(inner) => Some(self.type_of(inner)),
                     _ => None,
                 })
                 .collect(),
             _ => Vec::new(),
         };
-        let first = arguments.first().cloned().unwrap_or(Ty::Unknown);
+        let first = arguments.first().cloned().unwrap_or(RustType::Unknown);
         match name.as_str() {
-            "bool" => Ty::Bool,
-            "Option" => Ty::option_of(first),
-            "Set" => Ty::Set(Box::new(first)),
-            "Seq" => Ty::Seq(Box::new(first)),
-            "Queue" => Ty::Queue(Box::new(first)),
-            "Map" => Ty::Map(
+            "bool" => RustType::Bool,
+            "Option" => RustType::option_of(first),
+            "Set" => RustType::Set(Box::new(first)),
+            "Sequence" => RustType::Sequence(Box::new(first)),
+            "Queue" => RustType::Queue(Box::new(first)),
+            "Map" => RustType::Map(
                 Box::new(first),
-                Box::new(arguments.get(1).cloned().unwrap_or(Ty::Unknown)),
+                Box::new(arguments.get(1).cloned().unwrap_or(RustType::Unknown)),
             ),
-            "Lock" => Ty::Lock(arguments.first().cloned().map(Box::new)),
-            "Timer" => Ty::Timer,
-            "Request" => Ty::Request,
-            "Retry" => Ty::Retry,
-            "Self" => self.model_name.clone().map_or(Ty::Unknown, Ty::Record),
-            other if IntType::named(other).is_some() => Ty::Int(IntType::named(other)),
-            other if self.enums.contains_key(other) => Ty::Enum(other.to_owned()),
+            "Lock" => RustType::Lock(arguments.first().cloned().map(Box::new)),
+            "Timer" => RustType::Timer,
+            "Request" => RustType::Request,
+            "Retry" => RustType::Retry,
+            "Self" => self
+                .model_name
+                .clone()
+                .map_or(RustType::Unknown, RustType::Record),
+            other if IntType::named(other).is_some() => RustType::Int(IntType::named(other)),
+            other if self.enums.contains_key(other) => RustType::Enum(other.to_owned()),
             other if self.structs.contains_key(other) || self.records.contains_key(other) => {
-                Ty::Record(other.to_owned())
+                RustType::Record(other.to_owned())
             }
-            _ => Ty::Unknown,
+            _ => RustType::Unknown,
         }
     }
 
-    pub(crate) fn is_copy_ty(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Enum(name) | Ty::Record(name) => self.copies.contains(name),
-            Ty::Option(inner) => self.is_copy_ty(inner),
-            Ty::Lock(Some(owner)) => self.is_copy_ty(owner),
-            Ty::Set(_) | Ty::Seq(_) | Ty::Queue(_) | Ty::Map(_, _) => false,
-            Ty::Unknown
-            | Ty::Never
-            | Ty::Bool
-            | Ty::Int(_)
-            | Ty::Text
-            | Ty::Lock(None)
-            | Ty::Timer
-            | Ty::Request
-            | Ty::Retry
-            | Ty::Ref(_) => true,
+    pub(crate) fn is_copy_type(&self, value_type: &RustType) -> bool {
+        match value_type {
+            RustType::Enum(name) | RustType::Record(name) => self.copies.contains(name),
+            RustType::Option(inner) => self.is_copy_type(inner),
+            RustType::Lock(Some(owner)) => self.is_copy_type(owner),
+            RustType::Set(_) | RustType::Sequence(_) | RustType::Queue(_) | RustType::Map(_, _) => {
+                false
+            }
+            RustType::Unknown
+            | RustType::Never
+            | RustType::Bool
+            | RustType::Int(_)
+            | RustType::Text
+            | RustType::Lock(None)
+            | RustType::Timer
+            | RustType::Request
+            | RustType::Retry
+            | RustType::Ref(_) => true,
         }
     }
 }

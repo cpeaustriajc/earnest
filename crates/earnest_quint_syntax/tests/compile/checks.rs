@@ -58,7 +58,7 @@ fn every(folder: &Path, base: &Path) -> Tally {
             Ok(Outcome::BothRefuse) => tally.refused += 1,
             Err(found) => tally
                 .differences
-                .push(format!("{}: {found}", each.check.args)),
+                .push(format!("{}: {found}", each.check.arguments)),
         }
     }
     tally

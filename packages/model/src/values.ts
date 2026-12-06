@@ -398,7 +398,7 @@ export class MapValue<Key, Item> extends ModelValue implements Iterable<readonly
  * another sequence, and `shift` and `pop` on an empty sequence give the empty sequence. Pushing
  * past the declared `max` is not an error here: the checker reports the state as out of range.
  */
-export class SeqValue<Item> extends ModelValue implements Iterable<Item> {
+export class SequenceValue<Item> extends ModelValue implements Iterable<Item> {
   readonly #items: readonly Item[];
   override readonly key: string;
 
@@ -409,8 +409,8 @@ export class SeqValue<Item> extends ModelValue implements Iterable<Item> {
   }
 
   /** The sequence of the given items, in the order given. */
-  static of<Item>(items: Iterable<Item>): SeqValue<Item> {
-    return one(new SeqValue(listed(items)));
+  static of<Item>(items: Iterable<Item>): SequenceValue<Item> {
+    return one(new SequenceValue(listed(items)));
   }
 
   get size(): number {
@@ -433,16 +433,16 @@ export class SeqValue<Item> extends ModelValue implements Iterable<Item> {
     return orNull(this.#items[position]);
   }
 
-  push(item: Item): SeqValue<Item> {
-    return SeqValue.of([...this.#items, item]);
+  push(item: Item): SequenceValue<Item> {
+    return SequenceValue.of([...this.#items, item]);
   }
 
-  shift(): SeqValue<Item> {
-    return SeqValue.of(this.#items.slice(1));
+  shift(): SequenceValue<Item> {
+    return SequenceValue.of(this.#items.slice(1));
   }
 
-  pop(): SeqValue<Item> {
-    return SeqValue.of(this.#items.slice(0, -1));
+  pop(): SequenceValue<Item> {
+    return SequenceValue.of(this.#items.slice(0, -1));
   }
 
   includes(item: Item): boolean {
@@ -458,8 +458,8 @@ export class SeqValue<Item> extends ModelValue implements Iterable<Item> {
     return this.#items.some((each) => test(each));
   }
 
-  filter(test: (item: Item) => boolean): SeqValue<Item> {
-    return SeqValue.of(this.#items.filter((each) => test(each)));
+  filter(test: (item: Item) => boolean): SequenceValue<Item> {
+    return SequenceValue.of(this.#items.filter((each) => test(each)));
   }
 
   [Symbol.iterator](): Iterator<Item> {
@@ -814,8 +814,9 @@ export class RetryValue extends ModelValue {
 /** Writes a set value: `m.setOf("a", "b")`. Members keep their literal types. */
 export const setOf = <const Item>(...items: readonly Item[]): SetValue<Item> => SetValue.of(items);
 
-/** Writes a sequence value: `m.seqOf("a", "b")`. It is also how a queue's `.initial` is written. */
-export const seqOf = <const Item>(...items: readonly Item[]): SeqValue<Item> => SeqValue.of(items);
+/** Writes a sequence value: `m.sequenceOf("a", "b")`. It is also how a queue's `.initial` is written. */
+export const sequenceOf = <const Item>(...items: readonly Item[]): SequenceValue<Item> =>
+  SequenceValue.of(items);
 
 /** Writes a map value from `[key, value]` pairs: `m.mapOf(["a", 1], ["b", 2])`. */
 export const mapOf = <const Key, const Item>(

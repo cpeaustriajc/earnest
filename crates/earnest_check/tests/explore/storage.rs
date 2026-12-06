@@ -3,7 +3,7 @@ use crate::build::{
     plus, size_of,
 };
 use earnest_check::{FindingKind, Limits, Outcome, Status, Verdict, explore};
-use earnest_ir::{Expression, Model, Operator, Order, SeqOperator};
+use earnest_ir::{Expression, Model, Operator, Order, SequenceOperator};
 use earnest_value::Value;
 
 fn queue_of_up_to(most: i64, max: usize) -> Model {
@@ -15,7 +15,7 @@ fn queue_of_up_to(most: i64, max: usize) -> Model {
         Expression::Const(Value::Int(most)),
     );
     let sent = apply(
-        Operator::Seq(SeqOperator::Push),
+        Operator::Sequence(SequenceOperator::Push),
         &queue,
         Expression::Local(0),
     );
@@ -192,7 +192,7 @@ fn queue_and_clock() -> Model {
         Expression::Const(Value::Int(12)),
     );
     let sent = apply(
-        Operator::Seq(SeqOperator::Push),
+        Operator::Sequence(SequenceOperator::Push),
         &queue,
         Expression::Local(0),
     );
@@ -312,7 +312,7 @@ fn queue_and_clock_broken_in_a_wide_level() -> Model {
         Expression::Const(Value::Int(12)),
     );
     let sent = apply(
-        Operator::Seq(SeqOperator::Push),
+        Operator::Sequence(SequenceOperator::Push),
         &queue,
         Expression::Local(0),
     );

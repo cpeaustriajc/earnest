@@ -18,9 +18,11 @@ fn is_tuple_item(name: &str) -> bool {
 
 fn look(expression: &Quint, written: &mut Written) {
     match expression {
-        Quint::App { opcode, args, .. } => {
+        Quint::App {
+            opcode, arguments, ..
+        } => {
             if opcode == RECORD {
-                let names: Vec<&str> = args
+                let names: Vec<&str> = arguments
                     .iter()
                     .step_by(2)
                     .filter_map(|each| match each {
@@ -33,7 +35,7 @@ fn look(expression: &Quint, written: &mut Written) {
                 sorted.sort_unstable();
                 written.like_a_variant |= sorted == VARIANT_FIELDS;
             }
-            for each in args {
+            for each in arguments {
                 look(each, written);
             }
         }
@@ -50,8 +52,8 @@ pub(crate) fn notation(compiled: &Compiled) -> Notation {
     let mut written = Written::default();
     for module in &compiled.modules {
         for declaration in &module.declarations {
-            if let Declaration::Def(def) = declaration {
-                look(&def.expression, &mut written);
+            if let Declaration::Definition(definition) = declaration {
+                look(&definition.expression, &mut written);
             }
         }
     }

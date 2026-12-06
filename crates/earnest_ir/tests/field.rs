@@ -194,9 +194,9 @@ fn wrapped(expression: &Expression) -> Vec<Expression> {
         Expression::Apply(Operator::Safe, vec![expression.clone()]),
     ];
     all.extend(
-        TYPES
-            .iter()
-            .map(|ty| Expression::Apply(Operator::Fit(*ty), vec![expression.clone()])),
+        TYPES.iter().map(|value_type| {
+            Expression::Apply(Operator::Fit(*value_type), vec![expression.clone()])
+        }),
     );
     all
 }

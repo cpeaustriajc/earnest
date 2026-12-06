@@ -35,7 +35,7 @@ fn math(math: Math, left: Expression, right: Expression) -> Expression {
 
 fn scaled_total(input: usize) -> Expression {
     Expression::Fold {
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         source: Box::new(Expression::Field(0)),
         start: Box::new(int(0)),
         total: TOTAL,
@@ -54,7 +54,7 @@ fn scaled_total(input: usize) -> Expression {
 
 fn plain_total() -> Expression {
     Expression::Fold {
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         source: Box::new(Expression::Field(0)),
         start: Box::new(int(0)),
         total: TOTAL,
@@ -68,7 +68,7 @@ fn plain_total() -> Expression {
 }
 
 fn list(last: i64) -> Value {
-    Value::seq((1..=last).map(Value::Int).collect())
+    Value::sequence((1..=last).map(Value::Int).collect())
 }
 
 struct Actions {
@@ -243,7 +243,7 @@ fn a_part_read_with_more_values_than_are_kept_gives_the_walk_s_answer_for_each()
 fn a_part_that_faults_for_one_value_faults_for_every_action_that_reads_it_so() {
     let actions = two_scaled_totals();
     let codes = Code::across(actions.groups.clone());
-    let state = [Value::seq(vec![Value::Int(1), Value::Null])];
+    let state = [Value::sequence(vec![Value::Int(1), Value::Null])];
     let mut frame = Frame::new(&state, SLOTS);
     let inputs = [(FIRST_INPUT, 2), (SECOND_INPUT, 2)];
     let found = prepared(&codes, &mut frame, &inputs);
@@ -256,7 +256,7 @@ fn a_part_that_faults_for_one_value_faults_for_every_action_that_reads_it_so() {
 
 fn squared_total() -> Expression {
     Expression::Fold {
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         source: Box::new(Expression::Field(0)),
         start: Box::new(int(0)),
         total: TOTAL,

@@ -190,7 +190,7 @@ impl Reader<'_> {
             Expression::UpdateExpression(update) => (update.operator.as_str(), NOT_IN_PLACE),
             Expression::ArrayExpression(_) => (
                 "[]",
-                "a list is written with `m.seqOf(...)` or `m.setOf(...)`",
+                "a list is written with `m.sequenceOf(...)` or `m.setOf(...)`",
             ),
             Expression::ComputedMemberExpression(_) => (
                 "[]",
@@ -523,7 +523,7 @@ impl Reader<'_> {
     fn library_call(&mut self, library: &str, part: &str, call: &CallExpression<'_>) -> TermKind {
         match part {
             "setOf" => TermKind::SetOf(self.arguments(call)),
-            "seqOf" => TermKind::SeqOf(self.arguments(call)),
+            "sequenceOf" => TermKind::SequenceOf(self.arguments(call)),
             "mapOf" => self.map_of(call),
             "some" => match self.arguments(call).as_slice() {
                 [value] => TermKind::Present(Box::new(value.clone())),
@@ -842,7 +842,7 @@ mod tests {
             "set(\"a\", \"b\")",
             "a set"
         );
-        assert_eq!(holds("() => m.seqOf(1)"), "seq(1)", "a sequence");
+        assert_eq!(holds("() => m.sequenceOf(1)"), "seq(1)", "a sequence");
         assert_eq!(
             holds("() => m.mapOf([\"a\", 1], [\"b\", 2])"),
             "map(\"a\" -> 1, \"b\" -> 2)",

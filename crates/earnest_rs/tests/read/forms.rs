@@ -60,7 +60,7 @@ fn a_field_is_declared_by_its_type_and_its_attributes() {
         ShapeKind::Int {
             low: 0,
             high: 3,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "a bound may be a constant of the file"
     );
@@ -137,7 +137,7 @@ fn an_action_takes_its_inputs_from_parameters_and_its_guard_from_every_require()
         ShapeKind::Int {
             low: 1,
             high: 2,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "`#[range]` on a parameter"
     );
@@ -156,7 +156,7 @@ fn constants_functions_and_plain_methods_become_constants_and_helpers() {
         ShapeKind::Int {
             low: 0,
             high: 255,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "the whole of the type it is declared with"
     );
@@ -193,7 +193,7 @@ fn constants_functions_and_plain_methods_become_constants_and_helpers() {
         matches!(
             shape.kind,
             ShapeKind::Int {
-                ty: Some(IntType::U8),
+                value_type: Some(IntType::U8),
                 ..
             }
         ),
@@ -252,7 +252,7 @@ fn records_options_and_choices_over_a_type_give_the_result_worked_out_by_hand() 
         ShapeKind::Int {
             low: 1,
             high: 2,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "its range"
     );
@@ -353,7 +353,7 @@ impl Porch {
 #[test]
 fn collections_are_written_with_of_and_a_range_reaches_numbers_inside_a_type() {
     let source = "\
-use earnest::model::{Domain, Map, Model, Seq, Set, model, require};
+use earnest::model::{Domain, Map, Model, Sequence, Set, model, require};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 pub enum Item {
@@ -368,8 +368,8 @@ pub struct Stock {
     count: Map<Item, u8>,
     #[initial(Set::of([Item::Pen]))]
     seen: Set<Item>,
-    #[initial(Seq::of([]))]
-    log: Seq<Item, 1>,
+    #[initial(Sequence::of([]))]
+    log: Sequence<Item, 1>,
 }
 
 #[model]
@@ -410,7 +410,7 @@ impl Stock {
         ShapeKind::Int {
             low: 1,
             high: 2,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "the field's `#[range]` is the range of the number inside its type"
     );
@@ -422,8 +422,11 @@ impl Stock {
         "`Map::of([(k, v)])`"
     );
     assert!(
-        matches!(draft.fields[2].shape.kind, ShapeKind::Seq { max: 1, .. }),
-        "`Seq<Item, 1>` holds at most one"
+        matches!(
+            draft.fields[2].shape.kind,
+            ShapeKind::Sequence { max: 1, .. }
+        ),
+        "`Sequence<Item, 1>` holds at most one"
     );
     let outcome = search(&draft);
     assert_eq!(outcome.states, 4, "restocked or not, logged or not");

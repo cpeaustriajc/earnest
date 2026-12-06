@@ -1,8 +1,8 @@
 mod bags;
 mod compile;
+mod flat_type;
 mod lane;
 mod run;
-mod ty;
 
 pub use bags::{BagLayout, Bags};
 
@@ -10,10 +10,10 @@ use crate::code::canon::canonical;
 use crate::layout::{read_bits, write_bits};
 use crate::{Coding, Expression, Layout, Model, Slot};
 use compile::{Compiler, Registers, Span};
+use flat_type::{Atoms, explode, type_of};
 use lane::Lane;
 use run::{Arena, Inst, run};
 use std::sync::Arc;
-use ty::{Atoms, explode, ty_of};
 
 const MOST_COMBINATIONS: usize = 1 << 16;
 
@@ -127,9 +127,13 @@ pub struct Machine {
     arena: Arena,
 }
 
-fn place_of(placed: Placed<'_>, ty: &ty::Ty, atoms: &mut Atoms) -> Option<(u32, Lane)> {
+fn place_of(
+    placed: Placed<'_>,
+    value_type: &flat_type::FlatType,
+    atoms: &mut Atoms,
+) -> Option<(u32, Lane)> {
     match placed {
-        Placed::Laid { at, layout } => Some((at, Lane::of(layout, ty, atoms)?)),
+        Placed::Laid { at, layout } => Some((at, Lane::of(layout, value_type, atoms)?)),
         Placed::Bag { .. } => None,
         Placed::Slot(slot) => {
             let at = u32::try_from(slot.word)
@@ -138,7 +142,7 @@ fn place_of(placed: Placed<'_>, ty: &ty::Ty, atoms: &mut Atoms) -> Option<(u32, 
                 .checked_add(slot.shift)?;
             let lane = match &slot.coding {
                 Coding::Whole { lowest, highest } => {
-                    if *ty != ty::Ty::Int {
+                    if *value_type != flat_type::FlatType::Int {
                         return None;
                     }
                     Lane::whole(*lowest, *highest, slot.width)
@@ -149,10 +153,10 @@ fn place_of(placed: Placed<'_>, ty: &ty::Ty, atoms: &mut Atoms) -> Option<(u32, 
                         earnest_value::Value::Bool(false),
                         earnest_value::Value::Bool(true),
                     ],
-                    ty,
+                    value_type,
                     atoms,
                 )?,
-                Coding::Listed(values) => Lane::listed(slot.width, values, ty, atoms)?,
+                Coding::Listed(values) => Lane::listed(slot.width, values, value_type, atoms)?,
             };
             Some((at, lane))
         }
@@ -222,13 +226,13 @@ impl Flat {
             known: Vec::new(),
         };
         for field in &model.fields {
-            if let Some(ty) = ty_of(field.stored(), &mut regs.atoms) {
-                regs.know(&ty);
+            if let Some(value_type) = type_of(field.stored(), &mut regs.atoms) {
+                regs.know(&value_type);
             }
         }
         for input in model.actions.iter().flat_map(|action| &action.inputs) {
-            if let Some(ty) = ty_of(&input.domain, &mut regs.atoms) {
-                regs.know(&ty);
+            if let Some(value_type) = type_of(&input.domain, &mut regs.atoms) {
+                regs.know(&value_type);
             }
         }
         let (fields, spans, bags) = place_fields(model, placed, &mut regs);
@@ -424,17 +428,17 @@ fn place_fields(model: &Model, placed: &[Option<Placed<'_>>], regs: &mut Registe
                     reg,
                     held: Held::Bag,
                 };
-                return Some((field, Span::fixed(reg, ty::Ty::Bag(space))));
+                return Some((field, Span::fixed(reg, flat_type::FlatType::Bag(space))));
             }
-            let ty = ty_of(field.stored(), &mut regs.atoms)?;
-            let (at, lane) = place_of(place, &ty, &mut regs.atoms)?;
-            let reg = regs.alloc(ty.width())?;
+            let value_type = type_of(field.stored(), &mut regs.atoms)?;
+            let (at, lane) = place_of(place, &value_type, &mut regs.atoms)?;
+            let reg = regs.alloc(value_type.width())?;
             let field = Field {
                 at,
                 reg,
                 held: Held::Lane(lane),
             };
-            Some((field, Span::fixed(reg, ty)))
+            Some((field, Span::fixed(reg, value_type)))
         });
         let (field, span) = laid.map_or((None, None), |(field, span)| (Some(field), Some(span)));
         fields.push(field);
@@ -482,11 +486,11 @@ fn act(regs: &mut Registers, spans: &[Option<Span>], action: &crate::Action) -> 
     let mut inputs = Vec::with_capacity(action.inputs.len());
     let mut bound = Vec::with_capacity(action.inputs.len());
     for input in &action.inputs {
-        let ty = ty_of(&input.domain, &mut regs.atoms)?;
-        let width = ty.width();
+        let value_type = type_of(&input.domain, &mut regs.atoms)?;
+        let width = value_type.width();
         let mut values = Vec::with_capacity(input.values.len().saturating_mul(width));
         for value in &input.values {
-            explode(&ty, value, &mut regs.atoms, &mut values)?;
+            explode(&value_type, value, &mut regs.atoms, &mut values)?;
         }
         let at = regs.alloc(width)?;
         inputs.push(Input {
@@ -495,18 +499,18 @@ fn act(regs: &mut Registers, spans: &[Option<Span>], action: &crate::Action) -> 
             values,
             count: input.values.len(),
         });
-        bound.push((input.slot, Span::fixed(at, ty)));
+        bound.push((input.slot, Span::fixed(at, value_type)));
     }
     let mut compiler = Compiler::new(regs, spans);
-    compiler.env = bound;
+    compiler.environment = bound;
     let (guard, changes) = canon.split_first()?;
     let guard_out = compiler.truth(guard)?.at;
     let guard_insts = std::mem::take(&mut compiler.insts);
     let mut updates = Vec::with_capacity(changes.len());
     for (change, field) in changes.iter().zip(fields) {
-        let ty = spans.get(field)?.as_ref()?.ty.clone();
-        let span = compiler.expression(change, Some(&ty))?;
-        let span = compiler.coerce(span, &ty)?;
+        let value_type = spans.get(field)?.as_ref()?.value_type.clone();
+        let span = compiler.expression(change, Some(&value_type))?;
+        let span = compiler.coerce(span, &value_type)?;
         updates.push(Update {
             insts: std::mem::take(&mut compiler.insts),
             out: span.at,

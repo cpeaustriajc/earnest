@@ -68,16 +68,16 @@ fn lowering_refusals(source: &str) -> Vec<String> {
     }
 }
 
-fn counter(ty: &str, range: &str, start: &str, methods: &str) -> String {
+fn counter(value_type: &str, range: &str, start: &str, methods: &str) -> String {
     format!(
-        "use earnest::model::{{Model, Seq, model, require}};
+        "use earnest::model::{{Model, Sequence, model, require}};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Count {{
     #[range({range})]
     #[initial({start})]
-    n: {ty},
-    items: Seq<bool, 2>,
+    n: {value_type},
+    items: Sequence<bool, 2>,
 }}
 
 #[model]
@@ -338,12 +338,12 @@ impl Pair {
 
 #[test]
 fn an_option_held_in_a_map_a_sequence_or_a_queue_is_refused_where_it_is_written() {
-    let source = "use earnest::model::{Map, Model, Queue, Seq, Set, model};
+    let source = "use earnest::model::{Map, Model, Queue, Sequence, Set, model};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Gaps {
     notes: Map<bool, Option<bool>>,
-    items: Seq<Option<bool>, 1>,
+    items: Sequence<Option<bool>, 1>,
     inbox: Queue<Option<bool>, 1>,
     seen: Set<Option<bool>>,
     keyed: Map<Option<bool>, bool>,
@@ -354,7 +354,7 @@ pub struct Gaps {
         refused_places(source),
         [
             (5, 22, "`Option<bool>`".to_owned()),
-            (6, 16, "`Option<bool>`".to_owned()),
+            (6, 21, "`Option<bool>`".to_owned()),
             (7, 18, "`Option<bool>`".to_owned()),
         ],
         "a set of options, a map keyed by an option and an optional field are read"
@@ -366,7 +366,7 @@ pub struct Gaps {
         messages[0]
     );
     assert!(
-        messages[1].starts_with("a `Seq` can't hold an `Option`: `first()` would give"),
+        messages[1].starts_with("a `Sequence` can't hold an `Option`: `first()` would give"),
         "{}",
         messages[1]
     );
@@ -435,7 +435,7 @@ fn a_range_must_lie_inside_the_integer_type_of_its_number() {
         ShapeKind::Int {
             low: -128,
             high: 127,
-            ty: Some(IntType::I8),
+            value_type: Some(IntType::I8),
         },
         "the whole of an `i8`"
     );
@@ -553,18 +553,18 @@ fn a_constant_a_typed_let_and_a_number_with_a_suffix_carry_their_type() {
 ",
     )
     .replace(
-        "use earnest::model::{Model, Seq, model, require};\n",
-        "use earnest::model::{Model, Seq, model, require};\n\nconst TOP: u16 = 9;\n",
+        "use earnest::model::{Model, Sequence, model, require};\n",
+        "use earnest::model::{Model, Sequence, model, require};\n\nconst TOP: u16 = 9;\n",
     );
     let draft = only_draft("count.rs", &source);
     let declared_type = |kind: &TermKind| -> Option<(Option<IntType>, TermKind)> {
         let TermKind::Declared { shape, value } = kind else {
             return None;
         };
-        let ShapeKind::Int { ty, .. } = shape.kind else {
+        let ShapeKind::Int { value_type, .. } = shape.kind else {
             return None;
         };
-        Some((ty, value.kind.clone()))
+        Some((value_type, value.kind.clone()))
     };
     assert_eq!(
         declared_type(&draft.constants[0].1.kind),

@@ -9,7 +9,7 @@ import {
   RequestValue,
   RetryValue,
   type Row,
-  SeqValue,
+  SequenceValue,
   SetValue,
   TIMER_STAGES,
   TimerValue,
@@ -515,36 +515,36 @@ const wholeLimit = (builder: string, limit: number): number => {
  * Pushing past `max` is not an error in the action: the checker reports the state as out of
  * range. Throws when `item` is a lock with an owner.
  */
-export const seq = <Value>(
+export const sequence = <Value>(
   itemDeclared: Declaration<Value, never>,
   limit: { readonly max: number },
-): Declaration<SeqValue<Value>> => {
-  const item = holdable("m.seq", itemDeclared);
-  const max = wholeLimit("m.seq's max", limit.max);
+): Declaration<SequenceValue<Value>> => {
+  const item = holdable("m.sequence", itemDeclared);
+  const max = wholeLimit("m.sequence's max", limit.max);
   return new Declaration({
     kind: "sequence",
-    source: `m.seq(${item.source}, { max: ${max} })`,
+    source: `m.sequence(${item.source}, { max: ${max} })`,
     libraryKind: "sequence",
     count: listCount(item.count, max),
-    rest: { value: SeqValue.of<Value>([]) },
-    values: () => lists(item.values(), max).map((items) => SeqValue.of(items)),
-    has: (value): value is SeqValue<Value> =>
-      value instanceof SeqValue && value.size <= max && value.every((each) => item.has(each)),
+    rest: { value: SequenceValue.of<Value>([]) },
+    values: () => lists(item.values(), max).map((items) => SequenceValue.of(items)),
+    has: (value): value is SequenceValue<Value> =>
+      value instanceof SequenceValue && value.size <= max && value.every((each) => item.has(each)),
     adopt: same,
-    decode: (json) => SeqValue.of(listOf("sequence", json).map((each) => item.fromJson(each))),
+    decode: (json) => SequenceValue.of(listOf("sequence", json).map((each) => item.fromJson(each))),
   });
 };
 
 /**
  * Declares a first-in, first-out queue of at most `capacity` values of `item`. Without
- * `.initial` it starts empty; `.initial(m.seqOf(a, b))` starts it with `a` at the head. Sending
+ * `.initial` it starts empty; `.initial(m.sequenceOf(a, b))` starts it with `a` at the head. Sending
  * to a full queue is not an error in the action: the checker reports the state as out of range.
  * Throws when `item` is a lock with an owner.
  */
 export const queue = <Value>(
   itemDeclared: Declaration<Value, never>,
   limit: { readonly capacity: number },
-): Declaration<QueueValue<Value>, QueueValue<Value> | SeqValue<Value>> => {
+): Declaration<QueueValue<Value>, QueueValue<Value> | SequenceValue<Value>> => {
   const item = holdable("m.queue", itemDeclared);
   const capacity = wholeLimit("m.queue's capacity", limit.capacity);
   return new Declaration({

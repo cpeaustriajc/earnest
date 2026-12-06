@@ -2,7 +2,7 @@ use crate::helper::Helper;
 use crate::kind::Kind;
 use crate::names::Names;
 use earnest_ir::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Domain, IntType, Notation, Symbol, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -206,7 +206,7 @@ impl<'a> Scribe<'a> {
                 record_text(&all)
             }
             Value::Set(items) => listed("{", &self.values(items.iter(), &kind.item()), "}"),
-            Value::Seq(items) => tuple_of(&self.values(items.iter(), &kind.item())),
+            Value::Sequence(items) => tuple_of(&self.values(items.iter(), &kind.item())),
             Value::Map(entries) => {
                 let keys = self.values(entries.keys(), &kind.key());
                 let values = self.values(entries.values(), &kind.value());
@@ -259,7 +259,7 @@ impl<'a> Scribe<'a> {
                 let value_fits = self.within(&format!("{subject}[{each}]"), value, scope);
                 format!("(\\A {each} \\in DOMAIN {subject} : ({key_fits} /\\ {value_fits}))")
             }
-            Domain::Seq { item, max } => {
+            Domain::Sequence { item, max } => {
                 let each = scope.claim("index");
                 let fits = self.within(&format!("{subject}[{each}]"), item, scope);
                 format!(
@@ -349,9 +349,9 @@ impl<'a> Scribe<'a> {
                 Written::new(listed("{", &texts_of(&all), "}"), Kind::set(joined(&all)))
                     .needing(needs_of(&all))
             }
-            Expression::SeqOf(items) => {
+            Expression::SequenceOf(items) => {
                 let all = self.each(items, scope);
-                Written::new(tuple_of(&texts_of(&all)), Kind::seq(joined(&all)))
+                Written::new(tuple_of(&texts_of(&all)), Kind::sequence(joined(&all)))
                     .needing(needs_of(&all))
             }
             Expression::MapOf(entries) => {
@@ -498,18 +498,18 @@ impl<'a> Scribe<'a> {
     ) -> Written {
         let (reach, gives) = how;
         let over = self.expression(source, scope);
-        let from_a_seq = match (&over.kind, gives) {
-            (Kind::Seq(_), _) => true,
+        let from_a_sequence = match (&over.kind, gives) {
+            (Kind::Sequence(_), _) => true,
             (Kind::Set(_), _) => false,
-            (_, found) => found == Shelf::Seq,
+            (_, found) => found == Shelf::Sequence,
         };
         let item = scope.bind(slot, "item", over.kind.item());
         let tested = self.expression(body, scope);
         let test = &tested.text;
         scope.release();
-        let selects = matches!((reach, gives), (Sweep::Filter, Shelf::Seq));
-        let items = if from_a_seq && (!selects || tested.sound.is_some()) {
-            call(Helper::SeqItems, &[&over.text], Kind::Unknown).text
+        let selects = matches!((reach, gives), (Sweep::Filter, Shelf::Sequence));
+        let items = if from_a_sequence && (!selects || tested.sound.is_some()) {
+            call(Helper::SequenceItems, &[&over.text], Kind::Unknown).text
         } else {
             over.text.clone()
         };
@@ -529,7 +529,7 @@ impl<'a> Scribe<'a> {
                 );
                 let names = [scope.claim("Ok"), scope.claim("Hit")];
                 let places = [scope.claim("at"), scope.claim("before")];
-                let order = if from_a_seq {
+                let order = if from_a_sequence {
                     Some(Visit::Index)
                 } else {
                     let [at, before] = &places;
@@ -563,17 +563,19 @@ impl<'a> Scribe<'a> {
                 format!("{{{item} \\in {items} : {test}}}"),
                 Kind::set(over.kind.item()),
             ),
-            (Sweep::Filter, Shelf::Seq) if from_a_seq => {
+            (Sweep::Filter, Shelf::Sequence) if from_a_sequence => {
                 let keep = scope.claim("Keep");
                 Written::new(
                     format!(
                         "(LET {keep}({item}) == {test} IN SelectSeq({}, {keep}))",
                         over.text
                     ),
-                    Kind::seq(over.kind.item()),
+                    Kind::sequence(over.kind.item()),
                 )
             }
-            (Sweep::Filter, Shelf::Seq) => unknown("the order of a set filtered as a sequence"),
+            (Sweep::Filter, Shelf::Sequence) => {
+                unknown("the order of a set filtered as a sequence")
+            }
             _ => unknown("a test over a collection of a kind added after it was written"),
         };
         done.needing([over.sound, each])
@@ -588,10 +590,10 @@ impl<'a> Scribe<'a> {
         scope: &mut Scope,
     ) -> Written {
         let (declared, source, in_tlc_order, tuple_items) = match source {
-            Expression::Apply(Operator::InTlcOrder, inner) if declared == Shelf::Seq => {
+            Expression::Apply(Operator::InTlcOrder, inner) if declared == Shelf::Sequence => {
                 match inner.as_slice() {
                     [set] => (Shelf::Set, set, true, Vec::new()),
-                    [set, Expression::Const(Value::Seq(items))] => (
+                    [set, Expression::Const(Value::Sequence(items))] => (
                         Shelf::Set,
                         set,
                         true,
@@ -618,12 +620,12 @@ impl<'a> Scribe<'a> {
         scope.release();
         scope.release();
         let kind = match (&over.kind, declared) {
-            (Kind::Unknown, Shelf::Seq) => Kind::seq(Kind::Unknown),
+            (Kind::Unknown, Shelf::Sequence) => Kind::sequence(Kind::Unknown),
             (Kind::Unknown, _) => Kind::set(Kind::Unknown),
             (known, _) => known.clone(),
         };
         let (empty, taken, left) = match &kind {
-            Kind::Seq(_) => (
+            Kind::Sequence(_) => (
                 NULL.to_owned(),
                 format!("Head({rest})"),
                 format!("Tail({rest})"),
@@ -699,8 +701,8 @@ impl<'a> Scribe<'a> {
                 )
             }
             Kind::Record(fields) => self.before_fields(fields, left, right, scope)?,
-            Kind::Seq(item) if self.in_tlc_order => {
-                let items = self.before_seqs(item, left, right, scope)?;
+            Kind::Sequence(item) if self.in_tlc_order => {
+                let items = self.before_sequences(item, left, right, scope)?;
                 format!(
                     "((Len({left}) < Len({right})) \\/ ((Len({left}) = Len({right})) /\\ {items}))"
                 )
@@ -718,7 +720,7 @@ impl<'a> Scribe<'a> {
             Kind::Map(key, value) if self.in_tlc_order => {
                 self.before_maps_in_tlc_order((key, value), left, right, scope)?
             }
-            Kind::Seq(item) => self.before_seqs(item, left, right, scope)?,
+            Kind::Sequence(item) => self.before_sequences(item, left, right, scope)?,
             Kind::Set(item) => {
                 let member = |scribe: &mut Self, first: &str, second: &str, scope: &mut Scope| {
                     scribe.before(item, first, second, scope)
@@ -783,7 +785,7 @@ impl<'a> Scribe<'a> {
         Some(text)
     }
 
-    fn before_seqs(
+    fn before_sequences(
         &mut self,
         item: &Kind,
         left: &str,
@@ -918,23 +920,33 @@ fn alone(operator: Operator, on: &Written) -> Option<Written> {
         Operator::Map(MapOperator::Keys) => {
             Written::new(format!("(DOMAIN {text})"), Kind::set(on.kind.key()))
         }
-        Operator::Seq(SeqOperator::Size) => Written::new(format!("Len({text})"), Kind::Int),
-        Operator::Seq(SeqOperator::First) => found(
-            Helper::SeqFirst,
-            Helper::SeqFirstOptional,
+        Operator::Sequence(SequenceOperator::Size) => {
+            Written::new(format!("Len({text})"), Kind::Int)
+        }
+        Operator::Sequence(SequenceOperator::First) => found(
+            Helper::SequenceFirst,
+            Helper::SequenceFirstOptional,
             on.kind.item(),
             &[text],
         ),
-        Operator::Seq(SeqOperator::Last) => found(
-            Helper::SeqLast,
-            Helper::SeqLastOptional,
+        Operator::Sequence(SequenceOperator::Last) => found(
+            Helper::SequenceLast,
+            Helper::SequenceLastOptional,
             on.kind.item(),
             &[text],
         ),
-        Operator::Seq(SeqOperator::Shift) => call(Helper::SeqShift, &[text], on.kind.clone()),
-        Operator::Seq(SeqOperator::Pop) => call(Helper::SeqPop, &[text], on.kind.clone()),
-        Operator::Seq(SeqOperator::Head) => call(Helper::SeqHead, &[text], on.kind.item()),
-        Operator::Seq(SeqOperator::Tail) => call(Helper::SeqTail, &[text], on.kind.clone()),
+        Operator::Sequence(SequenceOperator::Shift) => {
+            call(Helper::SequenceShift, &[text], on.kind.clone())
+        }
+        Operator::Sequence(SequenceOperator::Pop) => {
+            call(Helper::SequencePop, &[text], on.kind.clone())
+        }
+        Operator::Sequence(SequenceOperator::Head) => {
+            call(Helper::SequenceHead, &[text], on.kind.item())
+        }
+        Operator::Sequence(SequenceOperator::Tail) => {
+            call(Helper::SequenceTail, &[text], on.kind.clone())
+        }
         _ => return None,
     })
 }
@@ -977,10 +989,12 @@ fn pair(operator: Operator, first: &Written, second: &Written, third: Option<&Wr
         }
         Operator::Set(set_operator) => on_set(set_operator, first, second),
         Operator::Map(map_operator) => on_map(map_operator, first, second, third),
-        Operator::Seq(seq_operator) => on_seq(seq_operator, first, second, third),
+        Operator::Sequence(sequence_operator) => {
+            on_sequence(sequence_operator, first, second, third)
+        }
         Operator::Power => call(Helper::Power, &[left, right], Kind::Int),
         Operator::Interval => Written::new(format!("({left}..{right})"), Kind::set(Kind::Int)),
-        Operator::Ascending => call(Helper::Ascending, &[left, right], Kind::seq(Kind::Int)),
+        Operator::Ascending => call(Helper::Ascending, &[left, right], Kind::sequence(Kind::Int)),
         _ => unknown("an operation added after it was written"),
     }
 }
@@ -1059,40 +1073,42 @@ fn on_map(
     }
 }
 
-fn on_seq(
-    operator: SeqOperator,
+fn on_sequence(
+    operator: SequenceOperator,
     first: &Written,
     second: &Written,
     third: Option<&Written>,
 ) -> Written {
-    let (seq, other) = (&first.text, &second.text);
+    let (sequence, other) = (&first.text, &second.text);
     match operator {
-        SeqOperator::Get => found(
-            Helper::SeqGet,
-            Helper::SeqGetOptional,
+        SequenceOperator::Get => found(
+            Helper::SequenceGet,
+            Helper::SequenceGetOptional,
             first.kind.item(),
-            &[seq, other],
+            &[sequence, other],
         ),
-        SeqOperator::Push => Written::new(
-            format!("Append({seq}, {other})"),
-            first.kind.join(&Kind::seq(second.kind.clone())),
+        SequenceOperator::Push => Written::new(
+            format!("Append({sequence}, {other})"),
+            first.kind.join(&Kind::sequence(second.kind.clone())),
         ),
-        SeqOperator::Includes => call(Helper::SeqIncludes, &[seq, other], Kind::Bool),
-        SeqOperator::Nth => call(Helper::SeqNth, &[seq, other], first.kind.item()),
-        SeqOperator::Concat => Written::new(
-            format!("({seq} \\o {other})"),
+        SequenceOperator::Includes => {
+            call(Helper::SequenceIncludes, &[sequence, other], Kind::Bool)
+        }
+        SequenceOperator::Nth => call(Helper::SequenceNth, &[sequence, other], first.kind.item()),
+        SequenceOperator::Concat => Written::new(
+            format!("({sequence} \\o {other})"),
             first.kind.join(&second.kind),
         ),
-        SeqOperator::Slice | SeqOperator::ReplaceAt => match third {
-            Some(last) if operator == SeqOperator::Slice => call(
-                Helper::SeqSlice,
-                &[seq, other, &last.text],
+        SequenceOperator::Slice | SequenceOperator::ReplaceAt => match third {
+            Some(last) if operator == SequenceOperator::Slice => call(
+                Helper::SequenceSlice,
+                &[sequence, other, &last.text],
                 first.kind.clone(),
             ),
             Some(last) => call(
-                Helper::SeqReplaceAt,
-                &[seq, other, &last.text],
-                first.kind.join(&Kind::seq(last.kind.clone())),
+                Helper::SequenceReplaceAt,
+                &[sequence, other, &last.text],
+                first.kind.join(&Kind::sequence(last.kind.clone())),
             ),
             None => unknown("a sequence primitive without its third argument"),
         },
@@ -1118,7 +1134,7 @@ fn floored(operator: Operator, given: &[Written]) -> Option<(Written, String)> {
 fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
     match (operator, given) {
         (Operator::Unwrap, [on, ..]) => Some(format!("({} # {NULL})", on.text)),
-        (Operator::Fit(ty), [on, ..]) => inside(ty, &on.text),
+        (Operator::Fit(value_type), [on, ..]) => inside(value_type, &on.text),
         (Operator::Assert, [on, ..]) => Some(on.text.clone()),
         (Operator::Math(Math::Remainder | Math::Divide), [left, right, ..]) => Some(format!(
             "(({} >= 0) {AND} ({} >= 1))",
@@ -1127,8 +1143,8 @@ fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
         (Operator::Math(Math::TruncatedDivide), [_, right, ..]) => {
             Some(format!("({} # 0)", right.text))
         }
-        (Operator::Math(Math::TruncatedRemainder(ty)), [left, right, ..]) => {
-            let lowest = ty
+        (Operator::Math(Math::TruncatedRemainder(value_type)), [left, right, ..]) => {
+            let lowest = value_type
                 .map(IntType::lowest)
                 .filter(|lowest| *lowest < 0 && *lowest > i64::from(i32::MIN));
             Some(match lowest {
@@ -1146,9 +1162,9 @@ fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
     }
 }
 
-fn inside(ty: IntType, text: &str) -> Option<String> {
-    let lowest = Some(ty.lowest()).filter(|bound| *bound > i64::from(i32::MIN));
-    let highest = Some(ty.highest()).filter(|bound| *bound < i64::from(i32::MAX));
+fn inside(value_type: IntType, text: &str) -> Option<String> {
+    let lowest = Some(value_type.lowest()).filter(|bound| *bound > i64::from(i32::MIN));
+    let highest = Some(value_type.highest()).filter(|bound| *bound < i64::from(i32::MAX));
     match (lowest, highest) {
         (Some(low), Some(high)) => Some(format!("({text} \\in {}..{})", number(low), number(high))),
         (Some(low), None) => Some(format!("({text} >= {})", number(low))),

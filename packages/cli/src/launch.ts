@@ -24,8 +24,12 @@ export class NoBinary extends Error {}
 
 const SUPPORTED_LIST = SUPPORTED.join(", ");
 
-export const locate = (machine: Machine, env: NodeJS.ProcessEnv, resolve: Resolve): string => {
-  const given = env[BINARY_VARIABLE];
+export const locate = (
+  machine: Machine,
+  environment: NodeJS.ProcessEnv,
+  resolve: Resolve,
+): string => {
+  const given = environment[BINARY_VARIABLE];
   if (given !== undefined && given !== "") {
     return given;
   }
@@ -73,8 +77,8 @@ const fail = (message: string): never => {
   return process.exit(NO_BINARY_EXIT);
 };
 
-export const run = (binary: string, args: readonly string[]): void => {
-  const child = spawn(binary, args, { stdio: "inherit", windowsHide: true });
+export const run = (binary: string, commandArguments: readonly string[]): void => {
+  const child = spawn(binary, commandArguments, { stdio: "inherit", windowsHide: true });
   const stopForwarding = forwardSignals(child);
   child.on("error", (error) => {
     stopForwarding();
@@ -90,12 +94,12 @@ export const run = (binary: string, args: readonly string[]): void => {
   });
 };
 
-export const main = (args: readonly string[]): void => {
+export const main = (commandArguments: readonly string[]): void => {
   const require = createRequire(import.meta.url);
   try {
     run(
       locate(currentMachine(), process.env, (id) => require.resolve(id)),
-      args,
+      commandArguments,
     );
   } catch (error) {
     if (error instanceof NoBinary) {

@@ -82,12 +82,12 @@ fn a_call_of_a_method_is_another_term_than_a_call_of_the_function_of_its_name() 
 
 #[test]
 fn a_number_shape_with_an_integer_type_is_another_shape_than_one_without() {
-    let number = |ty: Option<IntType>| Shape {
+    let number = |value_type: Option<IntType>| Shape {
         place: Place::default(),
         kind: ShapeKind::Int {
             low: 0,
             high: 3,
-            ty,
+            value_type,
         },
         initial: None,
     };

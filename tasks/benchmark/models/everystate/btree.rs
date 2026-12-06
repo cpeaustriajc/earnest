@@ -1,4 +1,4 @@
-use earnest::model::{Domain, Map, Model, Seq, Set, exists, forall, model, require};
+use earnest::model::{Domain, Map, Model, Sequence, Set, exists, forall, model, require};
 
 const MAX_OCCUPANCY: usize = 2;
 const NODES: usize = 8;
@@ -89,7 +89,7 @@ pub struct Btree {
     val_of: Map<Slot, Val>,
     #[initial(None)]
     focus: Option<Node>,
-    to_split: Seq<Node, 8>,
+    to_split: Sequence<Node, 8>,
     #[initial(None)]
     operator: Option<Operator>,
     #[initial(None)]
@@ -370,12 +370,12 @@ impl Btree {
         if self.at_max(leaf) {
             return Some(Self {
                 focus: Some(leaf),
-                to_split: Seq::of([leaf]),
+                to_split: Sequence::of([leaf]),
                 phase: Phase::WhichToSplit,
                 ..self.clone()
             });
         }
-        Some(Self { focus: Some(leaf), to_split: Seq::of([]), phase: Phase::AddToLeaf, ..self.clone() })
+        Some(Self { focus: Some(leaf), to_split: Sequence::of([]), phase: Phase::AddToLeaf, ..self.clone() })
     }
 
     #[action("the tree picks the node to split")]
@@ -493,7 +493,7 @@ impl Btree {
             keys_of: self.keys_of.set(new_root, Set::of([pivot])).set(first, low).set(second, high.clone()),
             child_of: move_children(&self.child_of, first, second, &high).set(slot(new_root, pivot), first),
             last_of: lasts,
-            to_split: Seq::of([]),
+            to_split: Sequence::of([]),
             phase: Phase::AddToLeaf,
             ..self.clone()
         })

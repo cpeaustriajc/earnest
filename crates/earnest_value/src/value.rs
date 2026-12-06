@@ -17,7 +17,7 @@ pub struct Symbol(u32);
 /// What one field of a model holds in one state.
 ///
 /// An optional value has no wrapper: it is [`Value::Null`] when absent and the plain value when
-/// present. A queue is a [`Value::Seq`], an owned lock is its owner or `Null`, and a timer or a
+/// present. A queue is a [`Value::Sequence`], an owned lock is its owner or `Null`, and a timer or a
 /// request is the [`Value::Str`] naming its stage. Collections are shared, so a clone is cheap.
 ///
 /// Values of two kinds sort in the order the kinds are listed here, except that a
@@ -40,7 +40,7 @@ pub enum Value {
     /// Keys in sorted order, each with one value.
     Map(Arc<BTreeMap<Value, Value>>),
     /// Items in the order they were added.
-    Seq(Arc<Vec<Value>>),
+    Sequence(Arc<Vec<Value>>),
     /// A whole number that does not fit in 64 bits, which only a Quint model gives. Build one
     /// with [`Value::whole`], so that every number that fits is a [`Value::Int`].
     Big(Big),
@@ -75,7 +75,7 @@ impl Ord for Value {
             (Self::Record(left), Self::Record(right)) => left.cmp(right),
             (Self::Set(left), Self::Set(right)) => left.cmp(right),
             (Self::Map(left), Self::Map(right)) => left.cmp(right),
-            (Self::Seq(left), Self::Seq(right)) => left.cmp(right),
+            (Self::Sequence(left), Self::Sequence(right)) => left.cmp(right),
             (Self::Big(left), Self::Big(right)) => left.cmp(right),
             (Self::Big(big), Self::Int(_)) => {
                 if big.below_every_int() {
@@ -112,7 +112,7 @@ impl Value {
             Self::Record(_) => 4,
             Self::Set(_) => 5,
             Self::Map(_) => 6,
-            Self::Seq(_) => 7,
+            Self::Sequence(_) => 7,
         }
     }
 
@@ -135,7 +135,7 @@ impl Value {
             | Self::Record(_)
             | Self::Set(_)
             | Self::Map(_)
-            | Self::Seq(_) => None,
+            | Self::Sequence(_) => None,
         }
     }
 
@@ -161,8 +161,8 @@ impl Value {
 
     /// A sequence or a queue holding `items`, first item first.
     #[must_use]
-    pub fn seq(items: Vec<Self>) -> Self {
-        Self::Seq(Arc::new(items))
+    pub fn sequence(items: Vec<Self>) -> Self {
+        Self::Sequence(Arc::new(items))
     }
 
     /// The value of the record field `name`. `None` when this is not a record or the record has
@@ -181,7 +181,7 @@ impl Value {
             | Self::Str(_)
             | Self::Set(_)
             | Self::Map(_)
-            | Self::Seq(_) => None,
+            | Self::Sequence(_) => None,
         }
     }
 }
@@ -359,7 +359,7 @@ impl Symbols {
             | Value::Record(_)
             | Value::Set(_)
             | Value::Map(_)
-            | Value::Seq(_) => self.show(value),
+            | Value::Sequence(_) => self.show(value),
         }
     }
 
@@ -403,7 +403,7 @@ impl Symbols {
                 let close = if self.is_quint() { ")" } else { "}" };
                 write_listed(out, open, shown, close);
             }
-            Value::Seq(items) => {
+            Value::Sequence(items) => {
                 write_listed(out, "[", items.iter().map(|item| self.show(item)), "]");
             }
         }
@@ -449,7 +449,9 @@ impl Symbols {
                     .map(|(key, inner)| Json::Array(vec![self.json(key), self.json(inner)]))
                     .collect(),
             ),
-            Value::Seq(items) => Json::Array(items.iter().map(|item| self.json(item)).collect()),
+            Value::Sequence(items) => {
+                Json::Array(items.iter().map(|item| self.json(item)).collect())
+            }
         }
     }
 }
@@ -477,7 +479,7 @@ impl Symbols {
             | Value::Str(_)
             | Value::Set(_)
             | Value::Map(_)
-            | Value::Seq(_) => None,
+            | Value::Sequence(_) => None,
         }
     }
 }

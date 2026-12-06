@@ -237,7 +237,7 @@ test("a context field that is missing is in range when its declaration is option
 const refused = [
   [m.set(m.boolean()), "a set declaration"],
   [m.map(m.boolean(), m.boolean()), "a map declaration"],
-  [m.seq(m.boolean(), { max: 1 }), "a sequence declaration"],
+  [m.sequence(m.boolean(), { max: 1 }), "a sequence declaration"],
   [m.queue(m.boolean(), { capacity: 1 }), "a queue declaration"],
   [m.lock(), "a lock declaration"],
   [m.lock(m.boolean()), "an owned lock declaration"],

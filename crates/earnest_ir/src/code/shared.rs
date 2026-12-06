@@ -1,5 +1,5 @@
 use super::canon::{INPUT_TOKEN, INPUT_TOKENS};
-use super::val::Val;
+use super::prepared_value::PreparedValue;
 use crate::Expression;
 use crate::eval::NO_UNIT;
 use crate::parts::{Binder, Binders, Scope};
@@ -25,7 +25,7 @@ pub(super) struct Shared {
     inputs_read: FxHashMap<usize, InputsRead>,
     recalled: FxHashMap<usize, Box<[usize]>>,
     set: u64,
-    forms: RefCell<FxHashMap<usize, Arc<Val>>>,
+    forms: RefCell<FxHashMap<usize, Arc<PreparedValue>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -142,14 +142,14 @@ impl Shared {
         self.steady(slot) && self.repeated.get(&slot).copied().unwrap_or(false)
     }
 
-    pub(super) fn form_of(&self, slot: usize, value: &Expression) -> Arc<Val> {
+    pub(super) fn form_of(&self, slot: usize, value: &Expression) -> Arc<PreparedValue> {
         if !self.steady(slot) {
-            return Arc::new(Val::of(value, self));
+            return Arc::new(PreparedValue::of(value, self));
         }
         if let Some(built) = self.forms.borrow().get(&slot) {
             return Arc::clone(built);
         }
-        let built = Arc::new(Val::of(value, self));
+        let built = Arc::new(PreparedValue::of(value, self));
         self.forms.borrow_mut().insert(slot, Arc::clone(&built));
         built
     }
@@ -350,7 +350,7 @@ impl Walk<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shared, Val};
+    use super::{PreparedValue, Shared};
     use crate::code::Code;
     use crate::{Expression, Frame, Math, Operator, Order};
     use earnest_value::Value;
@@ -397,7 +397,7 @@ mod tests {
             Box::new(bound(value, compared(Order::Less, 9))),
         );
         let shared = Shared::of(std::slice::from_ref(&twice));
-        let prepared = Val::of(&twice, &shared);
+        let prepared = PreparedValue::of(&twice, &shared);
         let forms = shared.forms.borrow();
         let kept = forms
             .get(&SLOT)
@@ -439,7 +439,7 @@ mod tests {
             }),
         );
         let shared = Shared::of(std::slice::from_ref(&both));
-        let prepared = Val::of(&both, &shared);
+        let prepared = PreparedValue::of(&both, &shared);
         let forms = shared.forms.borrow();
         let (Some(first), Some(second)) = (forms.get(&SLOT), forms.get(&other)) else {
             panic!("each slot keeps its own prepared value: {forms:?}");

@@ -135,8 +135,8 @@ fn an_item_named_like_a_library_name_is_refused() {
             "enum Map",
         ),
         (
-            "#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]\nstruct Seq { a: bool }",
-            "struct Seq",
+            "#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]\nstruct Sequence { a: bool }",
+            "struct Sequence",
         ),
     ] {
         let source = gate(&rule("true"), &format!("{item}\n"));

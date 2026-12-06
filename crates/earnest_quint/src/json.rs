@@ -88,7 +88,8 @@ pub(crate) enum Declaration {
     Const {
         name: String,
     },
-    Def(Def),
+    #[serde(rename = "def")]
+    Definition(Definition),
     Assume {
         name: String,
         assumption: Expression,
@@ -99,7 +100,7 @@ pub(crate) enum Declaration {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct Def {
+pub(crate) struct Definition {
     pub(crate) id: u64,
     pub(crate) name: String,
     pub(crate) qualifier: String,
@@ -108,7 +109,7 @@ pub(crate) struct Def {
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct Param {
+pub(crate) struct Parameter {
     pub(crate) id: u64,
     pub(crate) name: String,
 }
@@ -132,15 +133,17 @@ pub(crate) enum Expression {
     App {
         id: u64,
         opcode: String,
-        args: Vec<Expression>,
+        #[serde(rename = "args")]
+        arguments: Vec<Expression>,
     },
     Lambda {
-        params: Vec<Param>,
+        #[serde(rename = "params")]
+        parameters: Vec<Parameter>,
         #[serde(rename = "expr")]
         expression: Box<Expression>,
     },
     Let {
-        opdef: Box<Def>,
+        opdef: Box<Definition>,
         #[serde(rename = "expr")]
         expression: Box<Expression>,
     },

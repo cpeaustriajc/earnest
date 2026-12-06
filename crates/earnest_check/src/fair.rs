@@ -94,7 +94,9 @@ impl Renamed {
                 self.expressions(mine, theirs) && self.named(changes, other)
             }
             (Expression::SetOf(mine), Expression::SetOf(theirs))
-            | (Expression::SeqOf(mine), Expression::SeqOf(theirs)) => self.all(mine, theirs),
+            | (Expression::SequenceOf(mine), Expression::SequenceOf(theirs)) => {
+                self.all(mine, theirs)
+            }
             (Expression::MapOf(mine), Expression::MapOf(theirs)) => {
                 mine.len() == theirs.len()
                     && mine

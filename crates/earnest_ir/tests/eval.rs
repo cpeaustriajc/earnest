@@ -6,8 +6,8 @@
 //! and the inputs are slots no expression binds.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOperator, Math, Operator, Order, SeqOperator, SetOperator,
-    Shelf, Sweep, eval, truth,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, Order, SequenceOperator,
+    SetOperator, Shelf, Sweep, eval, truth,
 };
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Symbol, Symbols, Value};
 use earnest_value::{Notation, Quint};
@@ -67,7 +67,7 @@ fn binds(expression: &Expression, bound: &mut BTreeSet<usize>) {
 
 fn parts(expression: &Expression) -> Vec<&Expression> {
     match expression {
-        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SeqOf(items) => {
+        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SequenceOf(items) => {
             items.iter().collect()
         }
         Expression::And(left, right) | Expression::Or(left, right) => vec![left, right],
@@ -195,8 +195,8 @@ impl Scoping {
             Expression::SetOf(items) => {
                 Expression::SetOf(items.iter().map(|item| self.of(item)).collect())
             }
-            Expression::SeqOf(items) => {
-                Expression::SeqOf(items.iter().map(|item| self.of(item)).collect())
+            Expression::SequenceOf(items) => {
+                Expression::SequenceOf(items.iter().map(|item| self.of(item)).collect())
             }
             Expression::And(left, right) => Expression::And(boxed(self, left), boxed(self, right)),
             Expression::Or(left, right) => Expression::Or(boxed(self, left), boxed(self, right)),
@@ -321,8 +321,8 @@ fn set_value(numbers: &[i64]) -> Value {
     Value::set(ints(numbers).into_iter().collect())
 }
 
-fn seq_value(numbers: &[i64]) -> Value {
-    Value::seq(ints(numbers))
+fn sequence_value(numbers: &[i64]) -> Value {
+    Value::sequence(ints(numbers))
 }
 
 fn map_value(pairs: &[(i64, i64)]) -> Value {
@@ -338,8 +338,8 @@ fn set(numbers: &[i64]) -> Expression {
     Expression::Const(set_value(numbers))
 }
 
-fn seq(numbers: &[i64]) -> Expression {
-    Expression::Const(seq_value(numbers))
+fn sequence(numbers: &[i64]) -> Expression {
+    Expression::Const(sequence_value(numbers))
 }
 
 fn map(pairs: &[(i64, i64)]) -> Expression {
@@ -366,8 +366,8 @@ fn on_map(operator: MapOperator, arguments: &[Expression]) -> Result<Value, Faul
     value_of(&apply(Operator::Map(operator), arguments))
 }
 
-fn on_seq(operator: SeqOperator, arguments: &[Expression]) -> Result<Value, Fault> {
-    value_of(&apply(Operator::Seq(operator), arguments))
+fn on_sequence(operator: SequenceOperator, arguments: &[Expression]) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Sequence(operator), arguments))
 }
 
 fn item_above(limit: i64) -> Expression {
@@ -488,7 +488,10 @@ fn equal_and_differ_compare_whole_values() {
         YES
     );
     assert_eq!(
-        value_of(&apply(Operator::Equal, &[seq(&[1, 2]), seq(&[2, 1])])),
+        value_of(&apply(
+            Operator::Equal,
+            &[sequence(&[1, 2]), sequence(&[2, 1])]
+        )),
         NO
     );
 }
@@ -513,7 +516,7 @@ fn an_operation_missing_an_argument_is_malformed() {
         Err(Fault::WrongKind)
     );
     assert_eq!(
-        on_seq(SeqOperator::Push, &[seq(&[])]),
+        on_sequence(SequenceOperator::Push, &[sequence(&[])]),
         Err(Fault::WrongKind)
     );
 }
@@ -713,8 +716,8 @@ fn collection_literals_build_a_set_a_sequence_and_a_map() {
         Ok(set_value(&[1, 2]))
     );
     assert_eq!(
-        value_of(&Expression::SeqOf(items)),
-        Ok(seq_value(&[2, 1, 2]))
+        value_of(&Expression::SequenceOf(items)),
+        Ok(sequence_value(&[2, 1, 2]))
     );
     let entries = vec![(int(1), int(10)), (int(2), int(20)), (int(1), int(30))];
     assert_eq!(
@@ -801,7 +804,7 @@ fn a_subset_has_no_item_the_other_set_lacks() {
 fn a_set_primitive_on_another_kind_of_value_is_a_fault() {
     assert_eq!(on_set(SetOperator::Size, &[null()]), Err(Fault::NullRead));
     assert_eq!(
-        on_set(SetOperator::Size, &[seq(&[1])]),
+        on_set(SetOperator::Size, &[sequence(&[1])]),
         Err(Fault::WrongKind)
     );
     assert_eq!(
@@ -864,52 +867,73 @@ fn a_map_primitive_on_another_kind_of_value_is_a_fault() {
 #[test]
 fn a_sequence_answers_size_and_membership() {
     assert_eq!(
-        on_seq(SeqOperator::Size, &[seq(&[4, 4, 5])]),
+        on_sequence(SequenceOperator::Size, &[sequence(&[4, 4, 5])]),
         Ok(Value::Int(3))
     );
-    assert_eq!(on_seq(SeqOperator::Size, &[seq(&[])]), Ok(Value::Int(0)));
-    assert_eq!(on_seq(SeqOperator::Includes, &[seq(&[4, 5]), int(5)]), YES);
-    assert_eq!(on_seq(SeqOperator::Includes, &[seq(&[4, 5]), int(6)]), NO);
+    assert_eq!(
+        on_sequence(SequenceOperator::Size, &[sequence(&[])]),
+        Ok(Value::Int(0))
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Includes, &[sequence(&[4, 5]), int(5)]),
+        YES
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Includes, &[sequence(&[4, 5]), int(6)]),
+        NO
+    );
 }
 
 #[test]
 fn a_sequence_gives_items_by_position_counted_from_zero() {
-    let items = seq(&[7, 8, 9]);
+    let items = sequence(&[7, 8, 9]);
     assert_eq!(
-        on_seq(SeqOperator::Get, &[items.clone(), int(0)]),
+        on_sequence(SequenceOperator::Get, &[items.clone(), int(0)]),
         Ok(Value::Int(7))
     );
     assert_eq!(
-        on_seq(SeqOperator::Get, &[items.clone(), int(2)]),
+        on_sequence(SequenceOperator::Get, &[items.clone(), int(2)]),
         Ok(Value::Int(9))
     );
     assert_eq!(
-        on_seq(SeqOperator::First, std::slice::from_ref(&items)),
+        on_sequence(SequenceOperator::First, std::slice::from_ref(&items)),
         Ok(Value::Int(7))
     );
-    assert_eq!(on_seq(SeqOperator::Last, &[items]), Ok(Value::Int(9)));
+    assert_eq!(
+        on_sequence(SequenceOperator::Last, &[items]),
+        Ok(Value::Int(9))
+    );
 }
 
 #[test]
 fn a_position_a_sequence_does_not_have_gives_null() {
-    let items = seq(&[7, 8, 9]);
+    let items = sequence(&[7, 8, 9]);
     assert_eq!(
-        on_seq(SeqOperator::Get, &[items.clone(), int(3)]),
+        on_sequence(SequenceOperator::Get, &[items.clone(), int(3)]),
         Ok(Value::Null)
     );
-    assert_eq!(on_seq(SeqOperator::Get, &[items, int(-1)]), Ok(Value::Null));
-    assert_eq!(on_seq(SeqOperator::First, &[seq(&[])]), Ok(Value::Null));
-    assert_eq!(on_seq(SeqOperator::Last, &[seq(&[])]), Ok(Value::Null));
+    assert_eq!(
+        on_sequence(SequenceOperator::Get, &[items, int(-1)]),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::First, &[sequence(&[])]),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Last, &[sequence(&[])]),
+        Ok(Value::Null)
+    );
 }
 
 #[test]
 fn a_position_that_is_not_a_number_is_a_fault() {
     assert_eq!(
-        on_seq(SeqOperator::Get, &[seq(&[7]), null()]),
+        on_sequence(SequenceOperator::Get, &[sequence(&[7]), null()]),
         Err(Fault::NullRead)
     );
     assert_eq!(
-        on_seq(SeqOperator::Get, &[seq(&[7]), yes()]),
+        on_sequence(SequenceOperator::Get, &[sequence(&[7]), yes()]),
         Err(Fault::WrongKind)
     );
 }
@@ -917,30 +941,39 @@ fn a_position_that_is_not_a_number_is_a_fault() {
 #[test]
 fn a_sequence_grows_at_the_end_and_shrinks_at_either_end() {
     assert_eq!(
-        on_seq(SeqOperator::Push, &[seq(&[1, 2]), int(3)]),
-        Ok(seq_value(&[1, 2, 3]))
+        on_sequence(SequenceOperator::Push, &[sequence(&[1, 2]), int(3)]),
+        Ok(sequence_value(&[1, 2, 3]))
     );
     assert_eq!(
-        on_seq(SeqOperator::Shift, &[seq(&[1, 2, 3])]),
-        Ok(seq_value(&[2, 3]))
+        on_sequence(SequenceOperator::Shift, &[sequence(&[1, 2, 3])]),
+        Ok(sequence_value(&[2, 3]))
     );
     assert_eq!(
-        on_seq(SeqOperator::Pop, &[seq(&[1, 2, 3])]),
-        Ok(seq_value(&[1, 2]))
+        on_sequence(SequenceOperator::Pop, &[sequence(&[1, 2, 3])]),
+        Ok(sequence_value(&[1, 2]))
     );
 }
 
 #[test]
 fn an_empty_sequence_stays_empty_when_an_item_is_taken() {
-    assert_eq!(on_seq(SeqOperator::Shift, &[seq(&[])]), Ok(seq_value(&[])));
-    assert_eq!(on_seq(SeqOperator::Pop, &[seq(&[])]), Ok(seq_value(&[])));
+    assert_eq!(
+        on_sequence(SequenceOperator::Shift, &[sequence(&[])]),
+        Ok(sequence_value(&[]))
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Pop, &[sequence(&[])]),
+        Ok(sequence_value(&[]))
+    );
 }
 
 #[test]
 fn a_sequence_primitive_on_another_kind_of_value_is_a_fault() {
-    assert_eq!(on_seq(SeqOperator::First, &[null()]), Err(Fault::NullRead));
     assert_eq!(
-        on_seq(SeqOperator::First, &[set(&[1])]),
+        on_sequence(SequenceOperator::First, &[null()]),
+        Err(Fault::NullRead)
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::First, &[set(&[1])]),
         Err(Fault::WrongKind)
     );
 }
@@ -956,7 +989,7 @@ fn every_is_true_when_all_items_pass_and_for_no_items() {
         NO
     );
     assert_eq!(
-        sweep(Sweep::Every, Shelf::Seq, seq(&[]), item_above(1)),
+        sweep(Sweep::Every, Shelf::Sequence, sequence(&[]), item_above(1)),
         YES
     );
 }
@@ -964,11 +997,21 @@ fn every_is_true_when_all_items_pass_and_for_no_items() {
 #[test]
 fn some_is_true_when_one_item_passes_and_false_for_no_items() {
     assert_eq!(
-        sweep(Sweep::Some, Shelf::Seq, seq(&[0, 3]), item_above(1)),
+        sweep(
+            Sweep::Some,
+            Shelf::Sequence,
+            sequence(&[0, 3]),
+            item_above(1)
+        ),
         YES
     );
     assert_eq!(
-        sweep(Sweep::Some, Shelf::Seq, seq(&[0, 1]), item_above(1)),
+        sweep(
+            Sweep::Some,
+            Shelf::Sequence,
+            sequence(&[0, 1]),
+            item_above(1)
+        ),
         NO
     );
     assert_eq!(sweep(Sweep::Some, Shelf::Set, set(&[]), item_above(1)), NO);
@@ -981,12 +1024,22 @@ fn filter_keeps_the_passing_items_in_a_collection_of_the_same_kind() {
         Ok(set_value(&[2, 3]))
     );
     assert_eq!(
-        sweep(Sweep::Filter, Shelf::Seq, seq(&[3, 1, 2, 3]), item_above(1)),
-        Ok(seq_value(&[3, 2, 3]))
+        sweep(
+            Sweep::Filter,
+            Shelf::Sequence,
+            sequence(&[3, 1, 2, 3]),
+            item_above(1)
+        ),
+        Ok(sequence_value(&[3, 2, 3]))
     );
     assert_eq!(
-        sweep(Sweep::Filter, Shelf::Seq, seq(&[0]), item_above(1)),
-        Ok(seq_value(&[]))
+        sweep(
+            Sweep::Filter,
+            Shelf::Sequence,
+            sequence(&[0]),
+            item_above(1)
+        ),
+        Ok(sequence_value(&[]))
     );
 }
 
@@ -1000,8 +1053,8 @@ fn a_test_stops_at_the_first_item_that_decides_it() {
     assert_eq!(
         sweep(
             Sweep::Every,
-            Shelf::Seq,
-            seq(&[0, 9]),
+            Shelf::Sequence,
+            sequence(&[0, 9]),
             above_zero_or_fault.clone()
         ),
         NO
@@ -1009,14 +1062,19 @@ fn a_test_stops_at_the_first_item_that_decides_it() {
     assert_eq!(
         sweep(
             Sweep::Some,
-            Shelf::Seq,
-            seq(&[1, 9]),
+            Shelf::Sequence,
+            sequence(&[1, 9]),
             above_zero_or_fault.clone()
         ),
         YES
     );
     assert_eq!(
-        sweep(Sweep::Every, Shelf::Seq, seq(&[1, 9]), above_zero_or_fault),
+        sweep(
+            Sweep::Every,
+            Shelf::Sequence,
+            sequence(&[1, 9]),
+            above_zero_or_fault
+        ),
         Err(Fault::NullRead)
     );
 }
@@ -1090,8 +1148,8 @@ fn each_fault_finishes_a_sentence_about_what_was_evaluated() {
     );
 }
 
-fn fit(ty: IntType, number: i64) -> Result<Value, Fault> {
-    value_of(&apply(Operator::Fit(ty), &[int(number)]))
+fn fit(value_type: IntType, number: i64) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Fit(value_type), &[int(number)]))
 }
 
 #[test]
@@ -1330,7 +1388,7 @@ fn any_value() -> impl Strategy<Value = Value> {
     ];
     plain.prop_recursive(2, 6, 3, |inner| {
         prop_oneof![
-            1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Value::seq),
+            1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Value::sequence),
             1 => proptest::collection::btree_set(inner.clone(), 0..3).prop_map(Value::set),
             1 => proptest::collection::btree_map(inner.clone(), inner.clone(), 0..3)
                 .prop_map(Value::map),
@@ -1360,14 +1418,14 @@ fn any_operator() -> impl Strategy<Value = Operator> {
         Just(MapOperator::Keys),
     ];
     let sequence_operators = prop_oneof![
-        Just(SeqOperator::Size),
-        Just(SeqOperator::Get),
-        Just(SeqOperator::First),
-        Just(SeqOperator::Last),
-        Just(SeqOperator::Push),
-        Just(SeqOperator::Shift),
-        Just(SeqOperator::Pop),
-        Just(SeqOperator::Includes),
+        Just(SequenceOperator::Size),
+        Just(SequenceOperator::Get),
+        Just(SequenceOperator::First),
+        Just(SequenceOperator::Last),
+        Just(SequenceOperator::Push),
+        Just(SequenceOperator::Shift),
+        Just(SequenceOperator::Pop),
+        Just(SequenceOperator::Includes),
     ];
     prop_oneof![
         2 => Just(Operator::Not),
@@ -1390,14 +1448,14 @@ fn any_operator() -> impl Strategy<Value = Operator> {
         1 => Just(Operator::Math(Math::Divide)),
         2 => set_operators.prop_map(Operator::Set),
         2 => map_operators.prop_map(Operator::Map),
-        2 => sequence_operators.prop_map(Operator::Seq),
+        2 => sequence_operators.prop_map(Operator::Sequence),
     ]
 }
 
 fn any_sweep() -> impl Strategy<Value = (Sweep, Shelf)> {
     (
         prop_oneof![Just(Sweep::Every), Just(Sweep::Some), Just(Sweep::Filter)],
-        prop_oneof![Just(Shelf::Set), Just(Shelf::Seq)],
+        prop_oneof![Just(Shelf::Set), Just(Shelf::Sequence)],
     )
 }
 
@@ -1437,7 +1495,7 @@ fn any_expression() -> impl Strategy<Value = Expression> {
                     body,
                 },
             ),
-            1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Expression::SeqOf),
+            1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Expression::SequenceOf),
             1 => proptest::collection::vec(inner.clone(), 0..3).prop_map(Expression::SetOf),
             1 => proptest::collection::vec((inner.clone(), inner.clone()), 0..3)
                 .prop_map(Expression::MapOf),
@@ -1713,7 +1771,7 @@ fn any_loop() -> impl Strategy<Value = Expression> {
 fn any_field() -> impl Strategy<Value = Value> {
     let numbers = || proptest::collection::vec((-3_i64..12).prop_map(Value::Int), 0..5);
     prop_oneof![
-        2 => numbers().prop_map(Value::seq),
+        2 => numbers().prop_map(Value::sequence),
         2 => numbers().prop_map(|all| Value::set(all.into_iter().collect())),
         1 => any_value(),
     ]
@@ -1769,7 +1827,7 @@ fn reading(expression: &Expression, order: &[usize]) -> Expression {
         },
         Expression::Apply(operator, items) => Expression::Apply(*operator, all(items)),
         Expression::SetOf(items) => Expression::SetOf(all(items)),
-        Expression::SeqOf(items) => Expression::SeqOf(all(items)),
+        Expression::SequenceOf(items) => Expression::SequenceOf(all(items)),
         Expression::And(left, right) => Expression::And(boxed(left), boxed(right)),
         Expression::Or(left, right) => Expression::Or(boxed(left), boxed(right)),
         Expression::Choose(test, yes, no) => Expression::Choose(boxed(test), boxed(yes), boxed(no)),

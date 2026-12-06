@@ -63,7 +63,7 @@ export {
   QueueValue,
   RequestValue,
   RetryValue,
-  SeqValue,
+  SequenceValue,
   SetValue,
   TimerValue,
   compareText,

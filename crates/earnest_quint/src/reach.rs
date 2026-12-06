@@ -1,9 +1,9 @@
-use crate::json::{Def, Entry, Expression as Quint};
+use crate::json::{Definition, Entry, Expression as Quint};
 use std::collections::{BTreeSet, HashMap};
 
 struct Walk<'w, 'a> {
     table: &'a HashMap<String, Entry>,
-    defs: &'w HashMap<u64, &'a Def>,
+    definitions: &'w HashMap<u64, &'a Definition>,
     entered: BTreeSet<u64>,
     variables: BTreeSet<u64>,
 }
@@ -15,20 +15,20 @@ impl Walk<'_, '_> {
         };
         if entry.kind == "var" {
             self.variables.insert(entry.id);
-        } else if let Some(def) = self.defs.get(&entry.id)
-            && self.entered.insert(def.id)
+        } else if let Some(definition) = self.definitions.get(&entry.id)
+            && self.entered.insert(definition.id)
         {
-            self.expression(&def.expression);
+            self.expression(&definition.expression);
         }
     }
 
     fn expression(&mut self, expression: &Quint) {
         match expression {
             Quint::Name { id, .. } => self.named(*id),
-            Quint::App { id, args, .. } => {
+            Quint::App { id, arguments, .. } => {
                 self.named(*id);
-                for arg in args {
-                    self.expression(arg);
+                for argument in arguments {
+                    self.expression(argument);
                 }
             }
             Quint::Lambda { expression, .. } => self.expression(expression),
@@ -43,12 +43,12 @@ impl Walk<'_, '_> {
 
 pub(crate) fn variables_reached<'a>(
     table: &'a HashMap<String, Entry>,
-    defs: &HashMap<u64, &'a Def>,
+    definitions: &HashMap<u64, &'a Definition>,
     roots: &[&Quint],
 ) -> BTreeSet<u64> {
     let mut walk = Walk {
         table,
-        defs,
+        definitions,
         entered: BTreeSet::new(),
         variables: BTreeSet::new(),
     };
@@ -58,14 +58,14 @@ pub(crate) fn variables_reached<'a>(
     walk.variables
 }
 
-pub(crate) fn defs_reached<'a>(
+pub(crate) fn definitions_reached<'a>(
     table: &'a HashMap<String, Entry>,
-    defs: &HashMap<u64, &'a Def>,
+    definitions: &HashMap<u64, &'a Definition>,
     roots: &[&Quint],
 ) -> BTreeSet<u64> {
     let mut walk = Walk {
         table,
-        defs,
+        definitions,
         entered: BTreeSet::new(),
         variables: BTreeSet::new(),
     };

@@ -147,7 +147,7 @@ fn reads_structured(expression: &Expression, layout: &RowLayout) -> bool {
             layout.number(*position).is_none() && layout.truth(*position).is_none()
         }
         Expression::Const(_) | Expression::Local(_) => false,
-        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SeqOf(items) => {
+        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SequenceOf(items) => {
             any(&mut items.iter())
         }
         Expression::And(left, right) | Expression::Or(left, right) => {

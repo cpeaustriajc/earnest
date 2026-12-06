@@ -1,7 +1,7 @@
 use crate::wellformed::assert_well_formed;
 use earnest_ir::{
     Action, Code, End, Expression, Field, Input, MapOperator, Math, Model, Operator, Order, Rule,
-    SeqOperator, SetOperator, Shelf, Sweep, View,
+    SequenceOperator, SetOperator, Shelf, Sweep, View,
 };
 use earnest_tla::write;
 use earnest_value::{Domain, Symbol, Symbols, Value};
@@ -74,7 +74,7 @@ fn value() -> BoxedStrategy<Value> {
                 .prop_map(|fields| Value::record(fields.into_iter().collect())),
             list.clone()
                 .prop_map(|items| Value::set(items.into_iter().collect::<BTreeSet<Value>>())),
-            list.prop_map(Value::seq),
+            list.prop_map(Value::sequence),
             proptest::collection::btree_map(inner.clone(), inner, 0..3).prop_map(Value::map),
         ]
     })
@@ -97,7 +97,7 @@ fn domain() -> BoxedStrategy<Domain> {
             inner.clone().prop_map(|each| Domain::Set(Box::new(each))),
             (inner.clone(), inner.clone())
                 .prop_map(|(key, each)| Domain::Map(Box::new(key), Box::new(each))),
-            (inner, 0_usize..3).prop_map(|(each, max)| Domain::Seq {
+            (inner, 0_usize..3).prop_map(|(each, max)| Domain::Sequence {
                 item: Box::new(each),
                 max
             }),
@@ -136,14 +136,14 @@ fn operator() -> BoxedStrategy<Operator> {
         Operator::Map(MapOperator::Delete),
         Operator::Map(MapOperator::Size),
         Operator::Map(MapOperator::Keys),
-        Operator::Seq(SeqOperator::Size),
-        Operator::Seq(SeqOperator::Get),
-        Operator::Seq(SeqOperator::First),
-        Operator::Seq(SeqOperator::Last),
-        Operator::Seq(SeqOperator::Push),
-        Operator::Seq(SeqOperator::Shift),
-        Operator::Seq(SeqOperator::Pop),
-        Operator::Seq(SeqOperator::Includes),
+        Operator::Sequence(SequenceOperator::Size),
+        Operator::Sequence(SequenceOperator::Get),
+        Operator::Sequence(SequenceOperator::First),
+        Operator::Sequence(SequenceOperator::Last),
+        Operator::Sequence(SequenceOperator::Push),
+        Operator::Sequence(SequenceOperator::Shift),
+        Operator::Sequence(SequenceOperator::Pop),
+        Operator::Sequence(SequenceOperator::Includes),
     ])
     .boxed()
 }
@@ -157,7 +157,7 @@ fn named(inner: &BoxedStrategy<Expression>) -> BoxedStrategy<Vec<(Symbol, Expres
 fn tested(inner: &BoxedStrategy<Expression>) -> BoxedStrategy<Expression> {
     (
         select(vec![Sweep::Every, Sweep::Some, Sweep::Filter]),
-        select(vec![Shelf::Set, Shelf::Seq]),
+        select(vec![Shelf::Set, Shelf::Sequence]),
         0_usize..5,
         inner.clone(),
         inner.clone(),
@@ -204,7 +204,7 @@ fn expression() -> BoxedStrategy<Expression> {
             (inner.clone(), named(&inner))
                 .prop_map(|(record, changes)| Expression::With(Box::new(record), changes)),
             list.clone().prop_map(Expression::SetOf),
-            list.prop_map(Expression::SeqOf),
+            list.prop_map(Expression::SequenceOf),
             proptest::collection::vec(pair, 0..3).prop_map(Expression::MapOf),
             tested(&inner),
         ]

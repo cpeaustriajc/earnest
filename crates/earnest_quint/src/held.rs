@@ -1,4 +1,4 @@
-use earnest_ir::{Expression, MapOperator, Math, Operator, SeqOperator};
+use earnest_ir::{Expression, MapOperator, Math, Operator, SequenceOperator};
 use earnest_value::Value;
 
 pub(crate) const MOST_NODES_COPIED: usize = 64;
@@ -222,16 +222,16 @@ fn never_faults(operator: Operator) -> bool {
                     | MapOperator::Size
                     | MapOperator::Keys
             )
-            | Operator::Seq(
-                SeqOperator::Size
-                    | SeqOperator::Get
-                    | SeqOperator::First
-                    | SeqOperator::Last
-                    | SeqOperator::Push
-                    | SeqOperator::Shift
-                    | SeqOperator::Pop
-                    | SeqOperator::Includes
-                    | SeqOperator::Concat
+            | Operator::Sequence(
+                SequenceOperator::Size
+                    | SequenceOperator::Get
+                    | SequenceOperator::First
+                    | SequenceOperator::Last
+                    | SequenceOperator::Push
+                    | SequenceOperator::Shift
+                    | SequenceOperator::Pop
+                    | SequenceOperator::Includes
+                    | SequenceOperator::Concat
             )
     )
 }
@@ -284,7 +284,7 @@ fn reached(expression: &Expression, slot: usize, faulting: &[usize]) -> Reached 
         },
         Expression::Bind { value, body, .. } => in_order([&**value, &**body], slot, faulting),
         Expression::Record(fields) => in_order(fields.iter().map(|(_, each)| each), slot, faulting),
-        Expression::SetOf(items) | Expression::SeqOf(items) => in_order(items, slot, faulting),
+        Expression::SetOf(items) | Expression::SequenceOf(items) => in_order(items, slot, faulting),
         Expression::MapOf(entries) => in_order(
             entries.iter().flat_map(|(key, each)| [key, each]),
             slot,
@@ -382,7 +382,7 @@ fn free_slots(expression: &Expression, open: &mut Vec<usize>, free: &mut Vec<usi
 
 fn each_part_mut(expression: &mut Expression, visit: &mut impl FnMut(&mut Expression)) {
     match expression {
-        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SeqOf(items) => {
+        Expression::Apply(_, items) | Expression::SetOf(items) | Expression::SequenceOf(items) => {
             items.iter_mut().for_each(visit);
         }
         Expression::And(first, second) | Expression::Or(first, second) => {

@@ -150,7 +150,7 @@ struct Reads {
 
 fn small_constant(source: &Expression) -> bool {
     match source {
-        Expression::Const(Value::Seq(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
+        Expression::Const(Value::Sequence(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
         Expression::Const(Value::Set(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
         _ => false,
     }
@@ -339,8 +339,8 @@ impl Term {
             Expression::Apply(Operator::Safe, arguments) => {
                 Self::bounded(Bound::Safe, arguments, fields)
             }
-            Expression::Apply(Operator::Fit(ty), arguments) => {
-                Self::bounded(Bound::Fit(*ty), arguments, fields)
+            Expression::Apply(Operator::Fit(value_type), arguments) => {
+                Self::bounded(Bound::Fit(*value_type), arguments, fields)
             }
             _ => None,
         }
@@ -886,7 +886,9 @@ impl Put {
             Expression::Apply(Operator::Safe, arguments) if into.within(Bound::Safe) => {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
-            Expression::Apply(Operator::Fit(ty), arguments) if into.within(Bound::Fit(*ty)) => {
+            Expression::Apply(Operator::Fit(value_type), arguments)
+                if into.within(Bound::Fit(*value_type)) =>
+            {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
             Expression::Apply(Operator::Math(Math::Add), arguments) => match arguments.as_slice() {
@@ -999,7 +1001,7 @@ fn given(expression: &Expression, inputs: &[(usize, Value)]) -> Expression {
         Expression::Get(inner, name) => Expression::Get(boxed(inner), *name),
         Expression::With(base, changes) => Expression::With(boxed(base), named(changes)),
         Expression::SetOf(items) => Expression::SetOf(each(items)),
-        Expression::SeqOf(items) => Expression::SeqOf(each(items)),
+        Expression::SequenceOf(items) => Expression::SequenceOf(each(items)),
         Expression::MapOf(entries) => Expression::MapOf(
             entries
                 .iter()

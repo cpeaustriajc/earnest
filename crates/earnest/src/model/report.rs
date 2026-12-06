@@ -1,11 +1,11 @@
-use super::{Map, Queue, Request, Retry, Seq, Set, Timer, Walk};
+use super::{Map, Queue, Request, Retry, Sequence, Set, Timer, Walk};
 
 /// A value as the text output of `earnest verify` prints it in the input of a step.
 ///
 /// A text and an enum variant are in quotes, a number and a boolean are as they are, `None` is
 /// `null`, a `Some` is the value inside it, and a record is `{name: value}` in the order of the
 /// field names. A [`Set`](super::Set) is `{a, b}` and a [`Map`](super::Map) is `{k -> v}` in
-/// the order of [`Walk`](super::Walk), a [`Seq`](super::Seq) or a [`Queue`](super::Queue) is
+/// the order of [`Walk`](super::Walk), a [`Sequence`](super::Sequence) or a [`Queue`](super::Queue) is
 /// `[a, b]`, a [`Timer`](super::Timer) or a [`Request`](super::Request) is its stage as a text,
 /// and a [`Retry`](super::Retry) is its attempts. It is the text of the checker's report, so a
 /// test can compare what it prints for a state with what `earnest verify` prints.
@@ -102,7 +102,7 @@ impl<K: Walk + Clone + Report, V: Clone + Report> Report for Map<K, V> {
     }
 }
 
-impl<T: Report, const MAX: usize> Report for Seq<T, MAX> {
+impl<T: Report, const MAX: usize> Report for Sequence<T, MAX> {
     fn report(&self) -> String {
         listed("[", self.walked().map(Report::report), "]")
     }

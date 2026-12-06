@@ -1,5 +1,5 @@
 use crate::code;
-use crate::json::{Def, Entry, Expression as Quint};
+use crate::json::{Definition, Entry, Expression as Quint};
 use crate::reach::variables_reached;
 use crate::reader::{Read, Reader, Refusal, refusal};
 use crate::spans::{Span, items, member, text_of, whole, without};
@@ -21,9 +21,9 @@ const QUALIFIED: &str = "::";
 /// invariants alone mean.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Labelled {
-    /// The `val` that labels a state, as the check sees it: `stage` or `S::stage`.
+    /// The `value` that labels a state, as the check sees it: `stage` or `S::stage`.
     pub state: Option<String>,
-    /// The `val` that labels the box a state is drawn in.
+    /// The `value` that labels the box a state is drawn in.
     pub group: Option<String>,
 }
 
@@ -65,13 +65,13 @@ fn invariants(source: &str) -> Option<(Vec<Span>, usize, Vec<Span>)> {
             == Some(INVARIANTS.to_owned())
     })?;
     let expression = member(source, *declarations.get(at)?, "expr")?;
-    let args = items(source, member(source, expression, "args")?)?;
-    Some((declarations, at, args))
+    let arguments = items(source, member(source, expression, "args")?)?;
+    Some((declarations, at, arguments))
 }
 
-fn cut(declarations: &[Span], at: usize, (args, kept): (&[Span], usize)) -> Option<Span> {
+fn cut(declarations: &[Span], at: usize, (arguments, kept): (&[Span], usize)) -> Option<Span> {
     if let Some(last_kept) = kept.checked_sub(1) {
-        return Some((args.get(last_kept)?.1, args.last()?.1));
+        return Some((arguments.get(last_kept)?.1, arguments.last()?.1));
     }
     let own = *declarations.get(at)?;
     match (at.checked_sub(1), declarations.get(at.saturating_add(1))) {
@@ -100,20 +100,20 @@ pub fn split_views(source: &str, labelled: &Labelled) -> Option<(String, Views)>
     if wanted.is_empty() {
         return Some((source.to_owned(), Views::default()));
     }
-    let (declarations, at, args) = invariants(source)?;
-    let kept = args.len().checked_sub(wanted.len())?;
+    let (declarations, at, arguments) = invariants(source)?;
+    let kept = arguments.len().checked_sub(wanted.len())?;
     let mut compiled = Vec::with_capacity(wanted.len());
-    for (span, seen) in args.get(kept..)?.iter().zip(&wanted) {
+    for (span, seen) in arguments.get(kept..)?.iter().zip(&wanted) {
         compiled.push(equal_to_itself(source, *span, seen)?);
     }
-    let text = without(source, cut(&declarations, at, (&args, kept))?)?;
+    let text = without(source, cut(&declarations, at, (&arguments, kept))?)?;
     let mut compiled = compiled.into_iter();
     let state = labelled.state.as_ref().and_then(|_| compiled.next());
     let group = labelled.group.as_ref().and_then(|_| compiled.next());
     Some((text, Views { state, group }))
 }
 
-fn unheld(view: &Def, variable: &str, reader: &Reader<'_>) -> Refusal {
+fn unheld(view: &Definition, variable: &str, reader: &Reader<'_>) -> Refusal {
     let shown = reader.short(&view.name);
     refusal(
         &format!("`{shown}`"),
@@ -127,7 +127,7 @@ fn unheld(view: &Def, variable: &str, reader: &Reader<'_>) -> Refusal {
     .within(&view.name)
 }
 
-fn unread(reader: &Reader<'_>, view: &Def, refused: &Refusal) -> Refusal {
+fn unread(reader: &Reader<'_>, view: &Definition, refused: &Refusal) -> Refusal {
     let shown = reader.short(&view.name);
     let why = if refused.why.starts_with(&refused.feature) {
         refused.why.clone()
@@ -145,20 +145,26 @@ fn unread(reader: &Reader<'_>, view: &Def, refused: &Refusal) -> Refusal {
     .within(&view.name)
 }
 
-pub(crate) fn found<'a>(defs: &HashMap<u64, &'a Def>, name: Option<&str>) -> Option<&'a Def> {
+pub(crate) fn found<'a>(
+    definitions: &HashMap<u64, &'a Definition>,
+    name: Option<&str>,
+) -> Option<&'a Definition> {
     let name = name?;
-    defs.values().find(|def| def.name == name).copied()
+    definitions
+        .values()
+        .find(|definition| definition.name == name)
+        .copied()
 }
 
 pub(crate) fn unheld_variables(
     reader: &Reader<'_>,
-    (table, defs): (&HashMap<String, Entry>, &HashMap<u64, &Def>),
-    views: &[&Def],
+    (table, definitions): (&HashMap<String, Entry>, &HashMap<u64, &Definition>),
+    views: &[&Definition],
     (searched, names): (&[u64], &HashMap<u64, &str>),
 ) -> Vec<Refusal> {
     let mut refused = Vec::new();
     for view in views {
-        let reached = variables_reached(table, defs, &[&view.expression]);
+        let reached = variables_reached(table, definitions, &[&view.expression]);
         if let Some(outside) = reached.iter().find(|id| !searched.contains(id)) {
             let variable = names.get(outside).copied().unwrap_or("a variable");
             refused.push(unheld(view, &reader.short(variable), reader));
@@ -167,7 +173,7 @@ pub(crate) fn unheld_variables(
     refused
 }
 
-pub(crate) fn label<'a>(reader: &mut Reader<'a>, view: &'a Def) -> Read<Label> {
+pub(crate) fn label<'a>(reader: &mut Reader<'a>, view: &'a Definition) -> Read<Label> {
     view.name.clone_into(&mut reader.within);
     let shown = match &view.expression {
         Quint::Lambda { .. } => None,

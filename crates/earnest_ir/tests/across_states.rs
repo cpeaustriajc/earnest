@@ -28,7 +28,7 @@ fn math(math: Math, left: Expression, right: Expression) -> Expression {
 
 fn fold_of(source: Expression, scale: Expression) -> Expression {
     Expression::Fold {
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         source: Box::new(source),
         start: Box::new(int(0)),
         total: TOTAL,
@@ -42,7 +42,7 @@ fn fold_of(source: Expression, scale: Expression) -> Expression {
 }
 
 fn list(items: &[i64]) -> Value {
-    Value::seq(items.iter().copied().map(Value::Int).collect())
+    Value::sequence(items.iter().copied().map(Value::Int).collect())
 }
 
 fn groups() -> Vec<(Vec<Expression>, Vec<usize>)> {
@@ -211,7 +211,7 @@ fn an_answer_read_back_from_an_earlier_state_notes_a_number_beyond_32_bits_again
 
 #[test]
 fn a_part_that_faulted_in_one_state_faults_again_in_the_next() {
-    let broken = Value::seq(vec![Value::Int(1), Value::Null]);
+    let broken = Value::sequence(vec![Value::Int(1), Value::Null]);
     let right = list(&[4, 5]);
     each_state_alike(&[
         (vec![broken.clone(), right.clone(), Value::Int(2)], [2, 2]),

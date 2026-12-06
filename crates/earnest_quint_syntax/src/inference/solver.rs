@@ -188,20 +188,20 @@ fn unified_once(context: &Context, first: &Value, second: &Value) -> Step {
     } else if second_kind == "var" {
         bind_type(second.str("name"), first).map_err(|message| leaf(&location, &message))
     } else if first_kind == "oper" && second_kind == "oper" {
-        let (first_args, second_args) = (first.items("args"), second.items("args"));
-        if first_args.len() != second_args.len() {
+        let (first_arguments, second_arguments) = (first.items("args"), second.items("args"));
+        if first_arguments.len() != second_arguments.len() {
             return Step::Done(Err(leaf(
                 &location,
                 &format!(
                     "Expected {} arguments, got {}",
-                    first_args.len(),
-                    second_args.len()
+                    first_arguments.len(),
+                    second_arguments.len()
                 ),
             )));
         }
-        let mut firsts = first_args.to_vec();
+        let mut firsts = first_arguments.to_vec();
         firsts.push(first.get("res").clone());
-        let mut seconds = second_args.to_vec();
+        let mut seconds = second_arguments.to_vec();
         seconds.push(second.get("res").clone());
         chain(context, &firsts, &seconds).map_err(|error| tree(&location, Failure::Tree(error)))
     } else if (first_kind == "set" && second_kind == "set")

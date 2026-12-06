@@ -3,8 +3,8 @@ mod chain;
 mod cond;
 mod number;
 mod packed;
+mod prepared_value;
 mod shared;
-mod val;
 
 use crate::eval::as_bool;
 use crate::{Expression, Fault, Frame};
@@ -12,9 +12,9 @@ use cond::Cond;
 use earnest_value::Value;
 use number::Stop;
 pub use packed::{Coding, PackedTest, PackedUpdate, Slot};
+use prepared_value::PreparedValue;
 use shared::Shared;
 use std::fmt;
-use val::Val;
 
 /// The value of a [`Code`] for a caller that keeps only numbers and booleans, from
 /// [`Code::scalar`].
@@ -48,13 +48,13 @@ pub struct Code {
 #[derive(Clone)]
 enum Form {
     Test(Cond),
-    Value(Val),
+    Value(PreparedValue),
 }
 
 impl Form {
     fn of(run: &Expression, shared: &Shared) -> Self {
-        match Val::of(run, shared) {
-            Val::Cond(test) => Self::Test(test),
+        match PreparedValue::of(run, shared) {
+            PreparedValue::Cond(test) => Self::Test(test),
             value => Self::Value(value),
         }
     }
@@ -208,7 +208,7 @@ impl Code {
     /// A [`Fault`] when the expression has no value in this state.
     pub fn eval(&self, frame: &mut Frame<'_>) -> Result<Value, Fault> {
         let found = match &self.form {
-            Form::Value(Val::Number(number)) => {
+            Form::Value(PreparedValue::Number(number)) => {
                 number.eval(frame).map(Value::Int).map_err(Stop::fault)
             }
             Form::Value(other) => other.eval(frame),
@@ -232,7 +232,7 @@ impl Code {
     #[inline]
     pub fn scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
         match &self.form {
-            Form::Value(Val::Number(number)) if !self.any_size => {
+            Form::Value(PreparedValue::Number(number)) if !self.any_size => {
                 number.rest(frame).map(Scalar::Int).map_err(Stop::fault)
             }
             _ => self.other_scalar(frame),
@@ -242,7 +242,7 @@ impl Code {
     #[inline(never)]
     fn other_scalar(&self, frame: &mut Frame<'_>) -> Result<Scalar, Fault> {
         let found = match &self.form {
-            Form::Value(Val::Number(number)) => {
+            Form::Value(PreparedValue::Number(number)) => {
                 number.rest(frame).map(Scalar::Int).map_err(Stop::fault)
             }
             Form::Test(cond) => cond.eval(frame).map(Scalar::Bool),

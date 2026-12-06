@@ -1,5 +1,5 @@
 use crate::build::{Sketch, both, boxed, either, input, int, null, one, two, yes};
-use earnest_ir::{Expression, Math, Operator, Order, SeqOperator, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Order, SequenceOperator, Shelf, Sweep};
 use earnest_tla::{Files, Invariants};
 use earnest_value::{Domain, Value};
 
@@ -85,13 +85,13 @@ fn a_queue_of_two_letters_is_this_module() {
     let card = sketch.text("Card");
     let inbox = sketch.field(
         "inbox",
-        Domain::Seq {
+        Domain::Sequence {
             item: boxed(letters.clone()),
             max: 2,
         },
-        vec![Value::seq(Vec::new())],
+        vec![Value::sequence(Vec::new())],
     );
-    let size = one(Operator::Seq(SeqOperator::Size), &inbox);
+    let size = one(Operator::Sequence(SequenceOperator::Size), &inbox);
     let full = two(Operator::Order(Order::GreaterOrEqual), &size, int(2));
     let empty = two(Operator::Equal, &size, int(0));
     sketch.action_with(
@@ -101,7 +101,7 @@ fn a_queue_of_two_letters_is_this_module() {
         &[(
             &inbox,
             two(
-                Operator::Seq(SeqOperator::Push),
+                Operator::Sequence(SequenceOperator::Push),
                 &inbox,
                 Expression::Local(0),
             ),
@@ -110,11 +110,14 @@ fn a_queue_of_two_letters_is_this_module() {
     sketch.action(
         "read",
         one(Operator::Not, &empty),
-        &[(&inbox, one(Operator::Seq(SeqOperator::Shift), &inbox))],
+        &[(
+            &inbox,
+            one(Operator::Sequence(SequenceOperator::Shift), &inbox),
+        )],
     );
     let a_card = Expression::Sweep {
         sweep: Sweep::Some,
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         slot: 0,
         source: Box::new(inbox.clone()),
         body: Box::new(two(

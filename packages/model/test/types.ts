@@ -9,7 +9,7 @@ import {
   type RequestValue,
   type RetryValue,
   type Rule,
-  type SeqValue,
+  type SequenceValue,
   type SetValue,
   type TimerValue,
   type View,
@@ -116,7 +116,7 @@ const Everything = m.model("Everything", {
   point: Point,
   seen: m.set(Owner),
   scores: m.map(Owner, m.int(0, 1)),
-  history: m.seq(Owner, { max: 2 }),
+  history: m.sequence(Owner, { max: 2 }),
   inbox: m.queue(Owner, { capacity: 2 }),
   door: m.lock(),
   desk: m.lock(Owner),
@@ -162,7 +162,7 @@ export type Proofs = [
         readonly point: { readonly x: number; readonly tag: 1 | 2 | 3 };
         readonly seen: SetValue<"ann" | "bob">;
         readonly scores: MapValue<"ann" | "bob", number>;
-        readonly history: SeqValue<"ann" | "bob">;
+        readonly history: SequenceValue<"ann" | "bob">;
         readonly inbox: QueueValue<"ann" | "bob">;
         readonly door: LockValue;
         readonly desk: OwnedLockValue<"ann" | "bob">;
@@ -200,18 +200,18 @@ export type Proofs = [
   Holds<Accepts<Parameters<typeof InitialOfLetters>[0], "a">>,
   Holds<Rejects<Parameters<typeof InitialOfLetters>[0], "c">>,
   Holds<Rejects<Parameters<typeof InitialOfLetters>[0], null>>,
-  Holds<Accepts<Parameters<typeof InitialOfQueue>[0], SeqValue<"a" | "b">>>,
+  Holds<Accepts<Parameters<typeof InitialOfQueue>[0], SequenceValue<"a" | "b">>>,
   Holds<Rejects<Parameters<typeof InitialOfQueue>[0], SetValue<"a" | "b">>>,
 
   Holds<Rejects<Parameters<SetValue<"a" | "b">["has"]>[0], "c">>,
-  Holds<Rejects<Parameters<SeqValue<"a" | "b">["push"]>[0], 1>>,
+  Holds<Rejects<Parameters<SequenceValue<"a" | "b">["push"]>[0], 1>>,
   Holds<Rejects<Parameters<MapValue<"a" | "b", number>["set"]>[1], "one">>,
   Holds<Rejects<Parameters<OwnedLockValue<"ann" | "bob">["acquire"]>[0], "cat">>,
-  Holds<Rejects<SetValue<"a" | "b">, SeqValue<"a" | "b">>>,
+  Holds<Rejects<SetValue<"a" | "b">, SequenceValue<"a" | "b">>>,
   Holds<Rejects<SetValue<"a" | "b">, SetValue<"c">>>,
   Holds<Rejects<LockValue, TimerValue>>,
   Holds<Same<ReturnType<MapValue<"a", number>["get"]>, number | null>>,
-  Holds<Same<SeqValue<"a">["first"], "a" | null>>,
+  Holds<Same<SequenceValue<"a">["first"], "a" | null>>,
   Holds<Same<QueueValue<"a">["head"], "a" | null>>,
   Holds<Same<OwnedLockValue<"ann">["holder"], "ann" | null>>,
 

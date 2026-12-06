@@ -6,7 +6,7 @@ use crate::eval::{
     wrong_or_null,
 };
 use crate::{
-    Expression, Fault, Frame, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, Fault, Frame, MapOperator, Operator, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Symbol, Value};
 use std::sync::Arc;
@@ -55,7 +55,7 @@ pub(super) struct Binding<T> {
     slot: usize,
     unit: u64,
     keeps: bool,
-    value: Arc<Val>,
+    value: Arc<PreparedValue>,
     recalled_by: Option<Recall>,
     pub(super) body: T,
 }
@@ -109,7 +109,7 @@ pub(super) struct Sweeping {
     shelf: Shelf,
     slot: usize,
     unit: u64,
-    source: Val,
+    source: PreparedValue,
     body: Cond,
 }
 
@@ -119,9 +119,9 @@ pub(super) struct Carrying {
     total: usize,
     item: usize,
     unit: u64,
-    source: Val,
-    start: Val,
-    body: Val,
+    source: PreparedValue,
+    start: PreparedValue,
+    body: PreparedValue,
 }
 
 #[derive(Clone, Debug)]
@@ -129,20 +129,20 @@ pub(super) struct Growing {
     shelf: Shelf,
     item: usize,
     unit: u64,
-    source: Val,
-    start: Val,
+    source: PreparedValue,
+    start: PreparedValue,
     step: Step,
 }
 
 #[derive(Clone, Debug)]
 enum Step {
-    Add(Val),
-    Push(Val),
-    Put(Val, Val),
+    Add(PreparedValue),
+    Push(PreparedValue),
+    Put(PreparedValue, PreparedValue),
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum Val {
+pub(super) enum PreparedValue {
     Const(Value),
     Read(Place),
     Number(Number),
@@ -154,29 +154,32 @@ pub(super) enum Val {
     With(Box<Self>, Box<[(Symbol, Self)]>),
     Apply(Operator, Box<[Self]>),
     SetOf(Box<[Self]>),
-    SeqOf(Box<[Self]>),
+    SequenceOf(Box<[Self]>),
     MapOf(Box<[(Self, Self)]>),
     Sweep(Box<Sweeping>),
     Fold(Box<Carrying>),
     Grow(Box<Growing>),
 }
 
-fn all_of(items: &[Expression], shared: &Shared) -> Box<[Val]> {
-    items.iter().map(|item| Val::of(item, shared)).collect()
-}
-
-fn constants(items: &[Val]) -> Option<Vec<Value>> {
-    items.iter().map(Val::constant).collect()
-}
-
-fn all_named(fields: &[(Symbol, Expression)], shared: &Shared) -> Box<[(Symbol, Val)]> {
-    fields
+fn all_of(items: &[Expression], shared: &Shared) -> Box<[PreparedValue]> {
+    items
         .iter()
-        .map(|(name, inner)| (*name, Val::of(inner, shared)))
+        .map(|item| PreparedValue::of(item, shared))
         .collect()
 }
 
-impl Val {
+fn constants(items: &[PreparedValue]) -> Option<Vec<Value>> {
+    items.iter().map(PreparedValue::constant).collect()
+}
+
+fn all_named(fields: &[(Symbol, Expression)], shared: &Shared) -> Box<[(Symbol, PreparedValue)]> {
+    fields
+        .iter()
+        .map(|(name, inner)| (*name, PreparedValue::of(inner, shared)))
+        .collect()
+}
+
+impl PreparedValue {
     pub(super) fn of(expression: &Expression, shared: &Shared) -> Self {
         let expression = expression.plain();
         match expression {
@@ -216,9 +219,11 @@ impl Val {
                     Self::Const(Value::set(built.into_iter().collect()))
                 })
             }
-            Expression::SeqOf(items) => {
+            Expression::SequenceOf(items) => {
                 let items = all_of(items, shared);
-                constants(&items).map_or(Self::SeqOf(items), |built| Self::Const(Value::seq(built)))
+                constants(&items).map_or(Self::SequenceOf(items), |built| {
+                    Self::Const(Value::sequence(built))
+                })
             }
             Expression::MapOf(entries) => {
                 let entries: Box<[(Self, Self)]> = entries
@@ -331,7 +336,7 @@ impl Val {
             Self::SetOf(items) => Ok(Value::set(
                 each(items, frame, Self::eval)?.into_iter().collect(),
             )),
-            Self::SeqOf(items) => Ok(Value::seq(each(items, frame, Self::eval)?)),
+            Self::SequenceOf(items) => Ok(Value::sequence(each(items, frame, Self::eval)?)),
             Self::MapOf(entries) => mapped(entries, frame, Self::eval),
             Self::Sweep(sweeping) => {
                 let test = Test {
@@ -372,13 +377,16 @@ impl Step {
             return None;
         }
         match (operator, rest) {
-            (Operator::Set(SetOperator::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
-            (Operator::Seq(SeqOperator::Push), [pushed]) => {
-                Some(Self::Push(Val::of(pushed, shared)))
+            (Operator::Set(SetOperator::Add), [added]) => {
+                Some(Self::Add(PreparedValue::of(added, shared)))
             }
-            (Operator::Map(MapOperator::Set), [key, value]) => {
-                Some(Self::Put(Val::of(key, shared), Val::of(value, shared)))
+            (Operator::Sequence(SequenceOperator::Push), [pushed]) => {
+                Some(Self::Push(PreparedValue::of(pushed, shared)))
             }
+            (Operator::Map(MapOperator::Set), [key, value]) => Some(Self::Put(
+                PreparedValue::of(key, shared),
+                PreparedValue::of(value, shared),
+            )),
             _ => None,
         }
     }
@@ -395,7 +403,7 @@ impl Step {
             Self::Push(pushed) => {
                 let pushed = pushed.eval(frame)?;
                 match so_far {
-                    Value::Seq(items) => Arc::make_mut(items).push(pushed),
+                    Value::Sequence(items) => Arc::make_mut(items).push(pushed),
                     other => return Err(wrong_or_null(other)),
                 }
             }
@@ -419,7 +427,9 @@ impl Growing {
         let mut so_far = self.start.eval(frame)?;
         match (self.shelf, &collection) {
             (Shelf::Set, Value::Set(items)) => self.through(items.iter(), &mut so_far, frame)?,
-            (Shelf::Seq, Value::Seq(items)) => self.through(items.iter(), &mut so_far, frame)?,
+            (Shelf::Sequence, Value::Sequence(items)) => {
+                self.through(items.iter(), &mut so_far, frame)?;
+            }
             (_, other) => return Err(wrong_or_null(other)),
         }
         Ok(so_far)

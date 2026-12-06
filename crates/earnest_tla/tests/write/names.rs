@@ -1,5 +1,5 @@
 use crate::build::{Sketch, bind, body_of, helpers_of, input, int, no, one, two, yes};
-use earnest_ir::{Expression, Math, Operator, Order, SeqOperator, Shelf, Sweep};
+use earnest_ir::{Expression, Math, Operator, Order, SequenceOperator, Shelf, Sweep};
 use earnest_value::{Domain, Value};
 
 fn small() -> Domain {
@@ -69,15 +69,18 @@ fn two_fields_that_spell_the_same_in_the_language_stay_two_variables() {
 #[test]
 fn a_helper_parameter_steps_aside_for_a_field_with_its_name() {
     let mut sketch = Sketch::new("Shadow");
-    let seq = sketch.field(
+    let sequence = sketch.field(
         "seq",
-        Domain::Seq {
+        Domain::Sequence {
             item: Box::new(small()),
             max: 2,
         },
-        vec![Value::seq(Vec::new())],
+        vec![Value::sequence(Vec::new())],
     );
-    sketch.rule("shorter", one(Operator::Seq(SeqOperator::Shift), &seq));
+    sketch.rule(
+        "shorter",
+        one(Operator::Sequence(SequenceOperator::Shift), &sequence),
+    );
     let module = sketch.written().module;
     assert_eq!(
         helpers_of(&module),
@@ -115,9 +118,9 @@ fn an_input_or_a_local_named_like_a_field_gets_a_number() {
     );
     let kept = Expression::Sweep {
         sweep: Sweep::Filter,
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         slot: 0,
-        source: Box::new(Expression::SeqOf(vec![int(1)])),
+        source: Box::new(Expression::SequenceOf(vec![int(1)])),
         body: Box::new(two(
             Operator::Order(Order::Less),
             &Expression::Local(0),

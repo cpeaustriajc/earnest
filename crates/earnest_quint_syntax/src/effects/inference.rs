@@ -408,11 +408,11 @@ impl<'a> Inferrer<'a> {
         }
         self.location = Location::Applying(expression);
         let arguments = items(expression, "args");
-        let mut params = Vec::new();
+        let mut parameters = Vec::new();
         let mut failures = Vec::new();
         for argument in arguments {
             match self.fetch(id_of(argument))? {
-                Ok(scheme) => params.push(self.new_instance(&scheme)),
+                Ok(scheme) => parameters.push(self.new_instance(&scheme)),
                 Err(tree) => failures.push(tree),
             }
         }
@@ -420,7 +420,7 @@ impl<'a> Inferrer<'a> {
         let arrow = if failures.is_empty() {
             Ok(apply(
                 &self.substitutions,
-                &Effect::Arrow(params.clone(), Box::new(result.clone())),
+                &Effect::Arrow(parameters.clone(), Box::new(result.clone())),
             ))
         } else {
             Err(failures)
@@ -442,8 +442,8 @@ impl<'a> Inferrer<'a> {
             Ok(found) => {
                 let composed = compose(&self.substitutions, &found);
                 self.substitutions.clone_from(&composed);
-                for (param, argument) in params.iter().zip(arguments) {
-                    let effect = apply(&composed, param);
+                for (parameter, argument) in parameters.iter().zip(arguments) {
+                    let effect = apply(&composed, parameter);
                     self.add(id_of(argument), Ok(Scheme::plain(effect)));
                 }
                 self.add_bindings_to_free_names(&composed);
@@ -471,15 +471,18 @@ impl<'a> Inferrer<'a> {
 
     fn enter_lambda(&mut self, lambda: &Json) {
         let mut names = self.current_free();
-        for param in items(lambda, "params") {
-            let name = text(param, "name");
+        for parameter in items(lambda, "params") {
+            let name = text(parameter, "name");
             let variable: Rc<str> = if name == "_" {
                 self.fresh_effect()
             } else {
-                format!("e_{name}_{}", id_of(param)).into()
+                format!("e_{name}_{}", id_of(parameter)).into()
             };
             names.effects.add(&variable);
-            self.add(id_of(param), Ok(Scheme::plain(Effect::Variable(variable))));
+            self.add(
+                id_of(parameter),
+                Ok(Scheme::plain(Effect::Variable(variable))),
+            );
         }
         self.free.push(names);
     }
@@ -491,17 +494,17 @@ impl<'a> Inferrer<'a> {
         let substitutions = self.substitutions.clone();
         self.add_bindings_to_free_names(&substitutions);
         let body = self.fetch(lambda.get("expr").map_or(0, id_of))?;
-        let mut params = Vec::new();
+        let mut parameters = Vec::new();
         let mut failures = Vec::new();
-        for param in items(lambda, "params") {
-            let id = id_of(param);
+        for parameter in items(lambda, "params") {
+            let id = id_of(parameter);
             let fetched = self.fetch(id)?.map(|scheme| {
                 let effect = self.new_instance(&scheme);
                 apply(&self.substitutions, &effect)
             });
             self.add(id, fetched.clone().map(Scheme::plain));
             match fetched {
-                Ok(effect) => params.push(effect),
+                Ok(effect) => parameters.push(effect),
                 Err(tree) => failures.push(tree),
             }
         }
@@ -518,7 +521,7 @@ impl<'a> Inferrer<'a> {
                         effect_text(&scheme.effect)
                     )));
                 }
-                let arrow = Effect::Arrow(params, Box::new(scheme.effect));
+                let arrow = Effect::Arrow(parameters, Box::new(scheme.effect));
                 let effect = apply(&self.substitutions, &apply(&Vec::new(), &arrow));
                 if let Effect::Arrow(_, result) = &effect
                     && matches!(**result, Effect::Arrow(..))

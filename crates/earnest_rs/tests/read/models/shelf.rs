@@ -1,4 +1,4 @@
-use earnest::model::{Domain, Model, Seq, model, require};
+use earnest::model::{Domain, Model, Sequence, model, require};
 
 const TOP: u8 = 3;
 
@@ -21,7 +21,7 @@ struct Shelf {
     #[range(0, TOP)]
     #[initial(0)]
     count: u8,
-    books: Seq<Cover, 2>,
+    books: Sequence<Cover, 2>,
 }
 
 #[model]

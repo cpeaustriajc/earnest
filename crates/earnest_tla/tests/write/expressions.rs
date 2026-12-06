@@ -4,7 +4,7 @@ use crate::build::{
 };
 use crate::operators::{Stage, stage};
 use earnest_ir::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Domain, Value};
 
@@ -72,9 +72,10 @@ fn a_text_value_is_a_string_with_its_quotes_and_backslashes_escaped() {
 #[test]
 fn a_constant_collection_is_written_item_by_item() {
     assert_eq!(
-        stage()
-            .sketch
-            .shown(constant(Value::seq(vec![Value::Int(1), Value::Int(2)]))),
+        stage().sketch.shown(constant(Value::sequence(vec![
+            Value::Int(1),
+            Value::Int(2)
+        ]))),
         "<<1, 2>>"
     );
     assert_eq!(
@@ -85,7 +86,7 @@ fn a_constant_collection_is_written_item_by_item() {
     );
     assert_eq!(stage().sketch.shown(constant(set_value(Vec::new()))), "{}");
     assert_eq!(
-        stage().sketch.shown(constant(Value::seq(Vec::new()))),
+        stage().sketch.shown(constant(Value::sequence(Vec::new()))),
         "<<>>"
     );
 }
@@ -149,21 +150,21 @@ fn a_constant_set_that_holds_null_wraps_its_present_values() {
 
 #[test]
 fn a_tuple_in_a_tuple_keeps_its_brackets_apart() {
-    let nested = Value::seq(vec![
-        Value::seq(vec![Value::Int(1)]),
-        Value::seq(vec![Value::Int(2)]),
+    let nested = Value::sequence(vec![
+        Value::sequence(vec![Value::Int(1)]),
+        Value::sequence(vec![Value::Int(2)]),
     ]);
     assert_eq!(stage().sketch.shown(constant(nested)), "<< <<1>>, <<2>> >>");
     assert_eq!(
         stage()
             .sketch
-            .shown(one(Operator::SomeOf, &Expression::SeqOf(Vec::new()))),
+            .shown(one(Operator::SomeOf, &Expression::SequenceOf(Vec::new()))),
         "<< <<>> >>"
     );
     assert_eq!(
         stage()
             .sketch
-            .shown(Expression::SeqOf(vec![one(Operator::SomeOf, &int(1))])),
+            .shown(Expression::SequenceOf(vec![one(Operator::SomeOf, &int(1))])),
         "<< <<1>> >>"
     );
 }
@@ -355,11 +356,14 @@ fn collections_are_written_item_by_item() {
     assert_eq!(
         second
             .sketch
-            .shown(Expression::SeqOf(vec![second.number, int(1)])),
+            .shown(Expression::SequenceOf(vec![second.number, int(1)])),
         "<<n, 1>>"
     );
     assert_eq!(stage().sketch.shown(Expression::SetOf(Vec::new())), "{}");
-    assert_eq!(stage().sketch.shown(Expression::SeqOf(Vec::new())), "<<>>");
+    assert_eq!(
+        stage().sketch.shown(Expression::SequenceOf(Vec::new())),
+        "<<>>"
+    );
 }
 
 #[test]
@@ -426,14 +430,14 @@ fn a_test_on_a_sequence_runs_over_the_set_of_its_items() {
     let mut stage = stage();
     let every = sweep(
         Sweep::Every,
-        Shelf::Seq,
+        Shelf::Sequence,
         0,
         &stage.line,
         below(&Expression::Local(0), 2),
     );
     let some = sweep(
         Sweep::Some,
-        Shelf::Seq,
+        Shelf::Sequence,
         0,
         &stage.line,
         below(&Expression::Local(0), 2),
@@ -460,7 +464,7 @@ fn a_filter_of_a_sequence_selects_with_a_named_test() {
     let mut stage = stage();
     let kept = sweep(
         Sweep::Filter,
-        Shelf::Seq,
+        Shelf::Sequence,
         0,
         &stage.line,
         below(&Expression::Local(0), 2),
@@ -477,7 +481,7 @@ fn a_filter_of_a_sequence_selects_with_a_named_test() {
 #[test]
 fn a_set_filtered_as_a_sequence_has_no_order_to_write() {
     let stage = stage();
-    let kept = sweep(Sweep::Filter, Shelf::Seq, 0, &stage.seen, yes());
+    let kept = sweep(Sweep::Filter, Shelf::Sequence, 0, &stage.seen, yes());
     assert_eq!(
         stage.sketch.shown(kept),
         "Fault(\"the TLA+ export does not know the order of a set filtered as a sequence\")"
@@ -530,35 +534,36 @@ fn a_test_over_every_value_of_an_optional_declaration_compares_like_with_like() 
 fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
     let first = stage();
     let present = two(Operator::Differ, &Expression::Local(0), null());
-    let kept = sweep(Sweep::Filter, Shelf::Seq, 0, &first.gaps, present);
+    let kept = sweep(Sweep::Filter, Shelf::Sequence, 0, &first.gaps, present);
     assert_eq!(
         first
             .sketch
-            .shown(one(Operator::Seq(SeqOperator::First), &kept)),
+            .shown(one(Operator::Sequence(SequenceOperator::First), &kept)),
         "SeqFirstOptional((LET Keep(item) == (item # <<>>) IN SelectSeq(gaps, Keep)))"
     );
     let second = stage();
     let pushed = two(
-        Operator::Seq(SeqOperator::Push),
-        &Expression::SeqOf(Vec::new()),
+        Operator::Sequence(SequenceOperator::Push),
+        &Expression::SequenceOf(Vec::new()),
         one(Operator::SomeOf, &second.number),
     );
     assert_eq!(
         second
             .sketch
-            .shown(one(Operator::Seq(SeqOperator::Last), &pushed)),
+            .shown(one(Operator::Sequence(SequenceOperator::Last), &pushed)),
         "SeqLastOptional(Append(<<>>, <<n>>))"
     );
     let third = stage();
     let either_one = choose(
         third.flag.clone(),
-        Expression::SeqOf(Vec::new()),
+        Expression::SequenceOf(Vec::new()),
         third.gaps.clone(),
     );
     assert_eq!(
-        third
-            .sketch
-            .shown(one(Operator::Seq(SeqOperator::First), &either_one)),
+        third.sketch.shown(one(
+            Operator::Sequence(SequenceOperator::First),
+            &either_one
+        )),
         "SeqFirstOptional((IF flag THEN <<>> ELSE gaps))"
     );
     let fourth = stage();
@@ -582,7 +587,7 @@ fn a_value_read_from_a_map_or_a_sequence_is_unwrapped_like_any_optional() {
         "MapGet(book, \"a\")[1]"
     );
     let second = stage();
-    let head = one(Operator::Seq(SeqOperator::First), &second.line);
+    let head = one(Operator::Sequence(SequenceOperator::First), &second.line);
     assert_eq!(
         second.sketch.shown(two(Operator::Differ, &head, null())),
         "(SeqFirst(line) # <<>>)"
@@ -616,7 +621,7 @@ fn the_lowered_form_of_each_library_primitive_is_written_from_the_same_parts() {
     let third = stage();
     let full = two(
         Operator::Order(Order::GreaterOrEqual),
-        &one(Operator::Seq(SeqOperator::Size), &third.line),
+        &one(Operator::Sequence(SequenceOperator::Size), &third.line),
         int(2),
     );
     assert_eq!(third.sketch.shown(full), "(Len(line) >= 2)");

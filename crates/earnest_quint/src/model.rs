@@ -1,6 +1,6 @@
 use crate::Runs as Chosen;
 use crate::code;
-use crate::json::{Compiled, Declaration, Def, Entry, Expression as Quint, Module};
+use crate::json::{Compiled, Declaration, Definition, Entry, Expression as Quint, Module};
 use crate::names::Short;
 use crate::notation::notation;
 use crate::reach::variables_reached;
@@ -93,8 +93,11 @@ pub(crate) fn assigned(path: &Path, fields: &[String], within: &str) -> Read<Vec
         .collect()
 }
 
-fn named<'a>(defs: &HashMap<u64, &'a Def>, name: &str) -> Option<&'a Def> {
-    defs.values().find(|def| def.name == name).copied()
+fn named<'a>(definitions: &HashMap<u64, &'a Definition>, name: &str) -> Option<&'a Definition> {
+    definitions
+        .values()
+        .find(|definition| definition.name == name)
+        .copied()
 }
 
 fn unsearched(name: &str) -> Vec<Refusal> {
@@ -277,34 +280,37 @@ fn invariant_name(conjunct: &Quint, position: usize) -> String {
     }
 }
 
-fn conjuncts_of<'a>(defs: &HashMap<u64, &'a Def>, name: &str) -> &'a [Quint] {
-    match named(defs, name).map(|def| &def.expression) {
-        Some(Quint::App { opcode, args, .. }) if opcode == "and" => args,
+fn conjuncts_of<'a>(definitions: &HashMap<u64, &'a Definition>, name: &str) -> &'a [Quint] {
+    match named(definitions, name).map(|definition| &definition.expression) {
+        Some(Quint::App {
+            opcode, arguments, ..
+        }) if opcode == "and" => arguments,
         Some(other) => std::slice::from_ref(other),
         None => &[],
     }
 }
 
-fn properties_listed(defs: &HashMap<u64, &Def>) -> Vec<String> {
-    let invariants = conjuncts_of(defs, INVARIANTS)
+fn properties_listed(definitions: &HashMap<u64, &Definition>) -> Vec<String> {
+    let invariants = conjuncts_of(definitions, INVARIANTS)
         .iter()
         .enumerate()
         .map(|(position, conjunct)| invariant_name(conjunct, position));
-    let temporal = conjuncts_of(defs, PROPERTIES)
-        .iter()
-        .filter_map(|conjunct| match conjunct {
-            Quint::Name { name, .. } => Some(name.clone()),
-            _ => None,
-        });
+    let temporal =
+        conjuncts_of(definitions, PROPERTIES)
+            .iter()
+            .filter_map(|conjunct| match conjunct {
+                Quint::Name { name, .. } => Some(name.clone()),
+                _ => None,
+            });
     invariants.chain(temporal).collect()
 }
 
 fn rules<'a>(
     reader: &mut Reader<'a>,
-    defs: &HashMap<u64, &'a Def>,
+    definitions: &HashMap<u64, &'a Definition>,
     refused: &mut Vec<Refusal>,
 ) -> Vec<Rule> {
-    let conjuncts = conjuncts_of(defs, INVARIANTS);
+    let conjuncts = conjuncts_of(definitions, INVARIANTS);
     let mut rules = Vec::with_capacity(conjuncts.len());
     for (position, conjunct) in conjuncts.iter().enumerate() {
         if reader.left.has_invariant(position) {
@@ -341,20 +347,20 @@ fn rules<'a>(
     rules
 }
 
-fn aliases<'a>(reader: &Reader<'a>, root: &'a Def) -> Vec<u64> {
+fn aliases<'a>(reader: &Reader<'a>, root: &'a Definition) -> Vec<u64> {
     let mut chain = vec![root.id];
-    let mut def = root;
-    while let Quint::Name { name, .. } = &def.expression
+    let mut definition = root;
+    while let Quint::Name { name, .. } = &definition.expression
         && let Some(found) = reader.top(name)
         && !chain.contains(&found.id)
     {
         chain.push(found.id);
-        def = found;
+        definition = found;
     }
     chain
 }
 
-fn unfolded<'a>(reader: &mut Reader<'a>, root: &'a Def) -> Read<Vec<Path>> {
+fn unfolded<'a>(reader: &mut Reader<'a>, root: &'a Definition) -> Read<Vec<Path>> {
     let chain = aliases(reader, root);
     reader.unnamed.extend(chain);
     reader.within.clone_from(&root.name);
@@ -393,7 +399,7 @@ type Parts = (
 
 fn stepped<'a>(
     reader: &mut Reader<'a>,
-    step: &'a Def,
+    step: &'a Definition,
     refused: &mut Vec<Refusal>,
 ) -> (Vec<Path>, Vec<String>) {
     let chain = aliases(reader, step);
@@ -421,12 +427,12 @@ fn stepped<'a>(
 fn parts<'a>(
     reader: &mut Reader<'a>,
     table: &'a HashMap<String, Entry>,
-    defs: &HashMap<u64, &'a Def>,
-    (init, step): (&'a Def, &'a Def),
+    definitions: &HashMap<u64, &'a Definition>,
+    (init, step): (&'a Definition, &'a Definition),
     names: &[String],
 ) -> Result<Parts, Vec<Refusal>> {
     let mut refused = Vec::new();
-    let rules = rules(reader, defs, &mut refused);
+    let rules = rules(reader, definitions, &mut refused);
     let searched_from = refused.len();
     reader.in_init = true;
     let starting = kept(unfolded(reader, init), &mut refused);
@@ -462,14 +468,15 @@ fn parts<'a>(
         parts.entry(name).or_default();
     }
     let step = Step {
-        defs: aliases(reader, step),
+        definitions: aliases(reader, step),
         parts: &parts,
         fields: names,
         paths: &stepping,
         starts: starts.as_deref().unwrap_or_default(),
     };
     let mut rules = rules;
-    let read = temporal(reader, table, defs, &step).map_err(|mut found| refused.append(&mut found));
+    let read =
+        temporal(reader, table, definitions, &step).map_err(|mut found| refused.append(&mut found));
     let (Some(starts), Ok(read), true) = (starts, read, refused.is_empty()) else {
         return Err(refused);
     };
@@ -491,7 +498,7 @@ fn parts<'a>(
 fn both<A, B>(
     first: Result<A, Vec<Refusal>>,
     second: Result<B, Vec<Refusal>>,
-    defs: &HashMap<u64, &Def>,
+    definitions: &HashMap<u64, &Definition>,
 ) -> Result<(A, B), Vec<Refusal>> {
     match (first, second) {
         (Ok(first), Ok(second)) => Ok((first, second)),
@@ -502,12 +509,12 @@ fn both<A, B>(
                 .chain(second.err())
                 .flatten()
                 .collect();
-            Err(listed(refused, defs))
+            Err(listed(refused, definitions))
         }
     }
 }
 
-fn listed(mut refused: Vec<Refusal>, defs: &HashMap<u64, &Def>) -> Vec<Refusal> {
+fn listed(mut refused: Vec<Refusal>, definitions: &HashMap<u64, &Definition>) -> Vec<Refusal> {
     let mut seen = HashSet::new();
     refused.retain(|each| {
         let within = each.id.is_none().then(|| each.within.clone());
@@ -517,7 +524,7 @@ fn listed(mut refused: Vec<Refusal>, defs: &HashMap<u64, &Def>) -> Vec<Refusal> 
         each.id
             .or_else(|| {
                 let within = each.within.as_deref()?;
-                named(defs, within).map(|def| def.id)
+                named(definitions, within).map(|definition| definition.id)
             })
             .unwrap_or(u64::MAX)
     });
@@ -566,11 +573,11 @@ fn written_twice(declarations: &[Declaration], main: &str) -> Option<Refusal> {
     })
 }
 
-fn defs_of(declarations: &[Declaration]) -> HashMap<u64, &Def> {
+fn definitions_of(declarations: &[Declaration]) -> HashMap<u64, &Definition> {
     declarations
         .iter()
         .filter_map(|declaration| match declaration {
-            Declaration::Def(def) => Some((def.id, def)),
+            Declaration::Definition(definition) => Some((definition.id, definition)),
             _ => None,
         })
         .collect()
@@ -580,7 +587,9 @@ fn runs_declared(declarations: &[Declaration]) -> Vec<&str> {
     declarations
         .iter()
         .filter_map(|declaration| match declaration {
-            Declaration::Def(def) if def.qualifier == "run" => Some(def.name.as_str()),
+            Declaration::Definition(definition) if definition.qualifier == "run" => {
+                Some(definition.name.as_str())
+            }
             _ => None,
         })
         .collect()
@@ -638,7 +647,7 @@ fn not_judged(compiled: &Compiled, left: &Pieces) -> Vec<String> {
     let listed = if left.search {
         main_module(compiled).map_or_else(
             |_| Vec::new(),
-            |module| properties_listed(&defs_of(&module.declarations)),
+            |module| properties_listed(&definitions_of(&module.declarations)),
         )
     } else {
         left.invariants
@@ -719,7 +728,7 @@ type Layout<'a> = (Vec<(u64, String, Domain)>, Vec<(Variable<'a>, String)>);
 
 fn layout<'a>(
     compiled: &Compiled,
-    defs: &HashMap<u64, &'a Def>,
+    definitions: &HashMap<u64, &'a Definition>,
     declarations: &'a [Declaration],
     wanted: Wanted,
 ) -> Layout<'a> {
@@ -728,10 +737,10 @@ fn layout<'a>(
     let checked: Vec<&Quint> = [INIT, STEP, INVARIANTS, PROPERTIES]
         .iter()
         .filter(|_| wanted == Wanted::Search)
-        .filter_map(|name| named(defs, name))
-        .map(|def| &def.expression)
+        .filter_map(|name| named(definitions, name))
+        .map(|definition| &definition.expression)
         .collect();
-    let reached = variables_reached(&compiled.table, defs, &checked);
+    let reached = variables_reached(&compiled.table, definitions, &checked);
     let every = every_variable
         .iter()
         .map(|each| (each.id, short_fields.name(each.name), each.domain.clone()))
@@ -747,18 +756,19 @@ fn layout<'a>(
     (every, searched)
 }
 
-type Searched<'a> = Option<(&'a Def, &'a Def)>;
+type Searched<'a> = Option<(&'a Definition, &'a Definition)>;
 
 fn search_of<'a>(
-    defs: &HashMap<u64, &'a Def>,
+    definitions: &HashMap<u64, &'a Definition>,
     (runs, wanted): (&Chosen, Wanted),
 ) -> Result<Searched<'a>, Vec<Refusal>> {
-    match (named(defs, INIT), named(defs, STEP)) {
+    match (named(definitions, INIT), named(definitions, STEP)) {
         _ if wanted == Wanted::Runs => Ok(None),
         (Some(init), Some(step)) => Ok(Some((init, step))),
         (init, _) => {
             let absent = if init.is_none() { INIT } else { STEP };
-            if named(defs, INVARIANTS).is_some() || named(defs, PROPERTIES).is_some() {
+            if named(definitions, INVARIANTS).is_some() || named(definitions, PROPERTIES).is_some()
+            {
                 return Err(unsearched(absent));
             }
             if matches!(runs, Chosen::None) {
@@ -808,12 +818,15 @@ fn assumed<'a>(reader: &mut Reader<'a>, declarations: &'a [Declaration]) -> Read
     Ok(())
 }
 
-type Labels<'a> = (Option<&'a Def>, Option<&'a Def>);
+type Labels<'a> = (Option<&'a Definition>, Option<&'a Definition>);
 
-fn view_defs<'a>(defs: &HashMap<u64, &'a Def>, views: &Views) -> Result<Labels<'a>, Vec<Refusal>> {
+fn view_definitions<'a>(
+    definitions: &HashMap<u64, &'a Definition>,
+    views: &Views,
+) -> Result<Labels<'a>, Vec<Refusal>> {
     let find = |name: Option<&String>| match name {
         None => Ok(None),
-        Some(name) => view::found(defs, Some(name))
+        Some(name) => view::found(definitions, Some(name))
             .map(Some)
             .ok_or_else(|| missing(name)),
     };
@@ -832,7 +845,7 @@ fn view_defs<'a>(defs: &HashMap<u64, &'a Def>, views: &Views) -> Result<Labels<'
 
 fn unheld<'a>(
     reader: &Reader<'a>,
-    (compiled, defs): (&'a Compiled, &HashMap<u64, &'a Def>),
+    (compiled, definitions): (&'a Compiled, &HashMap<u64, &'a Definition>),
     (state, group): Labels<'a>,
     (declarations, searched): (&'a [Declaration], &[u64]),
 ) -> Result<(), Vec<Refusal>> {
@@ -840,9 +853,13 @@ fn unheld<'a>(
         .into_iter()
         .map(|each| (each.id, each.name))
         .collect();
-    let labels: Vec<&Def> = state.into_iter().chain(group).collect();
-    let refused =
-        view::unheld_variables(reader, (&compiled.table, defs), &labels, (searched, &names));
+    let labels: Vec<&Definition> = state.into_iter().chain(group).collect();
+    let refused = view::unheld_variables(
+        reader,
+        (&compiled.table, definitions),
+        &labels,
+        (searched, &names),
+    );
     if refused.is_empty() {
         Ok(())
     } else {
@@ -851,8 +868,12 @@ fn unheld<'a>(
 }
 
 fn labels<'a>(reader: &mut Reader<'a>, (state, group): Labels<'a>) -> Result<View, Vec<Refusal>> {
-    let state = state.map(|def| view::label(reader, def)).transpose();
-    let group = group.map(|def| view::label(reader, def)).transpose();
+    let state = state
+        .map(|definition| view::label(reader, definition))
+        .transpose();
+    let group = group
+        .map(|definition| view::label(reader, definition))
+        .transpose();
     match (state, group) {
         (Ok(state), Ok(group)) => Ok(View {
             state,
@@ -955,8 +976,8 @@ fn built(
     (left, unread): (&Pieces, &mut Pieces),
 ) -> Result<(Model, Vec<String>), Vec<Refusal>> {
     let module = main_module(compiled)?;
-    let defs = defs_of(&module.declarations);
-    let (every, variables) = layout(compiled, &defs, &module.declarations, wanted);
+    let definitions = definitions_of(&module.declarations);
+    let (every, variables) = layout(compiled, &definitions, &module.declarations, wanted);
     let searched: Vec<u64> = variables.iter().map(|(each, _)| each.id).collect();
     let names: Vec<String> = variables.iter().map(|(_, name)| name.clone()).collect();
     let positions = searched
@@ -964,19 +985,19 @@ fn built(
         .enumerate()
         .map(|(position, id)| (*id, position))
         .collect();
-    let search = search_of(&defs, (runs, wanted))?;
-    let mut reader = Reader::new(compiled, defs.clone(), positions, symbols);
+    let search = search_of(&definitions, (runs, wanted))?;
+    let mut reader = Reader::new(compiled, definitions.clone(), positions, symbols);
     left.clone_into(&mut reader.left);
     assumed(&mut reader, &module.declarations).map_err(|refusal| vec![refusal])?;
-    let labelled = view_defs(&defs, views)?;
+    let labelled = view_definitions(&definitions, views)?;
     unheld(
         &reader,
-        (compiled, &defs),
+        (compiled, &definitions),
         labelled,
         (&module.declarations, &searched),
     )?;
     let read = match search {
-        Some(search) => parts(&mut reader, &compiled.table, &defs, search, &names),
+        Some(search) => parts(&mut reader, &compiled.table, &definitions, search, &names),
         None => Ok(Default::default()),
     };
     let imported = imported_runs(&compiled.table, &compiled.main);
@@ -989,7 +1010,7 @@ fn built(
             searched: &searched,
         },
     );
-    let found = both(read, played, &defs);
+    let found = both(read, played, &definitions);
     *unread = std::mem::take(&mut reader.unread);
     let (
         (starts, mut actions, mut rules, (mut eventually, fair_steps), picks),

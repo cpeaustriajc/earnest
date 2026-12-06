@@ -672,7 +672,7 @@ fn reads_the_state(expression: &Expression) -> bool {
         Expression::Field(_) => true,
         Expression::Apply(_, arguments)
         | Expression::SetOf(arguments)
-        | Expression::SeqOf(arguments) => any(arguments),
+        | Expression::SequenceOf(arguments) => any(arguments),
         Expression::And(left, right) | Expression::Or(left, right) => {
             reads_the_state(left) || reads_the_state(right)
         }

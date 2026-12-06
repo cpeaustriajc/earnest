@@ -1,4 +1,4 @@
-use earnest::model::{Domain, Map, Model, Seq, Set, model, require};
+use earnest::model::{Domain, Map, Model, Sequence, Set, model, require};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 pub enum Node {
@@ -76,8 +76,8 @@ pub struct StaleShrink {
     intent: Map<Node, Alarm>,
     #[initial(Set::of([]))]
     announced: Set<Node>,
-    #[initial(Seq::of([]))]
-    snapshots: Seq<Snapshot, 2>,
+    #[initial(Sequence::of([]))]
+    snapshots: Sequence<Snapshot, 2>,
 }
 
 #[model]

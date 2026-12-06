@@ -56,7 +56,7 @@ fn an_assert_inside_an_action_is_read() {
 }
 
 #[test]
-fn a_tuple_of_variables_through_vals_is_fairness_over_every_variable() {
+fn a_tuple_of_variables_through_values_is_fairness_over_every_variable() {
     let fair = model(FAIR_TUPLE);
     let fair_to = |id: &str| {
         fair.runs

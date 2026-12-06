@@ -165,7 +165,7 @@ module A {
 }
 
 #[test]
-fn a_syntax_error_in_the_body_after_a_local_def_keeps_quints_place_and_code() {
+fn a_syntax_error_in_the_body_after_a_local_definition_keeps_quints_place_and_code() {
     let sandbox = Sandbox::empty();
     sandbox.write(
         "specs/a.qnt",
@@ -195,7 +195,7 @@ module A {
 }
 
 #[test]
-fn a_brace_left_open_before_a_def_is_refused_at_quints_place_with_quints_code() {
+fn a_brace_left_open_before_a_definition_is_refused_at_quints_place_with_quints_code() {
     let sandbox = Sandbox::empty();
     sandbox.write(
         "specs/a.qnt",
