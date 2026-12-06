@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 39 of module FunctionSetOverflow failed.
+Attempted to apply the operator overridden by the Java method
+public static tlc2.value.impl.IntValue tlc2.module.FiniteSets.Cardinality(tlc2.value.impl.Value),
+but it produced the following error:
+Overflow when computing the number of elements in:
+[1..40 -> 1..2]

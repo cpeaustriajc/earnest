@@ -25,18 +25,22 @@ It evaluates as TLC does:
 - Strings are interned in TLC's order: the configuration first, then each module's names in the
   order SANY parses the modules, then string literals as each definition is reached.
 - `INSTANCE M` and `LOCAL INSTANCE M` work for a module `M` with no constants or variables.
+- `SUBSET S`, `[S -> T]`, `[a : S]` and `S \X T` stay unlisted until they must be listed, as
+  TLC keeps them; `\cup`, `\cap` and `\` are listed at once only when a set given by its
+  elements or an interval allows it, and `UNION` only when every set in it is given by its
+  elements. `Nat`, `Int`, `STRING` and `Seq(S)` answer only membership. Each prints, compares
+  and fails as in TLC, including the lists TLC prints for small lazy sets.
 
-`tests/assumptions` holds 36 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
+`tests/assumptions` holds 60 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
 records it again. The test compares every line, with each place written `<place>`: TLC names
 where an expression ends, and earnest's syntax tree keeps only where it starts.
 
 Not yet here:
 
-- the sets TLC keeps unenumerated: here `SUBSET S`, `[S -> T]`, `[a : S]`, `S \X T`, `\cup`,
-  `\cap` and `\` are listed at once, so `[a : Nat]` can't be evaluated and a message about such
-  a set names it as a listed set,
-- `STRING`, `Seq(S)`, decimals, unbounded quantifiers and `CHOOSE`, and the other operators of
-  the standard modules that TLC implements in Java,
+- `{x \in S : P}` and `[x \in S |-> e]` over a set that can't be listed, such as `Nat`, which
+  TLC keeps lazy, and the message for `S \subseteq T` when `S` can't be listed,
+- decimals, unbounded quantifiers and `CHOOSE`, and the other operators of the standard modules
+  that TLC implements in Java,
 - `INSTANCE` with substitutions, and names reached through an instance, such as `M!F`,
 - variables, primes, `ENABLED` and the temporal operators,
 - the exact message when a recursive function is applied outside its domain, which prints the

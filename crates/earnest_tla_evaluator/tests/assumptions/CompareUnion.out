@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 27 of module CompareUnion failed.
+Attempted to enumerate S \cup T when S:
+{1}
+and T:
+Nat
+are not both enumerable

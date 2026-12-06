@@ -1,0 +1,5 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 23 of module PowerSetNotSet failed.
+Attempted to check if the non-enumerable value
+1
+is element of
+{{}, {1}}

@@ -1,163 +1,33 @@
 use std::rc::Rc;
 
-use earnest_tla_values::{FunctionDomain, FunctionValue, InfiniteSet, SetValue, Value};
+use earnest_tla_values::{FunctionDomain, FunctionValue, SetValue, Value};
 
 use crate::built_in::function_domain_values;
 use crate::error::EvaluationError;
 
 fn shown(value: &Value) -> Result<String, EvaluationError> {
-    Ok(value.print_pretty()?)
+    Ok(value.describe()?)
 }
 
-fn set_of(elements: Vec<Value>) -> Value {
-    Value::Set(Rc::new(SetValue::new(elements)))
-}
-
-/// The elements of a listable set, in TLC's order: a set as kept, an interval from its low end.
+/// The elements of a set in the order TLC goes through them.
 pub(crate) fn elements(set: &Value) -> Result<Vec<Value>, EvaluationError> {
-    match set {
-        Value::Set(set) => Ok(set.normalized()?.elements().to_vec()),
-        Value::Interval(interval) => {
-            if interval.high < interval.low {
-                return Ok(Vec::new());
-            }
-            Ok((interval.low..=interval.high).map(Value::Integer).collect())
-        }
-        _ => Err(EvaluationError::evaluation(format!(
-            "Attempted to enumerate a value that is not a finite set:\n{}",
-            shown(set)?
-        ))),
-    }
+    Ok(set.enumerate()?)
 }
 
 /// Whether `element` is in `set`, asked as TLC asks each kind of set.
 pub(crate) fn member(element: &Value, set: &Value) -> Result<bool, EvaluationError> {
-    match set {
-        Value::Set(set) => {
-            if set.is_normalized() {
-                return binary_search(element, set.elements());
-            }
-            for candidate in set.elements() {
-                if candidate.equals(element)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        Value::Interval(interval) => {
-            if let Value::Integer(integer) = element {
-                return Ok(interval.low <= *integer && *integer <= interval.high);
-            }
-            let untyped_model = matches!(element, Value::Model(model) if model.kind().is_none());
-            if interval.low <= interval.high && !untyped_model {
-                return Err(EvaluationError::assertion(format!(
-                    "Attempted to check if the value:\n{}\nis in the integer interval {}",
-                    shown(element)?,
-                    shown(&Value::Interval(*interval))?
-                )));
-            }
-            Ok(false)
-        }
-        Value::Infinite(infinite) => match element {
-            Value::Integer(integer) => Ok(match infinite {
-                InfiniteSet::Naturals => *integer >= 0,
-                _ => true,
-            }),
-            Value::Model(model) => {
-                if model.kind().is_some() {
-                    return Err(EvaluationError::assertion(format!(
-                        "Attempted to check if the typed model value {} is an element of\n{}",
-                        model.name(),
-                        infinite.name()
-                    )));
-                }
-                Ok(false)
-            }
-            _ => Err(EvaluationError::evaluation(format!(
-                "Attempted to check if the value:\n{}\nis an element of {}.",
-                shown(element)?,
-                infinite.name()
-            ))),
-        },
-        _ => Err(EvaluationError::assertion(format!(
-            "Attempted to check if the value:\n{}\nis an element of\n{}",
-            shown(element)?,
-            shown(set)?
-        ))),
-    }
+    Ok(set.contains(element)?)
 }
 
-fn binary_search(element: &Value, elements: &[Value]) -> Result<bool, EvaluationError> {
-    let mut low = 0;
-    let mut high = elements.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match element.compare(&elements[middle])? {
-            std::cmp::Ordering::Less => high = middle,
-            std::cmp::Ordering::Greater => low = middle + 1,
-            std::cmp::Ordering::Equal => return Ok(true),
-        }
+/// `left \subseteq right`, which TLC decides only for a set it can go through.
+pub(crate) fn subset_of(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
+    if !left.is_enumerable() {
+        return Err(EvaluationError::unsupported(format!(
+            "earnest can't report TLC's error for S \\subseteq T when S is\n{} yet",
+            shown(left)?
+        )));
     }
-    Ok(false)
-}
-
-pub(crate) fn union(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
-    let mut joined = elements(left)?;
-    joined.extend(elements(right)?);
-    Ok(set_of(joined))
-}
-
-pub(crate) fn intersection(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
-    let mut kept = Vec::new();
-    for element in elements(left)? {
-        if member(&element, right)? {
-            kept.push(element);
-        }
-    }
-    Ok(set_of(kept))
-}
-
-pub(crate) fn difference(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
-    let mut kept = Vec::new();
-    for element in elements(left)? {
-        if !member(&element, right)? {
-            kept.push(element);
-        }
-    }
-    Ok(set_of(kept))
-}
-
-pub(crate) fn subset_of(left: &Value, right: &Value) -> Result<bool, EvaluationError> {
-    for element in elements(left)? {
-        if !member(&element, right)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-pub(crate) fn power_set(set: &Value) -> Result<Value, EvaluationError> {
-    let members = elements(set)?;
-    let mut subsets = vec![Vec::new()];
-    for element in members {
-        let mut grown = Vec::with_capacity(subsets.len() * 2);
-        for subset in subsets {
-            let mut with_element = subset.clone();
-            with_element.push(element.clone());
-            grown.push(subset);
-            grown.push(with_element);
-        }
-        subsets = grown;
-    }
-    Ok(set_of(subsets.into_iter().map(set_of).collect()))
-}
-
-pub(crate) fn big_union(set: &Value) -> Result<Value, EvaluationError> {
-    let mut joined = Vec::new();
-    for member_set in elements(set)? {
-        joined.extend(elements(&member_set)?);
-    }
-    Ok(set_of(joined))
+    Ok(Value::Boolean(left.is_subset_of(right)?))
 }
 
 pub(crate) fn domain(function: &Value) -> Result<Value, EvaluationError> {
@@ -228,8 +98,7 @@ pub(crate) fn combine_functions(first: &Value, second: &Value) -> Result<Value, 
 
 pub(crate) fn cardinality(set: &Value) -> Result<Value, EvaluationError> {
     let size = match set {
-        Value::Set(set) => set.normalized()?.elements().len(),
-        Value::Interval(interval) => interval.size(),
+        Value::Set(_) | Value::Interval(_) | Value::Lazy(_) => set.size()?,
         _ => {
             return Err(EvaluationError::evaluation(format!(
                 "Attempted to compute cardinality of the value\n{}",
@@ -242,7 +111,7 @@ pub(crate) fn cardinality(set: &Value) -> Result<Value, EvaluationError> {
 
 fn sequence(value: &Value, form: &str) -> Result<Rc<[Value]>, EvaluationError> {
     value.as_tuple().ok_or_else(|| {
-        let shown = value.print_pretty().unwrap_or_default();
+        let shown = value.describe().unwrap_or_default();
         EvaluationError::evaluation(format!(
             "Evaluating an expression of the form {form} when s is not a sequence:\n{shown}"
         ))
@@ -250,6 +119,10 @@ fn sequence(value: &Value, form: &str) -> Result<Rc<[Value]>, EvaluationError> {
 }
 
 pub(crate) fn length(value: &Value) -> Result<Value, EvaluationError> {
+    if let Value::String(text) = value {
+        let units = text.content().encode_utf16().count();
+        return Ok(Value::Integer(i32::try_from(units).unwrap_or(i32::MAX)));
+    }
     let Some(elements) = value.as_tuple() else {
         return Err(EvaluationError::evaluation(format!(
             "The argument of Len should be a sequence, but instead it is:\n{}",

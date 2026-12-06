@@ -4,7 +4,8 @@ use std::rc::Rc;
 use crate::convert::{interval_as_set, tuple_as_function};
 use crate::error::ValueError;
 use crate::value::{
-    FunctionDomain, FunctionValue, InfiniteSet, Interval, ModelValue, RecordValue, SetValue, Value,
+    FunctionDomain, FunctionValue, InfiniteSet, Interval, LazySet, ModelValue, RecordValue,
+    SetValue, Value,
 };
 
 impl Value {
@@ -39,7 +40,8 @@ impl Value {
             Value::Tuple(elements) => compare_tuple(elements, other),
             Value::Record(record) => compare_record(record, self, other),
             Value::Function(function) => compare_function(function, self, other),
-            Value::Infinite(set) => compare_infinite(*set, self, other),
+            Value::Infinite(_) | Value::Sequences(_) => compare_overridden(self, other),
+            Value::Lazy(lazy) => compare_lazy(lazy, self, other),
         }
     }
 
@@ -72,7 +74,10 @@ impl Value {
             Value::Tuple(elements) => equals_tuple(elements, other),
             Value::Record(record) => equals_record(record, self, other),
             Value::Function(function) => equals_function(function, self, other),
-            Value::Infinite(set) => Ok(compare_infinite(*set, self, other)? == Ordering::Equal),
+            Value::Infinite(_) | Value::Sequences(_) => {
+                Ok(compare_overridden(self, other)? == Ordering::Equal)
+            }
+            Value::Lazy(lazy) => equals_lazy(lazy, self, other),
         }
     }
 }
@@ -82,7 +87,7 @@ fn error(message: String) -> ValueError {
 }
 
 fn shown(value: &Value) -> Result<String, ValueError> {
-    value.print_pretty()
+    value.describe()
 }
 
 fn compare_with_other_kind(
@@ -190,7 +195,7 @@ fn equals_model(model: &ModelValue, value: &Value, other: &Value) -> Result<bool
 }
 
 fn compare_set(set: &Rc<SetValue>, value: &Value, other: &Value) -> Result<Ordering, ValueError> {
-    let Some(other_set) = other.as_set() else {
+    let Some(other_set) = other.enumerated()? else {
         if let Value::Model(model) = other {
             return model_compared_by_other(model, value);
         }
@@ -210,7 +215,7 @@ fn compare_set(set: &Rc<SetValue>, value: &Value, other: &Value) -> Result<Order
 }
 
 fn equals_set(set: &Rc<SetValue>, value: &Value, other: &Value) -> Result<bool, ValueError> {
-    let Some(other_set) = other.as_set() else {
+    let Some(other_set) = other.enumerated()? else {
         if let Value::Model(model) = other {
             return model_equaled_by_other(model, value);
         }
@@ -473,27 +478,116 @@ fn listed_domain_is_interval(domain: &[Value], interval: Interval) -> Result<boo
     Ok(true)
 }
 
-fn compare_infinite(
-    set: InfiniteSet,
-    value: &Value,
-    other: &Value,
-) -> Result<Ordering, ValueError> {
-    match other {
-        Value::Infinite(other_set) => Ok(infinite_rank(set).cmp(&infinite_rank(*other_set))),
-        Value::Model(_) => Ok(Ordering::Greater),
-        _ => Err(error(format!(
+/// `Nat`, `Int`, `STRING` or `Seq(S)` compared as TLC's Java classes for them compare.
+fn compare_overridden(value: &Value, other: &Value) -> Result<Ordering, ValueError> {
+    if !matches!(other, Value::Infinite(_) | Value::Sequences(_)) {
+        if let Value::Model(_) = other {
+            return Ok(Ordering::Greater);
+        }
+        return Err(error(format!(
             "Attempted to compare overridden value {} with non-overridden value:\n{}",
             shown(value)?,
             shown(other)?
-        ))),
+        )));
+    }
+    let order = match (value, other) {
+        (Value::Infinite(set), Value::Infinite(other_set)) => match (set, other_set) {
+            (InfiniteSet::Naturals, InfiniteSet::Naturals)
+            | (InfiniteSet::Integers, InfiniteSet::Integers)
+            | (InfiniteSet::Strings, InfiniteSet::Strings) => Some(Ordering::Equal),
+            (InfiniteSet::Naturals, InfiniteSet::Integers) => Some(Ordering::Less),
+            (InfiniteSet::Integers, InfiniteSet::Naturals) => Some(Ordering::Greater),
+            _ => None,
+        },
+        (Value::Sequences(range), Value::Sequences(other_range)) => {
+            Some(range.compare(other_range)?)
+        }
+        _ => None,
+    };
+    if let Some(order) = order {
+        return Ok(order);
+    }
+    Err(ValueError::from_override(format!(
+        "Attempted to compare {} with the value\n{}",
+        shown(value)?,
+        shown(other)?
+    )))
+}
+
+/// A lazy set compares as its elements, but `SUBSET S` with `SUBSET T` compares `S` with `T`.
+fn compare_lazy(lazy: &LazySet, value: &Value, other: &Value) -> Result<Ordering, ValueError> {
+    if let (LazySet::PowerSet(base), Value::Lazy(other_lazy)) = (lazy, other)
+        && let LazySet::PowerSet(other_base) = other_lazy.as_ref()
+    {
+        return base.compare(other_base);
+    }
+    listed(lazy, value)?.compare(other)
+}
+
+/// A lazy set equals by its elements, but two of one kind compare the sets that make them.
+fn equals_lazy(lazy: &LazySet, value: &Value, other: &Value) -> Result<bool, ValueError> {
+    let Value::Lazy(other_lazy) = other else {
+        return listed(lazy, value)?.equals(other);
+    };
+    match (lazy, other_lazy.as_ref()) {
+        (LazySet::PowerSet(base), LazySet::PowerSet(other_base)) => base.equals(other_base),
+        (
+            LazySet::Functions { domain, range },
+            LazySet::Functions {
+                domain: other_domain,
+                range: other_range,
+            },
+        ) => {
+            let unit = domain.is_empty_set()?;
+            let other_unit = other_domain.is_empty_set()?;
+            if unit || other_unit {
+                return Ok(unit == other_unit);
+            }
+            let empty = range.is_empty_set()?;
+            let other_empty = other_range.is_empty_set()?;
+            if empty || other_empty {
+                return Ok(empty == other_empty);
+            }
+            Ok(domain.equals(other_domain)? && range.equals(other_range)?)
+        }
+        (
+            LazySet::Records { names, sets },
+            LazySet::Records {
+                names: other_names,
+                sets: other_sets,
+            },
+        ) => {
+            let empty = value.is_empty_set()?;
+            if empty {
+                return other.is_empty_set();
+            }
+            if other.is_empty_set()? {
+                return Ok(false);
+            }
+            if names != other_names {
+                return Ok(false);
+            }
+            equals_each(sets, other_sets)
+        }
+        (LazySet::Product(sets), LazySet::Product(other_sets)) => {
+            let empty = value.is_empty_set()?;
+            if empty {
+                return other.is_empty_set();
+            }
+            if other.is_empty_set()? {
+                return Ok(false);
+            }
+            if sets.len() != other_sets.len() {
+                return Ok(false);
+            }
+            equals_each(sets, other_sets)
+        }
+        _ => listed(lazy, value)?.equals(other),
     }
 }
 
-fn infinite_rank(set: InfiniteSet) -> u8 {
-    match set {
-        InfiniteSet::Naturals => 0,
-        InfiniteSet::Integers => 1,
-    }
+fn listed(lazy: &LazySet, value: &Value) -> Result<Value, ValueError> {
+    Ok(Value::Set(crate::sets::listed_lazy(lazy, value)?))
 }
 
 fn compare_each(values: &[Value], other_values: &[Value]) -> Result<Ordering, ValueError> {
