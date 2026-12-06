@@ -9,8 +9,7 @@ pub(crate) struct EvaluationError {
     pub(crate) kind: ErrorKind,
 }
 
-/// TLC throws two kinds of error, and an operator TLC implements in Java passes one on as it is
-/// while it wraps the other in a message that names the Java method.
+/// Which errors a Java override wraps in a message naming its method: only assertions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorKind {
     Evaluation,

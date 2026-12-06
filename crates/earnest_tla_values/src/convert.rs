@@ -14,8 +14,7 @@ impl Value {
         }
     }
 
-    /// The value as a tuple, when it is a function TLC takes for one: a tuple, an empty record, or a
-    /// function whose domain is `1..n`.
+    /// The value as a tuple: a tuple, an empty record, or a function whose domain is `1..n`.
     #[must_use]
     pub fn as_tuple(&self) -> Option<Rc<[Value]>> {
         match self {

@@ -13,8 +13,7 @@ fn set_of(elements: Vec<Value>) -> Value {
     Value::Set(Rc::new(SetValue::new(elements)))
 }
 
-/// The elements of a set TLC can list, in the order TLC goes through them: a set as it is kept,
-/// an interval from its low end.
+/// The elements of a listable set, in TLC's order: a set as kept, an interval from its low end.
 pub(crate) fn elements(set: &Value) -> Result<Vec<Value>, EvaluationError> {
     match set {
         Value::Set(set) => Ok(set.normalized()?.elements().to_vec()),

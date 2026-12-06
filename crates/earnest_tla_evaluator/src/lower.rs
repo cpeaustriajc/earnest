@@ -448,8 +448,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// The definitions `INSTANCE M` brings in, for a module `M` with no constants or variables
-    /// to substitute, where instantiating is the same as extending.
+    /// The definitions `INSTANCE M` brings in; `M` must declare no constants or variables.
     fn instance(&mut self, instance: &Instance) -> Lowered<Rc<Context>> {
         let name = &instance.module.text;
         let declares = self.modules.get(name.as_str()).is_some_and(|module| {

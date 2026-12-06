@@ -119,8 +119,7 @@ pub(crate) enum NodeKind {
     Unsupported(String),
 }
 
-/// How a list of formulas, or a formula over every element of a set, combines into one truth
-/// value: `/\` and `\A` are conjunctions, `\/` and `\E` disjunctions.
+/// Whether a list or a quantifier is a conjunction (`/\`, `\A`) or a disjunction (`\/`, `\E`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Junction {
     Conjunction,
@@ -164,8 +163,7 @@ pub(crate) enum LetBody {
     Function { bounds: Vec<BoundNode>, body: Node },
 }
 
-/// `x, y \in S` binds two names, each to every element of `S`; `<<x, y>> \in S` binds them to
-/// the parts of each element.
+/// `x, y \in S` binds each name to every element; `<<x, y>> \in S` binds each element's parts.
 #[derive(Debug)]
 pub(crate) struct BoundNode {
     pub(crate) names: usize,

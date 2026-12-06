@@ -173,8 +173,8 @@ pub(crate) trait Surroundings {
 
 /// Applies a built-in operator to its evaluated arguments, as TLC does.
 ///
-/// An error from TLC's checks inside a Java override passes on as it is; any other error, such
-/// as a value of the wrong kind, is wrapped in TLC's message that names the Java method.
+/// Inside a Java override, TLC's own errors pass on; any other is wrapped in a message naming
+/// the method.
 pub(crate) fn apply(
     built_in: BuiltIn,
     arguments: &[Value],

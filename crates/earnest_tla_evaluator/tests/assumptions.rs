@@ -1,8 +1,6 @@
-//! Checks each module in `tests/assumptions` against the lines TLC 1.8.0 printed for it, which
-//! `tasks/tla/assumptions.py` records in the `.out` file beside it.
+//! Checks each probe's lines against the `.out` file TLC 1.8.0 recorded beside it.
 //!
-//! TLC names the end of each place it reports, which earnest's syntax tree doesn't keep yet, so
-//! both sides write every place as `<place>`.
+//! Places compare as `<place>`: the syntax tree doesn't keep where an expression ends.
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,7 +1,6 @@
 //! TLA+ expressions evaluated as TLC 1.8.0 evaluates them, with TLC's values and TLC's messages.
 //!
-//! This first part evaluates a spec's constant definitions and its `ASSUME`s, the work TLC does
-//! before it computes any state.
+//! It evaluates a spec's constants and `ASSUME`s, as TLC does before it computes states.
 
 mod built_in;
 mod error;
@@ -41,12 +40,9 @@ impl fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-/// Checks a spec's assumptions as TLC checks them when it starts, and gives the lines TLC
-/// prints: what `Print` and `PrintT` print, then TLC's error when an assumption is false or
-/// can't be evaluated.
+/// Checks a spec's `ASSUME`s as TLC does at startup, and gives the lines TLC prints.
 ///
-/// The constants take their values from the configuration. TLC stops at the first assumption
-/// that fails, and so does this.
+/// TLC stops at the first assumption that fails, and so does this.
 ///
 /// # Errors
 ///

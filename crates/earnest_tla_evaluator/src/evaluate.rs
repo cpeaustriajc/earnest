@@ -77,8 +77,7 @@ fn frame<'environment, 'program>(
         .ok_or_else(|| EvaluationError::evaluation("A bound name has no value.".to_owned()))
 }
 
-/// One place a bound name takes its values from: a name of `x, y \in S`, or the whole of
-/// `<<x, y>> \in S`, which splits each element into its parts.
+/// The values one name of `x, y \in S` takes, or `<<x, y>> \in S` split into parts.
 struct Slot {
     elements: Vec<Value>,
     parts: Option<usize>,
@@ -861,8 +860,8 @@ impl<'program> Evaluator<'program> {
         Ok(Value::Function(Rc::new(function)))
     }
 
-    /// Applies `[x \in S |-> e]` to one argument without computing its other values, as TLC
-    /// applies a function it keeps as its definition, which a recursive function needs.
+    /// Applies `[x \in S |-> e]` to one argument without computing the rest; recursion needs
+    /// this.
     fn apply_definition(
         &mut self,
         bounds: &'program [BoundNode],
@@ -1118,8 +1117,8 @@ fn record_field(record: &RecordValue, name: &Text) -> Option<Value> {
         .map(|position| record.values()[position].clone())
 }
 
-/// The value a function gives an argument, found as TLC finds it: by position in an interval
-/// domain, else by binary search in the normalized domain.
+/// The value a function gives `argument`: by position in an interval domain, else by binary
+/// search.
 fn select(
     function: &Rc<FunctionValue>,
     argument: &Value,
