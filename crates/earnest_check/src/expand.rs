@@ -152,7 +152,7 @@ struct Buffers {
 #[derive(Debug, Default)]
 struct Work {
     rows: Vec<u64>,
-    lit: Vec<bool>,
+    enabled_combinations: Vec<bool>,
     updates: Vec<(usize, Value)>,
     next: Vec<u64>,
     digits: Vec<usize>,
@@ -1102,19 +1102,22 @@ impl<S: Successors> Expansion<'_, '_, S> {
         row: &[u64],
     ) -> bool {
         let words = row.len();
-        let (rows, lit) = (&mut self.scratch.rows, &mut self.scratch.lit);
+        let (rows, enabled_combinations) = (
+            &mut self.scratch.rows,
+            &mut self.scratch.enabled_combinations,
+        );
         rows.clear();
-        lit.clear();
+        enabled_combinations.clear();
         for combination in combinations {
             let Some(packed) = combination else {
-                lit.push(false);
+                enabled_combinations.push(false);
                 rows.extend_from_slice(row);
                 continue;
             };
             let Some(enabled) = packed.guard.holds(row) else {
                 return false;
             };
-            lit.push(enabled);
+            enabled_combinations.push(enabled);
             let start = rows.len();
             rows.extend_from_slice(row);
             if enabled {
@@ -1131,7 +1134,14 @@ impl<S: Successors> Expansion<'_, '_, S> {
             if !self.may_go_on_noting_a_time_stop() {
                 break;
             }
-            if combination.is_none() || !self.scratch.lit.get(input).copied().unwrap_or(false) {
+            if combination.is_none()
+                || !self
+                    .scratch
+                    .enabled_combinations
+                    .get(input)
+                    .copied()
+                    .unwrap_or(false)
+            {
                 continue;
             }
             self.tally.moving.enabled = true;
