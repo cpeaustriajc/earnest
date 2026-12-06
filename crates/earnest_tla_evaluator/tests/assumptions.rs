@@ -49,7 +49,7 @@ fn assumptions_print_what_tlc_prints() {
         .filter(|path| path.extension().is_some_and(|extension| extension == "tla"))
         .collect();
     modules.sort();
-    assert!(!modules.is_empty());
+    assert_ne!(modules.len(), 0);
     let mut differences = Vec::new();
     for module in &modules {
         let expected_text =
