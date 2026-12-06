@@ -1,13 +1,13 @@
 """Record what SANY, the parser inside TLC, says of every module of tlaplus/Examples, of the
-libraries they use and of broken copies of them, so that earnest's TLA+ parser and its name
-resolution can be compared with it.
+libraries they use and of broken copies of them, so that earnest's TLA+ parser, its name
+resolution and its level check can be compared with it.
 
     python3 -I tasks/tla/sany.py <workdir>
 
 The work folder gets TLC's jar, the pinned checkouts and the broken copies, and `sany.tsv`: one
 line for each file, a tab, and its path: `OK` when SANY reads it, `FAIL` when SANY can't parse
 it, `SEMANTIC` when SANY parses it and then refuses it, and `SKIP` when SANY crashes or a module
-it imports is missing. `levels.txt` lists the `SEMANTIC` files whose refusal includes a level error. Then
+it imports is missing. Then
 
     EARNEST_TLA_SANY=<workdir>/sany.tsv cargo test -p earnest_tla_syntax --test sany -- --ignored
 
@@ -15,7 +15,8 @@ fails on every file that earnest's parser reads differently, and
 
     EARNEST_TLA_SANY=<workdir>/sany.tsv cargo test -p earnest_tla_syntax --test sany_names -- --ignored
 
-on every file whose names earnest resolves differently, the `broken-names` copies included.
+on every file whose names or levels earnest checks differently, the `broken-names` and
+`broken-levels` copies included.
 It also writes `tlc_config.tsv`: for each `.cfg` file of the examples and broken copies of them, what TLC's own reader takes from
 it (`ConfigDump.java`), and
 
@@ -135,14 +136,13 @@ def sany(jar, library, path):
         timeout=300,
     )
     output = result.stdout + result.stderr
-    level_error = "Level error" in output
     if "Exception" in output or "Cannot find source file" in output:
-        return "SKIP", level_error
+        return "SKIP"
     if re.search(r"Parse Error|Lexical error|Fatal errors while parsing", output):
-        return "FAIL", level_error
+        return "FAIL"
     if "Semantic errors" in output or "*** Errors" in output:
-        return "SEMANTIC", level_error
-    return "OK", level_error
+        return "SEMANTIC"
+    return "OK"
 
 
 def broken_copies(files, out):
@@ -234,6 +234,47 @@ def name_copies(files, out):
     return copies
 
 
+LEVEL_DEFINITIONS = [
+    "LevelEdit == [](VARIABLE' = VARIABLE)",
+    "LevelEdit == ENABLED [](VARIABLE = VARIABLE)",
+    "ASSUME VARIABLE = VARIABLE",
+    "LevelEdit == [](VARIABLE = VARIABLE) /\\ VARIABLE' = VARIABLE",
+    "LevelEdit == (VARIABLE' = VARIABLE) ~> (VARIABLE = VARIABLE)",
+    "LevelEdit == {[](VARIABLE = VARIABLE)}",
+    "LevelEdit == (VARIABLE')'",
+    "LevelEdit == UNCHANGED (VARIABLE')",
+    "LevelEdit == WF_(VARIABLE')(VARIABLE' = VARIABLE)",
+    "LevelEdit == \\E level \\in {VARIABLE'} : [](level = VARIABLE)",
+    "LevelEdit(level) == level'\nLevelUse == LevelEdit(VARIABLE')",
+    "LevelEdit == [][VARIABLE' = VARIABLE]_VARIABLE /\\ WF_VARIABLE(VARIABLE' = VARIABLE)",
+    "LevelEdit == ENABLED (VARIABLE' = VARIABLE) /\\ <><<VARIABLE' = VARIABLE>>_VARIABLE",
+    "LevelEdit(level) == level'\nLevelUse == LevelEdit(VARIABLE)",
+]
+LEVEL_COPIES_PER_FILE = 3
+
+
+def level_copies(files, out):
+    chooser = random.Random(SEED)
+    copies = []
+    for index, original in enumerate(files):
+        text = original.read_text(encoding="utf-8", errors="replace")
+        variable = re.search(r"^\s*VARIABLES?\s+(\w+)", text, re.MULTILINE)
+        end = re.search(r"^={4,}", text, re.MULTILINE)
+        if not variable or not end:
+            continue
+        for copy in range(LEVEL_COPIES_PER_FILE):
+            definition = chooser.choice(LEVEL_DEFINITIONS).replace("VARIABLE", variable.group(1))
+            folder = out / f"{index}-{copy}"
+            folder.mkdir(parents=True, exist_ok=True)
+            for sibling in original.parent.glob("*.tla"):
+                if sibling.name != original.name:
+                    (folder / sibling.name).write_bytes(sibling.read_bytes())
+            edited = text[:end.start()] + definition + "\n" + text[end.start():]
+            (folder / original.name).write_text(edited, encoding="utf-8")
+            copies.append(folder / original.name)
+    return copies
+
+
 def broken_configurations(files, out):
     chooser = random.Random(SEED)
     copies = []
@@ -291,18 +332,12 @@ def main():
     originals = sorted(examples.rglob("*.tla"))
     copies = broken_copies(originals, work / "broken")
     named = name_copies(originals, work / "broken-names")
-    checked = libraries + originals + copies + named
+    leveled = level_copies(originals, work / "broken-levels")
+    checked = libraries + originals + copies + named + leveled
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        answers = list(pool.map(lambda path: sany(jar, library, path), checked))
-    verdicts = [verdict for verdict, _ in answers]
+        verdicts = list(pool.map(lambda path: sany(jar, library, path), checked))
     lines = [f"{verdict}\t{path}" for verdict, path in zip(verdicts, checked)]
     (work / "sany.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    leveled = [
-        f"{path}\n"
-        for (verdict, level_error), path in zip(answers, checked)
-        if verdict == "SEMANTIC" and level_error
-    ]
-    (work / "levels.txt").write_text("".join(leveled), encoding="utf-8")
     for verdict in ["OK", "FAIL", "SEMANTIC", "SKIP"]:
         print(verdict, sum(line.startswith(verdict + "\t") for line in lines))
     written = sorted(examples.rglob("*.cfg"))

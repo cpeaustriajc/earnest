@@ -1,7 +1,6 @@
-//! Each module `tasks/tla/sany.py` recorded, its names resolved and compared with SANY's verdict.
-//! Modules in `levels.txt` are skipped: earnest doesn't check levels yet.
+//! Each module `tasks/tla/sany.py` recorded, its names resolved and its levels checked, compared
+//! with SANY's verdict.
 
-use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -27,14 +26,12 @@ fn every_module_resolves_as_sany_resolves_it() {
         .expect("sany.tsv is in the work folder")
         .to_path_buf();
     let recorded = std::fs::read_to_string(&recorded).expect("sany.tsv can be read");
-    let levels = std::fs::read_to_string(work.join("levels.txt")).expect("levels.txt can be read");
-    let level_errors: HashSet<&str> = levels.lines().collect();
     let mut differences = String::new();
     let mut compared = 0;
     for line in recorded.lines() {
         let (verdict, path) = line.split_once('\t').expect("a verdict and a path");
         let compared_verdict = verdict == "OK" || verdict == "SEMANTIC";
-        if !compared_verdict || level_errors.contains(path) {
+        if !compared_verdict {
             continue;
         }
         let path = Path::new(path);
