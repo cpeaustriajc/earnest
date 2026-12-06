@@ -64,6 +64,7 @@ impl Value {
                 output.push(']');
             }
             Value::Function(function) => write_function(function, output)?,
+            Value::Infinite(set) => output.push_str(set.name()),
         }
         Ok(())
     }

@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 10 of module NotNotBoolean failed.
+Attempted to apply the operator ~ to a non-boolean
+(an integer)
+line 3, col 8 to line 3, col 10 of module NotNotBoolean

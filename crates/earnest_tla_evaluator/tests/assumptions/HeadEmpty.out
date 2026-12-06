@@ -1,0 +1,2 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 21 of module HeadEmpty failed.
+Attempted to apply Head to the empty sequence.

@@ -23,6 +23,8 @@ earnest_quint = { path = "crates/earnest_quint", version = "=0.4.0" }
 earnest_quint_syntax = { path = "crates/earnest_quint_syntax", version = "=0.4.0" }
 earnest_semantic = { path = "crates/earnest_semantic", version = "=0.4.0" }
 earnest_tla = { path = "crates/earnest_tla", version = "=0.4.0" }
+earnest_tla_syntax = { path = "crates/earnest_tla_syntax", version = "=0.4.0" }
+earnest_tla_values = { path = "crates/earnest_tla_values", version = "=0.4.0" }
 earnest_threads = { path = "crates/earnest_threads", version = "=0.4.0" }
 earnest_ts = { path = "crates/earnest_ts", version = "=0.4.0" }
 earnest_value = { path = "crates/earnest_value", version = "=0.4.0" }

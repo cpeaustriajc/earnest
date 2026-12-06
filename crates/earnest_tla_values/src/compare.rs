@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::convert::{interval_as_set, tuple_as_function};
 use crate::error::ValueError;
 use crate::value::{
-    FunctionDomain, FunctionValue, Interval, ModelValue, RecordValue, SetValue, Value,
+    FunctionDomain, FunctionValue, InfiniteSet, Interval, ModelValue, RecordValue, SetValue, Value,
 };
 
 impl Value {
@@ -39,6 +39,7 @@ impl Value {
             Value::Tuple(elements) => compare_tuple(elements, other),
             Value::Record(record) => compare_record(record, self, other),
             Value::Function(function) => compare_function(function, self, other),
+            Value::Infinite(set) => compare_infinite(*set, self, other),
         }
     }
 
@@ -71,6 +72,7 @@ impl Value {
             Value::Tuple(elements) => equals_tuple(elements, other),
             Value::Record(record) => equals_record(record, self, other),
             Value::Function(function) => equals_function(function, self, other),
+            Value::Infinite(set) => Ok(compare_infinite(*set, self, other)? == Ordering::Equal),
         }
     }
 }
@@ -469,6 +471,29 @@ fn listed_domain_is_interval(domain: &[Value], interval: Interval) -> Result<boo
         }
     }
     Ok(true)
+}
+
+fn compare_infinite(
+    set: InfiniteSet,
+    value: &Value,
+    other: &Value,
+) -> Result<Ordering, ValueError> {
+    match other {
+        Value::Infinite(other_set) => Ok(infinite_rank(set).cmp(&infinite_rank(*other_set))),
+        Value::Model(_) => Ok(Ordering::Greater),
+        _ => Err(error(format!(
+            "Attempted to compare overridden value {} with non-overridden value:\n{}",
+            shown(value)?,
+            shown(other)?
+        ))),
+    }
+}
+
+fn infinite_rank(set: InfiniteSet) -> u8 {
+    match set {
+        InfiniteSet::Naturals => 0,
+        InfiniteSet::Integers => 1,
+    }
 }
 
 fn compare_each(values: &[Value], other_values: &[Value]) -> Result<Ordering, ValueError> {

@@ -27,6 +27,29 @@ pub enum Value {
     Record(Rc<RecordValue>),
     /// Any other function with a finite domain.
     Function(Rc<FunctionValue>),
+    /// A set TLC can't list, such as `Nat`, that only answers whether a value is in it.
+    Infinite(InfiniteSet),
+}
+
+/// A set of the standard modules that TLC can't list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InfiniteSet {
+    /// `Nat`, from `Naturals`.
+    Naturals,
+    /// `Int`, from `Integers`.
+    Integers,
+}
+
+impl InfiniteSet {
+    /// The name the standard module gives the set, which TLC prints.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            InfiniteSet::Naturals => "Nat",
+            InfiniteSet::Integers => "Int",
+        }
+    }
 }
 
 /// A model value: a name equal only to itself.

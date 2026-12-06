@@ -1,0 +1,15 @@
+[package]
+name = "earnest_tla_evaluator"
+version.workspace = true
+edition.workspace = true
+description = "Internal part of earnest: TLA+ expressions evaluated as TLC evaluates them"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+earnest_tla_syntax.workspace = true
+earnest_tla_values.workspace = true
+
+[lints]
+workspace = true

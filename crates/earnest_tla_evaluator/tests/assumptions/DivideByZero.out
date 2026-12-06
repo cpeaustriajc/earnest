@@ -1,0 +1,2 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 23 of module DivideByZero failed.
+The second argument of \div is 0.

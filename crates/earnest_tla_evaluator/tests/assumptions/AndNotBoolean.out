@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 16 of module AndNotBoolean failed.
+Attempted to evaluate an expression of form P /\ Q when Q was
+an integer.
+line 3, col 8 to line 3, col 16 of module AndNotBoolean
