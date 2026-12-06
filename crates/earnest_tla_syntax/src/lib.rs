@@ -12,9 +12,11 @@
 //! [`read`] reads a module with every module it names through `EXTENDS` and `INSTANCE`, from
 //! the standard modules bundled with this crate or from a loader, and resolves each name as SANY
 //! does, with the same refusals: a name with no definition, a name defined twice, an operator
-//! called with the wrong number of arguments. It does not check levels: that is a later phase.
+//! called with the wrong number of arguments. It also gives each expression its level (constant,
+//! state, action or temporal) and refuses SANY's level errors, such as a primed action.
 
 mod config;
+mod levels;
 mod lexer;
 mod names;
 mod operators;

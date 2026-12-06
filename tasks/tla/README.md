@@ -2,7 +2,8 @@
 
 Earnest's TLA+ reader (`crates/earnest_tla_syntax`) must read every module SANY reads and refuse
 every module SANY refuses. `sany.py` records what SANY says, and two ignored tests compare: `sany`
-parses each file, and `sany_names` reads each with the modules it names and resolves its names.
+parses each file, and `sany_names` reads each with the modules it names, resolves its names and
+checks its levels.
 
 ```sh
 python3 -I tasks/tla/sany.py target/sany
@@ -18,13 +19,17 @@ The script needs Java and git and takes about 10 minutes on 4 cores. It fetches:
   path, so the proofs and the community modules the examples use are found.
 
 It runs SANY on the 70 modules of TLC's standard library, CommunityModules and the tlapm
-library, on every example, and on two kinds of copies of each example:
+library, on every example, and on three kinds of copies of each example:
 
 - 3 broken copies with one edit each, picked with a fixed seed from a list of edits that remove a
   bracket, swap `/\` and `\/`, chain `=`, repeat an operator, drop a keyword and the like,
 - up to 4 copies with a broken name, in `broken-names`: a name used after its definition renamed
   to one never defined, a definition written again before `====`, an operator given one parameter
-  more than its calls pass, and a module dropped from `EXTENDS`.
+  more than its calls pass, and a module dropped from `EXTENDS`,
+- 3 copies with one definition added before `====`, in `broken-levels`, for each example that
+  declares a variable `v`: picked from a list of definitions that SANY refuses for their level,
+  such as `[](v' = v)`, `ENABLED [](v = v)`, `ASSUME v = v` or `F(a) == a'` applied to `v'`, and
+  some that it reads, such as `[][v' = v]_v /\ WF_v(v' = v)`.
 
 SANY's answer is one of four:
 
@@ -35,10 +40,7 @@ SANY's answer is one of four:
 | `SEMANTIC` | SANY parses it and refuses it in its semantic phase | either | refuse it |
 | `SKIP` | SANY crashes, or a module it imports is missing | nothing | nothing |
 
-`levels.txt` lists the `SEMANTIC` files whose refusal includes a level error. Earnest doesn't check
-levels yet, so the names test skips them.
-
-## Results on 2026-12-05
+## Results on 2026-12-06
 
 | Files | Verdict | Parse agrees | Names agree |
 |---|---|---:|---:|
@@ -47,19 +49,19 @@ levels yet, so the names test skips them.
 | Examples | `OK` | 431 of 431 | 431 of 431 |
 | Broken copies | `OK` | 294 of 294 | 294 of 294 |
 | Broken copies | `FAIL` | 447 of 447 | not compared |
-| Broken copies | `SEMANTIC`, no level error | reads 13 of 15 | 15 of 15 |
-| Broken copies | `SEMANTIC`, a level error | reads 15 of 15 | not compared |
+| Broken copies | `SEMANTIC` | reads 28 of 30 | 30 of 30 |
 | Copies with a broken name | `OK` | 190 of 190 | 190 of 190 |
 | Copies with a broken name | `FAIL` | 5 of 5 | not compared |
 | Copies with a broken name | `SEMANTIC` | reads 1,089 of 1,089 | 1,089 of 1,089 |
+| Copies with a level edit | `OK` | 105 of 105 | 105 of 105 |
+| Copies with a level edit | `SEMANTIC` | reads 444 of 444 | 444 of 444 |
 | Examples and copies | `SKIP` | not compared | not compared |
 
 The 14 `SKIP` files are 2 examples that import `Apalache`, copies of them, and 4 copies that crash
 SANY or lose an import. The two library modules SANY refuses are tlapm's `BagsTheorems` and
 `BagsTheorems_proofs`, which use `Range` and `Seq` without defining them. The two `SEMANTIC`
 copies the parser refuses are the known difference in `crates/earnest_tla_syntax/README.md`: an
-infix operator written before a bulleted list. The 15 copies with a level error prime a primed
-expression, which only a level check refuses.
+infix operator written before a bulleted list.
 
 ## Configuration files
 
@@ -84,3 +86,17 @@ This compares whether a module parses and whether its names resolve, not the err
 its place. Whether earnest's tree groups each expression as
 SANY's does is checked by the tests in `crates/earnest_tla_syntax/tests/parse.rs`, each case
 checked against SANY by hand; a comparison with SANY's whole tree comes with the semantic phase.
+
+## Values compared with TLC
+
+`crates/earnest_tla_values/tests/tlc_values.rs` builds values as TLC builds them for a list of
+probes and checks that earnest prints, sorts and refuses them as TLC does. `values.py` runs the
+same probes through TLC's `PrintT`, one module for the printed values and one for each refusal,
+and prints each probe with TLC's answer:
+
+```sh
+python3 -I tasks/tla/values.py target/values
+```
+
+The strings and names of the probes are interned in the tests in the order TLC first meets them,
+since TLC sorts strings by that order.
