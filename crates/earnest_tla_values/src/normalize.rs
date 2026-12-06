@@ -207,7 +207,8 @@ impl Value {
             | Value::Integer(_)
             | Value::String(_)
             | Value::Model(_)
-            | Value::Interval(_) => self.clone(),
+            | Value::Interval(_)
+            | Value::Infinite(_) => self.clone(),
         };
         Ok(value)
     }

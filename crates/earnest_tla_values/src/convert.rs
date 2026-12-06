@@ -4,7 +4,9 @@ use crate::error::ValueError;
 use crate::value::{FunctionDomain, FunctionValue, Interval, RecordValue, SetValue, Value};
 
 impl Value {
-    pub(crate) fn as_set(&self) -> Option<Rc<SetValue>> {
+    /// The value as a set given by its elements, when it is a set TLC can list.
+    #[must_use]
+    pub fn as_set(&self) -> Option<Rc<SetValue>> {
         match self {
             Value::Set(set) => Some(Rc::clone(set)),
             Value::Interval(interval) => Some(interval_as_set(*interval)),
@@ -12,7 +14,9 @@ impl Value {
         }
     }
 
-    pub(crate) fn as_tuple(&self) -> Option<Rc<[Value]>> {
+    /// The value as a tuple: a tuple, an empty record, or a function whose domain is `1..n`.
+    #[must_use]
+    pub fn as_tuple(&self) -> Option<Rc<[Value]>> {
         match self {
             Value::Tuple(elements) => Some(Rc::clone(elements)),
             Value::Record(record) if record.names.is_empty() => Some(Rc::from([])),
@@ -21,7 +25,12 @@ impl Value {
         }
     }
 
-    pub(crate) fn as_record(&self) -> Result<Option<Rc<RecordValue>>, ValueError> {
+    /// The value as a record, when it is a function TLC takes for one.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when the domain of a function can't be normalized.
+    pub fn as_record(&self) -> Result<Option<Rc<RecordValue>>, ValueError> {
         match self {
             Value::Record(record) => Ok(Some(Rc::clone(record))),
             Value::Tuple(elements) if elements.is_empty() => {
@@ -32,7 +41,12 @@ impl Value {
         }
     }
 
-    pub(crate) fn as_function(&self) -> Result<Option<Rc<FunctionValue>>, ValueError> {
+    /// The value as a function, when it is a tuple, a record or a function.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when the fields of a record can't be normalized.
+    pub fn as_function(&self) -> Result<Option<Rc<FunctionValue>>, ValueError> {
         match self {
             Value::Function(function) => Ok(Some(Rc::clone(function))),
             Value::Tuple(elements) => Ok(Some(tuple_as_function(elements))),

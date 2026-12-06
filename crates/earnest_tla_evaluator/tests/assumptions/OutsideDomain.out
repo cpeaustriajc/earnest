@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 26 of module OutsideDomain failed.
+Attempted to access index 3 of tuple
+<<1, 2>>
+which is out of bounds.
