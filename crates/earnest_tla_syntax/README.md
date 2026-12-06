@@ -47,8 +47,23 @@ SANY refuses:
 
 Names in proofs follow SANY's scopes: the `NEW` names of an `ASSUME ... PROVE` step are seen in its
 proof only, a `PICK`ed name after the step and not in its proof, and a theorem's name in its proof
-and not in its statement. It does not check levels (a primed constant, `ENABLED` of a temporal
-formula): that is the next part of SANY's semantic phase.
+and not in its statement.
+
+`read` also checks levels as SANY does. Each expression has a level: constant, state (it reads a
+variable), action (it reads a primed variable) or temporal. Each built-in operator bounds the
+level of its arguments, with SANY's own table: `'` and `UNCHANGED` take a state, `ENABLED` and the
+set and function operators an action, and `[]` anything. A defined operator bounds each of its
+parameters by how its body uses it, so `F(a) == a'` refuses `F(x')`, and an `INSTANCE` value may
+not exceed the level of the constant or variable it replaces, nor what the module's definitions
+allow. It refuses as SANY does an assumption that is not constant, `[]` of an action not written
+`[A]_v`, `<>` of one not written `<<A>>_v`, an action beside a temporal formula in `/\`, `\/`,
+`=>` or `<=>`, an action on either side of `~>`, a quantified temporal formula bounded by an
+action, and a recursive operator that primes a parameter.
+
+Three parts of SANY's level check are not here yet: the bounds on the arguments of an operator
+passed as an argument (`Apply(op(_), x) == op(x)` given an `op` that primes its parameter), the
+refusal of a non-Leibniz operator (one that primes or uses `ENABLED` on a parameter) as an
+`INSTANCE` value, and the checks on temporal proof steps.
 
 ## Compared with SANY
 
