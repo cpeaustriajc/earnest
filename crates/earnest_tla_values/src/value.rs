@@ -13,7 +13,7 @@ pub enum Value {
     Boolean(bool),
     /// A 32-bit integer, the only integers TLC keeps in a state.
     Integer(i32),
-    /// A string.
+    /// A string, ordered by when it was interned.
     String(Text),
     /// A model value, named in the TLC configuration.
     Model(ModelValue),
@@ -41,7 +41,7 @@ pub struct ModelValue {
 }
 
 impl ModelValue {
-    /// The model value with this name.
+    /// The model value named `name`, typed by the name as TLC types it.
     #[must_use]
     pub fn new(name: Text) -> Self {
         let mut characters = name.content().chars();
@@ -72,9 +72,9 @@ impl ModelValue {
 /// The integers from `low` to `high`, empty when `high` is below `low`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interval {
-    /// The first integer.
+    /// The smallest integer included.
     pub low: i32,
-    /// The last integer.
+    /// The largest integer included.
     pub high: i32,
 }
 
@@ -143,7 +143,7 @@ pub struct RecordValue {
 }
 
 impl RecordValue {
-    /// The record with these fields.
+    /// The record with these fields in this order, not yet normalized.
     ///
     /// # Panics
     ///

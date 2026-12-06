@@ -1,5 +1,4 @@
-//! Values built as TLC builds them for the probes in each test, printed or compared, with the
-//! output TLC 1.8.0 gave for the same probe through `PrintT`.
+//! Each expected text is TLC 1.8.0's `PrintT` output; `tasks/tla/values.py` checks it again.
 
 use std::rc::Rc;
 

@@ -81,7 +81,7 @@ impl InternTable {
     ///
     /// # Panics
     ///
-    /// Panics if the table already holds `u32::MAX` texts.
+    /// Panics if the table already holds more than `u32::MAX` texts.
     pub fn intern(&mut self, content: &str) -> Text {
         if let Some(text) = self.texts.get(content) {
             return text.clone();

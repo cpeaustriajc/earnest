@@ -11,8 +11,9 @@ impl Value {
     /// start from before they wrap a long value.
     ///
     /// A set is normalized before it is printed. A record, and a function whose domain is all
-    /// names, print their fields in the order they are kept. A function with domain `1..n` prints
-    /// as a tuple, an empty function as `<<>>`, and any other function as `(d :> v @@ ...)`.
+    /// record field names, print their fields in the order they are kept. A function with domain
+    /// `1..n` prints as a tuple, an empty function as `<<>>`, and any other function as
+    /// `(d :> v @@ ...)`.
     ///
     /// # Errors
     ///

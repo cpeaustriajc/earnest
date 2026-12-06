@@ -1,11 +1,4 @@
-"""Print what TLC says of the value probes in crates/earnest_tla_values/tests/tlc_values.rs.
-
-    python3 -I tasks/tla/values.py <workdir>
-
-Each probe is a TLA+ expression TLC prints with `PrintT`, or the error TLC stops with. The
-output lists each probe and TLC's answer, to compare with the expected text in the tests.
-Needs Java.
-"""
+"""Needs Java. tasks/tla/README.md says how to run it."""
 
 import pathlib
 import subprocess
