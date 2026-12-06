@@ -106,8 +106,12 @@ fn a_collection_is_walked_item_by_item_and_a_prefix_comes_first() {
         Set::of([]),
     ]);
     assert_eq!(nested.report(), "{{}, {1, 2}, {1, 2, 3}, {1, 3}, {2}}");
-    let lines: Set<Sequence<u8, 3>> =
-        Set::of([Sequence::of([2]), Sequence::of([1, 1]), Sequence::of([1]), Sequence::of([])]);
+    let lines: Set<Sequence<u8, 3>> = Set::of([
+        Sequence::of([2]),
+        Sequence::of([1, 1]),
+        Sequence::of([1]),
+        Sequence::of([]),
+    ]);
     assert_eq!(lines.report(), "{[], [1], [1, 1], [2]}");
     let queues: Set<Queue<Fruit, 2>> = Set::of([
         Queue::default().send(Fruit::Pear),

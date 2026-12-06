@@ -1,8 +1,8 @@
 use crate::build::{
     FILE, HERE, action, binary, boolean, call, choose, declare, draft, equal, field, helper,
     helper_call, here, int, ints, lambda, lock_shape, map_shape, name, not, one_of, optional, prop,
-    queue_shape, range, record, record_shape, refusal, refused, rule, sequence_shape, set_shape, shape,
-    spread, starting, take_whole_input, term, text, the_problem, verdict_of, with_rule, yes,
+    queue_shape, range, record, record_shape, refusal, refused, rule, sequence_shape, set_shape,
+    shape, spread, starting, take_whole_input, term, text, the_problem, verdict_of, with_rule, yes,
 };
 use earnest_ast::{Binary, Draft, Reach, Shape, ShapeKind, TemplatePiece, Term, TermKind};
 

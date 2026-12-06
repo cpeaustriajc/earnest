@@ -3,8 +3,8 @@
 //! prepared [`Code`], which must agree, and is checked against values worked out by hand.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SequenceOperator, SetOperator, Shelf,
-    eval,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SequenceOperator, SetOperator,
+    Shelf, eval,
 };
 use earnest_value::Value;
 
@@ -233,7 +233,10 @@ fn head_and_tail_fault_on_an_empty_sequence() {
 #[test]
 fn concat_joins_two_sequences_in_order() {
     assert_eq!(
-        on_sequence(SequenceOperator::Concat, &[sequence(&[1, 2]), sequence(&[3])]),
+        on_sequence(
+            SequenceOperator::Concat,
+            &[sequence(&[1, 2]), sequence(&[3])]
+        ),
         Ok(sequence_value(&[1, 2, 3])),
         "the first, then the second"
     );
@@ -241,9 +244,18 @@ fn concat_joins_two_sequences_in_order() {
 
 #[test]
 fn slice_takes_a_part_and_faults_on_positions_out_of_order_or_outside() {
-    let slice = |from, to| on_sequence(SequenceOperator::Slice, &[sequence(&[1, 2, 3]), int(from), int(to)]);
+    let slice = |from, to| {
+        on_sequence(
+            SequenceOperator::Slice,
+            &[sequence(&[1, 2, 3]), int(from), int(to)],
+        )
+    };
     assert_eq!(slice(1, 3), Ok(sequence_value(&[2, 3])), "from 1 up to 3");
-    assert_eq!(slice(3, 3), Ok(sequence_value(&[])), "an empty part at the end");
+    assert_eq!(
+        slice(3, 3),
+        Ok(sequence_value(&[])),
+        "an empty part at the end"
+    );
     assert_eq!(slice(2, 1), Err(Fault::Missing), "out of order");
     assert_eq!(slice(0, 4), Err(Fault::Missing), "past the end");
     assert_eq!(slice(-1, 2), Err(Fault::Missing), "before the start");
@@ -257,7 +269,11 @@ fn replace_at_changes_one_item_and_faults_outside_the_sequence() {
             &[sequence(&[1, 2, 3]), int(position), int(9)],
         )
     };
-    assert_eq!(replace(1), Ok(sequence_value(&[1, 9, 3])), "the second item");
+    assert_eq!(
+        replace(1),
+        Ok(sequence_value(&[1, 9, 3])),
+        "the second item"
+    );
     assert_eq!(replace(3), Err(Fault::Missing), "past the end");
 }
 
@@ -294,7 +310,11 @@ fn an_interval_holds_both_ends_and_is_empty_when_it_counts_down() {
 #[test]
 fn an_ascending_run_leaves_out_its_end_and_faults_when_it_counts_down() {
     let run = |low, high| both(&apply(Operator::Ascending, &[int(low), int(high)]));
-    assert_eq!(run(-2, 1), Ok(sequence_value(&[-2, -1, 0])), "up to 1, not 1");
+    assert_eq!(
+        run(-2, 1),
+        Ok(sequence_value(&[-2, -1, 0])),
+        "up to 1, not 1"
+    );
     assert_eq!(run(3, 3), Ok(sequence_value(&[])), "empty");
     assert_eq!(run(5, 1), Err(Fault::Undefined), "it counts down");
 }

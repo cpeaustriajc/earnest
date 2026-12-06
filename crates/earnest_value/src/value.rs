@@ -449,7 +449,9 @@ impl Symbols {
                     .map(|(key, inner)| Json::Array(vec![self.json(key), self.json(inner)]))
                     .collect(),
             ),
-            Value::Sequence(items) => Json::Array(items.iter().map(|item| self.json(item)).collect()),
+            Value::Sequence(items) => {
+                Json::Array(items.iter().map(|item| self.json(item)).collect())
+            }
         }
     }
 }

@@ -1164,7 +1164,9 @@ impl<'c> Compiler<'c> {
         body: &Expression,
     ) -> Option<Span> {
         let source = match source {
-            Expression::Const(value @ (Value::Set(_) | Value::Sequence(_))) => self.listed(value)?,
+            Expression::Const(value @ (Value::Set(_) | Value::Sequence(_))) => {
+                self.listed(value)?
+            }
             _ => self.expression(source, None)?,
         };
         if let FlatType::Bag(space) = &source.value_type {

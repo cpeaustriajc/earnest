@@ -6,8 +6,8 @@
 //! end of a word and in a second word.
 
 use earnest_ir::{
-    Code, Coding, Expression, Frame, Math, Operator, Order, SequenceOperator, Shelf, Slot, Sweep, eval,
-    truth,
+    Code, Coding, Expression, Frame, Math, Operator, Order, SequenceOperator, Shelf, Slot, Sweep,
+    eval, truth,
 };
 use earnest_value::{IntType, Symbols, Value};
 
@@ -1117,6 +1117,13 @@ fn raised() -> Expression {
     )
 }
 
+fn sequence_size(field: usize) -> Expression {
+    apply(
+        Operator::Sequence(SequenceOperator::Size),
+        vec![Expression::Field(field)],
+    )
+}
+
 #[test]
 fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_codes() {
     let Tabled {
@@ -1125,7 +1132,7 @@ fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_cod
         first,
         second,
     } = tabled_fields();
-    let size = apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(0)]);
+    let size = sequence_size(0);
     let get = |name| Expression::Get(Box::new(Expression::Field(1)), name);
     let faulting = apply(
         Operator::Order(Order::Less),
@@ -1228,7 +1235,10 @@ fn an_update_that_reads_one_field_of_few_values_is_written_from_a_table_of_its_c
         first,
         second,
     } = tabled_fields();
-    let size = apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(0)]);
+    let size = apply(
+        Operator::Sequence(SequenceOperator::Size),
+        vec![Expression::Field(0)],
+    );
     let get = |name| Expression::Get(Box::new(Expression::Field(1)), name);
     let mut tally = Tally::default();
     let with = |name, change: Expression| {

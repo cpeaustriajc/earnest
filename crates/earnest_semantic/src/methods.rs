@@ -89,7 +89,11 @@ fn map_signature(name: &str) -> Option<Signature> {
 
 fn sequence_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Operator::Sequence(SequenceOperator::Size), Takes::Nothing, Gives::Int),
+        "size" => (
+            Operator::Sequence(SequenceOperator::Size),
+            Takes::Nothing,
+            Gives::Int,
+        ),
         "get" => (
             Operator::Sequence(SequenceOperator::Get),
             Takes::Number,
@@ -105,13 +109,21 @@ fn sequence_signature(name: &str) -> Option<Signature> {
             Takes::Nothing,
             Gives::OptionalItem,
         ),
-        "push" => (Operator::Sequence(SequenceOperator::Push), Takes::Item, Gives::Same),
+        "push" => (
+            Operator::Sequence(SequenceOperator::Push),
+            Takes::Item,
+            Gives::Same,
+        ),
         "shift" => (
             Operator::Sequence(SequenceOperator::Shift),
             Takes::Nothing,
             Gives::Same,
         ),
-        "pop" => (Operator::Sequence(SequenceOperator::Pop), Takes::Nothing, Gives::Same),
+        "pop" => (
+            Operator::Sequence(SequenceOperator::Pop),
+            Takes::Nothing,
+            Gives::Same,
+        ),
         "includes" => (
             Operator::Sequence(SequenceOperator::Includes),
             Takes::Item,
@@ -123,13 +135,21 @@ fn sequence_signature(name: &str) -> Option<Signature> {
 
 fn queue_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Operator::Sequence(SequenceOperator::Size), Takes::Nothing, Gives::Int),
+        "size" => (
+            Operator::Sequence(SequenceOperator::Size),
+            Takes::Nothing,
+            Gives::Int,
+        ),
         "head" => (
             Operator::Sequence(SequenceOperator::First),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
-        "send" => (Operator::Sequence(SequenceOperator::Push), Takes::Item, Gives::Same),
+        "send" => (
+            Operator::Sequence(SequenceOperator::Push),
+            Takes::Item,
+            Gives::Same,
+        ),
         "receive" => (
             Operator::Sequence(SequenceOperator::Shift),
             Takes::Nothing,

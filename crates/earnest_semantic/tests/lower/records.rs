@@ -254,7 +254,10 @@ fn the_entries_of_a_map_literal_join_into_one_record_type() {
 
 #[test]
 fn a_map_literal_inside_a_sequence_literal_is_coerced_as_deep_as_it_goes() {
-    let mut source = draft(vec![("rows", sequence_shape(map_shape(guest(), item()), 2))]);
+    let mut source = draft(vec![(
+        "rows",
+        sequence_shape(map_shape(guest(), item()), 2),
+    )]);
     source.actions.push(action(
         "add",
         None,

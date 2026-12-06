@@ -631,7 +631,10 @@ impl<'a> Reader<'a> {
         let flipped = self.carried();
         let reversed = apply(
             Operator::Sequence(SequenceOperator::Concat),
-            vec![Expression::SequenceOf(vec![flipped.item()]), flipped.total()],
+            vec![
+                Expression::SequenceOf(vec![flipped.item()]),
+                flipped.total(),
+            ],
         );
         let backwards = Self::folded_as(
             Shelf::Sequence,

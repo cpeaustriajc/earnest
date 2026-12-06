@@ -213,9 +213,10 @@ impl<'e> Causes<'e> {
     fn of(&mut self, expression: &'e Expression) -> Option<UpdateCause> {
         match expression {
             Expression::Fold { .. } => Some(UpdateCause::Fold),
-            Expression::Apply(Operator::Sequence(SequenceOperator::Push | SequenceOperator::Concat), _) => {
-                Some(UpdateCause::SequenceGrowth)
-            }
+            Expression::Apply(
+                Operator::Sequence(SequenceOperator::Push | SequenceOperator::Concat),
+                _,
+            ) => Some(UpdateCause::SequenceGrowth),
             Expression::Apply(
                 Operator::Math(Math::Add | Math::Subtract | Math::Multiply) | Operator::Power,
                 _,

@@ -560,7 +560,11 @@ mod tests {
             "a fraction as a bound"
         );
         assert_eq!(features("m.int(0)"), ["`m.int`"], "a missing bound");
-        assert_eq!(features("m.sequence(Kind)"), ["`m.sequence`"], "a missing size");
+        assert_eq!(
+            features("m.sequence(Kind)"),
+            ["`m.sequence`"],
+            "a missing size"
+        );
         assert_eq!(
             features("m.sequence(Kind, { max: -1 })"),
             ["`max`"],

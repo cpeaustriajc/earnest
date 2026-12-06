@@ -573,7 +573,9 @@ impl<'a> Scribe<'a> {
                     Kind::sequence(over.kind.item()),
                 )
             }
-            (Sweep::Filter, Shelf::Sequence) => unknown("the order of a set filtered as a sequence"),
+            (Sweep::Filter, Shelf::Sequence) => {
+                unknown("the order of a set filtered as a sequence")
+            }
             _ => unknown("a test over a collection of a kind added after it was written"),
         };
         done.needing([over.sound, each])
@@ -918,7 +920,9 @@ fn alone(operator: Operator, on: &Written) -> Option<Written> {
         Operator::Map(MapOperator::Keys) => {
             Written::new(format!("(DOMAIN {text})"), Kind::set(on.kind.key()))
         }
-        Operator::Sequence(SequenceOperator::Size) => Written::new(format!("Len({text})"), Kind::Int),
+        Operator::Sequence(SequenceOperator::Size) => {
+            Written::new(format!("Len({text})"), Kind::Int)
+        }
         Operator::Sequence(SequenceOperator::First) => found(
             Helper::SequenceFirst,
             Helper::SequenceFirstOptional,
@@ -931,10 +935,18 @@ fn alone(operator: Operator, on: &Written) -> Option<Written> {
             on.kind.item(),
             &[text],
         ),
-        Operator::Sequence(SequenceOperator::Shift) => call(Helper::SequenceShift, &[text], on.kind.clone()),
-        Operator::Sequence(SequenceOperator::Pop) => call(Helper::SequencePop, &[text], on.kind.clone()),
-        Operator::Sequence(SequenceOperator::Head) => call(Helper::SequenceHead, &[text], on.kind.item()),
-        Operator::Sequence(SequenceOperator::Tail) => call(Helper::SequenceTail, &[text], on.kind.clone()),
+        Operator::Sequence(SequenceOperator::Shift) => {
+            call(Helper::SequenceShift, &[text], on.kind.clone())
+        }
+        Operator::Sequence(SequenceOperator::Pop) => {
+            call(Helper::SequencePop, &[text], on.kind.clone())
+        }
+        Operator::Sequence(SequenceOperator::Head) => {
+            call(Helper::SequenceHead, &[text], on.kind.item())
+        }
+        Operator::Sequence(SequenceOperator::Tail) => {
+            call(Helper::SequenceTail, &[text], on.kind.clone())
+        }
         _ => return None,
     })
 }
@@ -977,7 +989,9 @@ fn pair(operator: Operator, first: &Written, second: &Written, third: Option<&Wr
         }
         Operator::Set(set_operator) => on_set(set_operator, first, second),
         Operator::Map(map_operator) => on_map(map_operator, first, second, third),
-        Operator::Sequence(sequence_operator) => on_sequence(sequence_operator, first, second, third),
+        Operator::Sequence(sequence_operator) => {
+            on_sequence(sequence_operator, first, second, third)
+        }
         Operator::Power => call(Helper::Power, &[left, right], Kind::Int),
         Operator::Interval => Written::new(format!("({left}..{right})"), Kind::set(Kind::Int)),
         Operator::Ascending => call(Helper::Ascending, &[left, right], Kind::sequence(Kind::Int)),
@@ -1077,7 +1091,9 @@ fn on_sequence(
             format!("Append({sequence}, {other})"),
             first.kind.join(&Kind::sequence(second.kind.clone())),
         ),
-        SequenceOperator::Includes => call(Helper::SequenceIncludes, &[sequence, other], Kind::Bool),
+        SequenceOperator::Includes => {
+            call(Helper::SequenceIncludes, &[sequence, other], Kind::Bool)
+        }
         SequenceOperator::Nth => call(Helper::SequenceNth, &[sequence, other], first.kind.item()),
         SequenceOperator::Concat => Written::new(
             format!("({sequence} \\o {other})"),

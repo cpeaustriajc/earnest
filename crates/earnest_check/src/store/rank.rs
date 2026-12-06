@@ -100,7 +100,9 @@ impl Ranks {
                 })?
             }
             (Shape::Map { key, value }, Value::Map(found)) => rank_map(key, value, found)?,
-            (Shape::Sequence { item, most }, Value::Sequence(found)) => rank_sequence(item, *most, found)?,
+            (Shape::Sequence { item, most }, Value::Sequence(found)) => {
+                rank_sequence(item, *most, found)?
+            }
             _ => return None,
         };
         (code < self.count).then_some(code)

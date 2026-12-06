@@ -1,8 +1,8 @@
 use crate::build::{
     binary, bind, boolean, call, declared, draft, equal, field, helper, helper_call, int, lambda,
     lock_shape, lowered, map_shape, method, method_call, name, negate, null, one_of, optional,
-    queue_shape, range, record, refused, rule, rust, sequence_of, sequence_shape, set_of, set_shape,
-    starting, the_problem, typed_range, verdict_of, whole, with_rule, wrap, yes,
+    queue_shape, range, record, refused, rule, rust, sequence_of, sequence_shape, set_of,
+    set_shape, starting, the_problem, typed_range, verdict_of, whole, with_rule, wrap, yes,
 };
 use earnest_ast::{Binary, Draft, Shape, Term};
 use earnest_ir::Fault;

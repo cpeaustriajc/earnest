@@ -187,7 +187,9 @@ impl Reader<'_> {
             RustType::Enum(name) | RustType::Record(name) => self.copies.contains(name),
             RustType::Option(inner) => self.is_copy_type(inner),
             RustType::Lock(Some(owner)) => self.is_copy_type(owner),
-            RustType::Set(_) | RustType::Sequence(_) | RustType::Queue(_) | RustType::Map(_, _) => false,
+            RustType::Set(_) | RustType::Sequence(_) | RustType::Queue(_) | RustType::Map(_, _) => {
+                false
+            }
             RustType::Unknown
             | RustType::Never
             | RustType::Bool

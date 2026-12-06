@@ -1,7 +1,7 @@
 use crate::build::{
     FILE, HERE, binary, boolean, draft, here, int, ints, lock_shape, lowered, map_shape, name,
-    null, one_of, optional, queue_shape, range, record_shape, sequence_of, sequence_shape, set_of, set_shape,
-    shape, starting, text, the_problem, yes,
+    null, one_of, optional, queue_shape, range, record_shape, sequence_of, sequence_shape, set_of,
+    set_shape, shape, starting, text, the_problem, yes,
 };
 use earnest_ast::{Binary, Shape, ShapeKind};
 use earnest_ir::Model;
@@ -125,7 +125,10 @@ fn a_collection_with_a_starting_value_starts_there() {
         ["{1, 2}"]
     );
     let list = sequence_shape(range(0, 5), 3);
-    assert_eq!(starts_of(starting(list, sequence_of(ints(&[2, 1])))), ["[2, 1]"]);
+    assert_eq!(
+        starts_of(starting(list, sequence_of(ints(&[2, 1])))),
+        ["[2, 1]"]
+    );
 }
 
 #[test]
@@ -211,7 +214,10 @@ fn a_starting_collection_with_an_item_outside_or_too_many_items_is_refused() {
         the_problem(&draft(vec![("items", wide)])).feature,
         "the starting value {1, 5}"
     );
-    let long = starting(sequence_shape(range(0, 2), 2), here(sequence_of(ints(&[0, 1, 2]))));
+    let long = starting(
+        sequence_shape(range(0, 2), 2),
+        here(sequence_of(ints(&[0, 1, 2]))),
+    );
     let problem = the_problem(&draft(vec![("items", long)]));
     assert_eq!(problem.place(), HERE);
     assert_eq!(problem.feature, "the starting value [0, 1, 2]");

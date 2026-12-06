@@ -406,7 +406,9 @@ impl Walk<'_, '_> {
                 self.expression(value, How::Move);
                 RustType::Int(IntType::named(owner))
             }
-            ([owner, of], _) if of == "of" && ["Set", "Sequence", "Map"].contains(&owner.as_str()) => {
+            ([owner, of], _)
+                if of == "of" && ["Set", "Sequence", "Map"].contains(&owner.as_str()) =>
+            {
                 self.collection(owner, &arguments)
             }
             ([word], _) if word == "forall" || word == "exists" => {

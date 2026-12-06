@@ -4,8 +4,8 @@
 //! when the total is not of the kind the step needs.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SequenceOperator, SetOperator, Shelf,
-    Sweep, eval,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SequenceOperator, SetOperator,
+    Shelf, Sweep, eval,
 };
 use earnest_value::Value;
 use proptest::prelude::*;
@@ -248,7 +248,10 @@ fn a_start_that_another_part_still_holds_is_left_as_it_was() {
     let answer = agreed(&[], &sequence_value(&[0]), &both).0;
     assert_eq!(
         answer,
-        Ok(Value::sequence(vec![sequence_value(&[0, 1, 2]), sequence_value(&[0])])),
+        Ok(Value::sequence(vec![
+            sequence_value(&[0, 1, 2]),
+            sequence_value(&[0])
+        ])),
         "the input keeps its one item"
     );
 }

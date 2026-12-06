@@ -63,9 +63,10 @@ impl Type {
             (Self::Optional(left), Self::Optional(right))
             | (Self::Set(left), Self::Set(right))
             | (Self::Lock(Some(left)), Self::Lock(Some(right)))
-            | (Self::Sequence(left) | Self::Queue(left, _), Self::Sequence(right) | Self::Queue(right, _)) => {
-                left.fits(right)
-            }
+            | (
+                Self::Sequence(left) | Self::Queue(left, _),
+                Self::Sequence(right) | Self::Queue(right, _),
+            ) => left.fits(right),
             (Self::Map(left_key, left_value), Self::Map(right_key, right_value)) => {
                 left_key.fits(right_key) && left_value.fits(right_value)
             }

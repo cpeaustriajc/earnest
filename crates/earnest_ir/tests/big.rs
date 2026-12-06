@@ -3,7 +3,9 @@
 //! exact arithmetic gives, where a plain code gives [`Fault::Overflow`].
 
 use earnest_ir::Scalar;
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Order, SequenceOperator, eval, truth};
+use earnest_ir::{
+    Code, Expression, Fault, Frame, Math, Operator, Order, SequenceOperator, eval, truth,
+};
 use earnest_value::{BigInt, Notation, Quint, Value};
 use proptest::prelude::*;
 use std::collections::BTreeSet;

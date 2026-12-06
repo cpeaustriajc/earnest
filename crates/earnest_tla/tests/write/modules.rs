@@ -110,7 +110,10 @@ fn a_queue_of_two_letters_is_this_module() {
     sketch.action(
         "read",
         one(Operator::Not, &empty),
-        &[(&inbox, one(Operator::Sequence(SequenceOperator::Shift), &inbox))],
+        &[(
+            &inbox,
+            one(Operator::Sequence(SequenceOperator::Shift), &inbox),
+        )],
     );
     let a_card = Expression::Sweep {
         sweep: Sweep::Some,
@@ -137,7 +140,7 @@ VARIABLES inbox
 vars == <<inbox>>
 
 SeqShift(seq) == IF Len(seq) = 0 THEN seq ELSE Tail(seq)
-SeqItems(seq) == {sequence[index] : index \\in DOMAIN seq}
+SeqItems(seq) == {seq[index] : index \\in DOMAIN seq}
 
 InRange ==
     /\\ ((Len(inbox) <= 2) /\\ (\\A index \\in DOMAIN inbox : (inbox[index] \\in {\"Bill\", \"Card\"})))

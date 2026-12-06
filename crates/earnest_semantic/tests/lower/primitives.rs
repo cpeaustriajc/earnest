@@ -1,8 +1,8 @@
 use crate::build::{
     binary, bind, boolean, call, choose, differ, draft, equal, fails, field, helper, helper_call,
     holds, int, ints, lambda, lock_shape, map_of, map_shape, name, negate, no, not, null, one_of,
-    prop, queue_shape, range, record, record_shape, rule, sequence_of, sequence_shape, set_of, set_shape,
-    shape, spread, starting, term, text, verdict_of, yes,
+    prop, queue_shape, range, record, record_shape, rule, sequence_of, sequence_shape, set_of,
+    set_shape, shape, spread, starting, term, text, verdict_of, yes,
 };
 use earnest_ast::{Binary, Reach, Shape, ShapeKind, Term, TermKind};
 
@@ -31,7 +31,10 @@ fn fields() -> Vec<(&'static str, Shape)> {
         ),
         (
             "list",
-            starting(sequence_shape(range(0, 9), 5), sequence_of(ints(&[7, 8, 9]))),
+            starting(
+                sequence_shape(range(0, 9), 5),
+                sequence_of(ints(&[7, 8, 9])),
+            ),
         ),
         (
             "inbox",

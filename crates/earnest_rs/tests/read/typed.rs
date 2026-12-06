@@ -354,7 +354,7 @@ pub struct Gaps {
         refused_places(source),
         [
             (5, 22, "`Option<bool>`".to_owned()),
-            (6, 16, "`Option<bool>`".to_owned()),
+            (6, 21, "`Option<bool>`".to_owned()),
             (7, 18, "`Option<bool>`".to_owned()),
         ],
         "a set of options, a map keyed by an option and an optional field are read"

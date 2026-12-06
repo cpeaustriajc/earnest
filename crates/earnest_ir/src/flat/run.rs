@@ -652,9 +652,10 @@ fn keyed_second(inst: &Inst, regs: &mut [i64]) -> Option<()> {
 #[inline]
 fn sequence(inst: &Inst, regs: &mut [i64]) -> Option<()> {
     match inst {
-        Inst::SequenceAt { .. } | Inst::SequenceEnd { .. } | Inst::SequencePush { .. } | Inst::SequenceDrop { .. } => {
-            sequence_first(inst, regs)
-        }
+        Inst::SequenceAt { .. }
+        | Inst::SequenceEnd { .. }
+        | Inst::SequencePush { .. }
+        | Inst::SequenceDrop { .. } => sequence_first(inst, regs),
         _ => sequence_second(inst, regs),
     }
 }
@@ -717,7 +718,11 @@ fn sequence_first(inst: &Inst, regs: &mut [i64]) -> Option<()> {
             copy(regs, place, *from, *width)?;
             put(regs, *sequence, i64::try_from(length.checked_add(1)?).ok()?)?;
         }
-        Inst::SequenceDrop { sequence, width, first } => {
+        Inst::SequenceDrop {
+            sequence,
+            width,
+            first,
+        } => {
             let length = usize::try_from(reg(regs, *sequence)?).ok()?;
             if length > 0 {
                 let items = sequence.checked_add(1)?;

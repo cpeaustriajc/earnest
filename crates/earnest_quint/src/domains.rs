@@ -1,6 +1,6 @@
 use earnest_ir::{
-    Action, Expression, Guess, MapOperator, Math, Operator, Order, Pick, SequenceOperator, SetOperator,
-    Shelf, Sweep,
+    Action, Expression, Guess, MapOperator, Math, Operator, Order, Pick, SequenceOperator,
+    SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Domain, Symbol, Value};
 use std::collections::HashMap;
@@ -235,10 +235,12 @@ impl Abs {
                 key: Box::new(k1.join(k2)),
                 value: Box::new(v1.join(v2)),
             },
-            (Self::Sequence { item: i1, max: m1 }, Self::Sequence { item: i2, max: m2 }) => Self::Sequence {
-                item: Box::new(i1.join(i2)),
-                max: max_len(*m1, *m2),
-            },
+            (Self::Sequence { item: i1, max: m1 }, Self::Sequence { item: i2, max: m2 }) => {
+                Self::Sequence {
+                    item: Box::new(i1.join(i2)),
+                    max: max_len(*m1, *m2),
+                }
+            }
             _ => Self::Top,
         }
     }
@@ -523,7 +525,8 @@ impl Facts {
     }
 
     fn add_int_bound(&mut self, expression: Expression, low: Option<i64>, high: Option<i64>) {
-        if let Expression::Apply(Operator::Sequence(SequenceOperator::Size), arguments) = &expression
+        if let Expression::Apply(Operator::Sequence(SequenceOperator::Size), arguments) =
+            &expression
             && let [sequence_expression] = arguments.as_slice()
             && let Some(max) = high.and_then(|bound| usize::try_from(bound).ok())
         {
@@ -533,7 +536,8 @@ impl Facts {
     }
 
     fn add_int_ne(&mut self, expression: Expression, value: i64) {
-        if let Expression::Apply(Operator::Sequence(SequenceOperator::Size), arguments) = &expression
+        if let Expression::Apply(Operator::Sequence(SequenceOperator::Size), arguments) =
+            &expression
             && let [sequence_expression] = arguments.as_slice()
             && let Ok(len) = usize::try_from(value)
         {
@@ -1354,7 +1358,9 @@ impl<'e> Environment<'e> {
             },
             Operator::Set(set_operator) => self.eval_set(set_operator, arguments),
             Operator::Map(map_operator) => self.eval_map(map_operator, arguments),
-            Operator::Sequence(sequence_operator) => self.eval_sequence(sequence_operator, arguments),
+            Operator::Sequence(sequence_operator) => {
+                self.eval_sequence(sequence_operator, arguments)
+            }
             _ => Abs::Top,
         }
     }
@@ -1593,7 +1599,8 @@ impl<'e> Environment<'e> {
     fn eval_sequence(&mut self, operator: SequenceOperator, arguments: &'e [Expression]) -> Abs {
         match (operator, arguments) {
             (SequenceOperator::Includes, _) => Abs::Bool,
-            (SequenceOperator::Size, [sequence_expression]) => match self.eval(sequence_expression) {
+            (SequenceOperator::Size, [sequence_expression]) => match self.eval(sequence_expression)
+            {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Sequence { max, .. } => Abs::Int {
                     low: Some(0),
@@ -1604,7 +1611,8 @@ impl<'e> Environment<'e> {
                     high: None,
                 },
             },
-            (SequenceOperator::Head, [sequence_expression]) => match self.eval(sequence_expression) {
+            (SequenceOperator::Head, [sequence_expression]) => match self.eval(sequence_expression)
+            {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Sequence { item, .. } => *item,
                 _ => Abs::Top,
@@ -1634,18 +1642,22 @@ impl<'e> Environment<'e> {
                     _ => Abs::Top,
                 }
             }
-            (SequenceOperator::Tail | SequenceOperator::Shift | SequenceOperator::Pop, [sequence_expression]) => {
-                match self.eval(sequence_expression) {
-                    Abs::Bottom => Abs::Bottom,
-                    Abs::Sequence { item, max } => Abs::Sequence {
-                        item,
-                        max: max.map(|limit| limit.saturating_sub(1)),
-                    },
-                    _ => Abs::Top,
-                }
-            }
+            (
+                SequenceOperator::Tail | SequenceOperator::Shift | SequenceOperator::Pop,
+                [sequence_expression],
+            ) => match self.eval(sequence_expression) {
+                Abs::Bottom => Abs::Bottom,
+                Abs::Sequence { item, max } => Abs::Sequence {
+                    item,
+                    max: max.map(|limit| limit.saturating_sub(1)),
+                },
+                _ => Abs::Top,
+            },
             (SequenceOperator::Slice, [sequence_expression, ..]) => self.eval(sequence_expression),
-            (SequenceOperator::ReplaceAt, [sequence_expression, index_expression, value_expression]) => {
+            (
+                SequenceOperator::ReplaceAt,
+                [sequence_expression, index_expression, value_expression],
+            ) => {
                 let sequence = self.eval(sequence_expression);
                 let index = self.eval(index_expression);
                 let value = self.eval(value_expression);
@@ -1670,12 +1682,14 @@ impl<'e> Environment<'e> {
                     return Abs::Bottom;
                 }
                 match (first, second) {
-                    (Abs::Sequence { item: i1, max: m1 }, Abs::Sequence { item: i2, max: m2 }) => Abs::Sequence {
-                        item: Box::new(i1.join(&i2)),
-                        max: m1
-                            .zip(m2)
-                            .and_then(|(left_max, right_max)| left_max.checked_add(right_max)),
-                    },
+                    (Abs::Sequence { item: i1, max: m1 }, Abs::Sequence { item: i2, max: m2 }) => {
+                        Abs::Sequence {
+                            item: Box::new(i1.join(&i2)),
+                            max: m1
+                                .zip(m2)
+                                .and_then(|(left_max, right_max)| left_max.checked_add(right_max)),
+                        }
+                    }
                     _ => Abs::Top,
                 }
             }
@@ -2077,7 +2091,10 @@ mod tests {
             Expression::Apply(
                 Operator::Order(Order::Less),
                 vec![
-                    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(1)]),
+                    Expression::Apply(
+                        Operator::Sequence(SequenceOperator::Size),
+                        vec![Expression::Field(1)],
+                    ),
                     Expression::Const(Value::Int(3)),
                 ],
             ),
@@ -2103,7 +2120,10 @@ mod tests {
         item_symbol: earnest_value::Symbol,
         qty_symbol: earnest_value::Symbol,
     ) -> Action {
-        let head = Expression::Apply(Operator::Sequence(SequenceOperator::Head), vec![Expression::Field(1)]);
+        let head = Expression::Apply(
+            Operator::Sequence(SequenceOperator::Head),
+            vec![Expression::Field(1)],
+        );
         let stock_of_o = Expression::Apply(
             Operator::Map(MapOperator::MustGet),
             vec![
@@ -2494,7 +2514,10 @@ mod tests {
             Expression::Apply(
                 Operator::Differ,
                 vec![
-                    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(0)]),
+                    Expression::Apply(
+                        Operator::Sequence(SequenceOperator::Size),
+                        vec![Expression::Field(0)],
+                    ),
                     Expression::Const(Value::Int(20)),
                 ],
             ),

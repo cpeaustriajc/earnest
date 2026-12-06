@@ -362,9 +362,11 @@ fn the_size_of_a_sequence_is_its_length_and_a_push_appends() {
     );
     let second = stage();
     assert_eq!(
-        second
-            .sketch
-            .shown(two(Operator::Sequence(SequenceOperator::Push), &second.line, int(1))),
+        second.sketch.shown(two(
+            Operator::Sequence(SequenceOperator::Push),
+            &second.line,
+            int(1)
+        )),
         "Append(line, 1)"
     );
 }
@@ -377,7 +379,11 @@ fn reading_a_sequence_goes_through_a_helper_that_is_null_where_there_is_no_item(
             "SeqFirst(line)",
             "SeqFirstOptional(gaps)",
         ),
-        (SequenceOperator::Last, "SeqLast(line)", "SeqLastOptional(gaps)"),
+        (
+            SequenceOperator::Last,
+            "SeqLast(line)",
+            "SeqLastOptional(gaps)",
+        ),
     ];
     for (operator, plain, optional) in cases {
         let first = stage();
@@ -397,16 +403,20 @@ fn reading_a_sequence_goes_through_a_helper_that_is_null_where_there_is_no_item(
     }
     let third = stage();
     assert_eq!(
-        third
-            .sketch
-            .shown(two(Operator::Sequence(SequenceOperator::Get), &third.line, int(0))),
+        third.sketch.shown(two(
+            Operator::Sequence(SequenceOperator::Get),
+            &third.line,
+            int(0)
+        )),
         "SeqGet(line, 0)"
     );
     let fourth = stage();
     assert_eq!(
-        fourth
-            .sketch
-            .shown(two(Operator::Sequence(SequenceOperator::Get), &fourth.gaps, int(0))),
+        fourth.sketch.shown(two(
+            Operator::Sequence(SequenceOperator::Get),
+            &fourth.gaps,
+            int(0)
+        )),
         "SeqGetOptional(gaps, 0)"
     );
 }
@@ -414,12 +424,14 @@ fn reading_a_sequence_goes_through_a_helper_that_is_null_where_there_is_no_item(
 #[test]
 fn taking_from_a_sequence_goes_through_a_helper_that_keeps_an_empty_one() {
     let mut stage = stage();
-    stage
-        .sketch
-        .rule("shift", one(Operator::Sequence(SequenceOperator::Shift), &stage.line));
-    stage
-        .sketch
-        .rule("pop", one(Operator::Sequence(SequenceOperator::Pop), &stage.line));
+    stage.sketch.rule(
+        "shift",
+        one(Operator::Sequence(SequenceOperator::Shift), &stage.line),
+    );
+    stage.sketch.rule(
+        "pop",
+        one(Operator::Sequence(SequenceOperator::Pop), &stage.line),
+    );
     let module = stage.sketch.written().module;
     assert!(
         module.contains("    InRange => SeqShift(line)\n"),
@@ -440,7 +452,11 @@ fn a_sequence_includes_an_item_through_a_helper_over_its_positions() {
     let mut stage = stage();
     stage.sketch.rule(
         "has",
-        two(Operator::Sequence(SequenceOperator::Includes), &stage.line, int(1)),
+        two(
+            Operator::Sequence(SequenceOperator::Includes),
+            &stage.line,
+            int(1),
+        ),
     );
     let module = stage.sketch.written().module;
     assert!(

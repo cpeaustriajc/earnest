@@ -1,7 +1,7 @@
 use earnest_check::{Limits, Named, Outcome, Path, explore};
 use earnest_ir::{
-    Action, Code, End, Expression, Field, Input, Math, Model, Operator, Order, Rule, SequenceOperator,
-    View,
+    Action, Code, End, Expression, Field, Input, Math, Model, Operator, Order, Rule,
+    SequenceOperator, View,
 };
 use earnest_value::{Domain, Symbols, Value};
 
@@ -182,7 +182,10 @@ pub(crate) fn counter(top: i64) -> (Sketch, Expression) {
 }
 
 pub(crate) fn size_of(queue: &Expression) -> Expression {
-    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![queue.clone()])
+    Expression::Apply(
+        Operator::Sequence(SequenceOperator::Size),
+        vec![queue.clone()],
+    )
 }
 
 pub(crate) fn message_queue(sketch: &mut Sketch, max: usize) -> (Expression, Vec<Value>) {

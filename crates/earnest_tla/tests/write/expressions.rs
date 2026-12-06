@@ -72,9 +72,10 @@ fn a_text_value_is_a_string_with_its_quotes_and_backslashes_escaped() {
 #[test]
 fn a_constant_collection_is_written_item_by_item() {
     assert_eq!(
-        stage()
-            .sketch
-            .shown(constant(Value::sequence(vec![Value::Int(1), Value::Int(2)]))),
+        stage().sketch.shown(constant(Value::sequence(vec![
+            Value::Int(1),
+            Value::Int(2)
+        ]))),
         "<<1, 2>>"
     );
     assert_eq!(
@@ -359,7 +360,10 @@ fn collections_are_written_item_by_item() {
         "<<n, 1>>"
     );
     assert_eq!(stage().sketch.shown(Expression::SetOf(Vec::new())), "{}");
-    assert_eq!(stage().sketch.shown(Expression::SequenceOf(Vec::new())), "<<>>");
+    assert_eq!(
+        stage().sketch.shown(Expression::SequenceOf(Vec::new())),
+        "<<>>"
+    );
 }
 
 #[test]
@@ -451,7 +455,7 @@ fn a_test_on_a_sequence_runs_over_the_set_of_its_items() {
     );
     assert_eq!(
         helpers_of(&module),
-        ["SeqItems(seq) == {sequence[index] : index \\in DOMAIN seq}"]
+        ["SeqItems(seq) == {seq[index] : index \\in DOMAIN seq}"]
     );
 }
 
@@ -556,9 +560,10 @@ fn the_kind_of_a_collection_is_followed_through_what_is_built_from_it() {
         third.gaps.clone(),
     );
     assert_eq!(
-        third
-            .sketch
-            .shown(one(Operator::Sequence(SequenceOperator::First), &either_one)),
+        third.sketch.shown(one(
+            Operator::Sequence(SequenceOperator::First),
+            &either_one
+        )),
         "SeqFirstOptional((IF flag THEN <<>> ELSE gaps))"
     );
     let fourth = stage();

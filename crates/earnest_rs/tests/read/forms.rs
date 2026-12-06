@@ -422,7 +422,10 @@ impl Stock {
         "`Map::of([(k, v)])`"
     );
     assert!(
-        matches!(draft.fields[2].shape.kind, ShapeKind::Sequence { max: 1, .. }),
+        matches!(
+            draft.fields[2].shape.kind,
+            ShapeKind::Sequence { max: 1, .. }
+        ),
         "`Sequence<Item, 1>` holds at most one"
     );
     let outcome = search(&draft);

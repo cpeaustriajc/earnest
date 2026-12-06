@@ -77,7 +77,10 @@ fn a_helper_parameter_steps_aside_for_a_field_with_its_name() {
         },
         vec![Value::sequence(Vec::new())],
     );
-    sketch.rule("shorter", one(Operator::Sequence(SequenceOperator::Shift), &sequence));
+    sketch.rule(
+        "shorter",
+        one(Operator::Sequence(SequenceOperator::Shift), &sequence),
+    );
     let module = sketch.written().module;
     assert_eq!(
         helpers_of(&module),

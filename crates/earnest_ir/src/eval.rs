@@ -534,7 +534,9 @@ impl<B> Folding<'_, B> {
     ) -> Evaluated {
         match (self.shelf, collection) {
             (Shelf::Set, Value::Set(items)) => self.through(items.iter(), first, frame, step),
-            (Shelf::Sequence, Value::Sequence(items)) => self.through(items.iter(), first, frame, step),
+            (Shelf::Sequence, Value::Sequence(items)) => {
+                self.through(items.iter(), first, frame, step)
+            }
             (_, other) => Err(wrong_or_null(other)),
         }
     }
@@ -736,7 +738,9 @@ pub(crate) fn applied<T>(
         }
         Operator::Set(set_operator) => on_set(set_operator, first, second),
         Operator::Map(map_operator) => on_map(map_operator, first, second, third),
-        Operator::Sequence(sequence_operator) => on_sequence(sequence_operator, first, second, third),
+        Operator::Sequence(sequence_operator) => {
+            on_sequence(sequence_operator, first, second, third)
+        }
         Operator::Power => {
             let answer =
                 int_pair(&first, second.as_ref()).and_then(|(base, power)| raised(base, power));

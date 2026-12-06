@@ -221,7 +221,9 @@ impl PreparedValue {
             }
             Expression::SequenceOf(items) => {
                 let items = all_of(items, shared);
-                constants(&items).map_or(Self::SequenceOf(items), |built| Self::Const(Value::sequence(built)))
+                constants(&items).map_or(Self::SequenceOf(items), |built| {
+                    Self::Const(Value::sequence(built))
+                })
             }
             Expression::MapOf(entries) => {
                 let entries: Box<[(Self, Self)]> = entries
@@ -425,7 +427,9 @@ impl Growing {
         let mut so_far = self.start.eval(frame)?;
         match (self.shelf, &collection) {
             (Shelf::Set, Value::Set(items)) => self.through(items.iter(), &mut so_far, frame)?,
-            (Shelf::Sequence, Value::Sequence(items)) => self.through(items.iter(), &mut so_far, frame)?,
+            (Shelf::Sequence, Value::Sequence(items)) => {
+                self.through(items.iter(), &mut so_far, frame)?;
+            }
             (_, other) => return Err(wrong_or_null(other)),
         }
         Ok(so_far)

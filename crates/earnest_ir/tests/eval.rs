@@ -6,8 +6,8 @@
 //! and the inputs are slots no expression binds.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator,
-    Shelf, Sweep, eval, truth,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, Order, SequenceOperator,
+    SetOperator, Shelf, Sweep, eval, truth,
 };
 use earnest_value::{IntType, MOST_SAFE_INTEGER, Symbol, Symbols, Value};
 use earnest_value::{Notation, Quint};
@@ -488,7 +488,10 @@ fn equal_and_differ_compare_whole_values() {
         YES
     );
     assert_eq!(
-        value_of(&apply(Operator::Equal, &[sequence(&[1, 2]), sequence(&[2, 1])])),
+        value_of(&apply(
+            Operator::Equal,
+            &[sequence(&[1, 2]), sequence(&[2, 1])]
+        )),
         NO
     );
 }
@@ -867,9 +870,18 @@ fn a_sequence_answers_size_and_membership() {
         on_sequence(SequenceOperator::Size, &[sequence(&[4, 4, 5])]),
         Ok(Value::Int(3))
     );
-    assert_eq!(on_sequence(SequenceOperator::Size, &[sequence(&[])]), Ok(Value::Int(0)));
-    assert_eq!(on_sequence(SequenceOperator::Includes, &[sequence(&[4, 5]), int(5)]), YES);
-    assert_eq!(on_sequence(SequenceOperator::Includes, &[sequence(&[4, 5]), int(6)]), NO);
+    assert_eq!(
+        on_sequence(SequenceOperator::Size, &[sequence(&[])]),
+        Ok(Value::Int(0))
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Includes, &[sequence(&[4, 5]), int(5)]),
+        YES
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Includes, &[sequence(&[4, 5]), int(6)]),
+        NO
+    );
 }
 
 #[test]
@@ -887,7 +899,10 @@ fn a_sequence_gives_items_by_position_counted_from_zero() {
         on_sequence(SequenceOperator::First, std::slice::from_ref(&items)),
         Ok(Value::Int(7))
     );
-    assert_eq!(on_sequence(SequenceOperator::Last, &[items]), Ok(Value::Int(9)));
+    assert_eq!(
+        on_sequence(SequenceOperator::Last, &[items]),
+        Ok(Value::Int(9))
+    );
 }
 
 #[test]
@@ -897,9 +912,18 @@ fn a_position_a_sequence_does_not_have_gives_null() {
         on_sequence(SequenceOperator::Get, &[items.clone(), int(3)]),
         Ok(Value::Null)
     );
-    assert_eq!(on_sequence(SequenceOperator::Get, &[items, int(-1)]), Ok(Value::Null));
-    assert_eq!(on_sequence(SequenceOperator::First, &[sequence(&[])]), Ok(Value::Null));
-    assert_eq!(on_sequence(SequenceOperator::Last, &[sequence(&[])]), Ok(Value::Null));
+    assert_eq!(
+        on_sequence(SequenceOperator::Get, &[items, int(-1)]),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::First, &[sequence(&[])]),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Last, &[sequence(&[])]),
+        Ok(Value::Null)
+    );
 }
 
 #[test]
@@ -932,13 +956,22 @@ fn a_sequence_grows_at_the_end_and_shrinks_at_either_end() {
 
 #[test]
 fn an_empty_sequence_stays_empty_when_an_item_is_taken() {
-    assert_eq!(on_sequence(SequenceOperator::Shift, &[sequence(&[])]), Ok(sequence_value(&[])));
-    assert_eq!(on_sequence(SequenceOperator::Pop, &[sequence(&[])]), Ok(sequence_value(&[])));
+    assert_eq!(
+        on_sequence(SequenceOperator::Shift, &[sequence(&[])]),
+        Ok(sequence_value(&[]))
+    );
+    assert_eq!(
+        on_sequence(SequenceOperator::Pop, &[sequence(&[])]),
+        Ok(sequence_value(&[]))
+    );
 }
 
 #[test]
 fn a_sequence_primitive_on_another_kind_of_value_is_a_fault() {
-    assert_eq!(on_sequence(SequenceOperator::First, &[null()]), Err(Fault::NullRead));
+    assert_eq!(
+        on_sequence(SequenceOperator::First, &[null()]),
+        Err(Fault::NullRead)
+    );
     assert_eq!(
         on_sequence(SequenceOperator::First, &[set(&[1])]),
         Err(Fault::WrongKind)
@@ -964,11 +997,21 @@ fn every_is_true_when_all_items_pass_and_for_no_items() {
 #[test]
 fn some_is_true_when_one_item_passes_and_false_for_no_items() {
     assert_eq!(
-        sweep(Sweep::Some, Shelf::Sequence, sequence(&[0, 3]), item_above(1)),
+        sweep(
+            Sweep::Some,
+            Shelf::Sequence,
+            sequence(&[0, 3]),
+            item_above(1)
+        ),
         YES
     );
     assert_eq!(
-        sweep(Sweep::Some, Shelf::Sequence, sequence(&[0, 1]), item_above(1)),
+        sweep(
+            Sweep::Some,
+            Shelf::Sequence,
+            sequence(&[0, 1]),
+            item_above(1)
+        ),
         NO
     );
     assert_eq!(sweep(Sweep::Some, Shelf::Set, set(&[]), item_above(1)), NO);
@@ -981,11 +1024,21 @@ fn filter_keeps_the_passing_items_in_a_collection_of_the_same_kind() {
         Ok(set_value(&[2, 3]))
     );
     assert_eq!(
-        sweep(Sweep::Filter, Shelf::Sequence, sequence(&[3, 1, 2, 3]), item_above(1)),
+        sweep(
+            Sweep::Filter,
+            Shelf::Sequence,
+            sequence(&[3, 1, 2, 3]),
+            item_above(1)
+        ),
         Ok(sequence_value(&[3, 2, 3]))
     );
     assert_eq!(
-        sweep(Sweep::Filter, Shelf::Sequence, sequence(&[0]), item_above(1)),
+        sweep(
+            Sweep::Filter,
+            Shelf::Sequence,
+            sequence(&[0]),
+            item_above(1)
+        ),
         Ok(sequence_value(&[]))
     );
 }
@@ -1016,7 +1069,12 @@ fn a_test_stops_at_the_first_item_that_decides_it() {
         YES
     );
     assert_eq!(
-        sweep(Sweep::Every, Shelf::Sequence, sequence(&[1, 9]), above_zero_or_fault),
+        sweep(
+            Sweep::Every,
+            Shelf::Sequence,
+            sequence(&[1, 9]),
+            above_zero_or_fault
+        ),
         Err(Fault::NullRead)
     );
 }

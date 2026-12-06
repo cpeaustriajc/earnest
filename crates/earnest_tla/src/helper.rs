@@ -277,7 +277,9 @@ fn on_a_sequence(helper: Helper, names: &mut Names) -> String {
             format!("{name}({sequence}) == IF Len({sequence}) = 0 THEN <<>> ELSE {found}")
         }
         Helper::SequenceShift => {
-            format!("{name}({sequence}) == IF Len({sequence}) = 0 THEN {sequence} ELSE Tail({sequence})")
+            format!(
+                "{name}({sequence}) == IF Len({sequence}) = 0 THEN {sequence} ELSE Tail({sequence})"
+            )
         }
         Helper::SequencePop => format!(
             "{name}({sequence}) == IF Len({sequence}) = 0 THEN {sequence} ELSE SubSeq({sequence}, 1, Len({sequence}) - 1)"
@@ -291,7 +293,9 @@ fn on_a_sequence(helper: Helper, names: &mut Names) -> String {
         }
         _ => {
             let index = names.claim("index");
-            format!("{name}({sequence}) == {{{sequence}[{index}] : {index} \\in DOMAIN {sequence}}}")
+            format!(
+                "{name}({sequence}) == {{{sequence}[{index}] : {index} \\in DOMAIN {sequence}}}"
+            )
         }
     }
 }
@@ -435,7 +439,7 @@ mod tests {
         );
         assert_eq!(
             defined(Helper::SequenceItems),
-            "SeqItems(seq) == {sequence[index] : index \\in DOMAIN seq}"
+            "SeqItems(seq) == {seq[index] : index \\in DOMAIN seq}"
         );
     }
 

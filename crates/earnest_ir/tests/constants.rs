@@ -66,7 +66,10 @@ fn a_set_sequence_and_map_of_constants_keep_what_building_them_each_time_keeps()
     );
     assert_eq!(
         agreed(
-            &Expression::SetOf(vec![Expression::SequenceOf(vec![]), Expression::SequenceOf(vec![])]),
+            &Expression::SetOf(vec![
+                Expression::SequenceOf(vec![]),
+                Expression::SequenceOf(vec![])
+            ]),
             &[]
         ),
         Value::set([Value::sequence(vec![])].into_iter().collect())

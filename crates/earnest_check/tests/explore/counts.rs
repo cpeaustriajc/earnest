@@ -4,7 +4,10 @@ use earnest_ir::{Expression, Operator, Order, SequenceOperator};
 use earnest_value::{Domain, Value};
 
 fn size_of(queue: &Expression) -> Expression {
-    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![queue.clone()])
+    Expression::Apply(
+        Operator::Sequence(SequenceOperator::Size),
+        vec![queue.clone()],
+    )
 }
 
 fn queue_of_two_messages() -> (Sketch, Expression) {
@@ -97,7 +100,10 @@ fn receiving_from_the_queue_reaches_no_new_contents() {
         &size_of(&queue),
         Expression::Const(Value::Int(0)),
     );
-    let received = Expression::Apply(Operator::Sequence(SequenceOperator::Shift), vec![queue.clone()]);
+    let received = Expression::Apply(
+        Operator::Sequence(SequenceOperator::Shift),
+        vec![queue.clone()],
+    );
     sketch.action("receive", not_empty, &[(&queue, received)]);
     passes_with(&sketch.explored(), 7);
 }

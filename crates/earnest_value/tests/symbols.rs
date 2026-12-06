@@ -85,7 +85,10 @@ fn a_label_drops_the_quotes_of_a_text_value_only_at_the_top() {
     assert_eq!(symbols.plain(&adding), "Adding");
     assert_eq!(symbols.plain(&Value::Int(2)), "2");
     assert_eq!(symbols.plain(&Value::Null), "null");
-    assert_eq!(symbols.plain(&Value::sequence(vec![adding])), "[\"Adding\"]");
+    assert_eq!(
+        symbols.plain(&Value::sequence(vec![adding])),
+        "[\"Adding\"]"
+    );
 }
 
 #[test]

@@ -45,7 +45,12 @@ pub(crate) fn definition(helper: Helper, names: &mut Names) -> String {
             let holds = format!("({index} >= 0) /\\ ({index} < Len({sequence}))");
             if helper == Helper::SequenceNth {
                 let head = format!("{name}({sequence}, {index})");
-                return guarded(&head, &holds, &format!("{sequence}[{index} + 1]"), MISSING_FAULT);
+                return guarded(
+                    &head,
+                    &holds,
+                    &format!("{sequence}[{index} + 1]"),
+                    MISSING_FAULT,
+                );
             }
             let item = names.claim("item");
             let head = format!("{name}({sequence}, {index}, {item})");
@@ -61,7 +66,12 @@ pub(crate) fn definition(helper: Helper, names: &mut Names) -> String {
                 "Tail"
             };
             let holds = format!("Len({sequence}) > 0");
-            guarded(&head, &holds, &format!("{taken}({sequence})"), MISSING_FAULT)
+            guarded(
+                &head,
+                &holds,
+                &format!("{taken}({sequence})"),
+                MISSING_FAULT,
+            )
         }
         Helper::SequenceSlice => {
             let sequence = names.claim("seq");
