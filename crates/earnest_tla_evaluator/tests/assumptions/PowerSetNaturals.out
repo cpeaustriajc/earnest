@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 27 of module PowerSetNaturals failed.
+Attempted to check if the value:
+"a"
+is an element of Nat.

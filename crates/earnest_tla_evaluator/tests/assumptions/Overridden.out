@@ -1,0 +1,11 @@
+<<TRUE, TRUE, TRUE>>
+<<TRUE, TRUE, TRUE>>
+<<Seq({1}), STRING, Nat>>
+FALSE
+TRUE
+{1, 2}
+FALSE
+TRUE
+TRUE
+TRUE
+3

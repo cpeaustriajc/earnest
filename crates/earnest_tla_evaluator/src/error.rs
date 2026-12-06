@@ -48,7 +48,11 @@ impl EvaluationError {
 
 impl From<ValueError> for EvaluationError {
     fn from(error: ValueError) -> Self {
-        Self::assertion(error.message().to_owned())
+        let message = error.message().to_owned();
+        if error.is_raised_by_override() {
+            return Self::evaluation(message);
+        }
+        Self::assertion(message)
     }
 }
 

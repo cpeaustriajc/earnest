@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 19 of module CompareOverridden failed.
+Attempted to compare Nat with the value
+STRING

@@ -4,8 +4,10 @@ The values TLC computes with, compared, normalized and printed as TLC 1.8.0 does
 part of earnest's own TLC evaluator: issue #178 keeps the rest.
 
 A `Value` is a boolean, a 32-bit integer, a string, a model value, a set, an interval, a tuple, a
-record, a function with a finite domain, or `Nat` or `Int`, which TLC keeps as names that only
-answer whether a value is in them. Each behaves as TLC's class of the same kind:
+record, a function with a finite domain, a set TLC implements in Java (`Nat`, `Int`, `STRING`,
+`Seq(S)`), which only answers whether a value is in it, or a lazy set, which TLC keeps as the
+expression that made it (`SUBSET S`, `[S -> T]`, `[a : S]`, `S \X T`, and `\cup`, `\cap`, `\`
+and `UNION` that can't be listed yet). Each behaves as TLC's class of the same kind:
 
 - `compare` and `equals` follow TLC's `compareTo` and `equals` case for case. TLC asks the left
   value, so `{1, "a"}` fails as a string compared with an integer and `{"a", 1}` as an integer
@@ -24,6 +26,16 @@ answer whether a value is in them. Each behaves as TLC's class of the same kind:
   function over `1..n` as a tuple, a function over names as a record, any other as
   `(d :> v @@ ...)`.
 
+- `contains`, `enumerate`, `size` and `is_empty_set` ask each kind of set as TLC asks it: a
+  record is in `[a : S]` by its fields, a function in `[S -> T]` by its domain and values, and a
+  lazy set is listed only when it must be, in TLC's order (the last set of a product changes
+  fastest; `SUBSET S` goes by size). `union`, `intersection`, `difference` and `big_union`
+  compute at once only where TLC does.
+- A lazy set compares as the set it lists, apart from two lazy sets of one kind, which compare
+  by the sets that make them, so `SUBSET Nat = SUBSET Nat` holds.
+- `print` lists a small lazy set (`SUBSET S` for `S` under 7 elements, a set of functions,
+  records or tuples under 2000) and writes a larger one as its expression. `describe`, which
+  TLC's messages use, also writes it as its expression when listing it fails.
 - `pretty` lays out a printed value longer than 80 columns as TLC's `Values.ppr` does for
   `PrintT` and its messages: one element per line, by reading the printed text back as TLC does,
   so text TLC can't read back, such as a model value `p_1`, stays on one line.
@@ -33,8 +45,8 @@ probes through TLC again.
 
 Not yet here:
 
-- the sets TLC keeps unenumerated, such as `SUBSET S`, `[S -> T]` and `S \X T`: the evaluator
-  brings them,
+- the sets TLC keeps as a predicate or a function of a lazy domain, `{x \in S : P}` and
+  `[x \in S |-> e]`, which need the evaluator,
 - fingerprints,
 - a name with non-ASCII letters: `print` asks Rust's Unicode tables whether it is a record field,
   where TLC asks Java's.

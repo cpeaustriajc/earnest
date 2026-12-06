@@ -208,7 +208,9 @@ impl Value {
             | Value::String(_)
             | Value::Model(_)
             | Value::Interval(_)
-            | Value::Infinite(_) => self.clone(),
+            | Value::Infinite(_)
+            | Value::Sequences(_)
+            | Value::Lazy(_) => self.clone(),
         };
         Ok(value)
     }
