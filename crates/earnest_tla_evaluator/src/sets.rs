@@ -6,7 +6,7 @@ use crate::built_in::function_domain_values;
 use crate::error::EvaluationError;
 
 fn shown(value: &Value) -> Result<String, EvaluationError> {
-    Ok(value.print()?)
+    Ok(value.print_pretty()?)
 }
 
 fn set_of(elements: Vec<Value>) -> Value {
@@ -242,7 +242,7 @@ pub(crate) fn cardinality(set: &Value) -> Result<Value, EvaluationError> {
 
 fn sequence(value: &Value, form: &str) -> Result<Rc<[Value]>, EvaluationError> {
     value.as_tuple().ok_or_else(|| {
-        let shown = value.print().unwrap_or_default();
+        let shown = value.print_pretty().unwrap_or_default();
         EvaluationError::evaluation(format!(
             "Evaluating an expression of the form {form} when s is not a sequence:\n{shown}"
         ))

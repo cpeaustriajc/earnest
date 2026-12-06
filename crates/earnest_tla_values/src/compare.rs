@@ -82,7 +82,7 @@ fn error(message: String) -> ValueError {
 }
 
 fn shown(value: &Value) -> Result<String, ValueError> {
-    value.print()
+    value.print_pretty()
 }
 
 fn compare_with_other_kind(

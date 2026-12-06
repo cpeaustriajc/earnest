@@ -335,7 +335,7 @@ fn power(base: i32, exponent: i32) -> Result<i32, EvaluationError> {
 }
 
 fn shown(value: &Value) -> Result<String, EvaluationError> {
-    Ok(value.print()?)
+    Ok(value.print_pretty()?)
 }
 
 fn apply_to_values(
@@ -385,13 +385,13 @@ fn apply_to_values(
             compare_integers(left, right, ">=", Ordering::is_ge)
         }
         (BuiltIn::PrintT, [value]) => {
-            let line = value.deep_normalized()?.print()?;
+            let line = value.deep_normalized()?.print_pretty()?;
             surroundings.print(line);
             Ok(Value::Boolean(true))
         }
         (BuiltIn::Print, [first, second]) => {
-            let first_line = first.deep_normalized()?.print()?;
-            let second_line = second.deep_normalized()?.print()?;
+            let first_line = first.deep_normalized()?.print_pretty()?;
+            let second_line = second.deep_normalized()?.print_pretty()?;
             surroundings.print(format!("{first_line}  {second_line}"));
             Ok(second.clone())
         }
@@ -443,7 +443,7 @@ fn compare_integers(
 }
 
 fn argument_error(position: &str, operator: &str, value: &Value) -> EvaluationError {
-    let shown = value.print().unwrap_or_default();
+    let shown = value.print_pretty().unwrap_or_default();
     EvaluationError::evaluation(format!(
         "The {position} argument of {operator} should be an integer, but instead it is:\n{shown}"
     ))

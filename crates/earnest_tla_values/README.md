@@ -24,6 +24,10 @@ answer whether a value is in them. Each behaves as TLC's class of the same kind:
   function over `1..n` as a tuple, a function over names as a record, any other as
   `(d :> v @@ ...)`.
 
+- `pretty` lays out a printed value longer than 80 columns as TLC's `Values.ppr` does for
+  `PrintT` and its messages: one element per line, by reading the printed text back as TLC does,
+  so text TLC can't read back, such as a model value `p_1`, stays on one line.
+
 `tests/tlc_values.rs` holds each probe's output from TLC 1.8.0; `tasks/tla/values.py` runs the
 probes through TLC again.
 
@@ -31,7 +35,6 @@ Not yet here:
 
 - the sets TLC keeps unenumerated, such as `SUBSET S`, `[S -> T]` and `S \X T`: the evaluator
   brings them,
-- TLC's wrapping of a value longer than 80 columns (`Values.ppr`) in `PrintT` and in messages,
 - fingerprints,
 - a name with non-ASCII letters: `print` asks Rust's Unicode tables whether it is a record field,
   where TLC asks Java's.

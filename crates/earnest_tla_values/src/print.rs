@@ -24,6 +24,16 @@ impl Value {
         Ok(output)
     }
 
+    /// The value printed and then laid out by [`pretty`](crate::pretty), as `PrintT` and TLC's
+    /// messages show it.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when a set or a function domain in the value can't be normalized.
+    pub fn print_pretty(&self) -> Result<String, ValueError> {
+        Ok(crate::pretty(&self.print()?))
+    }
+
     fn write_to(&self, output: &mut String) -> Result<(), ValueError> {
         match self {
             Value::Boolean(true) => output.push_str("TRUE"),
