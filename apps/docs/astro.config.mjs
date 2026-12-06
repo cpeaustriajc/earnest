@@ -78,7 +78,7 @@ export default defineConfig({
 				},
 				{ label: "Integrations", items: ["integrations/smlang", "integrations/xstate"] },
 				{ label: "Compare", items: ["compare/tla"] },
-				{ label: "Project", items: ["changelog"] },
+				{ label: "Project", items: ["changelog", "upgrade/0-4"] },
 			],
 		}),
 	],

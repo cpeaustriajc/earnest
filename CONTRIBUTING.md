@@ -89,11 +89,17 @@ just docs                                # builds apps/docs and llms.txt sets
 
 ## Releasing to crates.io and npm
 
-`.github/workflows/release.yml` publishes all 17 crates and the eight `@earnestjs` npm packages. A tag `v<version>` that matches the workspace version starts it. The checker is under the GPL (`LICENSE`); the `earnest`, `earnest_macros` and `earnest_smlang` crates, `@earnestjs/model` and `@earnestjs/xstate` are under the LGPL (`LICENSE.LESSER`).
+`.github/workflows/release.yml` publishes all 19 crates and the eight `@earnestjs` npm packages. A tag `v<version>` that matches the workspace version starts it. The checker is under the GPL (`LICENSE`); the `earnest`, `earnest_macros` and `earnest_smlang` crates, `@earnestjs/model` and `@earnestjs/xstate` are under the LGPL (`LICENSE.LESSER`).
 
 1. Set one version in `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), in each `earnest = { path = ... }` line of `crates/earnest_rs`, `crates/earnest_smlang`, `tasks/break_it` and `tasks/models`, in `packages/cli/package.json` with its `optionalDependencies`, in `packages/model/package.json`, in `packages/xstate/package.json` with its `@earnestjs/model` dependency, and in each `packages/cli/platforms/*/package.json`. Update the nightly tag in `install-nightly.sh` and `install-nightly.ps1` too. The release workflow attaches the archives to the GitHub release of the tag, and `install.sh` and `install.ps1` install the newest such release.
 2. Run the workflow by hand with **publish** off. It builds the five binaries, packs every npm tarball and runs `cargo publish --workspace --dry-run`.
 3. Push the tag: `git tag v<version> && git push origin v<version>`.
+
+A release that breaks the model API or a public crate API announces it in three places before its tag is pushed:
+
+- `.github/release-notes/v<version>.md`, with a `## Breaking changes` section that lists each old name or behavior beside the new one. The release workflow puts this file above the generated notes of the GitHub release.
+- A docs page `apps/docs/src/content/docs/upgrade/<major>-<minor>.md`, listed in the sidebar under Project, with the same tables and a short example for each kind of model.
+- A `:::caution[Breaking changes]` aside at the top of the version's changelog entry and on the home page, linking to that page. Remove the home page aside at the next release.
 
 The publish jobs run in the `release` environment and hold no secret. They log in through trusted publishing: GitHub vouches for the workflow, and crates.io and npm give it a short-lived token.
 
