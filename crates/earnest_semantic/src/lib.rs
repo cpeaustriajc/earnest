@@ -24,7 +24,7 @@ use earnest_ir::{
     Action, Code, End, Eventually, Expression, Field, Frame, Input, Label, Model, Piece, Played,
     Rule, Runs, Setup, View, Witness, eval,
 };
-use earnest_value::{Domain, MOST_VALUES_LISTED, Symbols, Value};
+use earnest_value::{Domain, IntType, MOST_VALUES_LISTED, Symbols, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use types::{Binding, Scope, Type, Typed};
 
@@ -43,7 +43,7 @@ struct Lowerer<'a> {
 
 struct Shaped {
     domain: Domain,
-    ty: Type,
+    value_type: Type,
     start: Option<Value>,
 }
 
@@ -217,8 +217,8 @@ impl<'a> Lowerer<'a> {
         let mut fields = Vec::with_capacity(draft.fields.len());
         let mut types = Vec::with_capacity(draft.fields.len());
         for field in &draft.fields {
-            if let Ok((lowered, ty)) = self.field(field) {
-                types.push((lowered.name.clone(), ty));
+            if let Ok((lowered, value_type)) = self.field(field) {
+                types.push((lowered.name.clone(), value_type));
                 fields.push(lowered);
             }
         }
@@ -337,9 +337,9 @@ impl Lowerer<'_> {
                     ..
                 }),
                 _,
-            ) => self.listed_starts(listed, &shaped.ty, &shaped.domain)?,
+            ) => self.listed_starts(listed, &shaped.value_type, &shaped.domain)?,
             (Some(term), _) => {
-                vec![self.constant(term, &shaped.ty, &shaped.domain, Fixed::Start)?]
+                vec![self.constant(term, &shaped.value_type, &shaped.domain, Fixed::Start)?]
             }
             (None, Some(value)) => vec![value],
             (None, None) => self.all_values(&shaped.domain, draft.shape.place)?,
@@ -351,18 +351,18 @@ impl Lowerer<'_> {
             starts,
             guess: None,
         };
-        Ok((field, shaped.ty))
+        Ok((field, shaped.value_type))
     }
 
     fn listed_starts(
         &mut self,
         listed: &[Term],
-        ty: &Type,
+        value_type: &Type,
         domain: &Domain,
     ) -> Lowering<Vec<Value>> {
         let mut starts: Vec<Value> = Vec::with_capacity(listed.len());
         for term in listed {
-            let value = self.constant(term, ty, domain, Fixed::Start)?;
+            let value = self.constant(term, value_type, domain, Fixed::Start)?;
             if starts.contains(&value) {
                 let shown = self.symbols.show(&value);
                 return Err(self.stop(
@@ -379,13 +379,13 @@ impl Lowerer<'_> {
     fn constant(
         &mut self,
         term: &Term,
-        ty: &Type,
+        value_type: &Type,
         domain: &Domain,
         fixed: Fixed,
     ) -> Lowering<Value> {
         let mut scope = Scope::default();
         let lowered = self.term(term, &mut scope)?;
-        let expression = self.coerce(lowered, ty, term.place)?;
+        let expression = self.coerce(lowered, value_type, term.place)?;
         let noun = fixed.noun();
         let value = match eval(&expression, &mut Frame::new(&[], scope.slots)) {
             Ok(value) => value,
@@ -427,7 +427,7 @@ impl Lowerer<'_> {
             let shaped = self.shape(shape)?;
             let values = self.all_values(&shaped.domain, shape.place)?;
             let slot = scope.slot();
-            scope.inputs.push((name.clone(), slot, shaped.ty));
+            scope.inputs.push((name.clone(), slot, shaped.value_type));
             inputs.push(Input {
                 name: name.clone(),
                 slot,
@@ -471,14 +471,16 @@ impl Lowerer<'_> {
             scope.names.push((input.clone(), Binding::Inputs));
         }
         for name in &body.taken {
-            let Some((slot, ty)) = scope.input(name) else {
+            let Some((slot, value_type)) = scope.input(name) else {
                 return Err(self.stop(
                     body.term.place,
                     &format!("the input `{name}`"),
                     "the action declares no input with this name",
                 ));
             };
-            scope.names.push((name.clone(), Binding::Local(slot, ty)));
+            scope
+                .names
+                .push((name.clone(), Binding::Local(slot, value_type)));
         }
         Ok(())
     }
@@ -528,7 +530,7 @@ impl Lowerer<'_> {
             let slot = scope.slot();
             scope
                 .names
-                .push((name.clone(), Binding::Local(slot, bound.ty)));
+                .push((name.clone(), Binding::Local(slot, bound.value_type)));
             let inner = self.changes(body, scope);
             scope.names.pop();
             return Ok(inner?
@@ -600,7 +602,7 @@ impl Lowerer<'_> {
                 .iter()
                 .enumerate()
                 .find(|(_, (known, _))| known == name)
-                .map(|(index, (_, ty))| (index, ty.clone()));
+                .map(|(index, (_, value_type))| (index, value_type.clone()));
             let Some((index, wanted)) = found else {
                 return Err(self.stop(
                     value.place,
@@ -682,10 +684,14 @@ impl Lowerer<'_> {
                 .iter()
                 .position(|(known, _)| known == name)
                 .and_then(|position| {
-                    let (_, ty) = self.fields.get(position)?;
-                    Some((position, ty.clone(), fields.get(position)?.domain.clone()))
+                    let (_, value_type) = self.fields.get(position)?;
+                    Some((
+                        position,
+                        value_type.clone(),
+                        fields.get(position)?.domain.clone(),
+                    ))
                 });
-            let Some((position, ty, domain)) = found else {
+            let Some((position, value_type, domain)) = found else {
                 return Err(self.stop(
                     *place,
                     &format!("the field `{name}`"),
@@ -699,7 +705,10 @@ impl Lowerer<'_> {
                     "the setup starts this field twice",
                 ));
             }
-            starts.push((position, self.constant(term, &ty, &domain, Fixed::Start)?));
+            starts.push((
+                position,
+                self.constant(term, &value_type, &domain, Fixed::Start)?,
+            ));
         }
         Ok(Setup {
             id: draft.id.clone(),
@@ -793,7 +802,7 @@ impl Lowerer<'_> {
                 ));
             };
             let shaped = self.shape(shape)?;
-            input.push(self.constant(term, &shaped.ty, &shaped.domain, Fixed::Input)?);
+            input.push(self.constant(term, &shaped.value_type, &shaped.domain, Fixed::Input)?);
         }
         Ok(Played {
             action: position,
@@ -823,7 +832,7 @@ impl Lowerer<'_> {
     fn shown(&mut self, term: &Term, how: Shown, scope: &mut Scope) -> Lowering<Piece> {
         let typed = self.term(term, scope)?;
         if self.is_rust() {
-            let (feature, why) = match (&typed.ty, how) {
+            let (feature, why) = match (&typed.value_type, how) {
                 (Type::Bool | Type::Int(_), Shown::Display | Shown::Debug)
                 | (Type::Text, Shown::Display | Shown::Owned)
                 | (Type::Variant(_), Shown::Debug) => {
@@ -873,26 +882,31 @@ impl Lowerer<'_> {
         }
     }
 
+    fn int_shaped(
+        &mut self,
+        place: Place,
+        (low, high): (i64, i64),
+        value_type: Option<IntType>,
+    ) -> Lowering<Shaped> {
+        if low > high {
+            return Err(self.stop(
+                place,
+                &format!("a number range from {low} to {high}"),
+                "the lower bound is above the upper bound",
+            ));
+        }
+        Ok(plain(Domain::Int { low, high }, Type::Int(value_type)))
+    }
+
     fn shape(&mut self, shape: &Shape) -> Lowering<Shaped> {
         match &shape.kind {
             ShapeKind::Bool => Ok(plain(Domain::Bool, Type::Bool)),
             ShapeKind::Text => Ok(plain(Domain::OneOf(Vec::new()), Type::Text)),
-            ShapeKind::Int { low, high, ty } => {
-                if low > high {
-                    return Err(self.stop(
-                        shape.place,
-                        &format!("a number range from {low} to {high}"),
-                        "the lower bound is above the upper bound",
-                    ));
-                }
-                Ok(plain(
-                    Domain::Int {
-                        low: *low,
-                        high: *high,
-                    },
-                    Type::Int(*ty),
-                ))
-            }
+            ShapeKind::Int {
+                low,
+                high,
+                value_type,
+            } => self.int_shaped(shape.place, (*low, *high), *value_type),
             ShapeKind::OneOf(options) => self.one_of(options, shape.place),
             ShapeKind::Optional(inner) => {
                 let shaped = self.shape(inner)?;
@@ -905,7 +919,7 @@ impl Lowerer<'_> {
                 }
                 Ok(plain(
                     Domain::Optional(Box::new(shaped.domain)),
-                    Type::optional(shaped.ty),
+                    Type::optional(shaped.value_type),
                 ))
             }
             ShapeKind::Record { owner, fields } => self.record_shape(owner.as_deref(), fields),
@@ -913,7 +927,7 @@ impl Lowerer<'_> {
                 let shaped = self.shape(item)?;
                 Ok(Shaped {
                     domain: Domain::Set(Box::new(shaped.domain)),
-                    ty: Type::Set(Box::new(shaped.ty)),
+                    value_type: Type::Set(Box::new(shaped.value_type)),
                     start: Some(Value::set(BTreeSet::new())),
                 })
             }
@@ -922,7 +936,7 @@ impl Lowerer<'_> {
                 let values = self.held(value, "a map value")?;
                 Ok(Shaped {
                     domain: Domain::Map(Box::new(keys.domain), Box::new(values.domain)),
-                    ty: Type::Map(Box::new(keys.ty), Box::new(values.ty)),
+                    value_type: Type::Map(Box::new(keys.value_type), Box::new(values.value_type)),
                     start: Some(Value::map(BTreeMap::new())),
                 })
             }
@@ -933,7 +947,7 @@ impl Lowerer<'_> {
                         item: Box::new(shaped.domain),
                         max: *max,
                     },
-                    ty: Type::Seq(Box::new(shaped.ty)),
+                    value_type: Type::Seq(Box::new(shaped.value_type)),
                     start: Some(Value::seq(Vec::new())),
                 })
             }
@@ -944,7 +958,7 @@ impl Lowerer<'_> {
                         item: Box::new(shaped.domain),
                         max: *capacity,
                     },
-                    ty: Type::Queue(Box::new(shaped.ty), *capacity),
+                    value_type: Type::Queue(Box::new(shaped.value_type), *capacity),
                     start: Some(Value::seq(Vec::new())),
                 })
             }
@@ -963,7 +977,7 @@ impl Lowerer<'_> {
                 }
                 Ok(Shaped {
                     domain: Domain::Int { low: 0, high: *max },
-                    ty: Type::Retry(*max),
+                    value_type: Type::Retry(*max),
                     start: Some(Value::Int(0)),
                 })
             }
@@ -977,7 +991,7 @@ impl Lowerer<'_> {
 
     fn held(&mut self, shape: &Shape, what: &str) -> Lowering<Shaped> {
         let shaped = self.shape(shape)?;
-        if matches!(shaped.ty, Type::Lock(Some(_))) {
+        if matches!(shaped.value_type, Type::Lock(Some(_))) {
             return Err(self.stop(
                 shape.place,
                 &format!("a lock with an owner as {what}"),
@@ -986,7 +1000,7 @@ impl Lowerer<'_> {
                  optional field of a record",
             ));
         }
-        if self.is_rust() && matches!(shaped.ty, Type::Optional(_)) {
+        if self.is_rust() && matches!(shaped.value_type, Type::Optional(_)) {
             return Err(self.stop(
                 shape.place,
                 &format!("an optional value as {what}"),
@@ -998,7 +1012,7 @@ impl Lowerer<'_> {
         Ok(shaped)
     }
 
-    fn staged(&mut self, stages: &[&str], ty: Type) -> Shaped {
+    fn staged(&mut self, stages: &[&str], value_type: Type) -> Shaped {
         let values: Vec<Value> = stages
             .iter()
             .map(|stage| Value::Str(self.symbols.intern(stage)))
@@ -1006,7 +1020,7 @@ impl Lowerer<'_> {
         Shaped {
             start: values.first().cloned(),
             domain: Domain::OneOf(values),
-            ty,
+            value_type,
         }
     }
 
@@ -1014,7 +1028,7 @@ impl Lowerer<'_> {
         let Some(owned_by) = owner else {
             return Ok(Shaped {
                 domain: Domain::Bool,
-                ty: Type::Lock(None),
+                value_type: Type::Lock(None),
                 start: Some(Value::Bool(false)),
             });
         };
@@ -1028,7 +1042,7 @@ impl Lowerer<'_> {
         }
         Ok(Shaped {
             domain: Domain::Optional(Box::new(shaped.domain)),
-            ty: Type::Lock(Some(Box::new(shaped.ty))),
+            value_type: Type::Lock(Some(Box::new(shaped.value_type))),
             start: Some(Value::Null),
         })
     }
@@ -1043,7 +1057,7 @@ impl Lowerer<'_> {
         for (name, inner) in fields {
             let shaped = self.shape(inner)?;
             domains.push((self.symbols.intern(name), shaped.domain));
-            types.push((name.clone(), shaped.ty));
+            types.push((name.clone(), shaped.value_type));
         }
         Ok(plain(
             Domain::Record(domains),
@@ -1053,7 +1067,7 @@ impl Lowerer<'_> {
 
     fn one_of(&mut self, options: &[Term], place: Place) -> Lowering<Shaped> {
         let mut values = Vec::with_capacity(options.len());
-        let mut ty = Type::Unknown;
+        let mut value_type = Type::Unknown;
         for option in options {
             let (value, found) = match &option.kind {
                 TermKind::Text(text) => (Value::Str(self.symbols.intern(text)), Type::Text),
@@ -1063,8 +1077,8 @@ impl Lowerer<'_> {
                 ),
                 TermKind::Int(number) => (Value::Int(*number), Type::Int(None)),
                 TermKind::Declared { shape, value } => match (&shape.kind, &value.kind) {
-                    (ShapeKind::Int { ty, .. }, TermKind::Int(number)) => {
-                        (Value::Int(*number), Type::Int(*ty))
+                    (ShapeKind::Int { value_type, .. }, TermKind::Int(number)) => {
+                        (Value::Int(*number), Type::Int(*value_type))
                     }
                     _ => {
                         return Err(self.stop(
@@ -1083,14 +1097,14 @@ impl Lowerer<'_> {
                     ));
                 }
             };
-            if !ty.fits(&found) {
+            if !value_type.fits(&found) {
                 return Err(self.stop(
                     option.place,
                     "choices of different kinds",
                     "every choice in one list must be the same kind of value",
                 ));
             }
-            ty = found;
+            value_type = found;
             if values.contains(&value) {
                 let shown = self.symbols.show(&value);
                 return Err(self.stop(
@@ -1104,7 +1118,7 @@ impl Lowerer<'_> {
         if values.is_empty() {
             return Err(self.stop(place, "an empty list of choices", "list at least one value"));
         }
-        Ok(plain(Domain::OneOf(values), ty))
+        Ok(plain(Domain::OneOf(values), value_type))
     }
 }
 
@@ -1115,10 +1129,10 @@ enum Shown {
     Owned,
 }
 
-fn plain(domain: Domain, ty: Type) -> Shaped {
+fn plain(domain: Domain, value_type: Type) -> Shaped {
     Shaped {
         domain,
-        ty,
+        value_type,
         start: None,
     }
 }

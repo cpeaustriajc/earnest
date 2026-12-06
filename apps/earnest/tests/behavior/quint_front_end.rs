@@ -14,7 +14,7 @@ module wide {
 }
 ";
 
-const VAL_AS_STEP: &str = "/// @check
+const VALUE_AS_STEP: &str = "/// @check
 module a {
   var x: int
   action init = x' = 0
@@ -89,9 +89,9 @@ fn an_integer_past_64_bits_in_a_qnt_file_keeps_every_digit_with_no_quint_and_no_
 }
 
 #[test]
-fn a_default_step_that_is_a_val_is_refused_with_the_argument_error_quint_prints() {
+fn a_default_step_that_is_a_value_is_refused_with_the_argument_error_quint_prints() {
     let sandbox = Sandbox::empty();
-    sandbox.write("specs/a.qnt", VAL_AS_STEP);
+    sandbox.write("specs/a.qnt", VALUE_AS_STEP);
     let run = with_no_programs(&sandbox, &["verify", "--json", "specs/a.qnt"]);
     run.exits(1);
     assert_eq!(

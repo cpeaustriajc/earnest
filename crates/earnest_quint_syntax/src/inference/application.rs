@@ -111,20 +111,20 @@ impl Resolver {
                 copy.set("args", Value::list(arguments));
             }
             "lambda" => {
-                let params = expression
+                let parameters = expression
                     .items("params")
                     .iter()
-                    .map(|param| {
-                        let annotation = param.get("typeAnnotation");
+                    .map(|parameter| {
+                        let annotation = parameter.get("typeAnnotation");
                         if annotation.truthy() {
                             let resolved = self.resolved_type(context, annotation);
-                            param.spread(vec![("typeAnnotation", resolved)])
+                            parameter.spread(vec![("typeAnnotation", resolved)])
                         } else {
-                            param.clone()
+                            parameter.clone()
                         }
                     })
                     .collect();
-                copy.set("params", Value::list(params));
+                copy.set("params", Value::list(parameters));
                 copy.set("expr", self.expression(context, expression.get("expr")));
             }
             "let" => {
@@ -210,12 +210,12 @@ impl Resolver {
             ));
             return written.clone();
         };
-        let (params, defined) = self.fresh_type(definition);
+        let (parameters, defined) = self.fresh_type(definition);
         let arguments = written.items("args");
-        if params.len() != arguments.len() {
+        if parameters.len() != arguments.len() {
             let ctor_text = type_text(ctor);
             let shown: Vec<String> = arguments.iter().map(type_text).collect();
-            let many_or_few = if params.len() > arguments.len() {
+            let many_or_few = if parameters.len() > arguments.len() {
                 "few"
             } else {
                 "many"
@@ -227,7 +227,7 @@ impl Resolver {
                 ),
                 &format!(
                     "too {many_or_few} arguments supplied: {ctor_text} only accepts {} parameters",
-                    params.len()
+                    parameters.len()
                 ),
             );
             if let Some(id) = written.id() {
@@ -236,22 +236,22 @@ impl Resolver {
             return written.clone();
         }
         let mut substitutions = Vec::new();
-        for (param, argument) in params.iter().zip(arguments) {
+        for (parameter, argument) in parameters.iter().zip(arguments) {
             let resolved = resolve_alias(&context.table, argument);
             substitutions.push(Substitution {
                 row: false,
-                name: param.clone(),
+                name: parameter.clone(),
                 value: resolved.clone(),
             });
             match resolved.kind() {
                 "rec" | "tup" => substitutions.push(Substitution {
                     row: true,
-                    name: param.clone(),
+                    name: parameter.clone(),
                     value: resolved.get("fields").clone(),
                 }),
                 "var" => substitutions.push(Substitution {
                     row: true,
-                    name: param.clone(),
+                    name: parameter.clone(),
                     value: Value::object(vec![
                         ("kind", Value::text("var")),
                         ("name", resolved.get("name").clone()),
@@ -264,14 +264,14 @@ impl Resolver {
     }
 
     fn fresh_type(&mut self, definition: &Value) -> (Vec<String>, Value) {
-        let params = definition.items("params");
+        let parameters = definition.items("params");
         let defined = definition.get("type");
-        if params.is_empty() {
+        if parameters.is_empty() {
             return (Vec::new(), defined.clone());
         }
         let mut renamed: Vec<(String, String)> = Vec::new();
-        for param in params {
-            let name = match param {
+        for parameter in parameters {
+            let name = match parameter {
                 Value::Text(name) => name.clone(),
                 _ => String::new(),
             };

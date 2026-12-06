@@ -55,7 +55,7 @@ pub(super) struct Binding<T> {
     slot: usize,
     unit: u64,
     keeps: bool,
-    value: Arc<Val>,
+    value: Arc<PreparedValue>,
     recalled_by: Option<Recall>,
     pub(super) body: T,
 }
@@ -109,7 +109,7 @@ pub(super) struct Sweeping {
     shelf: Shelf,
     slot: usize,
     unit: u64,
-    source: Val,
+    source: PreparedValue,
     body: Cond,
 }
 
@@ -119,9 +119,9 @@ pub(super) struct Carrying {
     total: usize,
     item: usize,
     unit: u64,
-    source: Val,
-    start: Val,
-    body: Val,
+    source: PreparedValue,
+    start: PreparedValue,
+    body: PreparedValue,
 }
 
 #[derive(Clone, Debug)]
@@ -129,20 +129,20 @@ pub(super) struct Growing {
     shelf: Shelf,
     item: usize,
     unit: u64,
-    source: Val,
-    start: Val,
+    source: PreparedValue,
+    start: PreparedValue,
     step: Step,
 }
 
 #[derive(Clone, Debug)]
 enum Step {
-    Add(Val),
-    Push(Val),
-    Put(Val, Val),
+    Add(PreparedValue),
+    Push(PreparedValue),
+    Put(PreparedValue, PreparedValue),
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum Val {
+pub(super) enum PreparedValue {
     Const(Value),
     Read(Place),
     Number(Number),
@@ -161,22 +161,25 @@ pub(super) enum Val {
     Grow(Box<Growing>),
 }
 
-fn all_of(items: &[Expression], shared: &Shared) -> Box<[Val]> {
-    items.iter().map(|item| Val::of(item, shared)).collect()
-}
-
-fn constants(items: &[Val]) -> Option<Vec<Value>> {
-    items.iter().map(Val::constant).collect()
-}
-
-fn all_named(fields: &[(Symbol, Expression)], shared: &Shared) -> Box<[(Symbol, Val)]> {
-    fields
+fn all_of(items: &[Expression], shared: &Shared) -> Box<[PreparedValue]> {
+    items
         .iter()
-        .map(|(name, inner)| (*name, Val::of(inner, shared)))
+        .map(|item| PreparedValue::of(item, shared))
         .collect()
 }
 
-impl Val {
+fn constants(items: &[PreparedValue]) -> Option<Vec<Value>> {
+    items.iter().map(PreparedValue::constant).collect()
+}
+
+fn all_named(fields: &[(Symbol, Expression)], shared: &Shared) -> Box<[(Symbol, PreparedValue)]> {
+    fields
+        .iter()
+        .map(|(name, inner)| (*name, PreparedValue::of(inner, shared)))
+        .collect()
+}
+
+impl PreparedValue {
     pub(super) fn of(expression: &Expression, shared: &Shared) -> Self {
         let expression = expression.plain();
         match expression {
@@ -372,13 +375,16 @@ impl Step {
             return None;
         }
         match (operator, rest) {
-            (Operator::Set(SetOperator::Add), [added]) => Some(Self::Add(Val::of(added, shared))),
+            (Operator::Set(SetOperator::Add), [added]) => {
+                Some(Self::Add(PreparedValue::of(added, shared)))
+            }
             (Operator::Seq(SeqOperator::Push), [pushed]) => {
-                Some(Self::Push(Val::of(pushed, shared)))
+                Some(Self::Push(PreparedValue::of(pushed, shared)))
             }
-            (Operator::Map(MapOperator::Set), [key, value]) => {
-                Some(Self::Put(Val::of(key, shared), Val::of(value, shared)))
-            }
+            (Operator::Map(MapOperator::Set), [key, value]) => Some(Self::Put(
+                PreparedValue::of(key, shared),
+                PreparedValue::of(value, shared),
+            )),
             _ => None,
         }
     }

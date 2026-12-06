@@ -40,10 +40,10 @@ const DECLARATION_FOLLOWERS: [Kind; 15] = [
     Kind::Const,
     Kind::Var,
     Kind::Assume,
-    Kind::Val,
+    Kind::Value,
     Kind::Pure,
     Kind::Type,
-    Kind::Def,
+    Kind::Definition,
     Kind::Action,
     Kind::Run,
     Kind::Temporal,
@@ -53,8 +53,8 @@ const DECLARATION_FOLLOWERS: [Kind; 15] = [
 ];
 
 const QUALIFIERS: [Kind; 7] = [
-    Kind::Val,
-    Kind::Def,
+    Kind::Value,
+    Kind::Definition,
     Kind::Pure,
     Kind::Action,
     Kind::Run,
@@ -448,12 +448,12 @@ fn id(value: u64) -> Json {
     Json::number(value)
 }
 
-fn app(id_value: u64, opcode: &str, args: Vec<Json>) -> Json {
+fn app(id_value: u64, opcode: &str, arguments: Vec<Json>) -> Json {
     Json::object(vec![
         ("id", id(id_value)),
         ("kind", Json::text("app")),
         ("opcode", Json::text(opcode)),
-        ("args", Json::List(args)),
+        ("args", Json::List(arguments)),
     ])
 }
 
@@ -473,15 +473,15 @@ fn name_expression(id_value: u64, name: &str) -> Json {
     ])
 }
 
-fn param(id_value: u64, name: &str) -> Json {
+fn parameter(id_value: u64, name: &str) -> Json {
     Json::object(vec![("id", id(id_value)), ("name", Json::text(name))])
 }
 
-fn lambda(id_value: u64, params: Vec<Json>, qualifier: &str, body: Json) -> Json {
+fn lambda(id_value: u64, parameters: Vec<Json>, qualifier: &str, body: Json) -> Json {
     Json::object(vec![
         ("id", id(id_value)),
         ("kind", Json::text("lambda")),
-        ("params", Json::List(params)),
+        ("params", Json::List(parameters)),
         ("qualifier", Json::text(qualifier)),
         ("expr", body),
     ])
@@ -496,7 +496,7 @@ fn let_in(id_value: u64, definition: Json, body: Json) -> Json {
     ])
 }
 
-fn def(id_value: u64, name: &str, qualifier: &str, body: Json) -> Json {
+fn definition(id_value: u64, name: &str, qualifier: &str, body: Json) -> Json {
     Json::object(vec![
         ("id", id(id_value)),
         ("kind", Json::text("def")),
@@ -1216,7 +1216,10 @@ impl Parser<'_> {
         let mut written = Vec::new();
         for (name, value) in overrides {
             let name_id = self.placed(name);
-            written.push(Json::List(vec![param(name_id, &self.text(name)), value]));
+            written.push(Json::List(vec![
+                parameter(name_id, &self.text(name)),
+                value,
+            ]));
         }
         let declaration_id = self.placed(self.span(start));
         let mut fields = vec![("id", id(declaration_id)), ("kind", Json::text("instance"))];
@@ -1246,11 +1249,11 @@ impl Parser<'_> {
             ]));
             return Ok(());
         }
-        let mut params = Vec::new();
+        let mut parameters = Vec::new();
         if self.eat(Kind::LeftBracket) {
             loop {
                 let at = self.expect(Kind::LowerName, "a type variable")?;
-                params.push(self.token(at).text.clone());
+                parameters.push(self.token(at).text.clone());
                 if !self.eat(Kind::Comma) {
                     break;
                 }
@@ -1259,7 +1262,7 @@ impl Parser<'_> {
         }
         self.expect(Kind::Assign, "=")?;
         if self.is_sum_definition() {
-            self.sum_definition(start, name, &params)
+            self.sum_definition(start, name, &parameters)
         } else {
             let aliased = self.type_expression(0)?;
             let definition_id = self.placed(self.span(start));
@@ -1270,14 +1273,19 @@ impl Parser<'_> {
                 ("name", Json::text(&self.text(name))),
                 ("type", aliased),
             ];
-            if !params.is_empty() {
+            if !parameters.is_empty() {
                 fields.push((
                     "params",
-                    Json::List(params.iter().map(|param| Json::text(param)).collect()),
+                    Json::List(
+                        parameters
+                            .iter()
+                            .map(|parameter| Json::text(parameter))
+                            .collect(),
+                    ),
                 ));
             }
             let definition = Json::object(fields);
-            self.check_type_variables(definition_id, &definition, &params);
+            self.check_type_variables(definition_id, &definition, &parameters);
             self.declarations.push(definition);
             Ok(())
         }
@@ -1299,11 +1307,11 @@ impl Parser<'_> {
         }
     }
 
-    fn check_type_variables(&mut self, at: u64, definition: &Json, params: &[String]) {
+    fn check_type_variables(&mut self, at: u64, definition: &Json, parameters: &[String]) {
         if let Some(defined) = definition.get("type") {
             let unbound: Vec<String> = unbound_type_variables(defined)
                 .into_iter()
-                .filter(|name| !params.contains(name))
+                .filter(|name| !parameters.contains(name))
                 .collect();
             if !unbound.is_empty() {
                 self.listen(
@@ -1399,7 +1407,7 @@ impl Parser<'_> {
         &mut self,
         start: usize,
         name: Span,
-        params: &[String],
+        parameters: &[String],
     ) -> Result<(), Reported> {
         let separator = self.eat(Kind::Pipe);
         let mut variants = vec![self.variant()?];
@@ -1429,28 +1437,37 @@ impl Parser<'_> {
             ("name", Json::text(&type_name)),
             ("type", sum),
         ];
-        if !params.is_empty() {
+        if !parameters.is_empty() {
             definition_fields.push((
                 "params",
-                Json::List(params.iter().map(|param| Json::text(param)).collect()),
+                Json::List(
+                    parameters
+                        .iter()
+                        .map(|parameter| Json::text(parameter))
+                        .collect(),
+                ),
             ));
         }
         let definition = Json::object(definition_fields);
-        self.check_type_variables(definition_id, &definition, params);
+        self.check_type_variables(definition_id, &definition, parameters);
         let constant_id = self.placed(span);
         let constant = type_node(constant_id, "const", vec![("name", Json::text(&type_name))]);
-        let returned = if params.is_empty() {
+        let returned = if parameters.is_empty() {
             constant
         } else {
-            let mut args = Vec::new();
-            for param in params {
+            let mut arguments = Vec::new();
+            for parameter in parameters {
                 let var_id = self.placed(span);
-                args.push(type_node(var_id, "var", vec![("name", Json::text(param))]));
+                arguments.push(type_node(
+                    var_id,
+                    "var",
+                    vec![("name", Json::text(parameter))],
+                ));
             }
             type_node(
                 definition_id,
                 "app",
-                vec![("ctor", constant), ("args", Json::List(args))],
+                vec![("ctor", constant), ("args", Json::List(arguments))],
             )
         };
         if variants.len() == 1 && is_unit_type(&variants[0].field_type) && !separator {
@@ -1485,8 +1502,8 @@ impl Parser<'_> {
             let body = app(variant_id, "variant", vec![label, unit(wrapped_id)]);
             ("val", returned.clone(), body)
         } else {
-            let param_name = format!("__{}Param", variant.name);
-            let param_id = self.placed(variant.payload.unwrap_or(variant.span));
+            let parameter_name = format!("__{}Param", variant.name);
+            let parameter_id = self.placed(variant.payload.unwrap_or(variant.span));
             let wrapped_id = self.placed(variant.label);
             let variant_id = self.placed(variant.span);
             let made = app(
@@ -1496,7 +1513,7 @@ impl Parser<'_> {
                     label,
                     Json::object(vec![
                         ("kind", Json::text("name")),
-                        ("name", Json::text(&param_name)),
+                        ("name", Json::text(&parameter_name)),
                         ("id", id(wrapped_id)),
                     ]),
                 ],
@@ -1507,7 +1524,12 @@ impl Parser<'_> {
                 ("res", returned.clone()),
             ]);
             let lambda_id = self.placed(variant.span);
-            let body = lambda(lambda_id, vec![param(param_id, &param_name)], "def", made);
+            let body = lambda(
+                lambda_id,
+                vec![parameter(parameter_id, &parameter_name)],
+                "def",
+                made,
+            );
             ("def", annotation, body)
         };
         let constructor_id = self.placed(variant.span);
@@ -1526,7 +1548,7 @@ impl Parser<'_> {
         match self.kind() {
             Kind::Pure => {
                 self.advance();
-                if !matches!(self.kind(), Kind::Val | Kind::Def) {
+                if !matches!(self.kind(), Kind::Value | Kind::Definition) {
                     return self.unexpected("'val' or 'def'");
                 }
                 self.advance();
@@ -1542,8 +1564,8 @@ impl Parser<'_> {
     fn is_destructuring(&self) -> bool {
         let pattern = |at: usize| matches!(self.kind_at(at), Kind::LeftParen | Kind::LeftBrace);
         match self.kind() {
-            Kind::Val => pattern(self.at + 1),
-            Kind::Pure => self.kind_at(self.at + 1) == Kind::Val && pattern(self.at + 2),
+            Kind::Value => pattern(self.at + 1),
+            Kind::Pure => self.kind_at(self.at + 1) == Kind::Value && pattern(self.at + 2),
             _ => false,
         }
     }
@@ -1569,22 +1591,22 @@ impl Parser<'_> {
             };
             after > self.at + 1 && self.kind_at(after) == Kind::Colon
         };
-        let mut params = Vec::new();
+        let mut parameters = Vec::new();
         let mut annotation = None;
         if annotated {
             self.advance();
             let mut argument_types = Vec::new();
             loop {
-                let param_start = self.at;
+                let parameter_start = self.at;
                 let name = self.ident_or_hole()?;
                 self.expect(Kind::Colon, ":")?;
-                let param_type = self.type_expression(0)?;
-                let param_id = self.placed(self.span(param_start));
-                argument_types.push(param_type.clone());
-                params.push(Json::object(vec![
-                    ("id", id(param_id)),
+                let parameter_type = self.type_expression(0)?;
+                let parameter_id = self.placed(self.span(parameter_start));
+                argument_types.push(parameter_type.clone());
+                parameters.push(Json::object(vec![
+                    ("id", id(parameter_id)),
                     ("name", Json::text(&self.text(name))),
-                    ("typeAnnotation", param_type),
+                    ("typeAnnotation", parameter_type),
                 ]));
                 if self.kind() == Kind::Comma && self.kind_at(self.at + 1) != Kind::RightParen {
                     self.advance();
@@ -1602,7 +1624,7 @@ impl Parser<'_> {
                 ("res", result),
             ]));
         } else {
-            params = self.unannotated_parameters()?;
+            parameters = self.unannotated_parameters()?;
             if self.eat(Kind::Colon) {
                 annotation = Some(self.type_expression(0)?);
             }
@@ -1620,14 +1642,14 @@ impl Parser<'_> {
             let header_id = self.placed(span);
             literal(header_id, "bool", Json::Bool(true))
         };
-        let body = if params.is_empty() {
+        let body = if parameters.is_empty() {
             body
         } else {
             let lambda_id = self.placed(span);
-            lambda(lambda_id, params, &qualifier, body)
+            lambda(lambda_id, parameters, &qualifier, body)
         };
         let definition_id = self.placed(call_name);
-        let mut definition = def(definition_id, &self.text(call_name), &qualifier, body);
+        let mut definition = definition(definition_id, &self.text(call_name), &qualifier, body);
         if let (Some(annotation), Json::Object(fields)) = (annotation, &mut definition) {
             fields.push(("typeAnnotation".to_owned(), annotation));
         }
@@ -1640,7 +1662,7 @@ impl Parser<'_> {
         } else {
             "val"
         };
-        self.expect(Kind::Val, "val")?;
+        self.expect(Kind::Value, "val")?;
         let pattern;
         let mut names = Vec::new();
         if self.eat(Kind::LeftParen) {
@@ -1673,7 +1695,7 @@ impl Parser<'_> {
         self.eat(Kind::Semicolon);
         let temporary_id = self.placed(self.span(start));
         let temporary_name = format!("quintDestructTemp{temporary_id}");
-        let temporary = def(temporary_id, &temporary_name, qualifier, value);
+        let temporary = definition(temporary_id, &temporary_name, qualifier, value);
         let destructured = Destructured { pattern, names };
         if matches!(within, Within::Let) {
             return Ok(Definition::Destructured(temporary, destructured));
@@ -1725,7 +1747,7 @@ impl Parser<'_> {
                 ],
             ),
         };
-        def(definition_id, name, qualifier, access)
+        definition(definition_id, name, qualifier, access)
     }
 
     fn nested<T>(
@@ -1844,16 +1866,16 @@ impl Parser<'_> {
         Ok(left)
     }
 
-    fn application(&mut self, span: Span, name: &str, args: Vec<Json>) -> Json {
+    fn application(&mut self, span: Span, name: &str, arguments: Vec<Json>) -> Json {
         let app_id = self.placed(span);
-        if name == "q::debug" && args.len() == 1 {
+        if name == "q::debug" && arguments.len() == 1 {
             let shown_id = self.ids.unplaced();
             let shown = literal(shown_id, "str", Json::text(&self.text(span)));
-            let mut args = args;
-            args.insert(0, shown);
-            return app(app_id, name, args);
+            let mut arguments = arguments;
+            arguments.insert(0, shown);
+            return app(app_id, name, arguments);
         }
-        app(app_id, name, args)
+        app(app_id, name, arguments)
     }
 
     fn dot_call(
@@ -1873,23 +1895,23 @@ impl Parser<'_> {
         if self.kind() == Kind::LeftParen && self.goes_on(self.at) {
             let call = |parser: &mut Self| {
                 parser.advance();
-                let args = if parser.kind() == Kind::RightParen {
+                let arguments = if parser.kind() == Kind::RightParen {
                     Vec::new()
                 } else {
                     parser.arguments()?
                 };
                 parser.expect(Kind::RightParen, ")")?;
-                Ok(args)
+                Ok(arguments)
             };
-            let parsed_args = if fallback == Fallback::Not {
+            let parsed_arguments = if fallback == Fallback::Not {
                 Some(call(self)?)
             } else {
                 self.contest(call, self.at, Self::parenthesized_here)?
             };
-            if let Some(args) = parsed_args {
-                let mut all = Vec::with_capacity(args.len() + 1);
+            if let Some(arguments) = parsed_arguments {
+                let mut all = Vec::with_capacity(arguments.len() + 1);
                 all.push(callee);
-                all.extend(args);
+                all.extend(arguments);
                 return Ok(self.application(self.span(start), &name, all));
             }
         }
@@ -1914,12 +1936,12 @@ impl Parser<'_> {
     }
 
     fn arguments(&mut self) -> Result<Vec<Json>, Reported> {
-        let mut args = vec![self.enclosed(&[Kind::Comma, Kind::RightParen])?];
+        let mut arguments = vec![self.enclosed(&[Kind::Comma, Kind::RightParen])?];
         while self.kind() == Kind::Comma && !matches!(self.kind_at(self.at + 1), Kind::RightParen) {
             self.advance();
-            args.push(self.enclosed(&[Kind::Comma, Kind::RightParen])?);
+            arguments.push(self.enclosed(&[Kind::Comma, Kind::RightParen])?);
         }
-        Ok(args)
+        Ok(arguments)
     }
 
     fn listed(&mut self, close: Kind, shown: &str) -> Result<Vec<Json>, Reported> {
@@ -1933,7 +1955,7 @@ impl Parser<'_> {
         Ok(values)
     }
 
-    fn lambda_params(&self, at: usize) -> Option<usize> {
+    fn lambda_parameters(&self, at: usize) -> Option<usize> {
         let mut at = at;
         loop {
             let after = if self.kind_at(at) == Kind::Hole {
@@ -1954,22 +1976,22 @@ impl Parser<'_> {
     }
 
     fn unannotated_parameters(&mut self) -> Result<Vec<Json>, Reported> {
-        let mut params = Vec::new();
+        let mut parameters = Vec::new();
         let listed = self.kind() == Kind::LeftParen
             && self.is_parameter_list(self.at + 1)
             && self.goes_on(self.at);
         if !listed {
-            return Ok(params);
+            return Ok(parameters);
         }
         self.advance();
         if self.eat(Kind::RightParen) {
-            return Ok(params);
+            return Ok(parameters);
         }
         loop {
-            let param_start = self.at;
+            let parameter_start = self.at;
             let name = self.ident_or_hole()?;
-            let param_id = self.placed(self.span(param_start));
-            params.push(param(param_id, &self.text(name)));
+            let parameter_id = self.placed(self.span(parameter_start));
+            parameters.push(parameter(parameter_id, &self.text(name)));
             if self.kind() == Kind::Comma && self.kind_at(self.at + 1) != Kind::RightParen {
                 self.advance();
             } else {
@@ -1978,7 +2000,7 @@ impl Parser<'_> {
         }
         self.eat(Kind::Comma);
         self.expect(Kind::RightParen, ")")?;
-        Ok(params)
+        Ok(parameters)
     }
 
     fn is_parameter_list(&self, start: usize) -> bool {
@@ -2007,16 +2029,16 @@ impl Parser<'_> {
     fn parameter(&mut self) -> Result<Json, Reported> {
         let start = self.at;
         let name = self.ident_or_hole()?;
-        let param_id = self.placed(self.span(start));
-        Ok(param(param_id, &self.text(name)))
+        let parameter_id = self.placed(self.span(start));
+        Ok(parameter(parameter_id, &self.text(name)))
     }
 
     fn parameters(&mut self) -> Result<Vec<Json>, Reported> {
-        let mut params = vec![self.parameter()?];
+        let mut parameters = vec![self.parameter()?];
         while self.eat(Kind::Comma) {
-            params.push(self.parameter()?);
+            parameters.push(self.parameter()?);
         }
-        Ok(params)
+        Ok(parameters)
     }
 
     fn primary(&mut self) -> Result<Json, Reported> {
@@ -2046,8 +2068,8 @@ impl Parser<'_> {
                 };
                 self.advance();
                 self.advance();
-                let args = self.listed(Kind::RightBrace, "}")?;
-                Ok(self.application(self.span(start), opcode, args))
+                let arguments = self.listed(Kind::RightBrace, "}")?;
+                Ok(self.application(self.span(start), opcode, arguments))
             }
             Kind::And | Kind::Or
                 if self.kind_at(self.at + 1) == Kind::LeftBrace && self.reads_keyword(self.at) =>
@@ -2087,7 +2109,7 @@ impl Parser<'_> {
             }
             Kind::LeftBracket => {
                 self.advance();
-                let args = if self.kind() == Kind::RightBracket {
+                let arguments = if self.kind() == Kind::RightBracket {
                     self.advance();
                     Vec::new()
                 } else if self.kind() == Kind::Comma
@@ -2099,13 +2121,13 @@ impl Parser<'_> {
                 } else {
                     self.listed(Kind::RightBracket, "]")?
                 };
-                Ok(self.application(self.span(start), "List", args))
+                Ok(self.application(self.span(start), "List", arguments))
             }
             Kind::LeftBrace => self.braces(start),
             Kind::LeftParen => self.parenthesized(start),
             Kind::Hole if self.kind_at(self.at + 1) == Kind::FatArrow => {
-                let params = vec![self.parameter()?];
-                self.lambda_rest(start, params)
+                let parameters = vec![self.parameter()?];
+                self.lambda_rest(start, parameters)
             }
             Kind::Number | Kind::Truth | Kind::Text => Ok(self.literal_value(start)),
             _ if self.is_identifier(self.at) => self.named(start),
@@ -2143,8 +2165,8 @@ impl Parser<'_> {
             |parser| {
                 parser.advance();
                 parser.advance();
-                let args = parser.listed(Kind::RightBrace, "}")?;
-                Ok(parser.application(parser.span(start), opcode, args))
+                let arguments = parser.listed(Kind::RightBrace, "}")?;
+                Ok(parser.application(parser.span(start), opcode, arguments))
             },
             self.at + 1,
             Self::braces_here,
@@ -2162,8 +2184,8 @@ impl Parser<'_> {
         let after = self.after_qualified(self.at);
         match self.kind_at(after) {
             Kind::FatArrow => {
-                let params = vec![self.parameter()?];
-                self.lambda_rest(start, params)
+                let parameters = vec![self.parameter()?];
+                self.lambda_rest(start, parameters)
             }
             Kind::LeftParen if self.goes_on(after) => {
                 let called = self.contest(
@@ -2200,45 +2222,45 @@ impl Parser<'_> {
     fn call(&mut self, start: usize) -> Result<Json, Reported> {
         let name = self.text(self.span(start));
         self.expect(Kind::LeftParen, "(")?;
-        let mut args = Vec::new();
+        let mut arguments = Vec::new();
         if !matches!(self.kind(), Kind::RightParen | Kind::Comma) {
-            args = self.arguments()?;
+            arguments = self.arguments()?;
         }
         self.eat(Kind::Comma);
         self.expect(Kind::RightParen, ")")?;
-        Ok(self.application(self.span(start), &name, args))
+        Ok(self.application(self.span(start), &name, arguments))
     }
 
-    fn lambda_rest(&mut self, start: usize, params: Vec<Json>) -> Result<Json, Reported> {
+    fn lambda_rest(&mut self, start: usize, parameters: Vec<Json>) -> Result<Json, Reported> {
         self.expect(Kind::FatArrow, "=>")?;
         let body = self.expression(0)?;
         let lambda_id = self.placed(self.span(start));
-        Ok(lambda(lambda_id, params, "def", body))
+        Ok(lambda(lambda_id, parameters, "def", body))
     }
 
     fn parenthesized(&mut self, start: usize) -> Result<Json, Reported> {
-        if let Some(close) = self.lambda_params(self.at + 1)
+        if let Some(close) = self.lambda_parameters(self.at + 1)
             && self.kind_at(close + 1) == Kind::FatArrow
         {
             self.advance();
-            let params = self.parameters()?;
+            let parameters = self.parameters()?;
             self.expect(Kind::RightParen, ")")?;
-            return self.lambda_rest(start, params);
+            return self.lambda_rest(start, parameters);
         }
         if self.kind_at(self.at + 1) == Kind::LeftParen
-            && let Some(close) = self.lambda_params(self.at + 2)
+            && let Some(close) = self.lambda_parameters(self.at + 2)
             && (self.at + 2..close).any(|at| self.kind_at(at) == Kind::Comma)
             && self.kind_at(close + 1) == Kind::RightParen
             && self.kind_at(close + 2) == Kind::FatArrow
         {
             self.advance();
             self.advance();
-            let params = self.parameters()?;
+            let parameters = self.parameters()?;
             self.expect(Kind::RightParen, ")")?;
             self.expect(Kind::RightParen, ")")?;
             self.expect(Kind::FatArrow, "=>")?;
             let body = self.expression(0)?;
-            return Ok(self.tupled_lambda(self.span(start), params, body));
+            return Ok(self.tupled_lambda(self.span(start), parameters, body));
         }
         let reach = self.lambda_reach(start);
         match self.tuple_or_paren(start) {
@@ -2313,17 +2335,17 @@ impl Parser<'_> {
         if reach == usize::MAX { 0 } else { reach }
     }
 
-    fn tupled_lambda(&mut self, span: Span, params: Vec<Json>, body: Json) -> Json {
+    fn tupled_lambda(&mut self, span: Span, parameters: Vec<Json>, body: Json) -> Json {
         let fresh_id = self.placed(span);
         let fresh_name = format!("quintTupledLambdaParam{fresh_id}");
         let mut body = body;
-        for (index, written) in params.into_iter().enumerate() {
+        for (index, written) in parameters.into_iter().enumerate() {
             let let_id = self.placed(span);
             let app_id = self.placed(span);
             let name_id = self.placed(span);
             let index_id = self.placed(span);
-            let param_id = written.get("id").cloned().unwrap_or(Json::Null);
-            let param_name = written.get("name").cloned().unwrap_or(Json::Null);
+            let parameter_id = written.get("id").cloned().unwrap_or(Json::Null);
+            let parameter_name = written.get("name").cloned().unwrap_or(Json::Null);
             let access = app(
                 app_id,
                 "item",
@@ -2333,16 +2355,21 @@ impl Parser<'_> {
                 ],
             );
             let definition = Json::object(vec![
-                ("id", param_id),
+                ("id", parameter_id),
                 ("kind", Json::text("def")),
-                ("name", param_name),
+                ("name", parameter_name),
                 ("qualifier", Json::text("pureval")),
                 ("expr", access),
             ]);
             body = let_in(let_id, definition, body);
         }
         let lambda_id = self.placed(span);
-        lambda(lambda_id, vec![param(fresh_id, &fresh_name)], "def", body)
+        lambda(
+            lambda_id,
+            vec![parameter(fresh_id, &fresh_name)],
+            "def",
+            body,
+        )
     }
 
     fn braces(&mut self, start: usize) -> Result<Json, Reported> {
@@ -2411,11 +2438,11 @@ impl Parser<'_> {
             );
         }
         if spreads.is_empty() {
-            let args = pairs
+            let arguments = pairs
                 .into_iter()
                 .flat_map(|(field, value)| [field, value])
                 .collect();
-            return Ok(self.application(span, "Rec", args));
+            return Ok(self.application(span, "Rec", arguments));
         }
         if spreads.len() > 1 {
             let error_id = self.placed(span);
@@ -2465,13 +2492,13 @@ impl Parser<'_> {
         }
         self.expect(Kind::RightBrace, "}")?;
         let match_id = self.placed(self.span(start));
-        let mut args = vec![scrutinee];
+        let mut arguments = vec![scrutinee];
         for (span, label, binding, body) in cases {
             let label_id = self.placed(span);
             let eliminator_id = self.placed(span);
-            let param_id = self.placed(span);
-            args.push(literal(label_id, "str", Json::Text(label)));
-            args.push(Json::object(vec![
+            let parameter_id = self.placed(span);
+            arguments.push(literal(label_id, "str", Json::Text(label)));
+            arguments.push(Json::object(vec![
                 ("id", id(eliminator_id)),
                 ("kind", Json::text("lambda")),
                 ("qualifier", Json::text("def")),
@@ -2480,12 +2507,12 @@ impl Parser<'_> {
                     "params",
                     Json::List(vec![Json::object(vec![
                         ("name", Json::text(&binding)),
-                        ("id", id(param_id)),
+                        ("id", id(parameter_id)),
                     ])]),
                 ),
             ]));
         }
-        Ok(app(match_id, "matchVariant", args))
+        Ok(app(match_id, "matchVariant", arguments))
     }
 
     fn let_parts(
@@ -2781,12 +2808,12 @@ impl Parser<'_> {
             .is_some_and(|close| self.kind_at(close + 1) == Kind::FatArrow)
         {
             self.advance();
-            let mut args = Vec::new();
+            let mut arguments = Vec::new();
             if !matches!(self.kind(), Kind::RightParen | Kind::Comma) {
-                args.push(self.type_expression(0)?);
+                arguments.push(self.type_expression(0)?);
                 while self.kind() == Kind::Comma && self.kind_at(self.at + 1) != Kind::RightParen {
                     self.advance();
-                    args.push(self.type_expression(0)?);
+                    arguments.push(self.type_expression(0)?);
                 }
             }
             self.eat(Kind::Comma);
@@ -2797,7 +2824,7 @@ impl Parser<'_> {
             return Ok(type_node(
                 type_id,
                 "oper",
-                vec![("args", Json::List(args)), ("res", result)],
+                vec![("args", Json::List(arguments)), ("res", result)],
             ));
         }
         self.advance();
@@ -2840,9 +2867,9 @@ impl Parser<'_> {
         let wrong = self.kind_at(after) == Kind::LeftParen;
         let constructor = self.qualified_name()?;
         self.advance();
-        let mut args = vec![self.type_expression(0)?];
+        let mut arguments = vec![self.type_expression(0)?];
         while self.eat(Kind::Comma) {
-            args.push(self.type_expression(0)?);
+            arguments.push(self.type_expression(0)?);
         }
         let name = self.text(constructor);
         if wrong {
@@ -2861,17 +2888,17 @@ impl Parser<'_> {
         let span = self.span(start);
         let type_id = self.placed(span);
         let constructor_id = self.placed(span);
-        if name == "Map" && args.len() == 2 {
-            let key = type_text(&args[0]);
-            let value = type_text(&args[1]);
+        if name == "Map" && arguments.len() == 2 {
+            let key = type_text(&arguments[0]);
+            let value = type_text(&arguments[1]);
             self.listen(
                 "QNT015",
                 format!("Use '{key} -> {value}' instead of 'Map[{key}, {value}]' for map types"),
                 type_id,
             );
-            let mut args = args.into_iter();
-            let argument = args.next().unwrap_or(Json::Null);
-            let result = args.next().unwrap_or(Json::Null);
+            let mut arguments = arguments.into_iter();
+            let argument = arguments.next().unwrap_or(Json::Null);
+            let result = arguments.next().unwrap_or(Json::Null);
             return Ok(type_node(
                 type_id,
                 "fun",
@@ -2886,7 +2913,7 @@ impl Parser<'_> {
                     "ctor",
                     type_node(constructor_id, "const", vec![("name", Json::Text(name))]),
                 ),
-                ("args", Json::List(args)),
+                ("args", Json::List(arguments)),
             ],
         ))
     }

@@ -68,7 +68,7 @@ fn lowering_refusals(source: &str) -> Vec<String> {
     }
 }
 
-fn counter(ty: &str, range: &str, start: &str, methods: &str) -> String {
+fn counter(value_type: &str, range: &str, start: &str, methods: &str) -> String {
     format!(
         "use earnest::model::{{Model, Seq, model, require}};
 
@@ -76,7 +76,7 @@ fn counter(ty: &str, range: &str, start: &str, methods: &str) -> String {
 pub struct Count {{
     #[range({range})]
     #[initial({start})]
-    n: {ty},
+    n: {value_type},
     items: Seq<bool, 2>,
 }}
 
@@ -435,7 +435,7 @@ fn a_range_must_lie_inside_the_integer_type_of_its_number() {
         ShapeKind::Int {
             low: -128,
             high: 127,
-            ty: Some(IntType::I8),
+            value_type: Some(IntType::I8),
         },
         "the whole of an `i8`"
     );
@@ -561,10 +561,10 @@ fn a_constant_a_typed_let_and_a_number_with_a_suffix_carry_their_type() {
         let TermKind::Declared { shape, value } = kind else {
             return None;
         };
-        let ShapeKind::Int { ty, .. } = shape.kind else {
+        let ShapeKind::Int { value_type, .. } = shape.kind else {
             return None;
         };
-        Some((ty, value.kind.clone()))
+        Some((value_type, value.kind.clone()))
     };
     assert_eq!(
         declared_type(&draft.constants[0].1.kind),

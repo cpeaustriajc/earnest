@@ -1,5 +1,5 @@
 use crate::reader::{Reader, at, name_of, place_of, unwrapped};
-use crate::ty::Ty;
+use crate::rust_type::RustType;
 use crate::typing::plain;
 use earnest_ast::{
     ConditionDraft, EventuallyDraft, HelperKind, RunsDraft, SetupDraft, StepDraft, TermKind,
@@ -202,7 +202,7 @@ impl Reader<'_> {
         let signature = &method.sig;
         self.only_the_state(signature, "a rule about runs");
         self.returns(signature, "bool", "a rule about runs");
-        self.walk_body(signature, &method.block, Ty::Bool);
+        self.walk_body(signature, &method.block, RustType::Bool);
         let reaches = ConditionDraft {
             state_name: Some(STATE.to_owned()),
             term: self.value_of(&method.block),
@@ -224,13 +224,13 @@ impl Reader<'_> {
     fn after(&mut self, named: &Ident, known: &Known) -> Option<ConditionDraft> {
         let name = name_of(named);
         let takes_only_the_state = self
-            .method_params
+            .method_parameters
             .get(&name)
             .is_some_and(std::vec::Vec::is_empty);
         let gives = self
             .method_types
             .get(&name)
-            .map(|ty| self.text(ty.span()).replace(' ', ""));
+            .map(|value_type| self.text(value_type.span()).replace(' ', ""));
         let why = if known.roles.contains(&name) {
             Some(
                 "`after` names a helper method of the model: an action, a rule, an end, a rule \
@@ -337,7 +337,10 @@ impl Reader<'_> {
         let id = name_of(&signature.ident);
         self.only_the_state(signature, "a witness");
         let (output_span, gives) = match &signature.output {
-            ReturnType::Type(_, ty) => (ty.span(), self.text(ty.span()).replace(' ', "")),
+            ReturnType::Type(_, value_type) => (
+                value_type.span(),
+                self.text(value_type.span()).replace(' ', ""),
+            ),
             ReturnType::Default => (signature.ident.span(), String::new()),
         };
         let wraps = match gives.as_str() {

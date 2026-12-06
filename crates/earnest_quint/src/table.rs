@@ -1,4 +1,4 @@
-use crate::json::{Compiled, Declaration, Def};
+use crate::json::{Compiled, Declaration, Definition};
 use crate::reader::Reader;
 use earnest_ir::{Fault, eval};
 use earnest_value::{Symbols, Value};
@@ -120,24 +120,24 @@ const CASES: [(&str, Quint); 84] = [
 ];
 
 fn read_all(compiled: &Compiled, symbols: Symbols) -> (Vec<Result<Value, Fault>>, Symbols) {
-    let defs: HashMap<u64, &Def> = compiled
+    let definitions: HashMap<u64, &Definition> = compiled
         .modules
         .iter()
         .flat_map(|module| &module.declarations)
         .filter_map(|declaration| match declaration {
-            Declaration::Def(def) => Some((def.id, def)),
+            Declaration::Definition(definition) => Some((definition.id, definition)),
             _ => None,
         })
         .collect();
-    let mut reader = Reader::new(compiled, defs, HashMap::new(), symbols);
+    let mut reader = Reader::new(compiled, definitions, HashMap::new(), symbols);
     let mut values = Vec::with_capacity(CASES.len());
     for (name, _) in &CASES {
-        let def = reader
+        let definition = reader
             .top(name)
             .unwrap_or_else(|| panic!("the table module defines {name}"));
         (*name).clone_into(&mut reader.within);
         let expression = reader
-            .pure(&def.expression)
+            .pure(&definition.expression)
             .unwrap_or_else(|refusal| panic!("{name} is read: {}", refusal.why));
         values.push(eval(&expression, &mut crate::frame(&[], reader.slots)));
     }

@@ -4,15 +4,15 @@ use syn::{Expr, ExprCall, ExprField, ExprMethodCall, Member, Type, TypeReference
 
 pub(crate) struct Local {
     pub(crate) name: String,
-    pub(crate) ty: Option<Type>,
+    pub(crate) value_type: Option<Type>,
 }
 
-pub(crate) fn plain(name: String, ty: Option<Type>) -> Local {
-    Local { name, ty }
+pub(crate) fn plain(name: String, value_type: Option<Type>) -> Local {
+    Local { name, value_type }
 }
 
-pub(crate) fn strip(ty: &Type) -> &Type {
-    match ty {
+pub(crate) fn strip(value_type: &Type) -> &Type {
+    match value_type {
         Type::Reference(borrowed) => strip(&borrowed.elem),
         Type::Paren(inner) => strip(&inner.elem),
         Type::Group(inner) => strip(&inner.elem),
@@ -20,8 +20,8 @@ pub(crate) fn strip(ty: &Type) -> &Type {
     }
 }
 
-pub(crate) fn is_reference(ty: &Type) -> bool {
-    match ty {
+pub(crate) fn is_reference(value_type: &Type) -> bool {
+    match value_type {
         Type::Reference(_) => true,
         Type::Paren(inner) => is_reference(&inner.elem),
         Type::Group(inner) => is_reference(&inner.elem),
@@ -29,15 +29,15 @@ pub(crate) fn is_reference(ty: &Type) -> bool {
     }
 }
 
-pub(crate) fn path_name(ty: &Type) -> Option<String> {
-    match strip(ty) {
+pub(crate) fn path_name(value_type: &Type) -> Option<String> {
+    match strip(value_type) {
         Type::Path(named) if named.qself.is_none() => named.path.get_ident().map(name_of),
         _ => None,
     }
 }
 
-pub(crate) fn inside_option(ty: &Type) -> Option<&Type> {
-    let Type::Path(named) = strip(ty) else {
+pub(crate) fn inside_option(value_type: &Type) -> Option<&Type> {
+    let Type::Path(named) = strip(value_type) else {
         return None;
     };
     let last = named.path.segments.last()?;
@@ -53,13 +53,13 @@ pub(crate) fn inside_option(ty: &Type) -> Option<&Type> {
     }
 }
 
-fn borrowed(ty: Type) -> Type {
+fn borrowed(value_type: Type) -> Type {
     Type::Reference(TypeReference {
         attrs: Vec::new(),
         and_token: syn::token::And::default(),
         lifetime: None,
         mutability: None,
-        elem: Box::new(ty),
+        elem: Box::new(value_type),
     })
 }
 
@@ -76,7 +76,7 @@ impl Reader<'_> {
             .iter()
             .rev()
             .find(|local| local.name == name)
-            .and_then(|local| local.ty.as_ref())
+            .and_then(|local| local.value_type.as_ref())
     }
 
     fn model_of(&self, name: &str) -> Option<String> {
@@ -134,7 +134,7 @@ impl Reader<'_> {
         fields
             .iter()
             .find(|(known, _)| *known == wanted)
-            .map(|(_, ty)| ty.clone())
+            .map(|(_, value_type)| value_type.clone())
     }
 
     fn method_type(&self, call: &ExprMethodCall) -> Option<Type> {

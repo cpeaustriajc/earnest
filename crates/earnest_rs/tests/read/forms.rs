@@ -60,7 +60,7 @@ fn a_field_is_declared_by_its_type_and_its_attributes() {
         ShapeKind::Int {
             low: 0,
             high: 3,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "a bound may be a constant of the file"
     );
@@ -137,7 +137,7 @@ fn an_action_takes_its_inputs_from_parameters_and_its_guard_from_every_require()
         ShapeKind::Int {
             low: 1,
             high: 2,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "`#[range]` on a parameter"
     );
@@ -156,7 +156,7 @@ fn constants_functions_and_plain_methods_become_constants_and_helpers() {
         ShapeKind::Int {
             low: 0,
             high: 255,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "the whole of the type it is declared with"
     );
@@ -193,7 +193,7 @@ fn constants_functions_and_plain_methods_become_constants_and_helpers() {
         matches!(
             shape.kind,
             ShapeKind::Int {
-                ty: Some(IntType::U8),
+                value_type: Some(IntType::U8),
                 ..
             }
         ),
@@ -252,7 +252,7 @@ fn records_options_and_choices_over_a_type_give_the_result_worked_out_by_hand() 
         ShapeKind::Int {
             low: 1,
             high: 2,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "its range"
     );
@@ -410,7 +410,7 @@ impl Stock {
         ShapeKind::Int {
             low: 1,
             high: 2,
-            ty: Some(IntType::U8),
+            value_type: Some(IntType::U8),
         },
         "the field's `#[range]` is the range of the number inside its type"
     );

@@ -146,7 +146,7 @@ impl Reader<'_> {
             let typed = self.static_type(part);
             let owner = typed
                 .as_ref()
-                .filter(|ty| inside_option(ty).is_none())
+                .filter(|value_type| inside_option(value_type).is_none())
                 .and_then(path_name);
             let variants = owner
                 .as_ref()
@@ -440,10 +440,10 @@ impl Reader<'_> {
         };
         self.refuse_borrowed_option(&binding.expr);
         let value = self.term(&binding.expr);
-        let ty = self
+        let value_type = self
             .static_type(&binding.expr)
             .and_then(|found| inside_option(&found).cloned());
-        self.bound.push(plain(name.clone(), ty));
+        self.bound.push(plain(name.clone(), value_type));
         let mut present = self.value_of(&branch.then_branch);
         self.bound.pop();
         let absent = match &branch.else_branch {

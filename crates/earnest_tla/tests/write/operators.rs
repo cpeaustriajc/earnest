@@ -547,11 +547,11 @@ fn a_native_division_truncates_with_any_sign_and_faults_on_zero_only() {
 #[test]
 fn a_remainder_of_a_small_signed_type_faults_on_its_smallest_number_over_minus_one() {
     let mut stage = stage();
-    let ty = earnest_value::IntType::I8;
+    let value_type = earnest_value::IntType::I8;
     stage.sketch.rule(
         "odd",
         two(
-            Operator::Math(Math::TruncatedRemainder(Some(ty))),
+            Operator::Math(Math::TruncatedRemainder(Some(value_type))),
             &stage.number,
             int(-1),
         ),

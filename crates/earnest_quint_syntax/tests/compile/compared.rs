@@ -15,7 +15,7 @@ pub(crate) fn fixtures() -> PathBuf {
 }
 
 pub(crate) struct Check {
-    pub(crate) args: String,
+    pub(crate) arguments: String,
     pub(crate) file: String,
     pub(crate) target: Target,
 }
@@ -33,7 +33,7 @@ pub(crate) fn check_of(name: &str, line: &str) -> Result<Check, String> {
         .last()
         .ok_or_else(|| format!("{name}: no file in `{line}`"))?;
     Ok(Check {
-        args: line.to_owned(),
+        arguments: line.to_owned(),
         file: (*file).to_owned(),
         target: Target {
             main: flag("--main").ok_or_else(|| format!("{name}: no --main in `{line}`"))?,
@@ -142,14 +142,14 @@ pub(crate) fn listed(folder: &Path) -> Result<Vec<Recorded>, String> {
             return Err(format!("{}: no checks", path.display()));
         };
         for each in checks {
-            let Some(Json::Text(args)) = each.get("args") else {
+            let Some(Json::Text(arguments)) = each.get("args") else {
                 return Err(format!("{}: a check with no args", path.display()));
             };
-            let check = check_of(args, args)?;
+            let check = check_of(arguments, arguments)?;
             let quint = match (each.get("output"), each.get("error")) {
                 (Some(output), _) => Ok(decoded(output, pool)?),
                 (None, Some(Json::Text(error))) => Err(error.clone()),
-                _ => return Err(format!("{args}: neither output nor error")),
+                _ => return Err(format!("{arguments}: neither output nor error")),
             };
             let keys = keys_of(each);
             listed.push(Recorded { check, quint, keys });

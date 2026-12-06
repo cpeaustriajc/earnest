@@ -201,12 +201,12 @@ impl Unshadower<'_> {
             }
             "lambda" => {
                 let lambda = id_of(expression).unwrap_or(0);
-                for param in list_mut(expression, "params") {
-                    let renamed = format!("{}_{lambda}", text(param, "name"));
-                    if let Some(id) = id_of(param) {
+                for parameter in list_mut(expression, "params") {
+                    let renamed = format!("{}_{lambda}", text(parameter, "name"));
+                    if let Some(id) = id_of(parameter) {
                         self.nested.insert(id, renamed.clone());
                     }
-                    put(param, "name", Json::Text(renamed));
+                    put(parameter, "name", Json::Text(renamed));
                 }
                 if let Some(body) = field_mut(expression, "expr") {
                     self.expression(body);
@@ -419,8 +419,8 @@ fn inline_expression(table: &Inliner<'_>, expression: &mut Json) {
             }
         }
         "lambda" => {
-            for param in list_mut(expression, "params") {
-                inline_at(table, param, "typeAnnotation");
+            for parameter in list_mut(expression, "params") {
+                inline_at(table, parameter, "typeAnnotation");
             }
             if let Some(body) = field_mut(expression, "expr") {
                 inline_expression(table, body);
@@ -551,17 +551,17 @@ impl Namespacer<'_> {
                 self.preserved(expression, "opcode");
             }
             "lambda" => {
-                for param in list_mut(expression, "params") {
-                    if let Some(written) = field_mut(param, "typeAnnotation") {
+                for parameter in list_mut(expression, "params") {
+                    if let Some(written) = field_mut(parameter, "typeAnnotation") {
                         self.kind(written);
                     }
                 }
                 if let Some(body) = field_mut(expression, "expr") {
                     self.expression(body);
                 }
-                for param in list_mut(expression, "params") {
-                    let renamed = namespaced_name(self.namespace, text(param, "name"));
-                    put(param, "name", Json::Text(renamed));
+                for parameter in list_mut(expression, "params") {
+                    let renamed = namespaced_name(self.namespace, text(parameter, "name"));
+                    put(parameter, "name", Json::Text(renamed));
                 }
             }
             "let" => {
@@ -679,11 +679,11 @@ impl Refresher<'_> {
                 }
             }
             "lambda" => {
-                for param in list_mut(expression, "params") {
-                    self.fresh(param);
+                for parameter in list_mut(expression, "params") {
+                    self.fresh(parameter);
                 }
-                for param in list_mut(expression, "params") {
-                    if let Some(written) = field_mut(param, "typeAnnotation") {
+                for parameter in list_mut(expression, "params") {
+                    if let Some(written) = field_mut(parameter, "typeAnnotation") {
                         self.kind(written);
                     }
                 }
@@ -1095,7 +1095,7 @@ impl Instances<'_> {
             let Json::List(pair) = pair else {
                 continue;
             };
-            let (Some(param), Some(value)) = (pair.first(), pair.get(1)) else {
+            let (Some(parameter), Some(value)) = (pair.first(), pair.get(1)) else {
                 continue;
             };
             created.extend(dependent_definitions(value, self.table));
@@ -1103,13 +1103,13 @@ impl Instances<'_> {
                 ("kind", Json::text("def")),
                 ("qualifier", Json::text("pureval")),
                 ("expr", value.clone()),
-                ("id", param.get("id").cloned().unwrap_or(Json::Null)),
+                ("id", parameter.get("id").cloned().unwrap_or(Json::Null)),
                 (
                     "name",
-                    Json::Text(format!("{new_name}::{}", text(param, "name"))),
+                    Json::Text(format!("{new_name}::{}", text(parameter, "name"))),
                 ),
             ];
-            if let Some(written) = id_of(param)
+            if let Some(written) = id_of(parameter)
                 .and_then(|id| self.table.get(id))
                 .and_then(|entry| entry.get("typeAnnotation"))
             {

@@ -1090,8 +1090,8 @@ fn each_fault_finishes_a_sentence_about_what_was_evaluated() {
     );
 }
 
-fn fit(ty: IntType, number: i64) -> Result<Value, Fault> {
-    value_of(&apply(Operator::Fit(ty), &[int(number)]))
+fn fit(value_type: IntType, number: i64) -> Result<Value, Fault> {
+    value_of(&apply(Operator::Fit(value_type), &[int(number)]))
 }
 
 #[test]

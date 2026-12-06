@@ -1118,7 +1118,7 @@ fn floored(operator: Operator, given: &[Written]) -> Option<(Written, String)> {
 fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
     match (operator, given) {
         (Operator::Unwrap, [on, ..]) => Some(format!("({} # {NULL})", on.text)),
-        (Operator::Fit(ty), [on, ..]) => inside(ty, &on.text),
+        (Operator::Fit(value_type), [on, ..]) => inside(value_type, &on.text),
         (Operator::Assert, [on, ..]) => Some(on.text.clone()),
         (Operator::Math(Math::Remainder | Math::Divide), [left, right, ..]) => Some(format!(
             "(({} >= 0) {AND} ({} >= 1))",
@@ -1127,8 +1127,8 @@ fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
         (Operator::Math(Math::TruncatedDivide), [_, right, ..]) => {
             Some(format!("({} # 0)", right.text))
         }
-        (Operator::Math(Math::TruncatedRemainder(ty)), [left, right, ..]) => {
-            let lowest = ty
+        (Operator::Math(Math::TruncatedRemainder(value_type)), [left, right, ..]) => {
+            let lowest = value_type
                 .map(IntType::lowest)
                 .filter(|lowest| *lowest < 0 && *lowest > i64::from(i32::MIN));
             Some(match lowest {
@@ -1146,9 +1146,9 @@ fn has_a_value(operator: Operator, given: &[Written]) -> Option<String> {
     }
 }
 
-fn inside(ty: IntType, text: &str) -> Option<String> {
-    let lowest = Some(ty.lowest()).filter(|bound| *bound > i64::from(i32::MIN));
-    let highest = Some(ty.highest()).filter(|bound| *bound < i64::from(i32::MAX));
+fn inside(value_type: IntType, text: &str) -> Option<String> {
+    let lowest = Some(value_type.lowest()).filter(|bound| *bound > i64::from(i32::MIN));
+    let highest = Some(value_type.highest()).filter(|bound| *bound < i64::from(i32::MAX));
     match (lowest, highest) {
         (Some(low), Some(high)) => Some(format!("({text} \\in {}..{})", number(low), number(high))),
         (Some(low), None) => Some(format!("({text} >= {})", number(low))),

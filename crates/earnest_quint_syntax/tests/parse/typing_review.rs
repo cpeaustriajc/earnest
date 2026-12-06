@@ -21,7 +21,7 @@ fn a_record_set_as_a_field_of_itself_after_another_with_is_unreadable_as_quint_o
 }
 
 #[test]
-fn a_hundred_nested_vals_of_ever_deeper_sets_are_typed_in_no_more_time_than_quint_takes() {
+fn a_hundred_nested_values_of_ever_deeper_sets_are_typed_in_no_more_time_than_quint_takes() {
     let started = Instant::now();
     assert_eq!(as_quint_types("hundred_nested_vals_of_sets"), Ok(()));
     assert!(started.elapsed() < QUINT_S_TIME, "{:?}", started.elapsed());

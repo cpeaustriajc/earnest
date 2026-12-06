@@ -17,7 +17,7 @@ const WIDEST: i64 = 2000;
 const WIDEST_X: i64 = 29;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Ty {
+enum FieldType {
     Bool,
     Int,
     Colour,
@@ -30,28 +30,28 @@ enum Ty {
     Item,
 }
 
-const TYPES: [Ty; 10] = [
-    Ty::Bool,
-    Ty::Int,
-    Ty::Colour,
-    Ty::Maybe,
-    Ty::Map,
-    Ty::Set,
-    Ty::Seq,
-    Ty::Record,
-    Ty::Bag,
-    Ty::Item,
+const TYPES: [FieldType; 10] = [
+    FieldType::Bool,
+    FieldType::Int,
+    FieldType::Colour,
+    FieldType::Maybe,
+    FieldType::Map,
+    FieldType::Set,
+    FieldType::Seq,
+    FieldType::Record,
+    FieldType::Bag,
+    FieldType::Item,
 ];
 
-const FIELD_TYPES: [Ty; 8] = [
-    Ty::Bool,
-    Ty::Int,
-    Ty::Colour,
-    Ty::Map,
-    Ty::Set,
-    Ty::Seq,
-    Ty::Record,
-    Ty::Bag,
+const FIELD_TYPES: [FieldType; 8] = [
+    FieldType::Bool,
+    FieldType::Int,
+    FieldType::Colour,
+    FieldType::Map,
+    FieldType::Set,
+    FieldType::Seq,
+    FieldType::Record,
+    FieldType::Bag,
 ];
 
 struct Names {
@@ -65,7 +65,7 @@ struct Names {
 struct Gen<'n> {
     seed: Seed,
     names: &'n Names,
-    locals: Vec<(usize, Ty)>,
+    locals: Vec<(usize, FieldType)>,
     next: usize,
 }
 
@@ -87,47 +87,47 @@ impl Gen<'_> {
         all[self.seed.below(all.len())].clone()
     }
 
-    fn leaf(&mut self, ty: Ty) -> Expression {
+    fn leaf(&mut self, value_type: FieldType) -> Expression {
         let locals: Vec<usize> = self
             .locals
             .iter()
-            .filter(|(_, local)| *local == ty)
+            .filter(|(_, local)| *local == value_type)
             .map(|(slot, _)| *slot)
             .collect();
         if !locals.is_empty() && self.seed.below(2) == 0 {
             return Expression::Local(locals[self.seed.below(locals.len())]);
         }
-        match ty {
-            Ty::Bool => match self.seed.below(3) {
+        match value_type {
+            FieldType::Bool => match self.seed.below(3) {
                 0 => Expression::Field(0),
                 choice => Expression::Const(Value::Bool(choice == 1)),
             },
-            Ty::Int => match self.seed.below(2) {
+            FieldType::Int => match self.seed.below(2) {
                 0 => Expression::Field(1),
                 _ => int(i64::try_from(self.seed.below(6)).expect("small") - 1),
             },
-            Ty::Colour => match self.seed.below(2) {
+            FieldType::Colour => match self.seed.below(2) {
                 0 => Expression::Field(2),
                 _ => Expression::Const(self.colour()),
             },
-            Ty::Maybe => match self.seed.below(3) {
+            FieldType::Maybe => match self.seed.below(3) {
                 0 => Expression::Get(Box::new(Expression::Field(6)), self.names.name_b),
                 1 => Expression::Const(Value::Null),
-                _ => apply(Operator::SomeOf, vec![self.leaf(Ty::Colour)]),
+                _ => apply(Operator::SomeOf, vec![self.leaf(FieldType::Colour)]),
             },
-            Ty::Map => Expression::Field(3),
-            Ty::Set => Expression::Field(4),
-            Ty::Seq => Expression::Field(5),
-            Ty::Record => Expression::Field(6),
-            Ty::Bag => Expression::Field(7),
-            Ty::Item => Expression::Record(vec![
-                (self.names.name_y, self.leaf(Ty::Colour)),
+            FieldType::Map => Expression::Field(3),
+            FieldType::Set => Expression::Field(4),
+            FieldType::Seq => Expression::Field(5),
+            FieldType::Record => Expression::Field(6),
+            FieldType::Bag => Expression::Field(7),
+            FieldType::Item => Expression::Record(vec![
+                (self.names.name_y, self.leaf(FieldType::Colour)),
                 (
                     self.names.name_x,
                     apply(
                         Operator::Math(Math::Multiply),
                         vec![
-                            self.leaf(Ty::Int),
+                            self.leaf(FieldType::Int),
                             int(i64::try_from(self.seed.below(11)).expect("small")),
                         ],
                     ),
@@ -142,8 +142,14 @@ impl Gen<'_> {
         slot
     }
 
-    fn within(&mut self, slot: usize, ty: Ty, body: Ty, depth: usize) -> Expression {
-        self.locals.push((slot, ty));
+    fn within(
+        &mut self,
+        slot: usize,
+        value_type: FieldType,
+        body: FieldType,
+        depth: usize,
+    ) -> Expression {
+        self.locals.push((slot, value_type));
         let made = self.expression(body, depth);
         self.locals.pop();
         made
@@ -151,21 +157,33 @@ impl Gen<'_> {
 
     fn sweep(&mut self, sweep: Sweep, depth: usize) -> Expression {
         let (source, item, kind) = match self.seed.below(4) {
-            0 => (self.expression(Ty::Set, depth), Ty::Colour, Shelf::Set),
+            0 => (
+                self.expression(FieldType::Set, depth),
+                FieldType::Colour,
+                Shelf::Set,
+            ),
             1 => (
                 apply(
                     Operator::Map(MapOperator::Keys),
-                    vec![self.expression(Ty::Map, depth)],
+                    vec![self.expression(FieldType::Map, depth)],
                 ),
-                Ty::Colour,
+                FieldType::Colour,
                 Shelf::Set,
             ),
-            2 => (self.expression(Ty::Seq, depth), Ty::Int, Shelf::Seq),
-            _ => (self.expression(Ty::Bag, depth), Ty::Item, Shelf::Set),
+            2 => (
+                self.expression(FieldType::Seq, depth),
+                FieldType::Int,
+                Shelf::Seq,
+            ),
+            _ => (
+                self.expression(FieldType::Bag, depth),
+                FieldType::Item,
+                Shelf::Set,
+            ),
         };
         let slot = self.local();
-        let body = self.within(slot, item, Ty::Bool, depth);
-        let body = if item == Ty::Item && self.seed.below(2) == 0 {
+        let body = self.within(slot, item, FieldType::Bool, depth);
+        let body = if item == FieldType::Item && self.seed.below(2) == 0 {
             apply(
                 Operator::Order(Order::Less),
                 vec![
@@ -185,51 +203,54 @@ impl Gen<'_> {
         }
     }
 
-    fn expression(&mut self, ty: Ty, depth: usize) -> Expression {
+    fn expression(&mut self, value_type: FieldType, depth: usize) -> Expression {
         if depth == 0 || self.seed.below(4) == 0 {
-            return self.leaf(ty);
+            return self.leaf(value_type);
         }
         let less = depth - 1;
         if self.seed.below(8) == 0 {
-            let test = self.expression(Ty::Bool, less);
-            let yes = self.expression(ty, less);
-            let no = self.expression(ty, less);
+            let test = self.expression(FieldType::Bool, less);
+            let yes = self.expression(value_type, less);
+            let no = self.expression(value_type, less);
             return Expression::Choose(Box::new(test), Box::new(yes), Box::new(no));
         }
         if self.seed.below(8) == 0 {
             let held = self.pick(&TYPES);
             let value = self.expression(held, less);
             let slot = self.local();
-            let body = self.within(slot, held, ty, less);
+            let body = self.within(slot, held, value_type, less);
             return Expression::Bind {
                 slot,
                 value: Box::new(value),
                 body: Box::new(body),
             };
         }
-        match ty {
-            Ty::Bool => self.truth(less),
-            Ty::Int => self.number(less),
-            Ty::Colour => apply(
+        match value_type {
+            FieldType::Bool => self.truth(less),
+            FieldType::Int => self.number(less),
+            FieldType::Colour => apply(
                 Operator::Unwrap,
                 vec![Expression::Get(
-                    Box::new(self.expression(Ty::Record, less)),
+                    Box::new(self.expression(FieldType::Record, less)),
                     self.names.name_b,
                 )],
             ),
-            Ty::Maybe => match self.seed.below(2) {
+            FieldType::Maybe => match self.seed.below(2) {
                 0 => Expression::Get(
-                    Box::new(self.expression(Ty::Record, less)),
+                    Box::new(self.expression(FieldType::Record, less)),
                     self.names.name_b,
                 ),
-                _ => apply(Operator::SomeOf, vec![self.expression(Ty::Colour, less)]),
+                _ => apply(
+                    Operator::SomeOf,
+                    vec![self.expression(FieldType::Colour, less)],
+                ),
             },
-            Ty::Map => self.map(less),
-            Ty::Set => self.set(less),
-            Ty::Seq => self.seq(less),
-            Ty::Record => self.record(less),
-            Ty::Bag => self.bag(less),
-            Ty::Item => self.leaf(Ty::Item),
+            FieldType::Map => self.map(less),
+            FieldType::Set => self.set(less),
+            FieldType::Seq => self.seq(less),
+            FieldType::Record => self.record(less),
+            FieldType::Bag => self.bag(less),
+            FieldType::Item => self.leaf(FieldType::Item),
         }
     }
 
@@ -251,55 +272,55 @@ impl Gen<'_> {
                 apply(
                     Operator::Order(order),
                     vec![
-                        self.expression(Ty::Int, less),
-                        self.expression(Ty::Int, less),
+                        self.expression(FieldType::Int, less),
+                        self.expression(FieldType::Int, less),
                     ],
                 )
             }
             3 => Expression::And(
-                Box::new(self.expression(Ty::Bool, less)),
-                Box::new(self.expression(Ty::Bool, less)),
+                Box::new(self.expression(FieldType::Bool, less)),
+                Box::new(self.expression(FieldType::Bool, less)),
             ),
             4 => Expression::Or(
-                Box::new(self.expression(Ty::Bool, less)),
-                Box::new(self.expression(Ty::Bool, less)),
+                Box::new(self.expression(FieldType::Bool, less)),
+                Box::new(self.expression(FieldType::Bool, less)),
             ),
-            5 => apply(Operator::Not, vec![self.expression(Ty::Bool, less)]),
+            5 => apply(Operator::Not, vec![self.expression(FieldType::Bool, less)]),
             6 => match self.seed.below(4) {
                 0 => apply(
                     Operator::Set(SetOperator::Has),
                     vec![
-                        self.expression(Ty::Set, less),
-                        self.expression(Ty::Colour, less),
+                        self.expression(FieldType::Set, less),
+                        self.expression(FieldType::Colour, less),
                     ],
                 ),
                 1 => apply(
                     Operator::Map(MapOperator::Has),
                     vec![
-                        self.expression(Ty::Map, less),
-                        self.expression(Ty::Colour, less),
+                        self.expression(FieldType::Map, less),
+                        self.expression(FieldType::Colour, less),
                     ],
                 ),
                 2 => apply(
                     Operator::Seq(SeqOperator::Includes),
                     vec![
-                        self.expression(Ty::Seq, less),
-                        self.expression(Ty::Int, less),
+                        self.expression(FieldType::Seq, less),
+                        self.expression(FieldType::Int, less),
                     ],
                 ),
                 _ => apply(
                     Operator::Set(SetOperator::Has),
                     vec![
-                        self.expression(Ty::Bag, less),
-                        self.expression(Ty::Item, less),
+                        self.expression(FieldType::Bag, less),
+                        self.expression(FieldType::Item, less),
                     ],
                 ),
             },
             7 => apply(
                 Operator::Set(SetOperator::IsSubset),
                 vec![
-                    self.expression(Ty::Set, less),
-                    self.expression(Ty::Set, less),
+                    self.expression(FieldType::Set, less),
+                    self.expression(FieldType::Set, less),
                 ],
             ),
             8 => self.sweep(Sweep::Every, less),
@@ -314,20 +335,20 @@ impl Gen<'_> {
                 apply(
                     Operator::Math(math),
                     vec![
-                        self.expression(Ty::Int, less),
-                        self.expression(Ty::Int, less),
+                        self.expression(FieldType::Int, less),
+                        self.expression(FieldType::Int, less),
                     ],
                 )
             }
             2 => apply(
                 Operator::Fit(IntType::U8),
-                vec![self.expression(Ty::Int, less)],
+                vec![self.expression(FieldType::Int, less)],
             ),
             3 => apply(
                 Operator::Map(MapOperator::MustGet),
                 vec![
-                    self.expression(Ty::Map, less),
-                    self.expression(Ty::Colour, less),
+                    self.expression(FieldType::Map, less),
+                    self.expression(FieldType::Colour, less),
                 ],
             ),
             4 => apply(
@@ -335,34 +356,34 @@ impl Gen<'_> {
                 vec![apply(
                     Operator::Map(MapOperator::Get),
                     vec![
-                        self.expression(Ty::Map, less),
-                        self.expression(Ty::Colour, less),
+                        self.expression(FieldType::Map, less),
+                        self.expression(FieldType::Colour, less),
                     ],
                 )],
             ),
             5 => match self.seed.below(3) {
                 0 => apply(
                     Operator::Seq(SeqOperator::Size),
-                    vec![self.expression(Ty::Seq, less)],
+                    vec![self.expression(FieldType::Seq, less)],
                 ),
                 1 => apply(
                     Operator::Set(SetOperator::Size),
-                    vec![self.expression(Ty::Set, less)],
+                    vec![self.expression(FieldType::Set, less)],
                 ),
                 _ => apply(
                     Operator::Set(SetOperator::Size),
-                    vec![self.expression(Ty::Bag, less)],
+                    vec![self.expression(FieldType::Bag, less)],
                 ),
             },
             6 => Expression::Get(
-                Box::new(self.expression(Ty::Record, less)),
+                Box::new(self.expression(FieldType::Record, less)),
                 self.names.name_a,
             ),
             _ => apply(
                 Operator::Seq(SeqOperator::Nth),
                 vec![
-                    self.expression(Ty::Seq, less),
-                    self.expression(Ty::Int, less),
+                    self.expression(FieldType::Seq, less),
+                    self.expression(FieldType::Int, less),
                 ],
             ),
         }
@@ -373,16 +394,16 @@ impl Gen<'_> {
             0 => apply(
                 Operator::Map(MapOperator::Set),
                 vec![
-                    self.expression(Ty::Map, less),
-                    self.expression(Ty::Colour, less),
-                    self.expression(Ty::Int, less),
+                    self.expression(FieldType::Map, less),
+                    self.expression(FieldType::Colour, less),
+                    self.expression(FieldType::Int, less),
                 ],
             ),
             _ => apply(
                 Operator::Map(MapOperator::Delete),
                 vec![
-                    self.expression(Ty::Map, less),
-                    self.expression(Ty::Colour, less),
+                    self.expression(FieldType::Map, less),
+                    self.expression(FieldType::Colour, less),
                 ],
             ),
         }
@@ -395,8 +416,8 @@ impl Gen<'_> {
                 apply(
                     Operator::Set(operator),
                     vec![
-                        self.expression(Ty::Set, less),
-                        self.expression(Ty::Colour, less),
+                        self.expression(FieldType::Set, less),
+                        self.expression(FieldType::Colour, less),
                     ],
                 )
             }
@@ -409,19 +430,19 @@ impl Gen<'_> {
                 apply(
                     Operator::Set(operator),
                     vec![
-                        self.expression(Ty::Set, less),
-                        self.expression(Ty::Set, less),
+                        self.expression(FieldType::Set, less),
+                        self.expression(FieldType::Set, less),
                     ],
                 )
             }
             2 => apply(
                 Operator::Map(MapOperator::Keys),
-                vec![self.expression(Ty::Map, less)],
+                vec![self.expression(FieldType::Map, less)],
             ),
             3 => {
-                let source = self.expression(Ty::Set, less);
+                let source = self.expression(FieldType::Set, less);
                 let slot = self.local();
-                let body = self.within(slot, Ty::Colour, Ty::Bool, less);
+                let body = self.within(slot, FieldType::Colour, FieldType::Bool, less);
                 Expression::Sweep {
                     sweep: Sweep::Filter,
                     shelf: Shelf::Set,
@@ -434,7 +455,7 @@ impl Gen<'_> {
                 let count = self.seed.below(3);
                 Expression::SetOf(
                     (0..count)
-                        .map(|_| self.expression(Ty::Colour, less))
+                        .map(|_| self.expression(FieldType::Colour, less))
                         .collect(),
                 )
             }
@@ -446,21 +467,21 @@ impl Gen<'_> {
             0 => apply(
                 Operator::Seq(SeqOperator::Push),
                 vec![
-                    self.expression(Ty::Seq, less),
-                    self.expression(Ty::Int, less),
+                    self.expression(FieldType::Seq, less),
+                    self.expression(FieldType::Int, less),
                 ],
             ),
             1 => {
                 let operator = self.pick(&[SeqOperator::Shift, SeqOperator::Pop]);
                 apply(
                     Operator::Seq(operator),
-                    vec![self.expression(Ty::Seq, less)],
+                    vec![self.expression(FieldType::Seq, less)],
                 )
             }
             2 => {
-                let source = self.expression(Ty::Seq, less);
+                let source = self.expression(FieldType::Seq, less);
                 let slot = self.local();
-                let body = self.within(slot, Ty::Int, Ty::Bool, less);
+                let body = self.within(slot, FieldType::Int, FieldType::Bool, less);
                 Expression::Sweep {
                     sweep: Sweep::Filter,
                     shelf: Shelf::Seq,
@@ -471,7 +492,11 @@ impl Gen<'_> {
             }
             _ => {
                 let count = self.seed.below(3);
-                Expression::SeqOf((0..count).map(|_| self.expression(Ty::Int, less)).collect())
+                Expression::SeqOf(
+                    (0..count)
+                        .map(|_| self.expression(FieldType::Int, less))
+                        .collect(),
+                )
             }
         }
     }
@@ -479,16 +504,16 @@ impl Gen<'_> {
     fn record(&mut self, less: usize) -> Expression {
         match self.seed.below(3) {
             0 => Expression::With(
-                Box::new(self.expression(Ty::Record, less)),
-                vec![(self.names.name_a, self.expression(Ty::Int, less))],
+                Box::new(self.expression(FieldType::Record, less)),
+                vec![(self.names.name_a, self.expression(FieldType::Int, less))],
             ),
             1 => Expression::With(
-                Box::new(self.expression(Ty::Record, less)),
-                vec![(self.names.name_b, self.expression(Ty::Maybe, less))],
+                Box::new(self.expression(FieldType::Record, less)),
+                vec![(self.names.name_b, self.expression(FieldType::Maybe, less))],
             ),
             _ => Expression::Record(vec![
-                (self.names.name_b, self.expression(Ty::Maybe, less)),
-                (self.names.name_a, self.expression(Ty::Int, less)),
+                (self.names.name_b, self.expression(FieldType::Maybe, less)),
+                (self.names.name_a, self.expression(FieldType::Int, less)),
             ]),
         }
     }
@@ -499,13 +524,16 @@ impl Gen<'_> {
                 let operator = self.pick(&[SetOperator::Add, SetOperator::Delete]);
                 apply(
                     Operator::Set(operator),
-                    vec![self.expression(Ty::Bag, less), self.leaf(Ty::Item)],
+                    vec![
+                        self.expression(FieldType::Bag, less),
+                        self.leaf(FieldType::Item),
+                    ],
                 )
             }
             1 => {
-                let source = self.expression(Ty::Bag, less);
+                let source = self.expression(FieldType::Bag, less);
                 let slot = self.local();
-                let body = self.within(slot, Ty::Item, Ty::Bool, less);
+                let body = self.within(slot, FieldType::Item, FieldType::Bool, less);
                 Expression::Sweep {
                     sweep: Sweep::Filter,
                     shelf: Shelf::Set,
@@ -514,7 +542,7 @@ impl Gen<'_> {
                     body: Box::new(body),
                 }
             }
-            _ => Expression::SetOf(vec![self.leaf(Ty::Item)]),
+            _ => Expression::SetOf(vec![self.leaf(FieldType::Item)]),
         }
     }
 }
@@ -572,14 +600,14 @@ fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
         .collect()
 }
 
-fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
+fn sample(seed: &mut Seed, names: &Names, value_type: FieldType) -> Value {
     let colour = |seed: &mut Seed| names.colours[seed.below(names.colours.len())].clone();
     let small = |seed: &mut Seed| Value::Int(i64::try_from(seed.below(4)).expect("small"));
-    match ty {
-        Ty::Bool => Value::Bool(seed.below(2) == 0),
-        Ty::Int => small(seed),
-        Ty::Colour => colour(seed),
-        Ty::Map => {
+    match value_type {
+        FieldType::Bool => Value::Bool(seed.below(2) == 0),
+        FieldType::Int => small(seed),
+        FieldType::Colour => colour(seed),
+        FieldType::Map => {
             let mut entries = std::collections::BTreeMap::new();
             for key in &names.colours {
                 if seed.below(2) == 0 {
@@ -588,7 +616,7 @@ fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
             }
             Value::map(entries)
         }
-        Ty::Set => Value::set(
+        FieldType::Set => Value::set(
             names
                 .colours
                 .iter()
@@ -596,8 +624,8 @@ fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
                 .cloned()
                 .collect(),
         ),
-        Ty::Seq => Value::seq((0..seed.below(4)).map(|_| small(seed)).collect()),
-        Ty::Record => {
+        FieldType::Seq => Value::seq((0..seed.below(4)).map(|_| small(seed)).collect()),
+        FieldType::Record => {
             let maybe = if seed.below(3) == 0 {
                 Value::Null
             } else {
@@ -605,7 +633,7 @@ fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
             };
             Value::record(vec![(names.name_a, small(seed)), (names.name_b, maybe)])
         }
-        Ty::Bag => Value::set(
+        FieldType::Bag => Value::set(
             (0..seed.below(4))
                 .map(|_| {
                     let number = i64::try_from(seed.below(10)).expect("small");
@@ -616,8 +644,15 @@ fn sample(seed: &mut Seed, names: &Names, ty: Ty) -> Value {
                 })
                 .collect(),
         ),
-        Ty::Maybe | Ty::Item => Value::Null,
+        FieldType::Maybe | FieldType::Item => Value::Null,
     }
+}
+
+fn input_locals() -> Vec<(usize, FieldType)> {
+    vec![
+        (COLOUR_INPUT, FieldType::Colour),
+        (NUMBER_INPUT, FieldType::Int),
+    ]
 }
 
 fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
@@ -637,14 +672,14 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
     let mut generator = Gen {
         seed: Seed(seed),
         names: &names,
-        locals: vec![(COLOUR_INPUT, Ty::Colour), (NUMBER_INPUT, Ty::Int)],
+        locals: input_locals(),
         next: FIRST_LOCAL,
     };
     let actions = (0..3)
         .map(|at| {
             generator.next = FIRST_LOCAL;
-            generator.locals = vec![(COLOUR_INPUT, Ty::Colour), (NUMBER_INPUT, Ty::Int)];
-            let guard = generator.expression(Ty::Bool, 4);
+            generator.locals = input_locals();
+            let guard = generator.expression(FieldType::Bool, 4);
             let mut updates = vec![None; FIELD_TYPES.len()];
             for _ in 0..=generator.seed.below(3) {
                 let field = generator.seed.below(FIELD_TYPES.len());
@@ -691,7 +726,7 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
                 says: "holds".to_owned(),
                 line: 1,
                 text: String::new(),
-                holds: Code::new(generator.expression(Ty::Bool, 4)),
+                holds: Code::new(generator.expression(FieldType::Bool, 4)),
                 slots: SLOTS,
             }
         })
@@ -700,7 +735,7 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
     let ends = vec![End {
         id: "done".to_owned(),
         says: "done".to_owned(),
-        when: Code::new(generator.expression(Ty::Bool, 2)),
+        when: Code::new(generator.expression(FieldType::Bool, 2)),
         slots: SLOTS,
     }];
     let mut seed = generator.seed;
@@ -708,7 +743,7 @@ fn random_structured_model(seed: u64) -> (Model, Vec<Vec<Value>>) {
         .map(|_| {
             FIELD_TYPES
                 .iter()
-                .map(|ty| sample(&mut seed, &names, *ty))
+                .map(|value_type| sample(&mut seed, &names, *value_type))
                 .collect()
         })
         .collect();

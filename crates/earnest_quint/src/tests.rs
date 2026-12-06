@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 const COUNTER: &str = include_str!("../../../tasks/quint/models/counter.json");
 const MIXED: &str = include_str!("../../../tasks/quint/models/mixed.json");
 const STARTS: &str = include_str!("../../../tasks/quint/models/starts.json");
-const PARAMS: &str = include_str!("../fixtures/params.json");
+const PARAMETERS: &str = include_str!("../fixtures/params.json");
 const LATER: &str = include_str!("../fixtures/later.json");
 const GROWS: &str = include_str!("../fixtures/grows.json");
 const TESTED: &str = include_str!("../fixtures/tested.json");
@@ -146,14 +146,14 @@ fn a_nondet_over_a_written_out_set_lists_its_values_once_in_order() {
 
 #[test]
 fn a_nondet_passed_to_an_action_takes_the_name_of_its_parameter() {
-    let params = model(PARAMS);
+    let parameters = model(PARAMETERS);
     assert_eq!(
-        ids(&params),
+        ids(&parameters),
         ["add", "step", "step#2"],
         "a path that reaches no top-level action is named after step"
     );
     assert_eq!(
-        params.actions[0].inputs[0].name, "amount",
+        parameters.actions[0].inputs[0].name, "amount",
         "v is passed to add(amount), so the input reads amount = 1"
     );
 }

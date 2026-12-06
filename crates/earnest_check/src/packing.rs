@@ -260,8 +260,8 @@ impl<'e> Causes<'e> {
                 self.found.insert(std::ptr::from_ref(value), found);
                 found
             }
-            Expression::Apply(_, args) | Expression::SeqOf(args) => {
-                args.iter().find_map(|arg| self.of(arg))
+            Expression::Apply(_, arguments) | Expression::SeqOf(arguments) => {
+                arguments.iter().find_map(|argument| self.of(argument))
             }
             Expression::Record(fields) => fields.iter().find_map(|(_, inner)| self.of(inner)),
             Expression::With(base, changes) => self

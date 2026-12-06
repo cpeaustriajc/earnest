@@ -1,6 +1,6 @@
 use super::chain::Chain;
+use super::prepared_value::PreparedValue;
 use super::shared::Shared;
-use super::val::Val;
 use crate::eval::{OWN_SLOT, arithmetic, is_safe, wrong_or_null};
 use crate::{Expression, Fault, Frame, Math, Operator};
 use earnest_value::{IntType, Value};
@@ -38,8 +38,8 @@ impl Bound {
             Self::Any => Ok(number),
             Self::Safe if is_safe(number) => Ok(number),
             Self::Safe => Err(Fault::Overflow),
-            Self::Fit(ty) if ty.holds(number) => Ok(number),
-            Self::Fit(ty) => Err(Fault::Outside(ty)),
+            Self::Fit(value_type) if value_type.holds(number) => Ok(number),
+            Self::Fit(value_type) => Err(Fault::Outside(value_type)),
         }
     }
 }
@@ -68,7 +68,7 @@ pub(super) enum Number {
     },
     Bounded(Bound, Operand),
     Negate(Operand),
-    Value(Box<Val>),
+    Value(Box<PreparedValue>),
     Chain(Box<(Chain, Self)>),
 }
 
@@ -124,7 +124,7 @@ pub(super) fn pair(
 impl Number {
     fn of(expression: &Expression, shared: &Shared) -> Self {
         Self::shaped(expression, shared)
-            .unwrap_or_else(|| Self::Value(Box::new(Val::of(expression, shared))))
+            .unwrap_or_else(|| Self::Value(Box::new(PreparedValue::of(expression, shared))))
     }
 
     pub(super) fn shaped(expression: &Expression, shared: &Shared) -> Option<Self> {
@@ -162,7 +162,9 @@ impl Number {
                 right: Operand::of(right, shared),
             },
             (Operator::Safe, [inner]) => Self::bounded(Bound::Safe, inner, shared),
-            (Operator::Fit(ty), [inner]) => Self::bounded(Bound::Fit(*ty), inner, shared),
+            (Operator::Fit(value_type), [inner]) => {
+                Self::bounded(Bound::Fit(*value_type), inner, shared)
+            }
             (Operator::Negate, [inner]) => Self::Negate(Operand::of(inner, shared)),
             _ => return None,
         })

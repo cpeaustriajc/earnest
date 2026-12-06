@@ -1,6 +1,6 @@
 use super::bags::BagSpace;
+use super::flat_type::{Atoms, FlatType, Space, explode, guess};
 use super::run::{Bound, Inst, SetBin};
-use super::ty::{Atoms, Space, Ty, explode, guess};
 use crate::eval::OWN_SLOT;
 use crate::{Expression, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep};
 use earnest_value::{Symbol, Value};
@@ -10,25 +10,25 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub(super) struct Span {
     pub(super) at: usize,
-    pub(super) ty: Ty,
+    pub(super) value_type: FlatType,
     owned: bool,
     varies: u64,
 }
 
 impl Span {
-    pub(super) fn fixed(at: usize, ty: Ty) -> Self {
+    pub(super) fn fixed(at: usize, value_type: FlatType) -> Self {
         Self {
             at,
-            ty,
+            value_type,
             owned: false,
             varies: 0,
         }
     }
 
-    fn part(&self, offset: usize, ty: Ty) -> Option<Self> {
+    fn part(&self, offset: usize, value_type: FlatType) -> Option<Self> {
         Some(Self {
             at: self.at.checked_add(offset)?,
-            ty,
+            value_type,
             owned: self.owned,
             varies: self.varies,
         })
@@ -39,33 +39,33 @@ pub(super) struct Registers {
     pub(super) next: usize,
     pub(super) constants: Vec<(usize, Vec<i64>)>,
     pub(super) atoms: Atoms,
-    pub(super) known: Vec<Ty>,
+    pub(super) known: Vec<FlatType>,
 }
 
 impl Registers {
-    pub(super) fn know(&mut self, ty: &Ty) {
-        match ty {
-            Ty::Bool | Ty::Int | Ty::Atom | Ty::Bag(_) => return,
-            Ty::Opt(inner) | Ty::Seq(inner, _) => self.know(inner),
-            Ty::Record(fields) => {
+    pub(super) fn know(&mut self, value_type: &FlatType) {
+        match value_type {
+            FlatType::Bool | FlatType::Int | FlatType::Atom | FlatType::Bag(_) => return,
+            FlatType::Optional(inner) | FlatType::Seq(inner, _) => self.know(inner),
+            FlatType::Record(fields) => {
                 for (_, inner) in fields {
                     self.know(inner);
                 }
             }
-            Ty::Set(space) => self.know(&space.item),
-            Ty::Map(space, value) => {
+            FlatType::Set(space) => self.know(&space.item),
+            FlatType::Map(space, value) => {
                 self.know(&space.item);
                 self.know(value);
             }
         }
-        if !self.known.contains(ty) {
-            self.known.push(ty.clone());
+        if !self.known.contains(value_type) {
+            self.known.push(value_type.clone());
         }
     }
 
-    fn record_named(&self, names: &[Symbol]) -> Option<Ty> {
-        let mut found = self.known.iter().filter(|ty| match ty {
-            Ty::Record(fields) => {
+    fn record_named(&self, names: &[Symbol]) -> Option<FlatType> {
+        let mut found = self.known.iter().filter(|value_type| match value_type {
+            FlatType::Record(fields) => {
                 fields.len() == names.len() && fields.iter().all(|(name, _)| names.contains(name))
             }
             _ => false,
@@ -74,12 +74,12 @@ impl Registers {
         found.all(|other| *other == first).then_some(first)
     }
 
-    fn set_holding(&mut self, items: &[Value]) -> Option<Ty> {
-        let known: Vec<Ty> = self
+    fn set_holding(&mut self, items: &[Value]) -> Option<FlatType> {
+        let known: Vec<FlatType> = self
             .known
             .iter()
-            .filter(|ty| match ty {
-                Ty::Set(space) => items.iter().all(|item| space.keys.rank(item).is_some()),
+            .filter(|value_type| match value_type {
+                FlatType::Set(space) => items.iter().all(|item| space.keys.rank(item).is_some()),
                 _ => false,
             })
             .cloned()
@@ -94,9 +94,9 @@ impl Registers {
         Some(taken)
     }
 
-    fn constant(&mut self, ty: &Ty, value: &Value) -> Option<usize> {
-        let mut regs = Vec::with_capacity(ty.width());
-        explode(ty, value, &mut self.atoms, &mut regs)?;
+    fn constant(&mut self, value_type: &FlatType, value: &Value) -> Option<usize> {
+        let mut regs = Vec::with_capacity(value_type.width());
+        explode(value_type, value, &mut self.atoms, &mut regs)?;
         let at = self.alloc(regs.len())?;
         self.constants.push((at, regs));
         Some(at)
@@ -107,10 +107,10 @@ pub(super) struct Compiler<'c> {
     pub(super) regs: &'c mut Registers,
     pub(super) fields: &'c [Option<Span>],
     pub(super) insts: Vec<Inst>,
-    pub(super) env: Vec<(usize, Span)>,
+    pub(super) environment: Vec<(usize, Span)>,
     inlined: Vec<(usize, Expression)>,
     memos: FxHashMap<usize, (Span, usize)>,
-    peeked: Vec<(usize, Option<Ty>)>,
+    peeked: Vec<(usize, Option<FlatType>)>,
     depth: u32,
 }
 
@@ -143,7 +143,7 @@ impl<'c> Compiler<'c> {
             regs,
             fields,
             insts: Vec::new(),
-            env: Vec::new(),
+            environment: Vec::new(),
             inlined: Vec::new(),
             memos: FxHashMap::default(),
             peeked: Vec::new(),
@@ -175,11 +175,11 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    fn temp(&mut self, ty: Ty) -> Option<Span> {
-        let at = self.regs.alloc(ty.width())?;
+    fn temp(&mut self, value_type: FlatType) -> Option<Span> {
+        let at = self.regs.alloc(value_type.width())?;
         Some(Span {
             at,
-            ty,
+            value_type,
             owned: true,
             varies: 0,
         })
@@ -189,12 +189,12 @@ impl<'c> Compiler<'c> {
         if span.owned {
             return Some(span);
         }
-        let mut copy = self.temp(span.ty.clone())?;
+        let mut copy = self.temp(span.value_type.clone())?;
         copy.varies = span.varies;
         self.emit(Inst::Copy {
             to: copy.at,
             from: span.at,
-            width: span.ty.width(),
+            width: span.value_type.width(),
         });
         Some(copy)
     }
@@ -203,24 +203,24 @@ impl<'c> Compiler<'c> {
         self.emit(Inst::Copy {
             to,
             from: span.at,
-            width: span.ty.width(),
+            width: span.value_type.width(),
         });
     }
 
-    pub(super) fn coerce(&mut self, span: Span, want: &Ty) -> Option<Span> {
-        if span.ty == *want {
+    pub(super) fn coerce(&mut self, span: Span, want: &FlatType) -> Option<Span> {
+        if span.value_type == *want {
             return Some(span);
         }
         match want {
-            Ty::Opt(inner) if **inner == span.ty => {
+            FlatType::Optional(inner) if **inner == span.value_type => {
                 let mut wrapped = self.temp(want.clone())?;
                 wrapped.varies = span.varies;
                 self.emit(Inst::Set(wrapped.at, 1));
                 self.copy_into(wrapped.at.checked_add(1)?, &span);
                 Some(wrapped)
             }
-            Ty::Seq(item, most) => match &span.ty {
-                Ty::Seq(have, fewer) if have == item && fewer <= most => {
+            FlatType::Seq(item, most) => match &span.value_type {
+                FlatType::Seq(have, fewer) if have == item && fewer <= most => {
                     let mut grown = self.temp(want.clone())?;
                     grown.varies = span.varies;
                     self.emit(Inst::Zero {
@@ -236,23 +236,23 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    fn typed(&mut self, expression: &Expression, want: &Ty) -> Option<Span> {
+    fn typed(&mut self, expression: &Expression, want: &FlatType) -> Option<Span> {
         let span = self.expression(expression, Some(want))?;
         self.coerce(span, want)
     }
 
     pub(super) fn truth(&mut self, expression: &Expression) -> Option<Span> {
-        let span = self.expression(expression, Some(&Ty::Bool))?;
-        (span.ty == Ty::Bool).then_some(span)
+        let span = self.expression(expression, Some(&FlatType::Bool))?;
+        (span.value_type == FlatType::Bool).then_some(span)
     }
 
     fn int(&mut self, expression: &Expression) -> Option<Span> {
-        let span = self.expression(expression, Some(&Ty::Int))?;
-        (span.ty == Ty::Int).then_some(span)
+        let span = self.expression(expression, Some(&FlatType::Int))?;
+        (span.value_type == FlatType::Int).then_some(span)
     }
 
-    fn result(&mut self, ty: Ty, varies: u64) -> Option<Span> {
-        let mut span = self.temp(ty)?;
+    fn result(&mut self, value_type: FlatType, varies: u64) -> Option<Span> {
+        let mut span = self.temp(value_type)?;
         span.varies = varies;
         Some(span)
     }
@@ -260,27 +260,29 @@ impl<'c> Compiler<'c> {
     pub(super) fn expression(
         &mut self,
         expression: &Expression,
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         match expression {
-            Expression::Const(Value::Set(items)) if matches!(want, Some(Ty::Bag(_))) => {
+            Expression::Const(Value::Set(items)) if matches!(want, Some(FlatType::Bag(_))) => {
                 let items: Vec<Expression> = items.iter().cloned().map(Expression::Const).collect();
                 self.bag_of(&items, want?)
             }
             Expression::Const(value) => {
-                let ty = match want {
-                    Some(ty) if lazy(expression) || guess(value).is_none() => ty.clone(),
+                let value_type = match want {
+                    Some(value_type) if lazy(expression) || guess(value).is_none() => {
+                        value_type.clone()
+                    }
                     _ => guess(value).or_else(|| want.cloned())?,
                 };
-                let at = self.regs.constant(&ty, value)?;
-                Some(Span::fixed(at, ty))
+                let at = self.regs.constant(&value_type, value)?;
+                Some(Span::fixed(at, value_type))
             }
             Expression::Field(index) => self.fields.get(*index)?.clone(),
             Expression::Local(slot) => {
                 if let Some(inlined) = self.inlined_at(*slot) {
                     return self.expression(&inlined, want);
                 }
-                self.env
+                self.environment
                     .iter()
                     .rev()
                     .find(|(bound, _)| bound == slot)
@@ -297,11 +299,11 @@ impl<'c> Compiler<'c> {
             Expression::Record(fields) => self.record(fields, want),
             Expression::Get(inner, name) => {
                 let record = self.expression(inner, None)?;
-                let (offset, ty) = record.ty.field(*name)?;
-                let ty = ty.clone();
-                record.part(offset, ty)
+                let (offset, value_type) = record.value_type.field(*name)?;
+                let value_type = value_type.clone();
+                record.part(offset, value_type)
             }
-            Expression::SetOf(items) if matches!(want, Some(Ty::Bag(_))) => {
+            Expression::SetOf(items) if matches!(want, Some(FlatType::Bag(_))) => {
                 self.bag_of(items, want?)
             }
             Expression::With(base, changes) => self.with(base, changes, want),
@@ -323,25 +325,25 @@ impl<'c> Compiler<'c> {
         &mut self,
         base: &Expression,
         changes: &[(Symbol, Expression)],
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         let base = self.expression(base, want)?;
         let base = self.owned(base)?;
         let mut varies = base.varies;
         for (name, change) in changes {
-            let (offset, ty) = base.ty.field(*name)?;
-            let ty = ty.clone();
-            let given = self.typed(change, &ty)?;
+            let (offset, value_type) = base.value_type.field(*name)?;
+            let value_type = value_type.clone();
+            let given = self.typed(change, &value_type)?;
             varies |= given.varies;
             self.copy_into(base.at.checked_add(offset)?, &given);
         }
         Some(Span { varies, ..base })
     }
 
-    fn set_of(&mut self, items: &[Expression], want: Option<&Ty>) -> Option<Span> {
+    fn set_of(&mut self, items: &[Expression], want: Option<&FlatType>) -> Option<Span> {
         let guessed;
-        let want = if let Some(ty) = want {
-            ty
+        let want = if let Some(value_type) = want {
+            value_type
         } else {
             let constants: Vec<Value> = items
                 .iter()
@@ -353,11 +355,11 @@ impl<'c> Compiler<'c> {
             guessed = self.regs.set_holding(&constants)?;
             &guessed
         };
-        let Ty::Set(space) = want else {
+        let FlatType::Set(space) = want else {
             return None;
         };
         let space = Arc::clone(space);
-        let set = self.result(Ty::Set(Arc::clone(&space)), 0)?;
+        let set = self.result(FlatType::Set(Arc::clone(&space)), 0)?;
         self.emit(Inst::Set(set.at, 0));
         let mut varies = 0;
         for item in items {
@@ -371,15 +373,22 @@ impl<'c> Compiler<'c> {
         Some(Span { varies, ..set })
     }
 
-    fn map_of(&mut self, entries: &[(Expression, Expression)], want: Option<&Ty>) -> Option<Span> {
-        let Some(Ty::Map(space, value)) = want else {
+    fn map_of(
+        &mut self,
+        entries: &[(Expression, Expression)],
+        want: Option<&FlatType>,
+    ) -> Option<Span> {
+        let Some(FlatType::Map(space, value)) = want else {
             return None;
         };
         let (space, value) = (Arc::clone(space), (**value).clone());
-        let map = self.result(Ty::Map(Arc::clone(&space), Box::new(value.clone())), 0)?;
+        let map = self.result(
+            FlatType::Map(Arc::clone(&space), Box::new(value.clone())),
+            0,
+        )?;
         self.emit(Inst::Zero {
             to: map.at,
-            width: map.ty.width(),
+            width: map.value_type.width(),
         });
         let stride = value.width().checked_add(1)?;
         let mut varies = 0;
@@ -399,7 +408,7 @@ impl<'c> Compiler<'c> {
 
     fn rank(&mut self, key: &Expression, space: &Arc<Space>) -> Option<Span> {
         let given = self.typed(key, &space.item)?;
-        let rank = self.result(Ty::Int, given.varies)?;
+        let rank = self.result(FlatType::Int, given.varies)?;
         self.emit(Inst::Rank {
             to: rank.at,
             from: given.at,
@@ -410,7 +419,7 @@ impl<'c> Compiler<'c> {
 
     fn logic(&mut self, left: &Expression, right: &Expression, join: Join) -> Option<Span> {
         let both = join == Join::Both;
-        let to = self.result(Ty::Bool, 0)?;
+        let to = self.result(FlatType::Bool, 0)?;
         self.emit(Inst::Set(to.at, i64::from(!both)));
         let first = self.truth(left)?;
         let skip = if both {
@@ -437,21 +446,21 @@ impl<'c> Compiler<'c> {
         test: &Expression,
         yes: &Expression,
         no: &Expression,
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
-        let ty = match want {
-            Some(ty) => ty.clone(),
+        let value_type = match want {
+            Some(value_type) => value_type.clone(),
             None => self.peek(yes).or_else(|| self.peek(no))?,
         };
-        let to = self.result(ty.clone(), 0)?;
+        let to = self.result(value_type.clone(), 0)?;
         let tested = self.truth(test)?;
         let other = self.emit(Inst::JumpUnless(tested.at, 0));
-        let first = self.typed(yes, &ty)?;
+        let first = self.typed(yes, &value_type)?;
         self.copy_into(to.at, &first);
         let end = self.emit(Inst::Jump(0));
         let start = self.here();
         self.patch(other, start);
-        let second = self.typed(no, &ty)?;
+        let second = self.typed(no, &value_type)?;
         self.copy_into(to.at, &second);
         let finish = self.here();
         self.patch(end, finish);
@@ -463,7 +472,11 @@ impl<'c> Compiler<'c> {
 
     fn inlined_at(&self, slot: usize) -> Option<Expression> {
         let inlined = self.inlined.iter().rev().find(|(bound, _)| *bound == slot);
-        let spanned = self.env.iter().rev().position(|(bound, _)| *bound == slot);
+        let spanned = self
+            .environment
+            .iter()
+            .rev()
+            .position(|(bound, _)| *bound == slot);
         match (inlined, spanned) {
             (Some((_, expression)), None) => Some(expression.clone()),
             _ => None,
@@ -487,7 +500,7 @@ impl<'c> Compiler<'c> {
         slot: usize,
         value: &Expression,
         body: &Expression,
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         if self.peek(value).is_none() && self.never_faults(value) {
             self.inlined.push((slot, value.clone()));
@@ -504,9 +517,9 @@ impl<'c> Compiler<'c> {
         } else {
             self.memo(slot, value)?
         };
-        self.env.push((slot, held));
+        self.environment.push((slot, held));
         let body = self.expression(body, want);
-        self.env.pop();
+        self.environment.pop();
         body
     }
 
@@ -517,7 +530,7 @@ impl<'c> Compiler<'c> {
             None => self.regs.alloc(1)?,
         };
         let check = self.emit(Inst::JumpIfMarked(flag, 0));
-        let computed = self.expression(value, known.as_ref().map(|(span, _)| &span.ty))?;
+        let computed = self.expression(value, known.as_ref().map(|(span, _)| &span.value_type))?;
         if computed.varies != 0 {
             let next = check.saturating_add(1);
             if let Some(inst) = self.insts.get_mut(check) {
@@ -526,13 +539,13 @@ impl<'c> Compiler<'c> {
             return Some(computed);
         }
         let held = if let Some((held, _)) = known {
-            if held.ty != computed.ty {
+            if held.value_type != computed.value_type {
                 return None;
             }
             self.copy_into(held.at, &computed);
             held
         } else {
-            let held = self.result(computed.ty.clone(), 0)?;
+            let held = self.result(computed.value_type.clone(), 0)?;
             self.copy_into(held.at, &computed);
             self.memos.insert(slot, (held.clone(), flag));
             held
@@ -546,10 +559,10 @@ impl<'c> Compiler<'c> {
         })
     }
 
-    fn record(&mut self, fields: &[(Symbol, Expression)], want: Option<&Ty>) -> Option<Span> {
+    fn record(&mut self, fields: &[(Symbol, Expression)], want: Option<&FlatType>) -> Option<Span> {
         let by_names;
         let want = match want {
-            Some(ty) => Some(ty),
+            Some(value_type) => Some(value_type),
             None if fields.iter().any(|(_, inner)| self.peek(inner).is_none()) => {
                 let names: Vec<Symbol> = fields.iter().map(|(name, _)| *name).collect();
                 by_names = self.regs.record_named(&names)?;
@@ -560,36 +573,36 @@ impl<'c> Compiler<'c> {
         let mut parts = Vec::with_capacity(fields.len());
         for (name, inner) in fields {
             let wanted = want
-                .and_then(|ty| ty.field(*name))
-                .map(|(_, ty)| ty.clone());
+                .and_then(|value_type| value_type.field(*name))
+                .map(|(_, value_type)| value_type.clone());
             let part = match &wanted {
-                Some(ty) => self.typed(inner, ty)?,
+                Some(value_type) => self.typed(inner, value_type)?,
                 None => self.expression(inner, None)?,
             };
             parts.push((*name, part));
         }
         parts.sort_by_key(|(name, _)| *name);
-        let ty = Ty::Record(
+        let value_type = FlatType::Record(
             parts
                 .iter()
-                .map(|(name, part)| (*name, part.ty.clone()))
+                .map(|(name, part)| (*name, part.value_type.clone()))
                 .collect(),
         );
-        if want.is_some_and(|wanted| *wanted != ty) {
+        if want.is_some_and(|wanted| *wanted != value_type) {
             return None;
         }
         let varies = parts.iter().fold(0, |all, (_, part)| all | part.varies);
-        let to = self.result(ty, varies)?;
+        let to = self.result(value_type, varies)?;
         let mut offset = to.at;
         for (_, part) in &parts {
             self.copy_into(offset, part);
-            offset = offset.checked_add(part.ty.width())?;
+            offset = offset.checked_add(part.value_type.width())?;
         }
         Some(to)
     }
 
-    fn seq_of(&mut self, items: &[Expression], want: Option<&Ty>) -> Option<Span> {
-        let (item, most) = if let Some(Ty::Seq(item, most)) = want {
+    fn seq_of(&mut self, items: &[Expression], want: Option<&FlatType>) -> Option<Span> {
+        let (item, most) = if let Some(FlatType::Seq(item, most)) = want {
             ((**item).clone(), *most)
         } else {
             let first = items.first()?;
@@ -598,11 +611,11 @@ impl<'c> Compiler<'c> {
         if items.len() > most {
             return None;
         }
-        let ty = Ty::Seq(Box::new(item.clone()), most);
-        let seq = self.result(ty.clone(), 0)?;
+        let value_type = FlatType::Seq(Box::new(item.clone()), most);
+        let seq = self.result(value_type.clone(), 0)?;
         self.emit(Inst::Zero {
             to: seq.at,
-            width: ty.width(),
+            width: value_type.width(),
         });
         self.emit(Inst::Set(seq.at, i64::try_from(items.len()).ok()?));
         let mut at = seq.at.checked_add(1)?;
@@ -620,38 +633,39 @@ impl<'c> Compiler<'c> {
         &mut self,
         operator: Operator,
         items: &[Expression],
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         match operator {
             Operator::Not => {
                 let from = self.truth(one(items)?)?;
-                let to = self.result(Ty::Bool, from.varies)?;
+                let to = self.result(FlatType::Bool, from.varies)?;
                 self.emit(Inst::Not(to.at, from.at));
                 Some(to)
             }
             Operator::Negate => {
                 let from = self.int(one(items)?)?;
-                let to = self.result(Ty::Int, from.varies)?;
+                let to = self.result(FlatType::Int, from.varies)?;
                 self.emit(Inst::Negate(to.at, from.at));
                 Some(to)
             }
             Operator::SomeOf => {
                 let inner = match want {
-                    Some(Ty::Opt(inner)) => Some((**inner).clone()),
+                    Some(FlatType::Optional(inner)) => Some((**inner).clone()),
                     _ => None,
                 };
                 let given = self.expression(one(items)?, inner.as_ref())?;
-                if matches!(given.ty, Ty::Opt(_)) {
+                if matches!(given.value_type, FlatType::Optional(_)) {
                     return Some(given);
                 }
-                let ty = Ty::Opt(Box::new(given.ty.clone()));
-                self.coerce(given, &ty)
+                let value_type = FlatType::Optional(Box::new(given.value_type.clone()));
+                self.coerce(given, &value_type)
             }
             Operator::Unwrap => {
-                let wanted = want.map(|ty| Ty::Opt(Box::new(ty.clone())));
+                let wanted =
+                    want.map(|value_type| FlatType::Optional(Box::new(value_type.clone())));
                 let given = self.expression(one(items)?, wanted.as_ref())?;
-                match &given.ty {
-                    Ty::Opt(inner) => {
+                match &given.value_type {
+                    FlatType::Optional(inner) => {
                         let inner = (**inner).clone();
                         self.emit(Inst::BailUnless(given.at));
                         given.part(1, inner)
@@ -662,7 +676,7 @@ impl<'c> Compiler<'c> {
             Operator::Safe | Operator::Fit(_) => {
                 let given = self.int(one(items)?)?;
                 let bound = match operator {
-                    Operator::Fit(ty) => Bound::Fit(ty),
+                    Operator::Fit(value_type) => Bound::Fit(value_type),
                     _ => Bound::Safe,
                 };
                 self.emit(Inst::Bounded(given.at, bound));
@@ -673,7 +687,7 @@ impl<'c> Compiler<'c> {
                 let (left, right) = pair(items)?;
                 let left = self.int(left)?;
                 let right = self.int(right)?;
-                let to = self.result(Ty::Bool, left.varies | right.varies)?;
+                let to = self.result(FlatType::Bool, left.varies | right.varies)?;
                 self.emit(Inst::Order {
                     to: to.at,
                     left: left.at,
@@ -686,7 +700,7 @@ impl<'c> Compiler<'c> {
                 let (left, right) = pair(items)?;
                 let left = self.int(left)?;
                 let right = self.int(right)?;
-                let to = self.result(Ty::Int, left.varies | right.varies)?;
+                let to = self.result(FlatType::Int, left.varies | right.varies)?;
                 self.emit(Inst::Math {
                     to: to.at,
                     left: left.at,
@@ -701,8 +715,8 @@ impl<'c> Compiler<'c> {
             Operator::Assert => {
                 let holds = self.truth(one(items)?)?;
                 self.emit(Inst::BailUnless(holds.at));
-                let at = self.regs.constant(&Ty::Bool, &Value::Bool(true))?;
-                Some(Span::fixed(at, Ty::Bool))
+                let at = self.regs.constant(&FlatType::Bool, &Value::Bool(true))?;
+                Some(Span::fixed(at, FlatType::Bool))
             }
             _ => None,
         }
@@ -712,64 +726,71 @@ impl<'c> Compiler<'c> {
         let (left, right) = pair(items)?;
         let (first, second) = if lazy(left) || self.peek(left).is_none() {
             let second = self.expression(right, None)?;
-            let first = self.expression(left, Some(&second.ty))?;
+            let first = self.expression(left, Some(&second.value_type))?;
             (first, second)
         } else {
             let first = self.expression(left, None)?;
-            let second = self.expression(right, Some(&first.ty))?;
+            let second = self.expression(right, Some(&first.value_type))?;
             (first, second)
         };
-        let to = self.result(Ty::Bool, first.varies | second.varies)?;
-        let width = first.ty.width();
-        if let (Ty::Bag(_), true) = (&first.ty, first.ty == second.ty) {
+        let to = self.result(FlatType::Bool, first.varies | second.varies)?;
+        let width = first.value_type.width();
+        if let (FlatType::Bag(_), true) = (&first.value_type, first.value_type == second.value_type)
+        {
             self.emit(Inst::BagSame {
                 to: to.at,
                 left: first.at,
                 right: second.at,
             });
-        } else if matches!(first.ty, Ty::Bag(_)) || matches!(second.ty, Ty::Bag(_)) {
+        } else if matches!(first.value_type, FlatType::Bag(_))
+            || matches!(second.value_type, FlatType::Bag(_))
+        {
             return None;
-        } else if first.ty == second.ty {
+        } else if first.value_type == second.value_type {
             self.emit(Inst::Same {
                 to: to.at,
                 left: first.at,
                 right: second.at,
                 width,
             });
-        } else if first.ty == Ty::Opt(Box::new(second.ty.clone())) {
+        } else if first.value_type == FlatType::Optional(Box::new(second.value_type.clone())) {
             self.emit(Inst::SameAsPresent {
                 to: to.at,
                 optional: first.at,
                 plain: second.at,
-                width: second.ty.width(),
+                width: second.value_type.width(),
             });
-        } else if second.ty == Ty::Opt(Box::new(first.ty.clone())) {
+        } else if second.value_type == FlatType::Optional(Box::new(first.value_type.clone())) {
             self.emit(Inst::SameAsPresent {
                 to: to.at,
                 optional: second.at,
                 plain: first.at,
                 width,
             });
-        } else if let (Ty::Seq(item, _), Ty::Seq(other, _)) = (&first.ty, &second.ty)
+        } else if let (FlatType::Seq(item, _), FlatType::Seq(other, _)) =
+            (&first.value_type, &second.value_type)
             && item == other
         {
-            let most = first.ty.width().max(second.ty.width());
-            let longest = match (&first.ty, &second.ty) {
-                (Ty::Seq(_, first_length), Ty::Seq(_, second_length)) => {
+            let most = first.value_type.width().max(second.value_type.width());
+            let longest = match (&first.value_type, &second.value_type) {
+                (FlatType::Seq(_, first_length), FlatType::Seq(_, second_length)) => {
                     (*first_length).max(*second_length)
                 }
                 _ => return None,
             };
-            let ty = Ty::Seq(item.clone(), longest);
-            let first = self.coerce(first, &ty)?;
-            let second = self.coerce(second, &ty)?;
+            let value_type = FlatType::Seq(item.clone(), longest);
+            let first = self.coerce(first, &value_type)?;
+            let second = self.coerce(second, &value_type)?;
             self.emit(Inst::Same {
                 to: to.at,
                 left: first.at,
                 right: second.at,
                 width: most,
             });
-        } else if matches!((&first.ty, &second.ty), (Ty::Opt(_), Ty::Opt(_))) {
+        } else if matches!(
+            (&first.value_type, &second.value_type),
+            (FlatType::Optional(_), FlatType::Optional(_))
+        ) {
             return None;
         } else {
             self.emit(Inst::Set(to.at, 0));
@@ -784,11 +805,11 @@ impl<'c> Compiler<'c> {
         &mut self,
         operator: SetOperator,
         items: &[Expression],
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
         let peeked = match (want, operator) {
-            (Some(ty @ Ty::Set(_)), _) => Some(ty.clone()),
+            (Some(value_type @ FlatType::Set(_)), _) => Some(value_type.clone()),
             (
                 _,
                 SetOperator::Union
@@ -799,18 +820,18 @@ impl<'c> Compiler<'c> {
             _ => None,
         };
         let set = self.expression(first, peeked.as_ref())?;
-        if let Ty::Bag(space) = &set.ty {
+        if let FlatType::Bag(space) = &set.value_type {
             let space = Arc::clone(space);
             return self.bag(operator, &set, rest, &space);
         }
-        let Ty::Set(space) = &set.ty else {
+        let FlatType::Set(space) = &set.value_type else {
             return None;
         };
         let space = Arc::clone(space);
         match operator {
             SetOperator::Has => {
                 let rank = self.rank(one(rest)?, &space)?;
-                let to = self.result(Ty::Bool, set.varies | rank.varies)?;
+                let to = self.result(FlatType::Bool, set.varies | rank.varies)?;
                 self.emit(Inst::BitHas {
                     to: to.at,
                     set: set.at,
@@ -841,14 +862,14 @@ impl<'c> Compiler<'c> {
             | SetOperator::Intersect
             | SetOperator::Subtract
             | SetOperator::IsSubset => {
-                let other = self.typed(one(rest)?, &set.ty)?;
-                let (bin, ty) = match operator {
-                    SetOperator::Union => (SetBin::Union, set.ty.clone()),
-                    SetOperator::Intersect => (SetBin::Intersect, set.ty.clone()),
-                    SetOperator::Subtract => (SetBin::Subtract, set.ty.clone()),
-                    _ => (SetBin::IsSubset, Ty::Bool),
+                let other = self.typed(one(rest)?, &set.value_type)?;
+                let (bin, value_type) = match operator {
+                    SetOperator::Union => (SetBin::Union, set.value_type.clone()),
+                    SetOperator::Intersect => (SetBin::Intersect, set.value_type.clone()),
+                    SetOperator::Subtract => (SetBin::Subtract, set.value_type.clone()),
+                    _ => (SetBin::IsSubset, FlatType::Bool),
                 };
-                let to = self.result(ty, set.varies | other.varies)?;
+                let to = self.result(value_type, set.varies | other.varies)?;
                 self.emit(Inst::Bits {
                     to: to.at,
                     left: set.at,
@@ -861,7 +882,7 @@ impl<'c> Compiler<'c> {
                 if !rest.is_empty() {
                     return None;
                 }
-                let to = self.result(Ty::Int, set.varies)?;
+                let to = self.result(FlatType::Int, set.varies)?;
                 self.emit(Inst::Count(to.at, set.at));
                 Some(to)
             }
@@ -878,12 +899,12 @@ impl<'c> Compiler<'c> {
         match (operator, rest) {
             (SetOperator::Has | SetOperator::Add | SetOperator::Delete, [item]) => {
                 let item = self.typed(item, &space.item)?;
-                let ty = if operator == SetOperator::Has {
-                    Ty::Bool
+                let value_type = if operator == SetOperator::Has {
+                    FlatType::Bool
                 } else {
-                    bag.ty.clone()
+                    bag.value_type.clone()
                 };
-                let to = self.result(ty, bag.varies | item.varies)?;
+                let to = self.result(value_type, bag.varies | item.varies)?;
                 if operator == SetOperator::Has {
                     self.emit(Inst::BagHas {
                         to: to.at,
@@ -903,7 +924,7 @@ impl<'c> Compiler<'c> {
                 Some(to)
             }
             (SetOperator::Size, []) => {
-                let to = self.result(Ty::Int, bag.varies)?;
+                let to = self.result(FlatType::Int, bag.varies)?;
                 self.emit(Inst::BagSize(to.at, bag.at));
                 Some(to)
             }
@@ -911,16 +932,16 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    fn bag_of(&mut self, items: &[Expression], ty: &Ty) -> Option<Span> {
-        let Ty::Bag(space) = ty else {
+    fn bag_of(&mut self, items: &[Expression], value_type: &FlatType) -> Option<Span> {
+        let FlatType::Bag(space) = value_type else {
             return None;
         };
         let space = Arc::clone(space);
-        let mut bag = self.result(ty.clone(), 0)?;
+        let mut bag = self.result(value_type.clone(), 0)?;
         self.emit(Inst::BagEmpty(bag.at));
         for item in items {
             let item = self.typed(item, &space.item)?;
-            let next = self.result(ty.clone(), bag.varies | item.varies)?;
+            let next = self.result(value_type.clone(), bag.varies | item.varies)?;
             self.emit(Inst::BagPut {
                 to: next.at,
                 bag: bag.at,
@@ -944,32 +965,32 @@ impl<'c> Compiler<'c> {
         &mut self,
         operator: MapOperator,
         items: &[Expression],
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
         let wanted = match want {
-            Some(ty @ Ty::Map(..)) => Some(ty),
+            Some(value_type @ FlatType::Map(..)) => Some(value_type),
             _ => None,
         };
         let map = self.expression(first, wanted)?;
-        let Ty::Map(space, value) = &map.ty else {
+        let FlatType::Map(space, value) = &map.value_type else {
             return None;
         };
         let (space, value) = (Arc::clone(space), (**value).clone());
         let stride = value.width().checked_add(1)?;
-        let slot_ty = Ty::Opt(Box::new(value.clone()));
+        let slot_type = FlatType::Optional(Box::new(value.clone()));
         match (operator, rest) {
             (MapOperator::Size | MapOperator::Keys, []) => {
                 let keys = operator == MapOperator::Keys;
                 if keys && space.keys.values.len() > 64 {
                     return None;
                 }
-                let ty = if keys {
-                    Ty::Set(Arc::clone(&space))
+                let value_type = if keys {
+                    FlatType::Set(Arc::clone(&space))
                 } else {
-                    Ty::Int
+                    FlatType::Int
                 };
-                let to = self.result(ty, map.varies)?;
+                let to = self.result(value_type, map.varies)?;
                 self.emit(Inst::SlotsPresent {
                     to: to.at,
                     base: map.at,
@@ -981,10 +1002,10 @@ impl<'c> Compiler<'c> {
             }
             (MapOperator::Get | MapOperator::Has | MapOperator::MustGet, [key]) => {
                 let slot = if let Some(rank) = Self::static_rank(key, &space) {
-                    map.part(rank.checked_mul(stride)?, slot_ty)?
+                    map.part(rank.checked_mul(stride)?, slot_type)?
                 } else {
                     let rank = self.rank(key, &space)?;
-                    let to = self.result(slot_ty, map.varies | rank.varies)?;
+                    let to = self.result(slot_type, map.varies | rank.varies)?;
                     self.emit(Inst::SlotRead {
                         to: to.at,
                         base: map.at,
@@ -995,7 +1016,7 @@ impl<'c> Compiler<'c> {
                 };
                 match operator {
                     MapOperator::Get => Some(slot),
-                    MapOperator::Has => slot.part(0, Ty::Bool),
+                    MapOperator::Has => slot.part(0, FlatType::Bool),
                     _ => {
                         self.emit(Inst::BailUnless(slot.at));
                         slot.part(1, value)
@@ -1007,7 +1028,7 @@ impl<'c> Compiler<'c> {
                 let given = self.typed(given, &value)?;
                 let map = self.owned(map)?;
                 if operator == MapOperator::Replace {
-                    let present = self.result(Ty::Bool, 0)?;
+                    let present = self.result(FlatType::Bool, 0)?;
                     self.emit(Inst::SlotPresent {
                         to: present.at,
                         base: map.at,
@@ -1048,25 +1069,25 @@ impl<'c> Compiler<'c> {
         &mut self,
         operator: SeqOperator,
         items: &[Expression],
-        want: Option<&Ty>,
+        want: Option<&FlatType>,
     ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
         let wanted = match want {
-            Some(ty @ Ty::Seq(..)) => Some(ty),
+            Some(value_type @ FlatType::Seq(..)) => Some(value_type),
             _ => None,
         };
         let seq = self.expression(first, wanted)?;
-        let Ty::Seq(item, most) = &seq.ty else {
+        let FlatType::Seq(item, most) = &seq.value_type else {
             return None;
         };
         let (item, most) = ((**item).clone(), *most);
         let width = item.width();
-        let found_ty = Ty::Opt(Box::new(item.clone()));
+        let found_type = FlatType::Optional(Box::new(item.clone()));
         match (operator, rest) {
-            (SeqOperator::Size, []) => seq.part(0, Ty::Int),
+            (SeqOperator::Size, []) => seq.part(0, FlatType::Int),
             (SeqOperator::Get | SeqOperator::Nth, [index]) => {
                 let index = self.int(index)?;
-                let to = self.result(found_ty, seq.varies | index.varies)?;
+                let to = self.result(found_type, seq.varies | index.varies)?;
                 self.emit(Inst::SeqAt {
                     to: to.at,
                     seq: seq.at,
@@ -1080,7 +1101,7 @@ impl<'c> Compiler<'c> {
                 Some(to)
             }
             (SeqOperator::First | SeqOperator::Last | SeqOperator::Head, []) => {
-                let to = self.result(found_ty, seq.varies)?;
+                let to = self.result(found_type, seq.varies)?;
                 self.emit(Inst::SeqEnd {
                     to: to.at,
                     seq: seq.at,
@@ -1121,7 +1142,7 @@ impl<'c> Compiler<'c> {
             }
             (SeqOperator::Includes, [given]) => {
                 let given = self.typed(given, &item)?;
-                let to = self.result(Ty::Bool, seq.varies | given.varies)?;
+                let to = self.result(FlatType::Bool, seq.varies | given.varies)?;
                 self.emit(Inst::SeqHas {
                     to: to.at,
                     seq: seq.at,
@@ -1146,28 +1167,27 @@ impl<'c> Compiler<'c> {
             Expression::Const(value @ (Value::Set(_) | Value::Seq(_))) => self.listed(value)?,
             _ => self.expression(source, None)?,
         };
-        if let Ty::Bag(space) = &source.ty {
+        if let FlatType::Bag(space) = &source.value_type {
             let space = Arc::clone(space);
             return self.bag_sweep(sweep, kind, slot, &source, body, &space);
         }
-        let result_ty = match (sweep, kind, &source.ty) {
-            (Sweep::Every | Sweep::Some, _, _) => Ty::Bool,
-            (Sweep::Filter, Shelf::Set, Ty::Set(_)) | (Sweep::Filter, Shelf::Seq, Ty::Seq(..)) => {
-                source.ty.clone()
-            }
+        let result_type = match (sweep, kind, &source.value_type) {
+            (Sweep::Every | Sweep::Some, _, _) => FlatType::Bool,
+            (Sweep::Filter, Shelf::Set, FlatType::Set(_))
+            | (Sweep::Filter, Shelf::Seq, FlatType::Seq(..)) => source.value_type.clone(),
             _ => return None,
         };
-        let to = self.result(result_ty, 0)?;
+        let to = self.result(result_type, 0)?;
         match sweep {
             Sweep::Every => self.emit(Inst::Set(to.at, 1)),
             Sweep::Some => self.emit(Inst::Set(to.at, 0)),
             Sweep::Filter => self.emit(Inst::Zero {
                 to: to.at,
-                width: to.ty.width(),
+                width: to.value_type.width(),
             }),
         };
-        let (item_ty, cursor, step) = self.cursor(&source)?;
-        let var = self.regs.alloc(item_ty.width())?;
+        let (item_type, cursor, step) = self.cursor(&source)?;
+        let var = self.regs.alloc(item_type.width())?;
         let top = self.here();
         let next = match &step {
             Step::Bits(left, space) => {
@@ -1193,14 +1213,14 @@ impl<'c> Compiler<'c> {
                     to: var,
                     base: *base,
                     index: cursor,
-                    width: item_ty.width(),
+                    width: item_type.width(),
                 });
                 next
             }
         };
         let item = Span {
             at: var,
-            ty: item_ty.clone(),
+            value_type: item_type.clone(),
             owned: false,
             varies: 0,
         };
@@ -1209,18 +1229,18 @@ impl<'c> Compiler<'c> {
             Sweep::Every | Sweep::Some => self.decide(sweep, passed.at, top, to.at),
             Sweep::Filter => {
                 let skip = self.emit(Inst::JumpUnless(passed.at, 0));
-                match (&step, &to.ty) {
+                match (&step, &to.value_type) {
                     (Step::Bits(..), _) => {
                         self.emit(Inst::AddBit {
                             set: to.at,
                             bit: cursor,
                         });
                     }
-                    (Step::Items(..), Ty::Seq(_, most)) => {
+                    (Step::Items(..), FlatType::Seq(_, most)) => {
                         self.emit(Inst::SeqPush {
                             seq: to.at,
                             from: var,
-                            width: item_ty.width(),
+                            width: item_type.width(),
                             most: *most,
                         });
                     }
@@ -1244,12 +1264,12 @@ impl<'c> Compiler<'c> {
         body: &Expression,
         space: &Arc<BagSpace>,
     ) -> Option<Span> {
-        let result_ty = match (sweep, kind) {
-            (Sweep::Every | Sweep::Some, _) => Ty::Bool,
-            (Sweep::Filter, Shelf::Set) => source.ty.clone(),
+        let result_type = match (sweep, kind) {
+            (Sweep::Every | Sweep::Some, _) => FlatType::Bool,
+            (Sweep::Filter, Shelf::Set) => source.value_type.clone(),
             (Sweep::Filter, Shelf::Seq) => return None,
         };
-        let to = self.result(result_ty, 0)?;
+        let to = self.result(result_type, 0)?;
         match sweep {
             Sweep::Every => self.emit(Inst::Set(to.at, 1)),
             Sweep::Some => self.emit(Inst::Set(to.at, 0)),
@@ -1270,7 +1290,7 @@ impl<'c> Compiler<'c> {
         });
         let item = Span {
             at: var,
-            ty: space.item.clone(),
+            value_type: space.item.clone(),
             owned: false,
             varies: 0,
         };
@@ -1289,9 +1309,9 @@ impl<'c> Compiler<'c> {
         Some(Span { varies, ..to })
     }
 
-    fn cursor(&mut self, source: &Span) -> Option<(Ty, usize, Step)> {
-        match &source.ty {
-            Ty::Set(space) => {
+    fn cursor(&mut self, source: &Span) -> Option<(FlatType, usize, Step)> {
+        match &source.value_type {
+            FlatType::Set(space) => {
                 let left = self.regs.alloc(1)?;
                 let bit = self.regs.alloc(1)?;
                 self.emit(Inst::Copy {
@@ -1301,7 +1321,7 @@ impl<'c> Compiler<'c> {
                 });
                 Some((space.item.clone(), bit, Step::Bits(left, Arc::clone(space))))
             }
-            Ty::Seq(item, _) => {
+            FlatType::Seq(item, _) => {
                 let index = self.regs.alloc(1)?;
                 self.emit(Inst::Set(index, -1));
                 Some((
@@ -1322,7 +1342,7 @@ impl<'c> Compiler<'c> {
         outside: u64,
     ) -> Option<(Span, u64)> {
         let own = 1_u64.checked_shl(self.depth)?;
-        self.env.push((
+        self.environment.push((
             slot,
             Span {
                 varies: own,
@@ -1332,7 +1352,7 @@ impl<'c> Compiler<'c> {
         self.depth = self.depth.checked_add(1)?;
         let passed = self.truth(body);
         self.depth = self.depth.saturating_sub(1);
-        self.env.pop();
+        self.environment.pop();
         let passed = passed?;
         let varies = (outside | passed.varies) & !own;
         Some((passed, varies))
@@ -1359,30 +1379,32 @@ impl<'c> Compiler<'c> {
         };
         let item = match items.first() {
             Some(first) => guess(first)?,
-            None => Ty::Int,
+            None => FlatType::Int,
         };
-        let ty = Ty::Seq(Box::new(item), items.len());
+        let value_type = FlatType::Seq(Box::new(item), items.len());
         let as_seq = Value::seq(items.into_iter().cloned().collect());
-        let at = self.regs.constant(&ty, &as_seq)?;
-        Some(Span::fixed(at, ty))
+        let at = self.regs.constant(&value_type, &as_seq)?;
+        Some(Span::fixed(at, value_type))
     }
 
-    fn peek(&mut self, expression: &Expression) -> Option<Ty> {
+    fn peek(&mut self, expression: &Expression) -> Option<FlatType> {
         Some(match expression {
             Expression::Const(value) => guess(value)?,
-            Expression::Field(index) => self.fields.get(*index)?.as_ref()?.ty.clone(),
+            Expression::Field(index) => self.fields.get(*index)?.as_ref()?.value_type.clone(),
             Expression::Local(slot) => {
-                if let Some((_, ty)) = self.peeked.iter().rev().find(|(bound, _)| bound == slot) {
-                    ty.clone()?
+                if let Some((_, value_type)) =
+                    self.peeked.iter().rev().find(|(bound, _)| bound == slot)
+                {
+                    value_type.clone()?
                 } else if let Some(inlined) = self.inlined_at(*slot) {
                     self.peek(&inlined)?
                 } else {
-                    self.env
+                    self.environment
                         .iter()
                         .rev()
                         .find(|(bound, _)| bound == slot)?
                         .1
-                        .ty
+                        .value_type
                         .clone()
                 }
             }
@@ -1391,18 +1413,18 @@ impl<'c> Compiler<'c> {
             Expression::Bind { slot, value, body } => {
                 let held = self.peek(value);
                 self.peeked.push((*slot, held));
-                let ty = self.peek(body);
+                let value_type = self.peek(body);
                 self.peeked.pop();
-                ty?
+                value_type?
             }
             Expression::Record(fields) => {
-                let typed: Option<Vec<(Symbol, Ty)>> = fields
+                let typed: Option<Vec<(Symbol, FlatType)>> = fields
                     .iter()
                     .map(|(name, inner)| Some((*name, self.peek(inner)?)))
                     .collect();
                 if let Some(mut typed) = typed {
                     typed.sort_by_key(|(name, _)| *name);
-                    Ty::Record(typed)
+                    FlatType::Record(typed)
                 } else {
                     let names: Vec<Symbol> = fields.iter().map(|(name, _)| *name).collect();
                     self.regs.record_named(&names)?
@@ -1428,62 +1450,62 @@ impl<'c> Compiler<'c> {
                 source,
                 ..
             } => self.peek(source)?,
-            Expression::Sweep { .. } | Expression::And(..) | Expression::Or(..) => Ty::Bool,
+            Expression::Sweep { .. } | Expression::And(..) | Expression::Or(..) => FlatType::Bool,
             _ => return None,
         })
     }
 
-    fn peek_apply(&mut self, operator: Operator, items: &[Expression]) -> Option<Ty> {
+    fn peek_apply(&mut self, operator: Operator, items: &[Expression]) -> Option<FlatType> {
         Some(match operator {
             Operator::Not
             | Operator::Equal
             | Operator::Differ
             | Operator::Order(_)
             | Operator::Assert
-            | Operator::Set(SetOperator::Has | SetOperator::IsSubset) => Ty::Bool,
+            | Operator::Set(SetOperator::Has | SetOperator::IsSubset) => FlatType::Bool,
             Operator::Negate
             | Operator::Math(_)
             | Operator::Safe
             | Operator::Fit(_)
             | Operator::Set(SetOperator::Size)
             | Operator::Map(MapOperator::Size)
-            | Operator::Seq(SeqOperator::Size) => Ty::Int,
+            | Operator::Seq(SeqOperator::Size) => FlatType::Int,
             Operator::SomeOf => {
                 let inner = self.peek(one(items)?)?;
                 match inner {
-                    Ty::Opt(_) => inner,
-                    other => Ty::Opt(Box::new(other)),
+                    FlatType::Optional(_) => inner,
+                    other => FlatType::Optional(Box::new(other)),
                 }
             }
             Operator::Unwrap => match self.peek(one(items)?)? {
-                Ty::Opt(inner) => *inner,
+                FlatType::Optional(inner) => *inner,
                 other => other,
             },
             Operator::Set(_) => self.peek(items.first()?)?,
             Operator::Map(map_operator) => {
                 let map = self.peek(items.first()?)?;
-                let Ty::Map(space, value) = &map else {
+                let FlatType::Map(space, value) = &map else {
                     return None;
                 };
                 match map_operator {
-                    MapOperator::Has => Ty::Bool,
-                    MapOperator::Get => Ty::Opt(value.clone()),
+                    MapOperator::Has => FlatType::Bool,
+                    MapOperator::Get => FlatType::Optional(value.clone()),
                     MapOperator::MustGet => (**value).clone(),
-                    MapOperator::Keys => Ty::Set(Arc::clone(space)),
+                    MapOperator::Keys => FlatType::Set(Arc::clone(space)),
                     _ => map,
                 }
             }
             Operator::Seq(seq_operator) => {
                 let seq = self.peek(items.first()?)?;
-                let Ty::Seq(item, _) = &seq else {
+                let FlatType::Seq(item, _) = &seq else {
                     return None;
                 };
                 match seq_operator {
                     SeqOperator::Get | SeqOperator::First | SeqOperator::Last => {
-                        Ty::Opt(item.clone())
+                        FlatType::Optional(item.clone())
                     }
                     SeqOperator::Nth | SeqOperator::Head => (**item).clone(),
-                    SeqOperator::Includes => Ty::Bool,
+                    SeqOperator::Includes => FlatType::Bool,
                     _ => seq,
                 }
             }

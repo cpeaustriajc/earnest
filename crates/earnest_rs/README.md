@@ -51,7 +51,7 @@ move on any path (E0382); a type that is not the one Rust expects in a compariso
 an argument, a result, a `let` with a type or a closure's parameter (E0308, E0631); and a name in a
 pattern, which is a constant of the file or `None`, `Some`, `Ok` or `Err` before it is a new name,
 so a constant in a refutable pattern is a comparison and in an irrefutable one is refused (E0005,
-E0530). `ty.rs` holds the types it reasons with: each enum and each record is a type of its own.
+E0530). `rust_type.rs` holds the types it reasons with: each enum and each record is a type of its own.
 `tests/rustc` compiles each case as real Rust and compares.
 
 Every draft has the language `Rust`, which tells the lowering to compute each number in its

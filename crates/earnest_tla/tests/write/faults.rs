@@ -356,11 +356,11 @@ fn the_second_invariant_of_a_rule_gets_a_name_nothing_else_has() {
     );
 }
 
-fn one_less(stage: &Stage, ty: IntType) -> Expression {
+fn one_less(stage: &Stage, value_type: IntType) -> Expression {
     let less = two(Operator::Math(Math::Subtract), &stage.number, int(1));
     two(
         Operator::Order(Order::LessOrEqual),
-        &one(Operator::Fit(ty), &less),
+        &one(Operator::Fit(value_type), &less),
         int(2),
     )
 }

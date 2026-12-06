@@ -140,7 +140,7 @@ impl Abs {
                 Self::Set(Box::new(element))
             }
             Value::Map(entries) => {
-                let (key, val) = entries.iter().fold(
+                let (key, value) = entries.iter().fold(
                     (Self::Bottom, Self::Bottom),
                     |(accumulator_k, accumulator_v), (each_k, each_v)| {
                         (
@@ -151,7 +151,7 @@ impl Abs {
                 );
                 Self::Map {
                     key: Box::new(key),
-                    value: Box::new(val),
+                    value: Box::new(value),
                 }
             }
             Value::Seq(items) => {
@@ -523,8 +523,8 @@ impl Facts {
     }
 
     fn add_int_bound(&mut self, expression: Expression, low: Option<i64>, high: Option<i64>) {
-        if let Expression::Apply(Operator::Seq(SeqOperator::Size), args) = &expression
-            && let [seq_expression] = args.as_slice()
+        if let Expression::Apply(Operator::Seq(SeqOperator::Size), arguments) = &expression
+            && let [seq_expression] = arguments.as_slice()
             && let Some(max) = high.and_then(|bound| usize::try_from(bound).ok())
         {
             self.seq_max.push((seq_expression.clone(), max));
@@ -533,8 +533,8 @@ impl Facts {
     }
 
     fn add_int_ne(&mut self, expression: Expression, value: i64) {
-        if let Expression::Apply(Operator::Seq(SeqOperator::Size), args) = &expression
-            && let [seq_expression] = args.as_slice()
+        if let Expression::Apply(Operator::Seq(SeqOperator::Size), arguments) = &expression
+            && let [seq_expression] = arguments.as_slice()
             && let Ok(len) = usize::try_from(value)
         {
             self.seq_ne.push((seq_expression.clone(), len));
@@ -646,10 +646,10 @@ fn normalize(
             Some((_, None)) => None,
             None => Some(Expression::Local(*slot)),
         },
-        Expression::Apply(operator, args) => {
-            let mut out = Vec::with_capacity(args.len());
-            for arg in args {
-                out.push(normalize(arg, binds, budget)?);
+        Expression::Apply(operator, arguments) => {
+            let mut out = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                out.push(normalize(argument, binds, budget)?);
             }
             Some(Expression::Apply(*operator, out))
         }
@@ -690,14 +690,14 @@ fn norm(expression: &Expression, binds: &[(usize, Option<&Expression>)]) -> Opti
 fn const_int(expression: &Expression, binds: &[(usize, Option<&Expression>)]) -> Option<i64> {
     match expression {
         Expression::Const(Value::Int(number)) => Some(*number),
-        Expression::Apply(Operator::Negate, args) => {
-            let [inner] = args.as_slice() else {
+        Expression::Apply(Operator::Negate, arguments) => {
+            let [inner] = arguments.as_slice() else {
                 return None;
             };
             const_int(inner, binds)?.checked_neg()
         }
-        Expression::Apply(Operator::Math(math), args) => {
-            let [left, right] = args.as_slice() else {
+        Expression::Apply(Operator::Math(math), arguments) => {
+            let [left, right] = arguments.as_slice() else {
                 return None;
             };
             let left_value = const_int(left, binds)?;
@@ -792,18 +792,18 @@ fn extract_facts<'e>(
             extract_facts(body, Polarity::Positive, binds, facts);
             binds.pop();
         }
-        Expression::Apply(Operator::Not, args) => {
-            if let [inner] = args.as_slice() {
+        Expression::Apply(Operator::Not, arguments) => {
+            if let [inner] = arguments.as_slice() {
                 extract_facts(inner, polarity.flip(), binds, facts);
             }
         }
-        Expression::Apply(Operator::Assert, args) if polarity == Polarity::Positive => {
-            if let [inner] = args.as_slice() {
+        Expression::Apply(Operator::Assert, arguments) if polarity == Polarity::Positive => {
+            if let [inner] = arguments.as_slice() {
                 extract_facts(inner, Polarity::Positive, binds, facts);
             }
         }
-        Expression::Apply(Operator::Order(order), args) => {
-            let [left, right] = args.as_slice() else {
+        Expression::Apply(Operator::Order(order), arguments) => {
+            let [left, right] = arguments.as_slice() else {
                 return;
             };
             let Some(order) = (if polarity == Polarity::Negative {
@@ -839,29 +839,33 @@ fn extract_facts<'e>(
                 }
             }
         }
-        Expression::Apply(Operator::Equal, args) if polarity == Polarity::Positive => {
-            record_equal(args, binds, facts);
+        Expression::Apply(Operator::Equal, arguments) if polarity == Polarity::Positive => {
+            record_equal(arguments, binds, facts);
         }
-        Expression::Apply(Operator::Differ, args) if polarity == Polarity::Negative => {
-            record_equal(args, binds, facts);
+        Expression::Apply(Operator::Differ, arguments) if polarity == Polarity::Negative => {
+            record_equal(arguments, binds, facts);
         }
-        Expression::Apply(Operator::Differ, args) if polarity == Polarity::Positive => {
-            record_differ(args, binds, facts);
+        Expression::Apply(Operator::Differ, arguments) if polarity == Polarity::Positive => {
+            record_differ(arguments, binds, facts);
         }
-        Expression::Apply(Operator::Equal, args) if polarity == Polarity::Negative => {
-            record_differ(args, binds, facts);
+        Expression::Apply(Operator::Equal, arguments) if polarity == Polarity::Negative => {
+            record_differ(arguments, binds, facts);
         }
-        Expression::Apply(Operator::Set(SetOperator::Has), args)
+        Expression::Apply(Operator::Set(SetOperator::Has), arguments)
             if polarity == Polarity::Positive =>
         {
-            record_set_has(args, binds, facts);
+            record_set_has(arguments, binds, facts);
         }
         _ => {}
     }
 }
 
-fn record_differ(args: &[Expression], binds: &[(usize, Option<&Expression>)], facts: &mut Facts) {
-    let [left, right] = args else {
+fn record_differ(
+    arguments: &[Expression],
+    binds: &[(usize, Option<&Expression>)],
+    facts: &mut Facts,
+) {
+    let [left, right] = arguments else {
         return;
     };
     if let Some(constant) = const_int(right, binds)
@@ -875,8 +879,12 @@ fn record_differ(args: &[Expression], binds: &[(usize, Option<&Expression>)], fa
     }
 }
 
-fn record_set_has(args: &[Expression], binds: &[(usize, Option<&Expression>)], facts: &mut Facts) {
-    let [set_expression, element_expression] = args else {
+fn record_set_has(
+    arguments: &[Expression],
+    binds: &[(usize, Option<&Expression>)],
+    facts: &mut Facts,
+) {
+    let [set_expression, element_expression] = arguments else {
         return;
     };
     let Some(element) = norm(element_expression, binds) else {
@@ -914,8 +922,12 @@ fn record_set_has(args: &[Expression], binds: &[(usize, Option<&Expression>)], f
     }
 }
 
-fn record_equal(args: &[Expression], binds: &[(usize, Option<&Expression>)], facts: &mut Facts) {
-    let [left, right] = args else {
+fn record_equal(
+    arguments: &[Expression],
+    binds: &[(usize, Option<&Expression>)],
+    facts: &mut Facts,
+) {
+    let [left, right] = arguments else {
         return;
     };
     if let Some(constant) = const_int(right, binds)
@@ -944,14 +956,14 @@ fn record_equal(args: &[Expression], binds: &[(usize, Option<&Expression>)], fac
     }
 }
 
-struct Env<'e> {
+struct Environment<'e> {
     fields: &'e [Abs],
     locals: Vec<(usize, Abs)>,
     binds: Vec<(usize, Option<&'e Expression>)>,
     facts: Facts,
 }
 
-impl<'e> Env<'e> {
+impl<'e> Environment<'e> {
     fn refine(&self, expression: &Expression, value: Abs) -> Abs {
         if self.facts.is_empty() || matches!(value, Abs::Bottom) {
             return value;
@@ -1073,7 +1085,7 @@ impl<'e> Env<'e> {
                 item,
                 body,
             } => self.eval_fold(*shelf, source, start, (*total, *item), body),
-            Expression::Apply(operator, args) => self.eval_apply(*operator, args),
+            Expression::Apply(operator, arguments) => self.eval_apply(*operator, arguments),
             _ => Abs::Top,
         };
         self.refine(expression, raw)
@@ -1139,7 +1151,7 @@ impl<'e> Env<'e> {
     }
 
     fn eval_with(&mut self, base: &'e Expression, changes: &'e [(Symbol, Expression)]) -> Abs {
-        let base_val = self.eval(base);
+        let base_value = self.eval(base);
         let mut updates = Vec::with_capacity(changes.len());
         for (name, inner) in changes {
             let value = self.eval(inner);
@@ -1148,7 +1160,7 @@ impl<'e> Env<'e> {
             }
             updates.push((*name, value));
         }
-        match base_val {
+        match base_value {
             Abs::Bottom => Abs::Bottom,
             Abs::Record(mut fields) => {
                 for (name, value) in updates {
@@ -1180,7 +1192,7 @@ impl<'e> Env<'e> {
 
     fn eval_map_of(&mut self, entries: &'e [(Expression, Expression)]) -> Abs {
         let mut key = Abs::Bottom;
-        let mut val = Abs::Bottom;
+        let mut joined = Abs::Bottom;
         for (each_k, each_v) in entries {
             let k = self.eval(each_k);
             let value = self.eval(each_v);
@@ -1188,11 +1200,11 @@ impl<'e> Env<'e> {
                 return Abs::Bottom;
             }
             key = key.join(&k);
-            val = val.join(&value);
+            joined = joined.join(&value);
         }
         Abs::Map {
             key: Box::new(key),
-            value: Box::new(val),
+            value: Box::new(joined),
         }
     }
 
@@ -1275,7 +1287,7 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_apply(&mut self, operator: Operator, args: &'e [Expression]) -> Abs {
+    fn eval_apply(&mut self, operator: Operator, arguments: &'e [Expression]) -> Abs {
         match operator {
             Operator::Not
             | Operator::Equal
@@ -1283,9 +1295,9 @@ impl<'e> Env<'e> {
             | Operator::Order(_)
             | Operator::Assert => Abs::Bool,
             Operator::SomeOf | Operator::Unwrap | Operator::Safe | Operator::Fit(_) => {
-                args.first().map_or(Abs::Top, |inner| self.eval(inner))
+                arguments.first().map_or(Abs::Top, |inner| self.eval(inner))
             }
-            Operator::Negate => match args.first().map(|inner| self.eval(inner)) {
+            Operator::Negate => match arguments.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
                 Some(Abs::Int { low, high }) => Abs::Int {
                     low: high.and_then(i64::checked_neg),
@@ -1293,13 +1305,13 @@ impl<'e> Env<'e> {
                 },
                 _ => Abs::Top,
             },
-            Operator::Math(math) => self.eval_math(math, args),
+            Operator::Math(math) => self.eval_math(math, arguments),
             Operator::Power => Abs::Int {
                 low: None,
                 high: None,
             },
             Operator::Interval => {
-                let [left, right] = args else {
+                let [left, right] = arguments else {
                     return Abs::Top;
                 };
                 match (self.eval(left), self.eval(right)) {
@@ -1311,7 +1323,7 @@ impl<'e> Env<'e> {
                 }
             }
             Operator::Ascending => {
-                let [left, right] = args else {
+                let [left, right] = arguments else {
                     return Abs::Top;
                 };
                 match (self.eval(left), self.eval(right)) {
@@ -1332,7 +1344,7 @@ impl<'e> Env<'e> {
                     _ => Abs::Top,
                 }
             }
-            Operator::InTlcOrder => match args.first().map(|inner| self.eval(inner)) {
+            Operator::InTlcOrder => match arguments.first().map(|inner| self.eval(inner)) {
                 Some(Abs::Bottom) => Abs::Bottom,
                 Some(Abs::Set(element)) => {
                     let max = element.cardinality();
@@ -1340,15 +1352,15 @@ impl<'e> Env<'e> {
                 }
                 _ => Abs::Top,
             },
-            Operator::Set(set_operator) => self.eval_set(set_operator, args),
-            Operator::Map(map_operator) => self.eval_map(map_operator, args),
-            Operator::Seq(seq_operator) => self.eval_seq(seq_operator, args),
+            Operator::Set(set_operator) => self.eval_set(set_operator, arguments),
+            Operator::Map(map_operator) => self.eval_map(map_operator, arguments),
+            Operator::Seq(seq_operator) => self.eval_seq(seq_operator, arguments),
             _ => Abs::Top,
         }
     }
 
-    fn eval_math(&mut self, math: Math, args: &'e [Expression]) -> Abs {
-        let [left_expression, right_expression] = args else {
+    fn eval_math(&mut self, math: Math, arguments: &'e [Expression]) -> Abs {
+        let [left_expression, right_expression] = arguments else {
             return Abs::Top;
         };
         let left = self.eval(left_expression);
@@ -1444,8 +1456,8 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_set(&mut self, operator: SetOperator, args: &'e [Expression]) -> Abs {
-        match (operator, args) {
+    fn eval_set(&mut self, operator: SetOperator, arguments: &'e [Expression]) -> Abs {
+        match (operator, arguments) {
             (SetOperator::Has | SetOperator::IsSubset, _) => Abs::Bool,
             (SetOperator::Size, [set_expression]) => match self.eval(set_expression) {
                 Abs::Bottom => Abs::Bottom,
@@ -1506,8 +1518,8 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_map(&mut self, operator: MapOperator, args: &'e [Expression]) -> Abs {
-        match (operator, args) {
+    fn eval_map(&mut self, operator: MapOperator, arguments: &'e [Expression]) -> Abs {
+        match (operator, arguments) {
             (MapOperator::Has, _) => Abs::Bool,
             (MapOperator::Size, [map_expression]) => match self.eval(map_expression) {
                 Abs::Bottom => Abs::Bottom,
@@ -1544,14 +1556,14 @@ impl<'e> Env<'e> {
             }
             (
                 MapOperator::Set | MapOperator::Replace | MapOperator::Once,
-                [map_expression, key_expression, val_expression],
+                [map_expression, key_expression, value_expression],
             ) => {
                 let map = self.eval(map_expression);
                 let key = self.eval(key_expression);
-                let val = self.eval(val_expression);
+                let value = self.eval(value_expression);
                 if matches!(map, Abs::Bottom)
                     || matches!(key, Abs::Bottom)
-                    || matches!(val, Abs::Bottom)
+                    || matches!(value, Abs::Bottom)
                 {
                     return Abs::Bottom;
                 }
@@ -1561,7 +1573,7 @@ impl<'e> Env<'e> {
                         value: values,
                     } => Abs::Map {
                         key: Box::new(keys.join(&key)),
-                        value: Box::new(values.join(&val)),
+                        value: Box::new(values.join(&value)),
                     },
                     _ => Abs::Top,
                 }
@@ -1578,8 +1590,8 @@ impl<'e> Env<'e> {
         }
     }
 
-    fn eval_seq(&mut self, operator: SeqOperator, args: &'e [Expression]) -> Abs {
-        match (operator, args) {
+    fn eval_seq(&mut self, operator: SeqOperator, arguments: &'e [Expression]) -> Abs {
+        match (operator, arguments) {
             (SeqOperator::Includes, _) => Abs::Bool,
             (SeqOperator::Size, [seq_expression]) => match self.eval(seq_expression) {
                 Abs::Bottom => Abs::Bottom,
@@ -1633,19 +1645,19 @@ impl<'e> Env<'e> {
                 }
             }
             (SeqOperator::Slice, [seq_expression, ..]) => self.eval(seq_expression),
-            (SeqOperator::ReplaceAt, [seq_expression, index_expression, val_expression]) => {
+            (SeqOperator::ReplaceAt, [seq_expression, index_expression, value_expression]) => {
                 let seq = self.eval(seq_expression);
                 let index = self.eval(index_expression);
-                let val = self.eval(val_expression);
+                let value = self.eval(value_expression);
                 if matches!(seq, Abs::Bottom)
                     || matches!(index, Abs::Bottom)
-                    || matches!(val, Abs::Bottom)
+                    || matches!(value, Abs::Bottom)
                 {
                     return Abs::Bottom;
                 }
                 match seq {
                     Abs::Seq { item, max } => Abs::Seq {
-                        item: Box::new(item.join(&val)),
+                        item: Box::new(item.join(&value)),
                         max,
                     },
                     _ => Abs::Top,
@@ -1691,7 +1703,7 @@ fn step_one(
     picks: &HashMap<(usize, usize), &Expression>,
     produced: &mut [Abs],
 ) {
-    let mut env = Env {
+    let mut environment = Environment {
         fields: current,
         locals: Vec::with_capacity(action.inputs.len()),
         binds: Vec::new(),
@@ -1699,7 +1711,7 @@ fn step_one(
     };
     for (input_idx, input) in action.inputs.iter().enumerate() {
         let value = if let Some(from) = picks.get(&(action_idx, input_idx)) {
-            match env.eval(from) {
+            match environment.eval(from) {
                 Abs::Bottom => Abs::Bottom,
                 Abs::Set(element) => *element,
                 _ => Abs::Top,
@@ -1711,19 +1723,19 @@ fn step_one(
         } else {
             Abs::of_domain(&input.domain)
         };
-        env.locals.push((input.slot, value));
+        environment.locals.push((input.slot, value));
     }
     extract_facts(
         action.guard.expression(),
         Polarity::Positive,
-        &mut env.binds,
-        &mut env.facts,
+        &mut environment.binds,
+        &mut environment.facts,
     );
     for (field_idx, update) in action.updates.iter().enumerate() {
         let Some(code) = update else {
             continue;
         };
-        let value = env.eval(code.expression());
+        let value = environment.eval(code.expression());
         if let Some(slot) = produced.get_mut(field_idx) {
             *slot = slot.join(&value);
         }
@@ -1753,8 +1765,8 @@ fn field_root(expression: &Expression) -> Option<usize> {
         Expression::Get(inner, _) => field_root(inner),
         Expression::Apply(
             Operator::Seq(SeqOperator::Size) | Operator::Map(MapOperator::MustGet),
-            args,
-        ) => args.first().and_then(field_root),
+            arguments,
+        ) => arguments.first().and_then(field_root),
         _ => None,
     }
 }
@@ -1805,21 +1817,21 @@ fn collect_thresholds_expression<'e>(
             collect_thresholds_expression(yes, binds, out);
             collect_thresholds_expression(no, binds, out);
         }
-        Expression::Apply(Operator::Differ | Operator::Equal | Operator::Order(_), args) => {
-            if let [left, right] = args.as_slice() {
+        Expression::Apply(Operator::Differ | Operator::Equal | Operator::Order(_), arguments) => {
+            if let [left, right] = arguments.as_slice() {
                 if let Some(constant) = const_int(right, binds) {
                     record_threshold(left, constant, binds, out);
                 } else if let Some(constant) = const_int(left, binds) {
                     record_threshold(right, constant, binds, out);
                 }
             }
-            for arg in args {
-                collect_thresholds_expression(arg, binds, out);
+            for argument in arguments {
+                collect_thresholds_expression(argument, binds, out);
             }
         }
-        Expression::Apply(_, args) => {
-            for arg in args {
-                collect_thresholds_expression(arg, binds, out);
+        Expression::Apply(_, arguments) => {
+            for argument in arguments {
+                collect_thresholds_expression(argument, binds, out);
             }
         }
         Expression::Record(fields) => {

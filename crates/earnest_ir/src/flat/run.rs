@@ -1,5 +1,5 @@
 use super::bags::BagSpace;
-use super::ty::Space;
+use super::flat_type::Space;
 use crate::eval::{arithmetic, compare, is_safe};
 use crate::{Math, Order};
 use earnest_value::IntType;
@@ -498,7 +498,7 @@ fn scalar(inst: &Inst, regs: &mut [i64]) -> Option<()> {
             let number = reg(regs, *at)?;
             let holds = match bound {
                 Bound::Safe => is_safe(number),
-                Bound::Fit(ty) => ty.holds(number),
+                Bound::Fit(value_type) => value_type.holds(number),
             };
             if !holds {
                 return None;

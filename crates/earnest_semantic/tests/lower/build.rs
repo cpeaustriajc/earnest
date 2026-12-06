@@ -190,20 +190,20 @@ pub(crate) fn range(low: i64, high: i64) -> Shape {
     shape(ShapeKind::Int {
         low,
         high,
-        ty: None,
+        value_type: None,
     })
 }
 
-pub(crate) fn typed_range(ty: IntType, low: i64, high: i64) -> Shape {
+pub(crate) fn typed_range(value_type: IntType, low: i64, high: i64) -> Shape {
     shape(ShapeKind::Int {
         low,
         high,
-        ty: Some(ty),
+        value_type: Some(value_type),
     })
 }
 
-pub(crate) fn whole(ty: IntType) -> Shape {
-    typed_range(ty, ty.lowest(), ty.highest())
+pub(crate) fn whole(value_type: IntType) -> Shape {
+    typed_range(value_type, value_type.lowest(), value_type.highest())
 }
 
 pub(crate) fn one_of(choices: &[&str]) -> Shape {

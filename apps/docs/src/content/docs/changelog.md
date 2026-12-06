@@ -7,7 +7,7 @@ Earnest ships as a nightly build of `main`. This page lists what changed, newest
 
 ## December 2026: 0.4.0
 
-- **Readable names in the Rust API:** names that were abbreviated are now spelled out. A program that builds models through these crates must use the new names: `earnest_ir::Expr` is `Expression`, `Op` is `Operator` (and `SetOp`, `MapOp` and `SeqOp` are `SetOperator`, `MapOperator` and `SeqOperator`), `Code::expr()` is `Code::expression()`, `earnest_value::Sym` is `Symbol`, and the `lo` and `hi` fields of `Domain::Int` are `low` and `high`.
+- **Readable names in the Rust API:** names that were abbreviated are now spelled out. A program that builds models through these crates must use the new names: `earnest_ir::Expr` is `Expression`, `Op` is `Operator` (and `SetOp`, `MapOp` and `SeqOp` are `SetOperator`, `MapOperator` and `SeqOperator`), `Code::expr()` is `Code::expression()`, `earnest_value::Sym` is `Symbol`, and the `lo` and `hi` fields of `Domain::Int` are `low` and `high`. In `earnest_ast`, the `ty` field of `ShapeKind::Int` and `TermKind::Convert` is `value_type`.
 
 Models, the CLI and its output, and the TypeScript packages work as they did under 0.3.9.
 

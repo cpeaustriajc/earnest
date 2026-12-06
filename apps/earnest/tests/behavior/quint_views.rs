@@ -230,7 +230,7 @@ fn result_line(run: &Run, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_state_is_labelled_by_the_view_val_and_drawn_in_the_box_of_its_group() {
+fn a_state_is_labelled_by_the_view_value_and_drawn_in_the_box_of_its_group() {
     let quint = Quint::new();
     let run = quint.earnest(&["chart", "labels", "--max-arrows", "200"]);
     run.exits(0);
@@ -658,7 +658,7 @@ fn a_label_keeps_every_number_of_the_compiled_module_as_quint_wrote_it() {
 }
 
 #[test]
-fn a_def_with_no_parameters_labels_the_chart_whether_its_check_is_built_from_the_typecheck_or_compiled()
+fn a_definition_with_no_parameters_labels_the_chart_whether_its_check_is_built_from_the_typecheck_or_compiled()
  {
     let quint = Quint::new();
     let marked = quint.earnest(&["verify", "defs", "--no-cache"]);

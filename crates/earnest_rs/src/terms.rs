@@ -217,16 +217,16 @@ impl Reader<'_> {
                 if number.suffix().is_empty() {
                     return plain;
                 }
-                let Some(ty) = IntType::named(number.suffix()) else {
+                let Some(value_type) = IntType::named(number.suffix()) else {
                     let feature = self.short_text(span);
                     return self.nothing(span, &feature, "a model holds whole numbers only: write the number with an integer suffix such as `1_u8`, or count in whole units (cents, not 1.5 dollars)");
                 };
                 let shape = Shape {
                     place: plain.place,
                     kind: ShapeKind::Int {
-                        low: ty.lowest(),
-                        high: ty.highest(),
-                        ty: Some(ty),
+                        low: value_type.lowest(),
+                        high: value_type.highest(),
+                        value_type: Some(value_type),
                     },
                     initial: None,
                 };
@@ -446,12 +446,12 @@ impl Reader<'_> {
             ([int, "from"], [value])
                 if function.qself.is_none() && IntType::named(int).is_some() =>
             {
-                let ty = IntType::named(int).unwrap_or(IntType::I32);
+                let value_type = IntType::named(int).unwrap_or(IntType::I32);
                 let converted = self.term(value);
                 at(
                     span,
                     TermKind::Convert {
-                        ty,
+                        value_type,
                         value: Box::new(converted),
                     },
                 )
@@ -522,16 +522,16 @@ impl Reader<'_> {
     }
 
     fn parameter<'b>(&mut self, pattern: &'b Pat) -> (String, Option<&'b Type>) {
-        let (plain, ty) = match pattern {
+        let (plain, value_type) = match pattern {
             Pat::Type(typed) => (typed.pat.as_ref(), Some(typed.ty.as_ref())),
             other => (other, None),
         };
         match plain {
             Pat::Ident(named) if named.subpat.is_none() && named.by_ref.is_none() => {
                 self.refuse_constant_name(&named.ident);
-                (name_of(&named.ident), ty)
+                (name_of(&named.ident), value_type)
             }
-            Pat::Wild(_) => ("_".to_owned(), ty),
+            Pat::Wild(_) => ("_".to_owned(), value_type),
             other => {
                 let feature = self.short_text(other.span());
                 self.refuse(
@@ -539,7 +539,7 @@ impl Reader<'_> {
                     &feature,
                     "a parameter is one plain name: take the value whole and read its fields with `.field`",
                 );
-                ("_".to_owned(), ty)
+                ("_".to_owned(), value_type)
             }
         }
     }
@@ -549,8 +549,8 @@ impl Reader<'_> {
             .inputs
             .iter()
             .map(|input| {
-                let (name, ty) = self.parameter(input);
-                (name, ty.cloned())
+                let (name, value_type) = self.parameter(input);
+                (name, value_type.cloned())
             })
             .collect();
         let parameters: Vec<String> = typed.iter().map(|(name, _)| name.clone()).collect();
@@ -561,8 +561,11 @@ impl Reader<'_> {
             .collect();
         self.refuse_repeats(&spans, "parameter", "E0415");
         let kept = self.bound.len();
-        self.bound
-            .extend(typed.into_iter().map(|(name, ty)| plain(name, ty)));
+        self.bound.extend(
+            typed
+                .into_iter()
+                .map(|(name, value_type)| plain(name, value_type)),
+        );
         let body = self.term(&closure.body);
         self.bound.truncate(kept);
         at(
@@ -599,18 +602,19 @@ impl Reader<'_> {
                 _ => None,
             })
             .and_then(|argument| match argument {
-                GenericArgument::Type(ty) => Some(ty),
+                GenericArgument::Type(value_type) => Some(value_type),
                 _ => None,
             });
-        let Some(ty) = named.or(annotated) else {
+        let Some(value_type) = named.or(annotated) else {
             return self.nothing(
                 span,
                 &word,
                 "name the type whose values are tried, as in `forall::<Guest>(|guest| ...)`",
             );
         };
-        let shape = self.shape(ty, &[]);
-        self.bound.push(plain(parameter.clone(), Some(ty.clone())));
+        let shape = self.shape(value_type, &[]);
+        self.bound
+            .push(plain(parameter.clone(), Some(value_type.clone())));
         let body = self.term(&closure.body);
         self.bound.pop();
         at(

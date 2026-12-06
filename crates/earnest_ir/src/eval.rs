@@ -84,7 +84,9 @@ impl Fault {
                 "takes a division with a negative number or a divisor below 1".to_owned()
             }
             Self::ByZero => "takes a division or a remainder by zero".to_owned(),
-            Self::Outside(ty) => format!("computes a number outside `{}`", ty.name()),
+            Self::Outside(value_type) => {
+                format!("computes a number outside `{}`", value_type.name())
+            }
             Self::Missing => "reads a key, a position or a case that is not there".to_owned(),
             Self::Undefined => {
                 "computes a power or a run of numbers that is not defined".to_owned()
@@ -717,8 +719,8 @@ pub(crate) fn applied<T>(
         }
         Operator::Safe if is_safe(as_int(&first)?) => Ok(first),
         Operator::Safe => Err(Fault::Overflow),
-        Operator::Fit(ty) if ty.holds(as_int(&first)?) => Ok(first),
-        Operator::Fit(ty) => Err(Fault::Outside(ty)),
+        Operator::Fit(value_type) if value_type.holds(as_int(&first)?) => Ok(first),
+        Operator::Fit(value_type) => Err(Fault::Outside(value_type)),
         Operator::Equal => Ok(Value::Bool(first == second.ok_or(Fault::WrongKind)?)),
         Operator::Differ => Ok(Value::Bool(first != second.ok_or(Fault::WrongKind)?)),
         Operator::Order(order) => int_pair(&first, second.as_ref())
@@ -849,7 +851,7 @@ fn ordered(order: Order, found: std::cmp::Ordering) -> bool {
 
 fn bound_fault(operator: Operator) -> Fault {
     match operator {
-        Operator::Fit(ty) => Fault::Outside(ty),
+        Operator::Fit(value_type) => Fault::Outside(value_type),
         _ => Fault::Overflow,
     }
 }
@@ -1020,14 +1022,14 @@ pub(crate) fn arithmetic(math: Math, left: i64, right: i64) -> Result<i64, Fault
             return Err(Fault::ByZero);
         }
         Math::TruncatedDivide => left.checked_div(right),
-        Math::TruncatedRemainder(ty) => {
-            if let Some(ty) = ty
+        Math::TruncatedRemainder(value_type) => {
+            if let Some(value_type) = value_type
                 && right == -1
                 && left
                     .checked_neg()
-                    .is_some_and(|quotient| quotient > ty.highest())
+                    .is_some_and(|quotient| quotient > value_type.highest())
             {
-                return Err(Fault::Outside(ty));
+                return Err(Fault::Outside(value_type));
             }
             left.checked_rem(right)
         }

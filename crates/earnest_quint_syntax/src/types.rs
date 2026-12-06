@@ -36,9 +36,9 @@ fn collect(written: &Json, types: &mut Vec<String>, rows: &mut Vec<String>) {
             }
         }
         "oper" | "app" => {
-            if let Some(Json::List(args)) = written.get("args") {
-                for arg in args {
-                    collect(arg, types, rows);
+            if let Some(Json::List(arguments)) = written.get("args") {
+                for argument in arguments {
+                    collect(argument, types, rows);
                 }
             }
             if let Some(result) = written.get("res") {

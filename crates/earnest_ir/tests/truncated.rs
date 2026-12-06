@@ -23,8 +23,8 @@ fn math(math: Math, left: Expression, right: Expression) -> Expression {
     apply(Operator::Math(math), vec![left, right])
 }
 
-fn fitted(ty: IntType, inner: Expression) -> Expression {
-    apply(Operator::Fit(ty), vec![inner])
+fn fitted(value_type: IntType, inner: Expression) -> Expression {
+    apply(Operator::Fit(value_type), vec![inner])
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,12 +135,12 @@ fn the_smallest_number_over_minus_one_is_the_fault_rust_panics_with() {
         agreed(&quotient, &state).0,
         Err(Fault::Outside(IntType::I8))
     );
-    for ty in [IntType::I8, IntType::I16, IntType::I32] {
-        let lowest = ty.lowest();
+    for value_type in [IntType::I8, IntType::I16, IntType::I32] {
+        let lowest = value_type.lowest();
         let remainder = fitted(
-            ty,
+            value_type,
             math(
-                Math::TruncatedRemainder(Some(ty)),
+                Math::TruncatedRemainder(Some(value_type)),
                 Expression::Field(0),
                 Expression::Field(1),
             ),
@@ -148,13 +148,21 @@ fn the_smallest_number_over_minus_one_is_the_fault_rust_panics_with() {
         let state = [Value::Int(lowest), Value::Int(-1)];
         assert_eq!(
             agreed(&remainder, &state).0,
-            Err(Fault::Outside(ty)),
-            "{ty:?}"
+            Err(Fault::Outside(value_type)),
+            "{value_type:?}"
         );
         let state = [Value::Int(lowest + 1), Value::Int(-1)];
-        assert_eq!(agreed(&remainder, &state).0, Ok(Value::Int(0)), "{ty:?}");
+        assert_eq!(
+            agreed(&remainder, &state).0,
+            Ok(Value::Int(0)),
+            "{value_type:?}"
+        );
         let state = [Value::Int(lowest), Value::Int(1)];
-        assert_eq!(agreed(&remainder, &state).0, Ok(Value::Int(0)), "{ty:?}");
+        assert_eq!(
+            agreed(&remainder, &state).0,
+            Ok(Value::Int(0)),
+            "{value_type:?}"
+        );
     }
 }
 
@@ -208,19 +216,19 @@ proptest! {
     #[test]
     fn an_eight_bit_field_faults_where_rust_panics(left in -128_i64..128, right in -128_i64..128) {
         let state = [Value::Int(left), Value::Int(right)];
-        let ty = IntType::I8;
+        let value_type = IntType::I8;
         let narrow = |answer: Option<i8>| -> Result<Value, Fault> {
             match answer {
                 Some(answer) => Ok(Value::Int(i64::from(answer))),
                 None if right == 0 => Err(Fault::ByZero),
-                None => Err(Fault::Outside(ty)),
+                None => Err(Fault::Outside(value_type)),
             }
         };
         let (Ok(left8), Ok(right8)) = (i8::try_from(left), i8::try_from(right)) else {
             return Err(TestCaseError::fail("both fit in i8"));
         };
-        let quotient = fitted(ty, math(DIVIDE, Expression::Field(0), Expression::Field(1)));
-        let remainder = fitted(ty, math(Math::TruncatedRemainder(Some(ty)), Expression::Field(0), Expression::Field(1)));
+        let quotient = fitted(value_type, math(DIVIDE, Expression::Field(0), Expression::Field(1)));
+        let remainder = fitted(value_type, math(Math::TruncatedRemainder(Some(value_type)), Expression::Field(0), Expression::Field(1)));
         prop_assert_eq!(agreed(&quotient, &state).0, narrow(left8.checked_div(right8)));
         prop_assert_eq!(agreed(&remainder, &state).0, narrow(left8.checked_rem(right8)));
     }

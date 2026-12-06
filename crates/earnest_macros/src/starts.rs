@@ -52,12 +52,12 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 }
 
 fn start_choices(field: &Field) -> syn::Result<TokenStream> {
-    let ty = &field.ty;
-    let range = ranged_choices(&field.attrs, ty)?;
-    if range.is_none() && is_integer(ty) {
-        return Err(syn::Error::new(ty.span(), RANGE_NEEDED));
+    let value_type = &field.ty;
+    let range = ranged_choices(&field.attrs, value_type)?;
+    if range.is_none() && is_integer(value_type) {
+        return Err(syn::Error::new(value_type.span(), RANGE_NEEDED));
     }
-    if let Some(refused) = text_needed(ty).filter(|_| range.is_none()) {
+    if let Some(refused) = text_needed(value_type).filter(|_| range.is_none()) {
         return Err(refused);
     }
     let initial = field
@@ -74,9 +74,9 @@ fn start_choices(field: &Field) -> syn::Result<TokenStream> {
             ));
         }
         let listed = values.iter();
-        return Ok(quote! { ::std::vec::Vec::<#ty>::from([#(#listed),*]) });
+        return Ok(quote! { ::std::vec::Vec::<#value_type>::from([#(#listed),*]) });
     }
-    Ok(range.unwrap_or_else(|| quote! { <#ty as ::earnest::model::Start>::starts() }))
+    Ok(range.unwrap_or_else(|| quote! { <#value_type as ::earnest::model::Start>::starts() }))
 }
 
 #[cfg(test)]

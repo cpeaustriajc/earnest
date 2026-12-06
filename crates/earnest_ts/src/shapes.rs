@@ -245,7 +245,7 @@ impl Reader<'_> {
             "int" => ShapeKind::Int {
                 low: self.number_argument(call, 0),
                 high: self.number_argument(call, 1),
-                ty: None,
+                value_type: None,
             },
             "enum" | "oneOf" => ShapeKind::OneOf(self.choices(call)),
             "record" => ShapeKind::Record {

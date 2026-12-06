@@ -376,7 +376,7 @@ fn math(how: Math, left: Expression, right: Expression) -> Expression {
 fn bounded(bound: Option<IntType>, inner: Expression) -> Expression {
     match bound {
         None => apply(Operator::Safe, vec![inner]),
-        Some(ty) => apply(Operator::Fit(ty), vec![inner]),
+        Some(value_type) => apply(Operator::Fit(value_type), vec![inner]),
     }
 }
 

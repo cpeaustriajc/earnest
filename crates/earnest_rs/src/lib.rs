@@ -12,9 +12,9 @@ mod library;
 mod matching;
 mod reader;
 mod runs;
+mod rust_type;
 mod shapes;
 mod terms;
-mod ty;
 mod typing;
 mod views;
 

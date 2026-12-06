@@ -42,8 +42,8 @@ fn refused_in_rust(condition: Term) -> String {
     the_problem(&rust(with_rule(fields(), condition))).feature
 }
 
-fn outside(ty: IntType) -> Result<bool, Fault> {
-    Err(Fault::Outside(ty))
+fn outside(value_type: IntType) -> Result<bool, Fault> {
+    Err(Fault::Outside(value_type))
 }
 
 fn less(left: Term, right: Term) -> Term {

@@ -91,7 +91,7 @@ fn the_smallest_number_of_a_signed_type_is_one_number_of_that_type() {
 
 #[test]
 fn the_smallest_number_of_every_signed_type_starts_a_field_and_bounds_a_range() {
-    for (ty, lowest) in [
+    for (value_type, lowest) in [
         ("i8", "-128"),
         ("i16", "-32768"),
         ("i32", "-2147483648"),
@@ -100,13 +100,13 @@ fn the_smallest_number_of_every_signed_type_starts_a_field_and_bounds_a_range() 
         let source = format!(
             "use earnest::model::{{Model, model}};
 
-const BOTTOM: {ty} = {lowest};
+const BOTTOM: {value_type} = {lowest};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Low {{
     #[range({lowest}, {lowest})]
     #[initial({lowest})]
-    n: {ty},
+    n: {value_type},
 }}
 
 #[model]
@@ -124,8 +124,13 @@ impl Low {{
 "
         );
         let outcome = search(&drafts("src/low.rs", &source)[0]);
-        assert_eq!(outcome.states, 1, "{ty}: one number");
-        assert_eq!(outcome.status, Status::Pass, "{ty}: {:?}", outcome.findings);
+        assert_eq!(outcome.states, 1, "{value_type}: one number");
+        assert_eq!(
+            outcome.status,
+            Status::Pass,
+            "{value_type}: {:?}",
+            outcome.findings
+        );
     }
 }
 

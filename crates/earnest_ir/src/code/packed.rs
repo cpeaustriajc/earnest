@@ -339,8 +339,8 @@ impl Term {
             Expression::Apply(Operator::Safe, arguments) => {
                 Self::bounded(Bound::Safe, arguments, fields)
             }
-            Expression::Apply(Operator::Fit(ty), arguments) => {
-                Self::bounded(Bound::Fit(*ty), arguments, fields)
+            Expression::Apply(Operator::Fit(value_type), arguments) => {
+                Self::bounded(Bound::Fit(*value_type), arguments, fields)
             }
             _ => None,
         }
@@ -886,7 +886,9 @@ impl Put {
             Expression::Apply(Operator::Safe, arguments) if into.within(Bound::Safe) => {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
-            Expression::Apply(Operator::Fit(ty), arguments) if into.within(Bound::Fit(*ty)) => {
+            Expression::Apply(Operator::Fit(value_type), arguments)
+                if into.within(Bound::Fit(*value_type)) =>
+            {
                 return Self::moved(single(arguments)?.plain(), into, fields);
             }
             Expression::Apply(Operator::Math(Math::Add), arguments) => match arguments.as_slice() {

@@ -166,11 +166,11 @@ impl Lowerer<'_> {
             arguments,
             place,
         };
-        match on.ty.clone() {
+        match on.value_type.clone() {
             Type::Optional(inner) => self.on_optional(on.expression, *inner, &call, scope),
             Type::Set(item) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: *item,
                     key: Type::Unknown,
                     value: Type::Unknown,
@@ -186,7 +186,7 @@ impl Lowerer<'_> {
             }
             Type::Map(key, value) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: Type::Unknown,
                     key: *key,
                     value: *value,
@@ -195,7 +195,7 @@ impl Lowerer<'_> {
             }
             Type::Seq(item) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: *item,
                     key: Type::Unknown,
                     value: Type::Unknown,
@@ -211,7 +211,7 @@ impl Lowerer<'_> {
             }
             Type::Queue(item, capacity) => {
                 let shelves = Shelves {
-                    same: on.ty,
+                    same: on.value_type,
                     item: *item,
                     key: Type::Unknown,
                     value: Type::Unknown,
@@ -229,14 +229,14 @@ impl Lowerer<'_> {
             | Type::Int(_)
             | Type::Text
             | Type::Variant(_)
-            | Type::Record { .. } => Err(self.unknown(&on.ty, &call)),
+            | Type::Record { .. } => Err(self.unknown(&on.value_type, &call)),
         }
     }
 
-    fn unknown(&mut self, ty: &Type, call: &Call<'_>) -> super::Stop {
+    fn unknown(&mut self, value_type: &Type, call: &Call<'_>) -> super::Stop {
         self.stop(
             call.place,
-            &format!("`{}` on {}", call.name, ty.kind()),
+            &format!("`{}` on {}", call.name, value_type.kind()),
             "it is not one of the primitives of this kind of value, so the checker can't know \
              what it does: \"The primitives\" in the README lists what each kind of value can do",
         )
@@ -272,9 +272,9 @@ impl Lowerer<'_> {
             ));
         };
         let lowered = self.term(term, scope)?;
-        let ty = want.merged(&lowered.ty);
+        let value_type = want.merged(&lowered.value_type);
         let expression = self.coerce(lowered, want, term.place)?;
-        Ok(Typed::new(expression, ty))
+        Ok(Typed::new(expression, value_type))
     }
 
     fn signed(
@@ -301,9 +301,9 @@ impl Lowerer<'_> {
                 };
                 let passed = self.argument(call, 0, want, scope)?;
                 if matches!(takes, Takes::Item) {
-                    same = with_item(&same, passed.ty);
+                    same = with_item(&same, passed.value_type);
                 } else if matches!(takes, Takes::Same) {
-                    same = passed.ty;
+                    same = passed.value_type;
                 }
                 arguments.push(passed.expression);
             }
@@ -311,12 +311,12 @@ impl Lowerer<'_> {
                 self.arity(call, 2)?;
                 let key = self.argument(call, 0, &shelves.key, scope)?;
                 let value = self.argument(call, 1, &shelves.value, scope)?;
-                same = Type::Map(Box::new(key.ty), Box::new(value.ty));
+                same = Type::Map(Box::new(key.value_type), Box::new(value.value_type));
                 arguments.push(key.expression);
                 arguments.push(value.expression);
             }
         }
-        let ty = match gives {
+        let value_type = match gives {
             Gives::Bool => Type::Bool,
             Gives::Int => size,
             Gives::Same => same,
@@ -324,7 +324,7 @@ impl Lowerer<'_> {
             Gives::OptionalValue => self.found(&shelves.value, call)?,
             Gives::KeySet => Type::Set(Box::new(shelves.key.clone())),
         };
-        Ok(Typed::new(apply(operator, arguments), ty))
+        Ok(Typed::new(apply(operator, arguments), value_type))
     }
 
     pub(super) fn size_type(&self) -> Option<IntType> {
@@ -373,7 +373,7 @@ impl Lowerer<'_> {
         };
         self.arity(call, 1)?;
         let (slot, body) = self.test(call, &shelves.item, scope)?;
-        let ty = if sweep == Sweep::Filter {
+        let value_type = if sweep == Sweep::Filter {
             shelves.same.clone()
         } else {
             Type::Bool
@@ -386,7 +386,7 @@ impl Lowerer<'_> {
                 source: Box::new(on),
                 body: Box::new(body),
             },
-            ty,
+            value_type,
         ))
     }
 

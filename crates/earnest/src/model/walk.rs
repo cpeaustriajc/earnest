@@ -50,9 +50,9 @@ impl<T: Hash> Hash for Walked<T> {
 }
 
 macro_rules! walk_by_ord {
-    ($($ty:ty),* $(,)?) => {
+    ($($value_type:ty),* $(,)?) => {
         $(
-            impl Walk for $ty {
+            impl Walk for $value_type {
                 fn walk_cmp(&self, other: &Self) -> Ordering {
                     Ord::cmp(self, other)
                 }

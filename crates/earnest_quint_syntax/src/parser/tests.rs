@@ -39,8 +39,8 @@ fn readings_of(text: &str) -> usize {
 }
 
 #[test]
-fn a_block_of_val_lines_ending_in_an_infix_value_is_read_a_number_of_times_in_line_with_its_length()
-{
+fn a_block_of_value_lines_ending_in_an_infix_value_is_read_a_number_of_times_in_line_with_its_length()
+ {
     let sum = |line: usize| format!("a + {line}");
     let counts: Vec<usize> = [8, 12, 16]
         .into_iter()

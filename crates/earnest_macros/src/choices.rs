@@ -36,8 +36,8 @@ impl Slot {
     }
 }
 
-pub(crate) fn is_integer(ty: &Type) -> bool {
-    let Type::Path(path) = ty else {
+pub(crate) fn is_integer(value_type: &Type) -> bool {
+    let Type::Path(path) = value_type else {
         return false;
     };
     path.qself.is_none()
@@ -65,8 +65,8 @@ fn range_of(attributes: &[Attribute]) -> syn::Result<Option<TokenStream>> {
     Ok(Some(quote! { (#lowest)..=(#highest) }))
 }
 
-pub(crate) fn is_text(ty: &Type) -> bool {
-    matches!(ty, Type::Reference(borrowed)
+pub(crate) fn is_text(value_type: &Type) -> bool {
+    matches!(value_type, Type::Reference(borrowed)
         if matches!(borrowed.elem.as_ref(), Type::Path(path) if path.path.is_ident("str")))
 }
 
@@ -88,8 +88,8 @@ fn listed_of(attributes: &[Attribute]) -> syn::Result<Option<TokenStream>> {
     Ok(Some(quote! { [#(#listed),*] }))
 }
 
-fn optional_listable(ty: &Type) -> bool {
-    let Type::Path(path) = ty else {
+fn optional_listable(value_type: &Type) -> bool {
+    let Type::Path(path) = value_type else {
         return false;
     };
     let Some(last) = path.path.segments.last() else {
@@ -108,13 +108,13 @@ fn optional_listable(ty: &Type) -> bool {
 
 pub(crate) fn ranged_choices(
     attributes: &[Attribute],
-    ty: &Type,
+    value_type: &Type,
 ) -> syn::Result<Option<TokenStream>> {
     let (range, listed) = (range_of(attributes)?, listed_of(attributes)?);
     let choices = match (range, listed) {
         (Some(_), Some(_)) => {
             return Err(syn::Error::new(
-                ty.span(),
+                value_type.span(),
                 "a number is listed with `#[one_of(...)]` or ranged with `#[range(lo, hi)]`, \
                  never both",
             ));
@@ -123,10 +123,10 @@ pub(crate) fn ranged_choices(
         (None, Some(listed)) => quote! { ::core::iter::IntoIterator::into_iter(#listed) },
         (None, None) => return Ok(None),
     };
-    if is_integer(ty) || is_text(ty) {
+    if is_integer(value_type) || is_text(value_type) {
         return Ok(Some(choices));
     }
-    if optional_listable(ty) {
+    if optional_listable(value_type) {
         return Ok(Some(quote! {
             ::core::iter::once(::core::option::Option::None)
                 .chain((#choices).map(::core::option::Option::Some))
@@ -135,21 +135,24 @@ pub(crate) fn ranged_choices(
     Ok(None)
 }
 
-pub(crate) fn text_needed(ty: &Type) -> Option<syn::Error> {
-    is_text(ty).then(|| syn::Error::new(ty.span(), TEXT_NEEDED))
+pub(crate) fn text_needed(value_type: &Type) -> Option<syn::Error> {
+    is_text(value_type).then(|| syn::Error::new(value_type.span(), TEXT_NEEDED))
 }
 
-pub(crate) fn domain_choices(attributes: &[Attribute], ty: &Type) -> syn::Result<TokenStream> {
-    if let Some(range) = ranged_choices(attributes, ty)? {
+pub(crate) fn domain_choices(
+    attributes: &[Attribute],
+    value_type: &Type,
+) -> syn::Result<TokenStream> {
+    if let Some(range) = ranged_choices(attributes, value_type)? {
         return Ok(range);
     }
-    if is_integer(ty) {
-        return Err(syn::Error::new(ty.span(), RANGE_NEEDED));
+    if is_integer(value_type) {
+        return Err(syn::Error::new(value_type.span(), RANGE_NEEDED));
     }
-    if is_text(ty) {
-        return Err(syn::Error::new(ty.span(), TEXT_NEEDED));
+    if is_text(value_type) {
+        return Err(syn::Error::new(value_type.span(), TEXT_NEEDED));
     }
-    Ok(quote! { <#ty as ::earnest::model::Domain>::values() })
+    Ok(quote! { <#value_type as ::earnest::model::Domain>::values() })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

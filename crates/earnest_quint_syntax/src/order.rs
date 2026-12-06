@@ -329,8 +329,8 @@ impl Walk<'_> {
                 self.used(number(expression.get("id")));
             }
             "lambda" => {
-                for param in items(expression, "params") {
-                    if let Some(annotation) = param.get("typeAnnotation") {
+                for parameter in items(expression, "params") {
+                    if let Some(annotation) = parameter.get("typeAnnotation") {
                         self.kind_of(annotation);
                     }
                 }
