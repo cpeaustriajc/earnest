@@ -7,6 +7,10 @@ Earnest ships as a nightly build of `main`. This page lists what changed, newest
 
 ## December 2026: 0.4.0
 
+:::caution[Breaking changes]
+0.4.0 renames `Seq` to `Sequence` in models, and spells out abbreviated names in the Rust API. A model or program written for 0.3 must use the new names: [Upgrade to 0.4.0](/upgrade/0-4/) lists each one.
+:::
+
 - **A sequence is written `Sequence`:** in a Rust model, `Seq<T, MAX>` is now `Sequence<T, MAX>` and `Seq::of` is `Sequence::of`. In a TypeScript model, `m.seq` is now `m.sequence`, `m.seqOf` is `m.sequenceOf`, and the `SeqValue` type is `SequenceValue`. A model that uses the old names must be changed to the new ones.
 - **Readable names in the Rust API:** names that were abbreviated are now spelled out. A program that builds models through these crates must use the new names: `earnest_ir::Expr` is `Expression`, `Op` is `Operator` (and `SetOp`, `MapOp` and `SeqOp` are `SetOperator`, `MapOperator` and `SequenceOperator`), `Code::expr()` is `Code::expression()`, `earnest_value::Sym` is `Symbol`, `Value::Seq` and `Domain::Seq` are `Value::Sequence` and `Domain::Sequence`, and the `lo` and `hi` fields of `Domain::Int` are `low` and `high`. In `earnest_ast`, the `ty` field of `ShapeKind::Int` and `TermKind::Convert` is `value_type`.
 - **Groundwork for earnest's own TLC:** two new crates are the first parts of a TLA+ checker that needs no Java. `earnest_tla_syntax` reads a `.tla` module and its TLC `.cfg` file, resolves names and checks levels as SANY does, and agrees with SANY on all 431 modules of tlaplus/Examples that SANY reads, and on 2,604 broken copies of them. `earnest_tla_values` holds TLC's values, compared, sorted and printed as TLC prints them. The CLI doesn't use them yet.
