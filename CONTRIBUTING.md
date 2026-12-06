@@ -21,6 +21,7 @@ The repository follows the workspace layout used by oxc: one crate per concern, 
 | `crates/earnest_threads` | Scoped worker threads that always join on drop |
 | `crates/earnest_tla` | TLA+ module and TLC config writer |
 | `crates/earnest_tla_syntax` | TLA+ reader: a `.tla` file to a syntax tree with its names resolved, as SANY reads it |
+| `crates/earnest_tla_values` | The values TLC computes with: compared, normalized and printed as TLC does |
 | `crates/earnest_chart` | Mermaid statechart and Markdown report writer |
 | `crates/earnest`, `crates/earnest_macros` | Rust model library and proc macros |
 | `crates/earnest_smlang` | Searches an smlang state machine from a Rust test |

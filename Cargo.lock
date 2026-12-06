@@ -487,6 +487,10 @@ name = "earnest_tla_syntax"
 version = "0.4.0"
 
 [[package]]
+name = "earnest_tla_values"
+version = "0.4.0"
+
+[[package]]
 name = "earnest_ts"
 version = "0.4.0"
 dependencies = [
