@@ -61,7 +61,9 @@ pub fn check_assumptions(
     let mut lines = Vec::new();
     for assumption in &program.assumptions {
         let outcome = evaluator.assumption(&assumption.body);
-        lines.extend(evaluator.take_printed());
+        for printed in evaluator.take_printed() {
+            lines.extend(printed.lines().map(str::to_owned));
+        }
         let location = evaluator.location(&assumption.body);
         match outcome {
             Ok(true) => {}

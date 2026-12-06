@@ -1,0 +1,7 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 99 of module PrettyError failed.
+Attempted to access index 9 of tuple
+<< "one long element",
+   "two long element",
+   "three long element",
+   "four long element" >>
+which is out of bounds.
