@@ -1,8 +1,8 @@
 use crate::build::{
     binary, bind, boolean, call, choose, differ, draft, equal, fails, field, helper, helper_call,
     holds, int, ints, lambda, lock_shape, map_of, map_shape, name, negate, no, not, null, one_of,
-    prop, queue_shape, range, record, record_shape, rule, seq_of, seq_shape, set_of, set_shape,
-    shape, spread, starting, term, text, verdict_of, yes,
+    prop, queue_shape, range, record, record_shape, rule, sequence_of, sequence_shape, set_of,
+    set_shape, shape, spread, starting, term, text, verdict_of, yes,
 };
 use earnest_ast::{Binary, Reach, Shape, ShapeKind, Term, TermKind};
 
@@ -31,11 +31,14 @@ fn fields() -> Vec<(&'static str, Shape)> {
         ),
         (
             "list",
-            starting(seq_shape(range(0, 9), 5), seq_of(ints(&[7, 8, 9]))),
+            starting(
+                sequence_shape(range(0, 9), 5),
+                sequence_of(ints(&[7, 8, 9])),
+            ),
         ),
         (
             "inbox",
-            starting(queue_shape(range(0, 9), 3), seq_of(ints(&[4, 5]))),
+            starting(queue_shape(range(0, 9), 3), sequence_of(ints(&[4, 5]))),
         ),
         ("lock", lock_shape(None)),
         ("owned", lock_shape(Some(one_of(&["a", "b"])))),
@@ -252,15 +255,15 @@ fn a_sequence_answers_size_get_first_last_and_includes() {
 fn a_sequence_pushes_shifts_and_pops() {
     assert!(is_true(equal(
         on("list", "push", ints(&[1])),
-        seq_of(ints(&[7, 8, 9, 1]))
+        sequence_of(ints(&[7, 8, 9, 1]))
     )));
     assert!(is_true(equal(
         on("list", "shift", Vec::new()),
-        seq_of(ints(&[8, 9]))
+        sequence_of(ints(&[8, 9]))
     )));
     assert!(is_true(equal(
         on("list", "pop", Vec::new()),
-        seq_of(ints(&[7, 8]))
+        sequence_of(ints(&[7, 8]))
     )));
 }
 
@@ -272,7 +275,7 @@ fn a_sequence_tests_its_items_with_every_some_and_filter() {
     assert!(is_false(on("list", "some", vec![above(9)])));
     assert!(is_true(equal(
         on("list", "filter", vec![above(7)]),
-        seq_of(ints(&[8, 9]))
+        sequence_of(ints(&[8, 9]))
     )));
 }
 
@@ -299,11 +302,11 @@ fn a_queue_answers_size_is_empty_is_full_head_and_includes() {
 #[test]
 fn a_queue_sends_at_the_back_receives_from_the_front_and_clears() {
     let sent = || on("inbox", "send", ints(&[6]));
-    assert!(is_true(equal(sent(), seq_of(ints(&[4, 5, 6])))));
+    assert!(is_true(equal(sent(), sequence_of(ints(&[4, 5, 6])))));
     assert!(is_true(prop(sent(), "is_full")));
     assert!(is_true(equal(
         on("inbox", "receive", Vec::new()),
-        seq_of(ints(&[5]))
+        sequence_of(ints(&[5]))
     )));
     let cleared = on("inbox", "clear", Vec::new());
     assert!(is_true(prop(cleared, "is_empty")));

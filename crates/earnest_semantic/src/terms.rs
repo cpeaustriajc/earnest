@@ -24,8 +24,8 @@ fn snake_case(name: &str) -> String {
     snake
 }
 
-fn can_be_null(ty: &Type) -> bool {
-    matches!(ty, Type::Optional(_) | Type::Null)
+fn can_be_null(value_type: &Type) -> bool {
+    matches!(value_type, Type::Optional(_) | Type::Null)
 }
 
 fn is_null(expression: Expression) -> Expression {
@@ -69,7 +69,7 @@ impl Lowerer<'_> {
             } => {
                 let on = self.term(target, scope)?;
                 if self.is_rust() && method == "is_multiple_of" && arguments.len() == 1 {
-                    return self.multiple_of(target, &on.ty, &arguments[0], place, scope);
+                    return self.multiple_of(target, &on.value_type, &arguments[0], place, scope);
                 }
                 self.method(on, method, arguments, place, scope)
             }
@@ -85,7 +85,7 @@ impl Lowerer<'_> {
             TermKind::Choose(test, yes, no) => self.choose(test, yes, no, place, scope),
             TermKind::Record { .. } => self.record_literal(term, scope),
             TermKind::SetOf(items) => self.listed(items, Shelf::Set, place, scope),
-            TermKind::SeqOf(items) => self.listed(items, Shelf::Seq, place, scope),
+            TermKind::SequenceOf(items) => self.listed(items, Shelf::Sequence, place, scope),
             TermKind::MapOf(entries) => self.map_of(entries, place, scope),
             TermKind::Lambda { .. } => Err(self.stop(
                 place,
@@ -97,7 +97,7 @@ impl Lowerer<'_> {
                 let slot = scope.slot();
                 scope
                     .names
-                    .push((name.clone(), Binding::Local(slot, bound.ty)));
+                    .push((name.clone(), Binding::Local(slot, bound.value_type)));
                 let inner = self.term(body, scope);
                 scope.names.pop();
                 let lowered = inner?;
@@ -107,12 +107,12 @@ impl Lowerer<'_> {
                         value: Box::new(bound.expression),
                         body: Box::new(lowered.expression),
                     },
-                    lowered.ty,
+                    lowered.value_type,
                 ))
             }
             TermKind::Wrap(inner) => {
                 let lowered = self.term(inner, scope)?;
-                if matches!(lowered.ty, Type::Optional(_) | Type::Null) {
+                if matches!(lowered.value_type, Type::Optional(_) | Type::Null) {
                     return Err(self.stop(
                         place,
                         "an optional value inside an optional value",
@@ -121,7 +121,7 @@ impl Lowerer<'_> {
                 }
                 Ok(Typed::new(
                     apply(Operator::SomeOf, vec![lowered.expression]),
-                    Type::optional(lowered.ty),
+                    Type::optional(lowered.value_type),
                 ))
             }
             TermKind::Present(inner) => self.present(inner, place, scope),
@@ -140,7 +140,7 @@ impl Lowerer<'_> {
                 self.derived(term, scope)
             }
             TermKind::Declared { shape, value } => {
-                let declared = self.shape(shape)?.ty;
+                let declared = self.shape(shape)?.value_type;
                 let lowered = self.term(value, scope)?;
                 let expression = self.coerce(lowered, &declared, value.place)?;
                 Ok(Typed::new(expression, declared))
@@ -173,14 +173,16 @@ impl Lowerer<'_> {
                  its result with `..self.helper(..)`: it is not a value a rule, a condition or \
                  another helper can read",
             )),
-            TermKind::Convert { ty, value } => self.convert(*ty, value, place, scope),
+            TermKind::Convert { value_type, value } => {
+                self.convert(*value_type, value, place, scope)
+            }
             _ => Err(self.unknown_syntax(place, "an expression")),
         }
     }
 
     fn optional_value(&mut self, value: &Term, scope: &mut Scope) -> Lowering<(Expression, Type)> {
         let lowered = self.term(value, scope)?;
-        match lowered.ty {
+        match lowered.value_type {
             Type::Optional(inside) => Ok((lowered.expression, *inside)),
             other => Err(self.stop(
                 value.place,
@@ -216,10 +218,10 @@ impl Lowerer<'_> {
         scope.names.pop();
         let yes = yes?;
         let no = match &eager {
-            Some((kept, given)) => Typed::new(Expression::Local(*kept), given.ty.clone()),
+            Some((kept, given)) => Typed::new(Expression::Local(*kept), given.value_type.clone()),
             None => self.term(absent, scope)?,
         };
-        let (yes_expression, no_expression, ty) = self.join(yes, no, place)?;
+        let (yes_expression, no_expression, value_type) = self.join(yes, no, place)?;
         let looked = Expression::Choose(
             Box::new(is_null(Expression::Local(held))),
             Box::new(no_expression),
@@ -243,7 +245,7 @@ impl Lowerer<'_> {
                 value: Box::new(held_value),
                 body: Box::new(inner),
             },
-            ty,
+            value_type,
         ))
     }
 
@@ -292,14 +294,14 @@ impl Lowerer<'_> {
 
     fn convert(
         &mut self,
-        ty: IntType,
+        value_type: IntType,
         value: &Term,
         place: Place,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
         let lowered = self.term(value, scope)?;
-        let given = Type::Int(Some(ty));
-        match lowered.ty {
+        let given = Type::Int(Some(value_type));
+        match lowered.value_type {
             Type::Bool => Ok(Typed::new(
                 Expression::Choose(
                     Box::new(lowered.expression),
@@ -308,30 +310,35 @@ impl Lowerer<'_> {
                 ),
                 given,
             )),
-            Type::Int(Some(from)) if ty.has_from(from) => Ok(Typed::new(lowered.expression, given)),
+            Type::Int(Some(from)) if value_type.has_from(from) => {
+                Ok(Typed::new(lowered.expression, given))
+            }
             Type::Int(Some(from)) => Err(self.stop(
                 place,
-                &format!("`{}::from` of a `{}`", ty.name(), from.name()),
+                &format!("`{}::from` of a `{}`", value_type.name(), from.name()),
                 &format!(
                     "Rust has no `From<{}>` for `{}`, because a `{}` can hold a number a `{}` \
                      can't: use a type that holds every `{}`, or keep the number in `{}`",
                     from.name(),
-                    ty.name(),
+                    value_type.name(),
                     from.name(),
-                    ty.name(),
+                    value_type.name(),
                     from.name(),
                     from.name(),
                 ),
             )),
             Type::Int(None) => Err(self.stop(
                 place,
-                &format!("`{}::from` of a number of no stated type", ty.name()),
+                &format!(
+                    "`{}::from` of a number of no stated type",
+                    value_type.name()
+                ),
                 "Rust can't tell which `From` impl a bare number means: give the number the type \
                  it has, as in `1_u8`, or convert a field, an input or a helper's result",
             )),
             other => Err(self.stop(
                 place,
-                &format!("`{}::from` of {}", ty.name(), other.kind()),
+                &format!("`{}::from` of {}", value_type.name(), other.kind()),
                 "the checker reads `from` of a boolean, which is 0 or 1, and of a number of a \
                  narrower integer type, as `u16::from(small)` in place of `as`",
             )),
@@ -379,7 +386,7 @@ impl Lowerer<'_> {
 
     pub(super) fn bound(&mut self, name: &str, value: &Term, scope: &mut Scope) -> Lowering<Typed> {
         let bound = self.term(value, scope)?;
-        if self.is_rust() && bound.ty.has_a_number_without_a_type() {
+        if self.is_rust() && bound.value_type.has_a_number_without_a_type() {
             return Err(self.stop(
                 value.place,
                 &format!("`let {name}` with a number of no stated type"),
@@ -416,15 +423,15 @@ impl Lowerer<'_> {
         fallback: Option<IntType>,
     ) -> Lowering<(Expression, Expression, Option<IntType>)> {
         let ((left_term, first), (right_term, second)) = (left, right);
-        self.mixed(&first.ty, &second.ty, place)?;
-        let ty = first
-            .ty
+        self.mixed(&first.value_type, &second.value_type, place)?;
+        let value_type = first
+            .value_type
             .int_type()
-            .or_else(|| second.ty.int_type())
+            .or_else(|| second.value_type.int_type())
             .or(fallback);
-        let lower = self.coerce(first, &Type::Int(ty), left_term.place)?;
-        let upper = self.coerce(second, &Type::Int(ty), right_term.place)?;
-        Ok((lower, upper, ty))
+        let lower = self.coerce(first, &Type::Int(value_type), left_term.place)?;
+        let upper = self.coerce(second, &Type::Int(value_type), right_term.place)?;
+        Ok((lower, upper, value_type))
     }
 
     fn default_int_type(&self) -> Option<IntType> {
@@ -433,7 +440,9 @@ impl Lowerer<'_> {
 
     fn name(&mut self, name: &str, place: Place, scope: &mut Scope) -> Lowering<Typed> {
         match scope.find(name) {
-            Some(Binding::Local(slot, ty)) => return Ok(Typed::new(Expression::Local(slot), ty)),
+            Some(Binding::Local(slot, value_type)) => {
+                return Ok(Typed::new(Expression::Local(slot), value_type));
+            }
             Some(Binding::State) => {
                 return Err(self.stop(
                     place,
@@ -487,7 +496,9 @@ impl Lowerer<'_> {
                 Some(Binding::State) => return self.state_field(name, place),
                 Some(Binding::Inputs) => {
                     return match scope.input(name) {
-                        Some((slot, ty)) => Ok(Typed::new(Expression::Local(slot), ty)),
+                        Some((slot, value_type)) => {
+                            Ok(Typed::new(Expression::Local(slot), value_type))
+                        }
                         None => Err(self.stop(
                             place,
                             &format!("the input `{name}`"),
@@ -504,7 +515,7 @@ impl Lowerer<'_> {
 
     fn present(&mut self, inner: &Term, place: Place, scope: &mut Scope) -> Lowering<Typed> {
         let lowered = self.term(inner, scope)?;
-        match lowered.ty {
+        match lowered.value_type {
             Type::Optional(inside) => Ok(Typed::new(
                 apply(Operator::Unwrap, vec![lowered.expression]),
                 *inside,
@@ -523,9 +534,13 @@ impl Lowerer<'_> {
             .fields
             .iter()
             .position(|(known, _)| known == name)
-            .and_then(|index| self.fields.get(index).map(|(_, ty)| (index, ty.clone())));
+            .and_then(|index| {
+                self.fields
+                    .get(index)
+                    .map(|(_, value_type)| (index, value_type.clone()))
+            });
         match found {
-            Some((index, ty)) => Ok(Typed::new(Expression::Field(index), ty)),
+            Some((index, value_type)) => Ok(Typed::new(Expression::Field(index), value_type)),
             None => Err(self.stop(
                 place,
                 &format!("the state field `{name}`"),
@@ -541,7 +556,7 @@ impl Lowerer<'_> {
         place: Place,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
-        let (base, fields) = match on.ty {
+        let (base, fields) = match on.value_type {
             Type::Record { fields, .. } => (on.expression, fields),
             Type::Optional(inner) => match *inner {
                 Type::Record { fields, .. } => {
@@ -557,7 +572,7 @@ impl Lowerer<'_> {
                 return self.method(primitive, &snake_case(name), &[], place, scope);
             }
         };
-        let Some((_, ty)) = fields.iter().find(|(known, _)| known == name) else {
+        let Some((_, value_type)) = fields.iter().find(|(known, _)| known == name) else {
             return Err(self.stop(
                 place,
                 &format!("the field `{name}`"),
@@ -567,7 +582,7 @@ impl Lowerer<'_> {
         let symbol = self.symbols.intern(name);
         Ok(Typed::new(
             Expression::Get(Box::new(base), symbol),
-            ty.clone(),
+            value_type.clone(),
         ))
     }
 
@@ -587,7 +602,7 @@ impl Lowerer<'_> {
         scope.slots = inner.slots;
         let lowered = body?;
         let expression = bind_all(entered.bound, lowered.expression);
-        Ok(Typed::new(expression, lowered.ty))
+        Ok(Typed::new(expression, lowered.value_type))
     }
 
     pub(super) fn helper_changes(
@@ -613,16 +628,16 @@ impl Lowerer<'_> {
     fn multiple_of(
         &mut self,
         number: &Term,
-        ty: &Type,
+        value_type: &Type,
         divisor: &Term,
         place: Place,
         scope: &mut Scope,
     ) -> Lowering<Typed> {
-        if !matches!(ty, Type::Int(Some(each)) if !each.is_signed()) {
-            let feature = if let Type::Int(Some(each)) = ty {
+        if !matches!(value_type, Type::Int(Some(each)) if !each.is_signed()) {
+            let feature = if let Type::Int(Some(each)) = value_type {
                 format!("`is_multiple_of` on `{}`", each.name())
             } else {
-                format!("`is_multiple_of` on {}", ty.kind())
+                format!("`is_multiple_of` on {}", value_type.kind())
             };
             return Err(self.stop(
                 place,
@@ -661,15 +676,15 @@ impl Lowerer<'_> {
             }
             Unary::Negate => {
                 let lowered = self.term(inner, scope)?;
-                let ty = lowered.ty.int_type();
-                let number = self.coerce(lowered, &Type::Int(ty), inner.place)?;
+                let value_type = lowered.value_type.int_type();
+                let number = self.coerce(lowered, &Type::Int(value_type), inner.place)?;
                 Ok(Typed::new(
                     in_type(
                         apply(Operator::Negate, vec![number]),
-                        ty,
+                        value_type,
                         self.number_kind(),
                     ),
-                    Type::Int(ty),
+                    Type::Int(value_type),
                 ))
             }
             _ => Err(self.unknown_syntax(inner.place, "an operator")),
@@ -722,16 +737,21 @@ impl Lowerer<'_> {
         };
         let first = self.term(left, scope)?;
         let second = self.term(right, scope)?;
-        let (lower, upper, ty) = self.numbers((left, first), (right, second), place, None)?;
+        let (lower, upper, value_type) =
+            self.numbers((left, first), (right, second), place, None)?;
         let operator = match operator {
             Operator::Math(Math::TruncatedRemainder(_)) => {
-                Operator::Math(Math::TruncatedRemainder(ty))
+                Operator::Math(Math::TruncatedRemainder(value_type))
             }
             other => other,
         };
         Ok(Typed::new(
-            in_type(apply(operator, vec![lower, upper]), ty, self.number_kind()),
-            Type::Int(ty),
+            in_type(
+                apply(operator, vec![lower, upper]),
+                value_type,
+                self.number_kind(),
+            ),
+            Type::Int(value_type),
         ))
     }
 
@@ -745,7 +765,7 @@ impl Lowerer<'_> {
     ) -> Lowering<Typed> {
         let first = self.term(left, scope)?;
         let second = self.term(right, scope)?;
-        if can_be_null(&first.ty) && can_be_null(&second.ty) {
+        if can_be_null(&first.value_type) && can_be_null(&second.value_type) {
             return Err(self.stop(
                 place,
                 "two optional values compared by order",
@@ -769,26 +789,32 @@ impl Lowerer<'_> {
         right: Typed,
         place: Place,
     ) -> Lowering<Typed> {
-        self.mixed(&left.ty, &right.ty, place)?;
-        let never_null = |ty: &Type| !matches!(ty, Type::Null | Type::Optional(_) | Type::Unknown);
-        let both = match (&left.ty, &right.ty) {
+        self.mixed(&left.value_type, &right.value_type, place)?;
+        let never_null = |value_type: &Type| {
+            !matches!(value_type, Type::Null | Type::Optional(_) | Type::Unknown)
+        };
+        let both = match (&left.value_type, &right.value_type) {
             (Type::Null, other) | (other, Type::Null) if never_null(other) => None,
             (first, second) => first.union(second),
         };
         let Some(joined) = both else {
-            let feature = format!("{} compared with {}", left.ty.kind(), right.ty.kind());
+            let feature = format!(
+                "{} compared with {}",
+                left.value_type.kind(),
+                right.value_type.kind()
+            );
             return Err(self.stop(
                 place,
                 &feature,
                 "the two sides can never be equal, so the comparison is a mistake",
             ));
         };
-        let ty = match (joined, self.default_int_type()) {
+        let value_type = match (joined, self.default_int_type()) {
             (Type::Int(None), Some(fallback)) => Type::Int(Some(fallback)),
             (kept, _) => kept,
         };
-        let first = self.coerce(left, &ty, place)?;
-        let second = self.coerce(right, &ty, place)?;
+        let first = self.coerce(left, &value_type, place)?;
+        let second = self.coerce(right, &value_type, place)?;
         Ok(Typed::new(apply(operator, vec![first, second]), Type::Bool))
     }
 
@@ -803,14 +829,14 @@ impl Lowerer<'_> {
         let tested = self.truth(test, scope)?;
         let first = self.term(yes, scope)?;
         let second = self.term(no, scope)?;
-        let (first_expression, second_expression, ty) = self.join(first, second, place)?;
+        let (first_expression, second_expression, value_type) = self.join(first, second, place)?;
         Ok(Typed::new(
             Expression::Choose(
                 Box::new(tested),
                 Box::new(first_expression),
                 Box::new(second_expression),
             ),
-            ty,
+            value_type,
         ))
     }
 
@@ -820,12 +846,12 @@ impl Lowerer<'_> {
         right: Typed,
         place: Place,
     ) -> Lowering<(Expression, Expression, Type)> {
-        self.mixed(&left.ty, &right.ty, place)?;
-        let Some(ty) = left.ty.union(&right.ty) else {
+        self.mixed(&left.value_type, &right.value_type, place)?;
+        let Some(value_type) = left.value_type.union(&right.value_type) else {
             let feature = format!(
                 "a choice between {} and {}",
-                left.ty.kind(),
-                right.ty.kind()
+                left.value_type.kind(),
+                right.value_type.kind()
             );
             return Err(self.stop(
                 place,
@@ -833,9 +859,9 @@ impl Lowerer<'_> {
                 "both branches must give the same kind of value",
             ));
         };
-        let first = self.coerce(left, &ty, place)?;
-        let second = self.coerce(right, &ty, place)?;
-        Ok((first, second, ty))
+        let first = self.coerce(left, &value_type, place)?;
+        let second = self.coerce(right, &value_type, place)?;
+        Ok((first, second, value_type))
     }
 
     fn record_literal(&mut self, term: &Term, scope: &mut Scope) -> Lowering<Typed> {
@@ -863,7 +889,7 @@ impl Lowerer<'_> {
         for (name, value) in fields {
             let lowered = self.term(value, scope)?;
             expressions.push((self.symbols.intern(name), lowered.expression));
-            types.push((name.clone(), lowered.ty));
+            types.push((name.clone(), lowered.value_type));
         }
         let Some(spread) = base else {
             expressions.sort_by_key(|(symbol, _)| *symbol);
@@ -873,7 +899,7 @@ impl Lowerer<'_> {
             ));
         };
         let spread_in = self.term(spread, scope)?;
-        let on = match spread_in.ty {
+        let on = match spread_in.value_type {
             Type::Optional(inner) if matches!(*inner, Type::Record { .. }) => {
                 Typed::new(apply(Operator::Unwrap, vec![spread_in.expression]), *inner)
             }
@@ -882,11 +908,11 @@ impl Lowerer<'_> {
         let Type::Record {
             owner: spread_owner,
             fields: mut known,
-        } = on.ty
+        } = on.value_type
         else {
             return Err(self.stop(
                 place,
-                &format!("a spread of {}", on.ty.kind()),
+                &format!("a spread of {}", on.value_type.kind()),
                 "only a record can be spread into a record",
             ));
         };
@@ -901,16 +927,17 @@ impl Lowerer<'_> {
             ));
         }
         let mut changes = Vec::with_capacity(expressions.len());
-        for ((symbol, expression), (name, ty)) in expressions.into_iter().zip(types) {
+        for ((symbol, expression), (name, value_type)) in expressions.into_iter().zip(types) {
             let wanted = known
                 .iter()
                 .find(|(have, _)| *have == name)
                 .map(|(_, wanted)| wanted.clone());
             if let Some(wanted_type) = wanted {
-                let coerced = self.coerce(Typed::new(expression, ty), &wanted_type, place)?;
+                let coerced =
+                    self.coerce(Typed::new(expression, value_type), &wanted_type, place)?;
                 changes.push((symbol, coerced));
             } else {
-                known.push((name, ty));
+                known.push((name, value_type));
                 changes.push((symbol, expression));
             }
         }
@@ -931,7 +958,7 @@ impl Lowerer<'_> {
         for item in items {
             lowered.push(self.term(item, scope)?);
         }
-        let item_type = joined_type(lowered.iter().map(|typed| &typed.ty));
+        let item_type = joined_type(lowered.iter().map(|typed| &typed.value_type));
         let mut expressions = Vec::with_capacity(lowered.len());
         for typed in lowered {
             expressions.push(self.coerce(typed, &item_type, place)?);
@@ -943,8 +970,8 @@ impl Lowerer<'_> {
             )
         } else {
             Typed::new(
-                Expression::SeqOf(expressions),
-                Type::Seq(Box::new(item_type)),
+                Expression::SequenceOf(expressions),
+                Type::Sequence(Box::new(item_type)),
             )
         })
     }
@@ -959,8 +986,8 @@ impl Lowerer<'_> {
         for (key, value) in entries {
             lowered.push((self.term(key, scope)?, self.term(value, scope)?));
         }
-        let key_type = joined_type(lowered.iter().map(|(key, _)| &key.ty));
-        let value_type = joined_type(lowered.iter().map(|(_, value)| &value.ty));
+        let key_type = joined_type(lowered.iter().map(|(key, _)| &key.value_type));
+        let value_type = joined_type(lowered.iter().map(|(_, value)| &value.value_type));
         let mut expressions = Vec::with_capacity(lowered.len());
         for (key, value) in lowered {
             expressions.push((
@@ -990,9 +1017,10 @@ impl Lowerer<'_> {
         let shaped = self.shape(shape)?;
         let values = self.all_values(&shaped.domain, shape.place)?;
         let slot = scope.slot();
-        scope
-            .names
-            .push((parameter.to_owned(), Binding::Local(slot, shaped.ty)));
+        scope.names.push((
+            parameter.to_owned(),
+            Binding::Local(slot, shaped.value_type),
+        ));
         let inner = self.truth(body, scope);
         scope.names.pop();
         Ok(Typed::new(
@@ -1000,7 +1028,7 @@ impl Lowerer<'_> {
                 sweep,
                 shelf: Shelf::Set,
                 slot,
-                source: Box::new(Expression::Const(Value::seq(values))),
+                source: Box::new(Expression::Const(Value::sequence(values))),
                 body: Box::new(inner?),
             },
             Type::Bool,
@@ -1013,10 +1041,10 @@ impl Lowerer<'_> {
         want: &Type,
         place: Place,
     ) -> Lowering<Expression> {
-        if have.ty.fits(want) {
+        if have.value_type.fits(want) {
             return self.typed_as(have, want, place);
         }
-        match (have.expression, have.ty, want) {
+        match (have.expression, have.value_type, want) {
             (expression, Type::Optional(inner), wanted) if !matches!(wanted, Type::Optional(_)) => {
                 self.coerce(
                     Typed::new(apply(Operator::Unwrap, vec![expression]), *inner),
@@ -1024,8 +1052,10 @@ impl Lowerer<'_> {
                     place,
                 )
             }
-            (expression, ty, Type::Optional(inner)) if !matches!(ty, Type::Optional(_)) => {
-                let coerced = self.coerce(Typed::new(expression, ty), inner, place)?;
+            (expression, value_type, Type::Optional(inner))
+                if !matches!(value_type, Type::Optional(_)) =>
+            {
+                let coerced = self.coerce(Typed::new(expression, value_type), inner, place)?;
                 Ok(apply(Operator::SomeOf, vec![coerced]))
             }
             (expression, Type::Optional(inner), Type::Optional(wanted)) => {
@@ -1071,10 +1101,10 @@ impl Lowerer<'_> {
                 Expression::SetOf(self.coerce_each(items, &item, wanted, place)?),
             ),
             (
-                Expression::SeqOf(items),
-                Type::Seq(item),
-                Type::Seq(wanted) | Type::Queue(wanted, _),
-            ) => Ok(Expression::SeqOf(
+                Expression::SequenceOf(items),
+                Type::Sequence(item),
+                Type::Sequence(wanted) | Type::Queue(wanted, _),
+            ) => Ok(Expression::SequenceOf(
                 self.coerce_each(items, &item, wanted, place)?,
             )),
             (
@@ -1095,8 +1125,12 @@ impl Lowerer<'_> {
                 }
                 Ok(Expression::MapOf(coerced))
             }
-            (_, ty, wanted) => {
-                let feature = format!("{} where {} is needed", ty.described(), wanted.described());
+            (_, value_type, wanted) => {
+                let feature = format!(
+                    "{} where {} is needed",
+                    value_type.described(),
+                    wanted.described()
+                );
                 Err(self.stop(
                     place,
                     &feature,
@@ -1107,11 +1141,13 @@ impl Lowerer<'_> {
     }
 
     fn typed_as(&mut self, have: Typed, want: &Type, place: Place) -> Lowering<Expression> {
-        self.mixed(&have.ty, want, place)?;
-        Ok(match (&have.ty, want) {
-            (Type::Int(None), Type::Int(Some(ty))) => fitted(have.expression, *ty),
+        self.mixed(&have.value_type, want, place)?;
+        Ok(match (&have.value_type, want) {
+            (Type::Int(None), Type::Int(Some(value_type))) => fitted(have.expression, *value_type),
             (Type::Optional(inner), Type::Optional(wanted)) => match (&**inner, &**wanted) {
-                (Type::Int(None), Type::Int(Some(ty))) => fitted_when_present(have.expression, *ty),
+                (Type::Int(None), Type::Int(Some(value_type))) => {
+                    fitted_when_present(have.expression, *value_type)
+                }
                 _ => have.expression,
             },
             _ => have.expression,
@@ -1271,7 +1307,7 @@ impl<'a> Lowerer<'a> {
                     let slot = inner.slot();
                     inner
                         .names
-                        .push((parameter.clone(), Binding::Local(slot, lowered.ty)));
+                        .push((parameter.clone(), Binding::Local(slot, lowered.value_type)));
                     bound.push((slot, lowered.expression));
                 }
             }
@@ -1288,10 +1324,12 @@ impl<'a> Lowerer<'a> {
 fn joined_type<'t>(types: impl Iterator<Item = &'t Type> + Clone) -> Type {
     let first_known = types
         .clone()
-        .find(|ty| !matches!(ty, Type::Unknown | Type::Null))
+        .find(|value_type| !matches!(value_type, Type::Unknown | Type::Null))
         .cloned()
         .unwrap_or(Type::Unknown);
-    types.fold(first_known, |joined, ty| joined.union(ty).unwrap_or(joined))
+    types.fold(first_known, |joined, value_type| {
+        joined.union(value_type).unwrap_or(joined)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1300,8 +1338,8 @@ enum Numbers {
     Javascript,
 }
 
-fn in_type(expression: Expression, ty: Option<IntType>, numbers: Numbers) -> Expression {
-    match (ty, numbers) {
+fn in_type(expression: Expression, value_type: Option<IntType>, numbers: Numbers) -> Expression {
+    match (value_type, numbers) {
         (Some(known), _) => apply(Operator::Fit(known), vec![expression]),
         (None, Numbers::Wide) => expression,
         (None, Numbers::Javascript) => apply(Operator::Safe, vec![expression]),

@@ -190,9 +190,9 @@ fn a_test_over_a_sequence_is_asked_about_in_the_order_of_its_items() {
     );
     let guard = Expression::Sweep {
         sweep: Sweep::Every,
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         slot: 0,
-        source: Box::new(Expression::Const(Value::seq(vec![
+        source: Box::new(Expression::Const(Value::sequence(vec![
             Value::Int(3),
             Value::Int(1),
         ]))),
@@ -214,8 +214,8 @@ fn the_parts_of_a_built_value_are_asked_about() {
     let symbol_x = stage.sketch.symbol("x");
     let record = Expression::Record(vec![(symbol_x, present(&stage))]);
     let read = Expression::Get(Box::new(record), symbol_x);
-    let listed = Expression::SeqOf(vec![read, halves(&stage.number)]);
-    let guard = two(Operator::Equal, &listed, Expression::SeqOf(Vec::new()));
+    let listed = Expression::SequenceOf(vec![read, halves(&stage.number)]);
+    let guard = two(Operator::Equal, &listed, Expression::SequenceOf(Vec::new()));
     assert_eq!(
         asked_first(stage, guard),
         "IF InRange /\\ ((maybe # <<>>) /\\ ((n >= 0) /\\ (2 >= 1))) /\\ \
@@ -356,11 +356,11 @@ fn the_second_invariant_of_a_rule_gets_a_name_nothing_else_has() {
     );
 }
 
-fn one_less(stage: &Stage, ty: IntType) -> Expression {
+fn one_less(stage: &Stage, value_type: IntType) -> Expression {
     let less = two(Operator::Math(Math::Subtract), &stage.number, int(1));
     two(
         Operator::Order(Order::LessOrEqual),
-        &one(Operator::Fit(ty), &less),
+        &one(Operator::Fit(value_type), &less),
         int(2),
     )
 }

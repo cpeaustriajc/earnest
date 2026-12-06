@@ -14,12 +14,12 @@ export {
   record,
   request,
   retry,
-  seq,
+  sequence,
   set,
   timer,
 } from "./declarations.ts";
 export { action, end, eventually, model, rule, setup, step, view, witness } from "./model.ts";
-export { div, mapOf, rem, seqOf, setOf, some } from "./values.ts";
+export { div, mapOf, rem, sequenceOf, setOf, some } from "./values.ts";
 
 /**
  * The type a model's state has, or the type of a declaration's values:

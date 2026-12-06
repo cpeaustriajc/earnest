@@ -1,4 +1,4 @@
-use crate::json::{Declaration, Def};
+use crate::json::{Declaration, Definition};
 use crate::reader::{Refusal, refusal};
 
 const LEFT_FOR_LATER: [(&str, &str); 1] =
@@ -20,11 +20,11 @@ fn variable(name: &str, kind: &str) -> Option<Refusal> {
     )
 }
 
-fn definition(def: &Def) -> Option<Refusal> {
+fn refusal_of_definition(definition: &Definition) -> Option<Refusal> {
     LEFT_FOR_LATER
         .iter()
-        .find(|(name, _)| *name == def.name)
-        .map(|(_, why)| refusal(&format!("`{}`", def.name), why).within(&def.name))
+        .find(|(name, _)| *name == definition.name)
+        .map(|(_, why)| refusal(&format!("`{}`", definition.name), why).within(&definition.name))
 }
 
 pub(crate) fn refused(declarations: &[Declaration]) -> Vec<Refusal> {
@@ -44,7 +44,7 @@ pub(crate) fn refused(declarations: &[Declaration]) -> Vec<Refusal> {
                 .within(name),
             ),
             Declaration::Typedef {} | Declaration::Assume { .. } => None,
-            Declaration::Def(def) => definition(def),
+            Declaration::Definition(definition) => refusal_of_definition(definition),
             Declaration::Other => Some(refusal(
                 "a declaration",
                 "a declaration the reader does not know, such as an import or an instance",

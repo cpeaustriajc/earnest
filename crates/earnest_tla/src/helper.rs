@@ -14,24 +14,24 @@ pub(crate) enum Helper {
     MapDelete,
     MapGet,
     MapGetOptional,
-    SeqGet,
-    SeqGetOptional,
-    SeqFirst,
-    SeqFirstOptional,
-    SeqLast,
-    SeqLastOptional,
-    SeqShift,
-    SeqPop,
-    SeqIncludes,
-    SeqItems,
+    SequenceGet,
+    SequenceGetOptional,
+    SequenceFirst,
+    SequenceFirstOptional,
+    SequenceLast,
+    SequenceLastOptional,
+    SequenceShift,
+    SequencePop,
+    SequenceIncludes,
+    SequenceItems,
     TextRank,
     MapMustGet,
     MapReplace,
-    SeqNth,
-    SeqHead,
-    SeqTail,
-    SeqSlice,
-    SeqReplaceAt,
+    SequenceNth,
+    SequenceHead,
+    SequenceTail,
+    SequenceSlice,
+    SequenceReplaceAt,
     Power,
     Ascending,
 }
@@ -49,24 +49,24 @@ pub(crate) const EVERY_HELPER: [Helper; 32] = [
     Helper::MapDelete,
     Helper::MapGet,
     Helper::MapGetOptional,
-    Helper::SeqGet,
-    Helper::SeqGetOptional,
-    Helper::SeqFirst,
-    Helper::SeqFirstOptional,
-    Helper::SeqLast,
-    Helper::SeqLastOptional,
-    Helper::SeqShift,
-    Helper::SeqPop,
-    Helper::SeqIncludes,
-    Helper::SeqItems,
+    Helper::SequenceGet,
+    Helper::SequenceGetOptional,
+    Helper::SequenceFirst,
+    Helper::SequenceFirstOptional,
+    Helper::SequenceLast,
+    Helper::SequenceLastOptional,
+    Helper::SequenceShift,
+    Helper::SequencePop,
+    Helper::SequenceIncludes,
+    Helper::SequenceItems,
     Helper::TextRank,
     Helper::MapMustGet,
     Helper::MapReplace,
-    Helper::SeqNth,
-    Helper::SeqHead,
-    Helper::SeqTail,
-    Helper::SeqSlice,
-    Helper::SeqReplaceAt,
+    Helper::SequenceNth,
+    Helper::SequenceHead,
+    Helper::SequenceTail,
+    Helper::SequenceSlice,
+    Helper::SequenceReplaceAt,
     Helper::Power,
     Helper::Ascending,
 ];
@@ -90,24 +90,24 @@ impl Helper {
             Self::MapDelete => "MapDelete",
             Self::MapGet => "MapGet",
             Self::MapGetOptional => "MapGetOptional",
-            Self::SeqGet => "SeqGet",
-            Self::SeqGetOptional => "SeqGetOptional",
-            Self::SeqFirst => "SeqFirst",
-            Self::SeqFirstOptional => "SeqFirstOptional",
-            Self::SeqLast => "SeqLast",
-            Self::SeqLastOptional => "SeqLastOptional",
-            Self::SeqShift => "SeqShift",
-            Self::SeqPop => "SeqPop",
-            Self::SeqIncludes => "SeqIncludes",
-            Self::SeqItems => "SeqItems",
+            Self::SequenceGet => "SeqGet",
+            Self::SequenceGetOptional => "SeqGetOptional",
+            Self::SequenceFirst => "SeqFirst",
+            Self::SequenceFirstOptional => "SeqFirstOptional",
+            Self::SequenceLast => "SeqLast",
+            Self::SequenceLastOptional => "SeqLastOptional",
+            Self::SequenceShift => "SeqShift",
+            Self::SequencePop => "SeqPop",
+            Self::SequenceIncludes => "SeqIncludes",
+            Self::SequenceItems => "SeqItems",
             Self::TextRank => "TextRank",
             Self::MapMustGet => "MapMustGet",
             Self::MapReplace => "MapReplace",
-            Self::SeqNth => "SeqNth",
-            Self::SeqHead => "SeqHead",
-            Self::SeqTail => "SeqTail",
-            Self::SeqSlice => "SeqSlice",
-            Self::SeqReplaceAt => "SeqReplaceAt",
+            Self::SequenceNth => "SeqNth",
+            Self::SequenceHead => "SeqHead",
+            Self::SequenceTail => "SeqTail",
+            Self::SequenceSlice => "SeqSlice",
+            Self::SequenceReplaceAt => "SeqReplaceAt",
             Self::Power => "Power",
             Self::Ascending => "Ascending",
         }
@@ -210,19 +210,19 @@ impl Helper {
             Self::MapSet | Self::MapDelete | Self::MapGet | Self::MapGetOptional => {
                 on_a_map(self, &mut names)
             }
-            Self::SeqGet | Self::SeqGetOptional => {
-                let seq = names.claim("seq");
+            Self::SequenceGet | Self::SequenceGetOptional => {
+                let sequence = names.claim("seq");
                 let index = names.claim("index");
-                let found = wrapped(self, &format!("{seq}[{index} + 1]"));
+                let found = wrapped(self, &format!("{sequence}[{index} + 1]"));
                 format!(
-                    "{name}({seq}, {index}) == IF ({index} >= 0) /\\ ({index} < Len({seq})) \
+                    "{name}({sequence}, {index}) == IF ({index} >= 0) /\\ ({index} < Len({sequence})) \
                      THEN {found} ELSE <<>>"
                 )
             }
             other if crate::faulting::faults(other) => {
                 crate::faulting::definition(other, &mut names)
             }
-            _ => on_a_seq(self, &mut names),
+            _ => on_a_sequence(self, &mut names),
         }
     }
 }
@@ -230,9 +230,9 @@ impl Helper {
 fn wrapped(helper: Helper, found: &str) -> String {
     match helper {
         Helper::MapGetOptional
-        | Helper::SeqGetOptional
-        | Helper::SeqFirstOptional
-        | Helper::SeqLastOptional => found.to_owned(),
+        | Helper::SequenceGetOptional
+        | Helper::SequenceFirstOptional
+        | Helper::SequenceLastOptional => found.to_owned(),
         _ => format!("<<{found}>>"),
     }
 }
@@ -264,34 +264,38 @@ fn on_a_map(helper: Helper, names: &mut Names) -> String {
     }
 }
 
-fn on_a_seq(helper: Helper, names: &mut Names) -> String {
+fn on_a_sequence(helper: Helper, names: &mut Names) -> String {
     let name = helper.name();
-    let seq = names.claim("seq");
+    let sequence = names.claim("seq");
     match helper {
-        Helper::SeqFirst | Helper::SeqFirstOptional => {
-            let found = wrapped(helper, &format!("Head({seq})"));
-            format!("{name}({seq}) == IF Len({seq}) = 0 THEN <<>> ELSE {found}")
+        Helper::SequenceFirst | Helper::SequenceFirstOptional => {
+            let found = wrapped(helper, &format!("Head({sequence})"));
+            format!("{name}({sequence}) == IF Len({sequence}) = 0 THEN <<>> ELSE {found}")
         }
-        Helper::SeqLast | Helper::SeqLastOptional => {
-            let found = wrapped(helper, &format!("{seq}[Len({seq})]"));
-            format!("{name}({seq}) == IF Len({seq}) = 0 THEN <<>> ELSE {found}")
+        Helper::SequenceLast | Helper::SequenceLastOptional => {
+            let found = wrapped(helper, &format!("{sequence}[Len({sequence})]"));
+            format!("{name}({sequence}) == IF Len({sequence}) = 0 THEN <<>> ELSE {found}")
         }
-        Helper::SeqShift => {
-            format!("{name}({seq}) == IF Len({seq}) = 0 THEN {seq} ELSE Tail({seq})")
+        Helper::SequenceShift => {
+            format!(
+                "{name}({sequence}) == IF Len({sequence}) = 0 THEN {sequence} ELSE Tail({sequence})"
+            )
         }
-        Helper::SeqPop => format!(
-            "{name}({seq}) == IF Len({seq}) = 0 THEN {seq} ELSE SubSeq({seq}, 1, Len({seq}) - 1)"
+        Helper::SequencePop => format!(
+            "{name}({sequence}) == IF Len({sequence}) = 0 THEN {sequence} ELSE SubSeq({sequence}, 1, Len({sequence}) - 1)"
         ),
-        Helper::SeqIncludes => {
+        Helper::SequenceIncludes => {
             let item = names.claim("item");
             let index = names.claim("index");
             format!(
-                "{name}({seq}, {item}) == \\E {index} \\in DOMAIN {seq} : {seq}[{index}] = {item}"
+                "{name}({sequence}, {item}) == \\E {index} \\in DOMAIN {sequence} : {sequence}[{index}] = {item}"
             )
         }
         _ => {
             let index = names.claim("index");
-            format!("{name}({seq}) == {{{seq}[{index}] : {index} \\in DOMAIN {seq}}}")
+            format!(
+                "{name}({sequence}) == {{{sequence}[{index}] : {index} \\in DOMAIN {sequence}}}"
+            )
         }
     }
 }
@@ -384,12 +388,12 @@ mod tests {
     #[test]
     fn a_position_counts_from_zero_and_is_null_outside_the_sequence() {
         assert_eq!(
-            defined(Helper::SeqGet),
+            defined(Helper::SequenceGet),
             "SeqGet(seq, index) == IF (index >= 0) /\\ (index < Len(seq)) \
              THEN <<seq[index + 1]>> ELSE <<>>"
         );
         assert_eq!(
-            defined(Helper::SeqGetOptional),
+            defined(Helper::SequenceGetOptional),
             "SeqGetOptional(seq, index) == IF (index >= 0) /\\ (index < Len(seq)) \
              THEN seq[index + 1] ELSE <<>>"
         );
@@ -398,19 +402,19 @@ mod tests {
     #[test]
     fn the_first_and_last_items_are_null_when_there_is_none() {
         assert_eq!(
-            defined(Helper::SeqFirst),
+            defined(Helper::SequenceFirst),
             "SeqFirst(seq) == IF Len(seq) = 0 THEN <<>> ELSE <<Head(seq)>>"
         );
         assert_eq!(
-            defined(Helper::SeqFirstOptional),
+            defined(Helper::SequenceFirstOptional),
             "SeqFirstOptional(seq) == IF Len(seq) = 0 THEN <<>> ELSE Head(seq)"
         );
         assert_eq!(
-            defined(Helper::SeqLast),
+            defined(Helper::SequenceLast),
             "SeqLast(seq) == IF Len(seq) = 0 THEN <<>> ELSE <<seq[Len(seq)]>>"
         );
         assert_eq!(
-            defined(Helper::SeqLastOptional),
+            defined(Helper::SequenceLastOptional),
             "SeqLastOptional(seq) == IF Len(seq) = 0 THEN <<>> ELSE seq[Len(seq)]"
         );
     }
@@ -418,11 +422,11 @@ mod tests {
     #[test]
     fn taking_an_item_from_an_empty_sequence_leaves_it_empty() {
         assert_eq!(
-            defined(Helper::SeqShift),
+            defined(Helper::SequenceShift),
             "SeqShift(seq) == IF Len(seq) = 0 THEN seq ELSE Tail(seq)"
         );
         assert_eq!(
-            defined(Helper::SeqPop),
+            defined(Helper::SequencePop),
             "SeqPop(seq) == IF Len(seq) = 0 THEN seq ELSE SubSeq(seq, 1, Len(seq) - 1)"
         );
     }
@@ -430,11 +434,11 @@ mod tests {
     #[test]
     fn a_sequence_includes_an_item_at_some_position() {
         assert_eq!(
-            defined(Helper::SeqIncludes),
+            defined(Helper::SequenceIncludes),
             "SeqIncludes(seq, item) == \\E index \\in DOMAIN seq : seq[index] = item"
         );
         assert_eq!(
-            defined(Helper::SeqItems),
+            defined(Helper::SequenceItems),
             "SeqItems(seq) == {seq[index] : index \\in DOMAIN seq}"
         );
     }
@@ -453,7 +457,7 @@ mod tests {
         let mut names = module();
         assert_eq!(names.claim("seq"), "seq");
         assert_eq!(
-            Helper::SeqShift.definition(&names, &[]),
+            Helper::SequenceShift.definition(&names, &[]),
             "SeqShift(seq_2) == IF Len(seq_2) = 0 THEN seq_2 ELSE Tail(seq_2)"
         );
     }
@@ -461,7 +465,7 @@ mod tests {
     #[test]
     fn a_helper_that_uses_another_names_it() {
         assert_eq!(Helper::Remainder.needs(), Some(Helper::Fault));
-        assert_eq!(Helper::SeqPop.needs(), None);
+        assert_eq!(Helper::SequencePop.needs(), None);
     }
 
     #[test]

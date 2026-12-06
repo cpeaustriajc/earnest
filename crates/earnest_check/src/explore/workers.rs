@@ -254,12 +254,12 @@ impl Search<'_> {
         })
     }
 
-    fn start_worker<'scope, 'env>(
-        &'env self,
-        scope: &'scope Scope<'scope, 'env>,
-        level: &'env Level,
-        shared: &'env Shared,
-        loan: Option<Loan<'env>>,
+    fn start_worker<'scope, 'environment>(
+        &'environment self,
+        scope: &'scope Scope<'scope, 'environment>,
+        level: &'environment Level,
+        shared: &'environment Shared,
+        loan: Option<Loan<'environment>>,
     ) -> Joined<'scope, ()> {
         earnest_threads::start(scope, Some(WORKER_STACK), move || {
             self.work(scope, level, shared, loan);
@@ -267,12 +267,12 @@ impl Search<'_> {
         .expect("a worker thread starts")
     }
 
-    fn work<'scope, 'env>(
-        &'env self,
-        scope: &'scope Scope<'scope, 'env>,
-        level: &'env Level,
-        shared: &'env Shared,
-        loan: Option<Loan<'env>>,
+    fn work<'scope, 'environment>(
+        &'environment self,
+        scope: &'scope Scope<'scope, 'environment>,
+        level: &'environment Level,
+        shared: &'environment Shared,
+        loan: Option<Loan<'environment>>,
     ) {
         shared.running.fetch_add(1, Ordering::SeqCst);
         let mut started = Vec::new();
@@ -292,11 +292,11 @@ impl Search<'_> {
         shared.wait_for(started);
     }
 
-    fn take_parts<'scope, 'env>(
-        &'env self,
-        scope: &'scope Scope<'scope, 'env>,
-        level: &'env Level,
-        shared: &'env Shared,
+    fn take_parts<'scope, 'environment>(
+        &'environment self,
+        scope: &'scope Scope<'scope, 'environment>,
+        level: &'environment Level,
+        shared: &'environment Shared,
         started: &mut Vec<Joined<'scope, ()>>,
     ) {
         let mut kit = self.spares.kit();
@@ -342,11 +342,11 @@ impl Search<'_> {
         }
     }
 
-    fn take_up_idle_threads<'scope, 'env>(
-        &'env self,
-        scope: &'scope Scope<'scope, 'env>,
-        level: &'env Level,
-        shared: &'env Shared,
+    fn take_up_idle_threads<'scope, 'environment>(
+        &'environment self,
+        scope: &'scope Scope<'scope, 'environment>,
+        level: &'environment Level,
+        shared: &'environment Shared,
         started: &mut Vec<Joined<'scope, ()>>,
     ) {
         let Some(helpers) = self.limits.helpers.as_ref() else {

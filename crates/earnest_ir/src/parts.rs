@@ -31,7 +31,7 @@ impl Expression {
         visit(self);
         match self {
             Self::Const(_) | Self::Field(_) | Self::Local(_) => {}
-            Self::Apply(_, items) | Self::SetOf(items) | Self::SeqOf(items) => {
+            Self::Apply(_, items) | Self::SetOf(items) | Self::SequenceOf(items) => {
                 for item in items.iter_mut() {
                     item.every_part_mut(visit);
                 }
@@ -85,7 +85,7 @@ impl Expression {
     pub fn each_part<'e>(&'e self, visit: &mut impl FnMut(&'e Self)) {
         match self {
             Self::Const(_) | Self::Field(_) | Self::Local(_) => {}
-            Self::Apply(_, items) | Self::SetOf(items) | Self::SeqOf(items) => {
+            Self::Apply(_, items) | Self::SetOf(items) | Self::SequenceOf(items) => {
                 items.iter().for_each(visit);
             }
             Self::And(left, right) | Self::Or(left, right) => {

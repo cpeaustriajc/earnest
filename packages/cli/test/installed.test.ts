@@ -91,8 +91,8 @@ const bunAdd = (folder: string, tarballs: string[]): void => {
 
 const targetFolder = (): string => process.env.CARGO_TARGET_DIR ?? join(REPOSITORY, "target");
 
-const earnest = (...args: string[]): Outcome => {
-  const result = spawnSync(join(project, "node_modules", ".bin", "earnest"), args, {
+const earnest = (...commandArguments: string[]): Outcome => {
+  const result = spawnSync(join(project, "node_modules", ".bin", "earnest"), commandArguments, {
     cwd: project,
     encoding: "utf8",
   });

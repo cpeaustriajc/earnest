@@ -38,7 +38,7 @@ fn below(left: Expression, right: Expression) -> Expression {
 
 fn sum_from(start: Expression, list: Expression) -> Expression {
     Expression::Fold {
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         source: Box::new(list),
         start: Box::new(start),
         total: TOTAL,
@@ -68,7 +68,7 @@ fn held(value: Expression, body: Expression) -> Expression {
 }
 
 fn long_list() -> Value {
-    Value::seq((1..=LONG_LIST).map(Value::Int).collect())
+    Value::sequence((1..=LONG_LIST).map(Value::Int).collect())
 }
 
 fn total_of_the_list() -> Expression {
@@ -158,7 +158,7 @@ fn a_fold_that_reads_the_item_of_a_loop_around_it_is_worked_out_for_each_item() 
     };
     let expressions = vec![within(), within()];
     let codes = Code::together(expressions.clone());
-    let state = [Value::seq(vec![Value::Int(1), Value::Int(2)])];
+    let state = [Value::sequence(vec![Value::Int(1), Value::Int(2)])];
     let expected = Value::set([2, 3, 4].into_iter().map(Value::Int).collect());
     assert_eq!(
         prepared(&codes, &state, 0, None),
@@ -181,7 +181,7 @@ fn a_kept_fold_inside_a_loop_gives_the_truth_the_walk_gives() {
         .into_iter()
         .next()
         .unwrap_or_else(|| Code::new(Expression::Const(Value::Null)));
-    for list in [long_list(), Value::seq(Vec::new()), Value::Int(3)] {
+    for list in [long_list(), Value::sequence(Vec::new()), Value::Int(3)] {
         let state = [list];
         let mut walk = Frame::new(&state, SLOTS);
         walk.put(INPUT, Value::Int(0));

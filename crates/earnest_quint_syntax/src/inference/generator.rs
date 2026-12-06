@@ -576,20 +576,20 @@ impl<'a> Inferrer<'a> {
     }
 
     fn enter_lambda(&mut self, expression: &Value) {
-        for param in expression.items("params") {
-            let name = param.str("name");
-            let id = param.id().unwrap_or(0);
+        for parameter in expression.items("params") {
+            let name = parameter.str("name");
+            let id = parameter.id().unwrap_or(0);
             let name = if name == "_" {
                 self.fresh.var("_t")
             } else {
                 format!("t_{name}_{id}")
             };
-            let param_type = variable(name);
-            self.add_result(id, Ok(Scheme::plain(param_type.clone())));
-            let annotation = param.get("typeAnnotation");
+            let parameter_type = variable(name);
+            self.add_result(id, Ok(Scheme::plain(parameter_type.clone())));
+            let annotation = parameter.get("typeAnnotation");
             if annotation.truthy() {
                 self.constraints
-                    .push(Constraint::Equal(param_type, annotation.clone(), id));
+                    .push(Constraint::Equal(parameter_type, annotation.clone(), id));
             }
         }
     }
@@ -602,16 +602,16 @@ impl<'a> Inferrer<'a> {
         let result = match self.fetch(body) {
             Err(error) => Err(Failure::Tree(error)),
             Ok(result_type) => {
-                let mut params = Vec::new();
-                for param in expression.items("params") {
-                    match self.fetch(param.id().unwrap_or(0)) {
-                        Ok(scheme) => params.push(self.new_instance(&scheme)),
+                let mut parameters = Vec::new();
+                for parameter in expression.items("params") {
+                    match self.fetch(parameter.id().unwrap_or(0)) {
+                        Ok(scheme) => parameters.push(self.new_instance(&scheme)),
                         Err(_) => self.context.crash("Lambda variables not found".to_owned()),
                     }
                 }
                 Ok(Scheme::plain(Value::object(vec![
                     ("kind", Value::text("oper")),
-                    ("args", Value::list(params)),
+                    ("args", Value::list(parameters)),
                     ("res", result_type.value),
                 ])))
             }

@@ -19,7 +19,7 @@ export const Shapes = m.model("Shapes", {
 			),
 		),
 	groups: m.set(m.set(Small)).initial(m.setOf(m.setOf(2), m.setOf(1, 3), m.setOf(1, 2), m.setOf<number>())),
-	lines: m.set(m.seq(Tone, { max: 2 })).initial(m.setOf(m.seqOf("Mid"), m.seqOf("Low", "Mid"), m.seqOf("Low"), m.seqOf<string>())),
+	lines: m.set(m.sequence(Tone, { max: 2 })).initial(m.setOf(m.sequenceOf("Mid"), m.sequenceOf("Low", "Mid"), m.sequenceOf("Low"), m.sequenceOf<string>())),
 	maps: m
 		.set(m.map(Tone, Small))
 		.initial(

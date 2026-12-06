@@ -366,7 +366,7 @@ fn a_run_with_two_nondets_one_inside_the_other_skips_a_combination_it_is_false_f
 }
 
 #[test]
-fn a_nondet_followed_by_a_val_skips_a_value_it_is_false_for() {
+fn a_nondet_followed_by_a_value_skips_a_value_it_is_false_for() {
     let (verdicts, checked) = nondet_verdicts(&["valTest"]);
     assert_eq!(
         verdicts,

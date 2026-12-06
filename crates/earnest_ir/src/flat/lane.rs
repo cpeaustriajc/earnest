@@ -1,4 +1,4 @@
-use super::ty::{Atoms, Ty};
+use super::flat_type::{Atoms, FlatType};
 use crate::layout::{Layout, Shape, clear_bits, read_bits, write_bits};
 use earnest_value::Value;
 use rustc_hash::FxHashMap;
@@ -37,7 +37,7 @@ pub(super) enum Lane {
         slot_regs: usize,
         value: Box<Lane>,
     },
-    Seq {
+    Sequence {
         length_bits: u32,
         most: usize,
         item: Box<Lane>,
@@ -56,17 +56,22 @@ fn reg_of(word: u64) -> i64 {
 }
 
 impl Lane {
-    pub(super) fn listed(bits: u32, values: &[Value], ty: &Ty, atoms: &mut Atoms) -> Option<Self> {
-        let width = ty.width();
+    pub(super) fn listed(
+        bits: u32,
+        values: &[Value],
+        value_type: &FlatType,
+        atoms: &mut Atoms,
+    ) -> Option<Self> {
+        let width = value_type.width();
         let mut exploded = Vec::with_capacity(values.len().saturating_mul(width));
         let mut codes = FxHashMap::default();
         for (code, value) in (0_u64..).zip(values) {
             let start = exploded.len();
-            super::ty::explode(ty, value, atoms, &mut exploded)?;
+            super::flat_type::explode(value_type, value, atoms, &mut exploded)?;
             let one: Box<[i64]> = exploded.get(start..)?.into();
             codes.entry(one).or_insert(code);
         }
-        if matches!(ty, Ty::Bool | Ty::Int | Ty::Atom) {
+        if matches!(value_type, FlatType::Bool | FlatType::Int | FlatType::Atom) {
             let regs = exploded;
             let codes = regs.iter().copied().zip(0_u64..).collect();
             return Some(Self::Listed { bits, regs, codes });
@@ -87,20 +92,20 @@ impl Lane {
         }
     }
 
-    pub(super) fn of(layout: &Layout, ty: &Ty, atoms: &mut Atoms) -> Option<Self> {
-        Some(match (layout.shape(), ty) {
-            (Shape::Truth, Ty::Bool) => Self::Truth,
-            (Shape::Whole { lowest, highest }, Ty::Int) => Self::Whole {
+    pub(super) fn of(layout: &Layout, value_type: &FlatType, atoms: &mut Atoms) -> Option<Self> {
+        Some(match (layout.shape(), value_type) {
+            (Shape::Truth, FlatType::Bool) => Self::Truth,
+            (Shape::Whole { lowest, highest }, FlatType::Int) => Self::Whole {
                 lowest: *lowest,
                 highest: *highest,
                 bits: layout.bits(),
             },
-            (Shape::Listed { values, .. }, Ty::Bool | Ty::Int | Ty::Atom) => {
+            (Shape::Listed { values, .. }, FlatType::Bool | FlatType::Int | FlatType::Atom) => {
                 let mut regs = Vec::with_capacity(values.len());
                 let mut codes = FxHashMap::default();
                 for (code, value) in (0_u64..).zip(values) {
                     let mut one = Vec::with_capacity(1);
-                    super::ty::explode(ty, value, atoms, &mut one)?;
+                    super::flat_type::explode(value_type, value, atoms, &mut one)?;
                     let reg = *one.first()?;
                     regs.push(reg);
                     codes.entry(reg).or_insert(code);
@@ -111,48 +116,48 @@ impl Lane {
                     codes,
                 }
             }
-            (Shape::Optional(inner), Ty::Opt(inner_ty)) => Self::Optional {
-                inner: Box::new(Self::of(inner, inner_ty, atoms)?),
+            (Shape::Optional(inner), FlatType::Optional(inner_type)) => Self::Optional {
+                inner: Box::new(Self::of(inner, inner_type, atoms)?),
                 inner_bits: inner.bits(),
-                inner_regs: inner_ty.width(),
+                inner_regs: inner_type.width(),
             },
-            (Shape::Record(fields), Ty::Record(_)) => {
+            (Shape::Record(fields), FlatType::Record(_)) => {
                 let mut lanes = Vec::with_capacity(fields.len());
                 let mut bit = 0_u32;
                 for (name, inner) in fields {
-                    let (offset, inner_ty) = ty.field(*name)?;
-                    lanes.push((offset, bit, Self::of(inner, inner_ty, atoms)?));
+                    let (offset, inner_type) = value_type.field(*name)?;
+                    lanes.push((offset, bit, Self::of(inner, inner_type, atoms)?));
                     bit = bit.checked_add(inner.bits())?;
                 }
                 Self::Record(lanes)
             }
-            (Shape::Set(_), Ty::Set(_)) => Self::Set {
+            (Shape::Set(_), FlatType::Set(_)) => Self::Set {
                 bits: layout.bits(),
             },
-            (Shape::Map { key, value }, Ty::Map(space, value_ty)) => {
+            (Shape::Map { key, value }, FlatType::Map(space, map_value_type)) => {
                 if space.keys.values.len() != key.values.len() {
                     return None;
                 }
                 Self::Map {
                     keys: key.values.len(),
                     slot_bits: value.bits().checked_add(1)?,
-                    slot_regs: value_ty.width().checked_add(1)?,
-                    value: Box::new(Self::of(value, value_ty, atoms)?),
+                    slot_regs: map_value_type.width().checked_add(1)?,
+                    value: Box::new(Self::of(value, map_value_type, atoms)?),
                 }
             }
             (
-                Shape::Seq {
+                Shape::Sequence {
                     item,
                     most,
                     length_bits,
                 },
-                Ty::Seq(item_ty, ty_most),
-            ) if most == ty_most => Self::Seq {
+                FlatType::Sequence(item_type, type_most),
+            ) if most == type_most => Self::Sequence {
                 length_bits: *length_bits,
                 most: *most,
-                item: Box::new(Self::of(item, item_ty, atoms)?),
+                item: Box::new(Self::of(item, item_type, atoms)?),
                 item_bits: item.bits(),
-                item_regs: item_ty.width(),
+                item_regs: item_type.width(),
             },
             _ => return None,
         })
@@ -225,7 +230,7 @@ impl Lane {
                     reg = reg.checked_add(*slot_regs)?;
                 }
             }
-            Self::Seq {
+            Self::Sequence {
                 length_bits,
                 most,
                 item,
@@ -314,7 +319,7 @@ impl Lane {
                     reg = reg.checked_add(*slot_regs)?;
                 }
             }
-            Self::Seq {
+            Self::Sequence {
                 length_bits,
                 most,
                 item,

@@ -30,7 +30,7 @@ pub enum Domain {
     Map(Box<Self>, Box<Self>),
     /// Every sequence of at most `max` items. A queue's domain is this, with its capacity as
     /// `max`.
-    Seq {
+    Sequence {
         /// The domain of each item.
         item: Box<Self>,
         /// The most items a sequence holds.
@@ -61,7 +61,7 @@ impl Domain {
             }),
             Self::Set(item) => power(2, item.count()),
             Self::Map(key, value) => power(value.count().saturating_add(1), key.count()),
-            Self::Seq { item, max } => seq_count(item.count(), *max),
+            Self::Sequence { item, max } => sequence_count(item.count(), *max),
             Self::Any => u128::MAX,
         }
     }
@@ -84,7 +84,7 @@ impl Domain {
             Self::Record(fields) => record_values(fields),
             Self::Set(item) => set_values(&item.values()),
             Self::Map(key, value) => map_values(&key.values(), &value.values()),
-            Self::Seq { item, max } => seq_values(&item.values(), *max),
+            Self::Sequence { item, max } => sequence_values(&item.values(), *max),
             Self::Any => Vec::new(),
         }
     }
@@ -108,7 +108,7 @@ impl Domain {
                     key.contains(found_key) && inner.contains(found_value)
                 })
             }
-            (Self::Seq { item, max }, Value::Seq(found)) => {
+            (Self::Sequence { item, max }, Value::Sequence(found)) => {
                 found.len() <= *max && found.iter().all(|each| item.contains(each))
             }
             (
@@ -117,7 +117,7 @@ impl Domain {
                 | Self::Record(_)
                 | Self::Set(_)
                 | Self::Map(_, _)
-                | Self::Seq { .. },
+                | Self::Sequence { .. },
                 Value::Null
                 | Value::Bool(_)
                 | Value::Int(_)
@@ -126,7 +126,7 @@ impl Domain {
                 | Value::Record(_)
                 | Value::Set(_)
                 | Value::Map(_)
-                | Value::Seq(_),
+                | Value::Sequence(_),
             ) => false,
         }
     }
@@ -139,7 +139,7 @@ fn field_fits((name, inner): &(Symbol, Domain), found: &[(Symbol, Value)]) -> bo
         .is_some_and(|(_, found_value)| inner.contains(found_value))
 }
 
-fn seq_count(each: u128, max: usize) -> u128 {
+fn sequence_count(each: u128, max: usize) -> u128 {
     match each {
         0 => return 1,
         1 => return u128::try_from(max).map_or(u128::MAX, |most| most.saturating_add(1)),
@@ -239,19 +239,19 @@ fn map_values(keys: &[Value], values: &[Value]) -> Vec<Value> {
     maps.into_iter().map(Value::map).collect()
 }
 
-fn seq_values(items: &[Value], max: usize) -> Vec<Value> {
+fn sequence_values(items: &[Value], max: usize) -> Vec<Value> {
     let mut all: Vec<Vec<Value>> = vec![Vec::new()];
     let mut longest: Vec<Vec<Value>> = vec![Vec::new()];
     for _ in 0..max {
         longest = product(&longest, items);
         all.extend(longest.iter().cloned());
     }
-    all.into_iter().map(Value::seq).collect()
+    all.into_iter().map(Value::sequence).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{power, seq_count};
+    use super::{power, sequence_count};
 
     const TWO_TO_THE_127: u128 = 170_141_183_460_469_231_731_687_303_715_884_105_728;
 
@@ -279,18 +279,18 @@ mod tests {
 
     #[test]
     fn sequences_are_counted_per_length() {
-        assert_eq!(seq_count(2, 0), 1);
-        assert_eq!(seq_count(2, 2), 1 + 2 + 4);
-        assert_eq!(seq_count(3, 3), 1 + 3 + 9 + 27);
-        assert_eq!(seq_count(0, 5), 1);
-        assert_eq!(seq_count(1, 5), 6);
+        assert_eq!(sequence_count(2, 0), 1);
+        assert_eq!(sequence_count(2, 2), 1 + 2 + 4);
+        assert_eq!(sequence_count(3, 3), 1 + 3 + 9 + 27);
+        assert_eq!(sequence_count(0, 5), 1);
+        assert_eq!(sequence_count(1, 5), 6);
     }
 
     #[test]
     fn counting_sequences_stops_once_the_count_can_no_longer_change() {
-        assert_eq!(seq_count(0, usize::MAX), 1);
-        assert_eq!(seq_count(1, 1_000_000_000_000), 1_000_000_000_001);
-        assert_eq!(seq_count(2, usize::MAX), u128::MAX);
+        assert_eq!(sequence_count(0, usize::MAX), 1);
+        assert_eq!(sequence_count(1, 1_000_000_000_000), 1_000_000_000_001);
+        assert_eq!(sequence_count(2, usize::MAX), u128::MAX);
     }
 
     #[test]

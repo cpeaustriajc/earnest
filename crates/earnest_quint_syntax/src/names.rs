@@ -556,18 +556,18 @@ impl Resolver {
             let Json::List(pair) = pair else {
                 continue;
             };
-            let Some(param) = pair.first() else {
+            let Some(parameter) = pair.first() else {
                 continue;
             };
-            let param = text(param, "name");
+            let parameter = text(parameter, "name");
             let Some(constant) = instance
                 .entries
-                .get_mut(param)
+                .get_mut(parameter)
                 .and_then(|entries| entries.first_mut())
             else {
                 self.raise(
                     "QNT406",
-                    format!("Instantiation error: '{param}' not found in '{proto}'"),
+                    format!("Instantiation error: '{parameter}' not found in '{proto}'"),
                     reference,
                 );
                 continue;
@@ -575,7 +575,7 @@ impl Resolver {
             if constant.get("kind") != Some(&Json::text("const")) {
                 self.raise(
                     "QNT406",
-                    format!("Instantiation error: '{param}' is not a constant in '{proto}'"),
+                    format!("Instantiation error: '{parameter}' is not a constant in '{proto}'"),
                     reference,
                 );
                 continue;
@@ -796,14 +796,14 @@ impl Resolver {
                 };
                 for pair in items(declaration, "overrides") {
                     if let Json::List(pair) = pair
-                        && let Some(param) = pair.first()
+                        && let Some(parameter) = pair.first()
                     {
-                        let name = text(param, "name");
+                        let name = text(parameter, "name");
                         let name = match &qualified {
                             Some(qualified) => format!("{qualified}::{name}"),
                             None => name.to_owned(),
                         };
-                        self.resolve_name(&name, number(param.get("id")));
+                        self.resolve_name(&name, number(parameter.get("id")));
                     }
                 }
                 for pair in items(declaration, "overrides") {
@@ -869,23 +869,23 @@ impl Resolver {
             }
             "lambda" => {
                 self.depth += 1;
-                let params = items(expression, "params");
-                for param in params {
-                    let mut entry = Entry::of(param)
+                let parameters = items(expression, "params");
+                for parameter in parameters {
+                    let mut entry = Entry::of(parameter)
                         .with("kind", Some(Json::text("param")))
                         .with("depth", Some(self.signed_depth()));
                     self.collect(&mut entry, None);
                 }
-                for param in params {
-                    if let Some(annotation) = param.get("typeAnnotation") {
+                for parameter in parameters {
+                    if let Some(annotation) = parameter.get("typeAnnotation") {
                         self.kind_of(annotation);
                     }
                 }
                 if let Some(body) = expression.get("expr") {
                     self.expression(body);
                 }
-                for param in params {
-                    self.delete(text(param, "name"));
+                for parameter in parameters {
+                    self.delete(text(parameter, "name"));
                 }
                 self.depth -= 1;
             }

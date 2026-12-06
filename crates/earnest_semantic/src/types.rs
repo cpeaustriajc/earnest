@@ -16,7 +16,7 @@ pub(crate) enum Type {
     },
     Set(Box<Type>),
     Map(Box<Type>, Box<Type>),
-    Seq(Box<Type>),
+    Sequence(Box<Type>),
     Queue(Box<Type>, usize),
     Lock(Option<Box<Type>>),
     Timer,
@@ -37,7 +37,7 @@ impl Type {
             Self::Record { .. } => "a record",
             Self::Set(_) => "a set",
             Self::Map(_, _) => "a map",
-            Self::Seq(_) => "a sequence",
+            Self::Sequence(_) => "a sequence",
             Self::Queue(_, _) => "a queue",
             Self::Lock(_) => "a lock",
             Self::Timer => "a timer",
@@ -63,9 +63,10 @@ impl Type {
             (Self::Optional(left), Self::Optional(right))
             | (Self::Set(left), Self::Set(right))
             | (Self::Lock(Some(left)), Self::Lock(Some(right)))
-            | (Self::Seq(left) | Self::Queue(left, _), Self::Seq(right) | Self::Queue(right, _)) => {
-                left.fits(right)
-            }
+            | (
+                Self::Sequence(left) | Self::Queue(left, _),
+                Self::Sequence(right) | Self::Queue(right, _),
+            ) => left.fits(right),
             (Self::Map(left_key, left_value), Self::Map(right_key, right_value)) => {
                 left_key.fits(right_key) && left_value.fits(right_value)
             }
@@ -105,10 +106,10 @@ impl Type {
                 Self::Optional(Box::new(left.merged(right)))
             }
             (Self::Set(left), Self::Set(right)) => Self::Set(Box::new(left.merged(right))),
-            (Self::Seq(left), Self::Seq(right) | Self::Queue(right, _)) => {
-                Self::Seq(Box::new(left.merged(right)))
+            (Self::Sequence(left), Self::Sequence(right) | Self::Queue(right, _)) => {
+                Self::Sequence(Box::new(left.merged(right)))
             }
-            (Self::Queue(left, capacity), Self::Seq(right) | Self::Queue(right, _)) => {
+            (Self::Queue(left, capacity), Self::Sequence(right) | Self::Queue(right, _)) => {
                 Self::Queue(Box::new(left.merged(right)), *capacity)
             }
             (Self::Map(left_key, left_value), Self::Map(right_key, right_value)) => Self::Map(
@@ -160,7 +161,7 @@ impl Type {
 
     pub(crate) fn int_type(&self) -> Option<IntType> {
         match self {
-            Self::Int(ty) => *ty,
+            Self::Int(value_type) => *value_type,
             Self::Optional(inner) => inner.int_type(),
             _ => None,
         }
@@ -173,10 +174,10 @@ impl Type {
 
     pub(crate) fn has_a_number_without_a_type(&self) -> bool {
         match self {
-            Self::Int(ty) => ty.is_none(),
+            Self::Int(value_type) => value_type.is_none(),
             Self::Optional(inner)
             | Self::Set(inner)
-            | Self::Seq(inner)
+            | Self::Sequence(inner)
             | Self::Queue(inner, _)
             | Self::Lock(Some(inner)) => inner.has_a_number_without_a_type(),
             Self::Map(key, value) => {
@@ -242,45 +243,56 @@ impl Type {
     }
 }
 
-pub(crate) fn fitted(expression: Expression, ty: IntType) -> Expression {
+pub(crate) fn fitted(expression: Expression, value_type: IntType) -> Expression {
     match expression {
-        Expression::Const(Value::Int(number)) if ty.holds(number) => {
+        Expression::Const(Value::Int(number)) if value_type.holds(number) => {
             Expression::Const(Value::Int(number))
         }
         Expression::Apply(Operator::Fit(known), inner) => {
             Expression::Apply(Operator::Fit(known), inner)
         }
         Expression::Apply(operator @ (Operator::Math(_) | Operator::Negate), operands) => {
-            let within = operands.into_iter().map(|each| fitted(each, ty)).collect();
-            Expression::Apply(Operator::Fit(ty), vec![Expression::Apply(operator, within)])
+            let within = operands
+                .into_iter()
+                .map(|each| fitted(each, value_type))
+                .collect();
+            Expression::Apply(
+                Operator::Fit(value_type),
+                vec![Expression::Apply(operator, within)],
+            )
         }
-        Expression::Choose(test, yes, no) => {
-            Expression::Choose(test, Box::new(fitted(*yes, ty)), Box::new(fitted(*no, ty)))
-        }
+        Expression::Choose(test, yes, no) => Expression::Choose(
+            test,
+            Box::new(fitted(*yes, value_type)),
+            Box::new(fitted(*no, value_type)),
+        ),
         Expression::Bind { slot, value, body } => Expression::Bind {
             slot,
             value,
-            body: Box::new(fitted(*body, ty)),
+            body: Box::new(fitted(*body, value_type)),
         },
-        other => Expression::Apply(Operator::Fit(ty), vec![other]),
+        other => Expression::Apply(Operator::Fit(value_type), vec![other]),
     }
 }
 
-pub(crate) fn fitted_when_present(expression: Expression, ty: IntType) -> Expression {
+pub(crate) fn fitted_when_present(expression: Expression, value_type: IntType) -> Expression {
     match expression {
         Expression::Apply(Operator::SomeOf, inner) => Expression::Apply(
             Operator::SomeOf,
-            inner.into_iter().map(|each| fitted(each, ty)).collect(),
+            inner
+                .into_iter()
+                .map(|each| fitted(each, value_type))
+                .collect(),
         ),
         Expression::Choose(test, yes, no) => Expression::Choose(
             test,
-            Box::new(fitted_when_present(*yes, ty)),
-            Box::new(fitted_when_present(*no, ty)),
+            Box::new(fitted_when_present(*yes, value_type)),
+            Box::new(fitted_when_present(*no, value_type)),
         ),
         Expression::Bind { slot, value, body } => Expression::Bind {
             slot,
             value,
-            body: Box::new(fitted_when_present(*body, ty)),
+            body: Box::new(fitted_when_present(*body, value_type)),
         },
         other => other,
     }
@@ -301,12 +313,15 @@ fn field_fits(pair: (&(String, Type), &(String, Type))) -> bool {
 #[derive(Clone, Debug)]
 pub(crate) struct Typed {
     pub(crate) expression: Expression,
-    pub(crate) ty: Type,
+    pub(crate) value_type: Type,
 }
 
 impl Typed {
-    pub(crate) fn new(expression: Expression, ty: Type) -> Self {
-        Self { expression, ty }
+    pub(crate) fn new(expression: Expression, value_type: Type) -> Self {
+        Self {
+            expression,
+            value_type,
+        }
     }
 }
 
@@ -351,7 +366,7 @@ impl Scope {
         self.inputs
             .iter()
             .find(|(known, _, _)| known == name)
-            .map(|(_, slot, ty)| (*slot, ty.clone()))
+            .map(|(_, slot, value_type)| (*slot, value_type.clone()))
     }
 }
 
@@ -368,7 +383,7 @@ mod tests {
             None,
             fields
                 .iter()
-                .map(|(name, ty)| ((*name).to_owned(), ty.clone()))
+                .map(|(name, value_type)| ((*name).to_owned(), value_type.clone()))
                 .collect(),
         )
     }
@@ -447,12 +462,12 @@ mod tests {
     fn collections_fit_when_their_items_do() {
         assert!(set(Type::Int(None)).fits(&set(Type::Int(None))));
         assert!(!set(Type::Int(None)).fits(&set(Type::Text)));
-        assert!(!set(Type::Int(None)).fits(&Type::Seq(Box::new(Type::Int(None)))));
+        assert!(!set(Type::Int(None)).fits(&Type::Sequence(Box::new(Type::Int(None)))));
     }
 
     #[test]
     fn a_sequence_and_a_queue_of_the_same_items_fit_each_other() {
-        let sequence = Type::Seq(Box::new(Type::Int(None)));
+        let sequence = Type::Sequence(Box::new(Type::Int(None)));
         let queue = Type::Queue(Box::new(Type::Int(None)), 3);
         assert!(sequence.fits(&queue));
         assert!(queue.fits(&sequence));
@@ -486,7 +501,7 @@ mod tests {
             set(Type::Int(None))
         );
         let queue = Type::Queue(Box::new(Type::Unknown), 3);
-        let sequence = Type::Seq(Box::new(Type::Int(None)));
+        let sequence = Type::Sequence(Box::new(Type::Int(None)));
         assert_eq!(
             queue.merged(&sequence),
             Type::Queue(Box::new(Type::Int(None)), 3)

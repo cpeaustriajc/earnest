@@ -49,7 +49,7 @@ fn a_stray_doc_line_in_an_all_after_a_nondet_is_refused_at_the_doc_line() {
 }
 
 #[test]
-fn a_dangling_operator_after_a_local_def_keeps_quints_place_and_code() {
+fn a_dangling_operator_after_a_local_definition_keeps_quints_place_and_code() {
     assert_eq!(
         place(&refusal("local_def_then_dangling_operator")),
         ("QNT000", 7, 3)
@@ -57,7 +57,7 @@ fn a_dangling_operator_after_a_local_def_keeps_quints_place_and_code() {
 }
 
 #[test]
-fn a_brace_left_open_before_a_def_is_refused_at_the_doc_line_with_quints_code() {
+fn a_brace_left_open_before_a_definition_is_refused_at_the_doc_line_with_quints_code() {
     assert_eq!(
         place(&refusal("brace_left_open_before_a_def")),
         ("QNT000", 8, 3)
@@ -65,7 +65,7 @@ fn a_brace_left_open_before_a_def_is_refused_at_the_doc_line_with_quints_code() 
 }
 
 #[test]
-fn a_dangling_operator_after_a_val_is_refused_at_the_closing_brace() {
+fn a_dangling_operator_after_a_value_is_refused_at_the_closing_brace() {
     assert_eq!(
         place(&refusal("val_then_dangling_operator")),
         ("QNT000", 4, 52)
@@ -73,7 +73,7 @@ fn a_dangling_operator_after_a_val_is_refused_at_the_closing_brace() {
 }
 
 #[test]
-fn a_keyword_list_left_open_after_a_pure_val_still_reads_the_keyword_as_a_name_as_quint_does() {
+fn a_keyword_list_left_open_after_a_pure_value_still_reads_the_keyword_as_a_name_as_quint_does() {
     assert_eq!(
         place(&refusal("pure_val_then_keyword_list_left_open")),
         ("QNT008", 6, 9)
@@ -103,7 +103,8 @@ fn a_minus_before_an_if_whose_else_branch_ends_before_an_and_list_is_read_as_qui
 }
 
 #[test]
-fn a_dangling_operator_in_a_local_defs_value_is_refused_as_a_syntax_error_where_quint_finds_it() {
+fn a_dangling_operator_in_a_local_definitions_value_is_refused_as_a_syntax_error_where_quint_finds_it()
+ {
     assert_eq!(
         place(&refusal("def_value_with_dangling_operator")),
         ("QNT000", 3, 35)

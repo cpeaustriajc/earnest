@@ -37,7 +37,7 @@ fn ids(model: &Model) -> Vec<&str> {
 }
 
 #[test]
-fn an_all_of_conditions_in_a_val_is_read_as_and() {
+fn an_all_of_conditions_in_a_value_is_read_as_and() {
     let read = model(ALL_AS_BOOL);
     for (number, holds) in [(0, true), (3, true), (4, false), (-1, false)] {
         assert_eq!(
@@ -49,7 +49,7 @@ fn an_all_of_conditions_in_a_val_is_read_as_and() {
 }
 
 #[test]
-fn all_and_any_of_conditions_are_and_and_or_in_a_def_an_argument_a_forall_and_a_filter() {
+fn all_and_any_of_conditions_are_and_and_or_in_a_definition_an_argument_a_forall_and_a_filter() {
     let read = model(WIDER);
     let judge = |rule: &str, number: i64, flag: bool| {
         judged(&read, rule, &[Value::Int(number), Value::Bool(flag)])

@@ -13,7 +13,7 @@ pub(crate) fn listed(items: &BTreeSet<Value>, tuple_items: &[Symbol]) -> Vec<Val
 fn is_collection(value: &Value) -> bool {
     matches!(
         value,
-        Value::Set(_) | Value::Map(_) | Value::Seq(_) | Value::Record(_)
+        Value::Set(_) | Value::Map(_) | Value::Sequence(_) | Value::Record(_)
     )
 }
 
@@ -99,7 +99,7 @@ impl Order<'_> {
                     self.sorted(other.iter()).into_iter(),
                 )
             }),
-            (Value::Seq(one), Value::Seq(other)) => one
+            (Value::Sequence(one), Value::Sequence(other)) => one
                 .len()
                 .cmp(&other.len())
                 .then_with(|| self.each_of(one.iter(), other.iter())),

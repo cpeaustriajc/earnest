@@ -1,7 +1,7 @@
 use crate::json::{Expression as Quint, Scheme};
 use crate::reader::{Read, Reader, endless};
 use earnest_ir::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{MOST_VALUES_LISTED, Symbol, Value};
 use std::collections::BTreeSet;
@@ -68,10 +68,10 @@ pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
         "filter" => Data::Sweep(Sweep::Filter, Shelf::Set),
         "exists" => Data::Sweep(Sweep::Some, Shelf::Set),
         "forall" => Data::Sweep(Sweep::Every, Shelf::Set),
-        "select" => Data::Sweep(Sweep::Filter, Shelf::Seq),
+        "select" => Data::Sweep(Sweep::Filter, Shelf::Sequence),
         "map" => Data::SetMap,
         "fold" => Data::Fold(Shelf::Set),
-        "foldl" => Data::Fold(Shelf::Seq),
+        "foldl" => Data::Fold(Shelf::Sequence),
         "flatten" => Data::Flatten,
         "powerset" => Data::Powerset,
         "isFinite" => Data::IsFinite,
@@ -83,18 +83,18 @@ pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
         "setBy" => Data::SetBy,
         "mapBy" => Data::MapBy,
         "setToMap" => Data::SetToMap,
-        "append" => Data::Apply(Operator::Seq(SeqOperator::Push), 2),
-        "concat" => Data::Apply(Operator::Seq(SeqOperator::Concat), 2),
-        "head" => Data::Apply(Operator::Seq(SeqOperator::Head), 1),
-        "tail" => Data::Apply(Operator::Seq(SeqOperator::Tail), 1),
-        "length" => Data::Apply(Operator::Seq(SeqOperator::Size), 1),
-        "nth" => Data::Apply(Operator::Seq(SeqOperator::Nth), 2),
+        "append" => Data::Apply(Operator::Sequence(SequenceOperator::Push), 2),
+        "concat" => Data::Apply(Operator::Sequence(SequenceOperator::Concat), 2),
+        "head" => Data::Apply(Operator::Sequence(SequenceOperator::Head), 1),
+        "tail" => Data::Apply(Operator::Sequence(SequenceOperator::Tail), 1),
+        "length" => Data::Apply(Operator::Sequence(SequenceOperator::Size), 1),
+        "nth" => Data::Apply(Operator::Sequence(SequenceOperator::Nth), 2),
         "indices" => Data::Indices,
         "getOnlyElement" => Data::Only,
         "fieldNames" => Data::FieldNames,
         "foldr" => Data::FoldRight,
-        "replaceAt" => Data::Apply(Operator::Seq(SeqOperator::ReplaceAt), 3),
-        "slice" => Data::Apply(Operator::Seq(SeqOperator::Slice), 3),
+        "replaceAt" => Data::Apply(Operator::Sequence(SequenceOperator::ReplaceAt), 3),
+        "slice" => Data::Apply(Operator::Sequence(SequenceOperator::Slice), 3),
         "range" => Data::UpTo,
         "ipow" => Data::Apply(Operator::Power, 2),
         _ => return None,
@@ -189,8 +189,8 @@ impl<'a> Reader<'a> {
         slot
     }
 
-    fn label(&mut self, arg: &Quint, opcode: &str) -> Read<Symbol> {
-        match arg {
+    fn label(&mut self, argument: &Quint, opcode: &str) -> Read<Symbol> {
+        match argument {
             Quint::Str { value } => Ok(self.text(value)),
             _ => self.refuse(
                 &format!("`{opcode}`"),
@@ -210,23 +210,28 @@ impl<'a> Reader<'a> {
         opcode: &str,
     ) -> Read<(Vec<u64>, &'a Quint)> {
         let found = match expression {
-            Quint::Lambda { params, expression } => Some((params.as_slice(), &**expression)),
+            Quint::Lambda {
+                parameters,
+                expression,
+            } => Some((parameters.as_slice(), &**expression)),
             Quint::Name { id, .. } if self.given_lambda(*id).is_some() => self.given_lambda(*id),
             Quint::Name { id, name } => {
-                let def = self.operator(self.entry(*id, name)?, name)?;
-                match &def.expression {
-                    Quint::Lambda { params, expression } => {
-                        Some((params.as_slice(), &**expression))
-                    }
+                let definition = self.operator(self.entry(*id, name)?, name)?;
+                match &definition.expression {
+                    Quint::Lambda {
+                        parameters,
+                        expression,
+                    } => Some((parameters.as_slice(), &**expression)),
                     _ => None,
                 }
             }
             _ => None,
         };
         match found {
-            Some((params, body)) if params.len() == wanted => {
-                Ok((params.iter().map(|param| param.id).collect(), body))
-            }
+            Some((parameters, body)) if parameters.len() == wanted => Ok((
+                parameters.iter().map(|parameter| parameter.id).collect(),
+                body,
+            )),
             _ => self.refuse(
                 &format!("`{opcode}`"),
                 &format!("its operator does not take {wanted} arguments"),
@@ -278,21 +283,26 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn given(&self, opcode: &str, args: &[Quint], wanted: usize) -> Read<()> {
-        if args.len() == wanted {
+    fn given(&self, opcode: &str, arguments: &[Quint], wanted: usize) -> Read<()> {
+        if arguments.len() == wanted {
             return Ok(());
         }
         self.refuse(
             &format!("`{opcode}`"),
-            &format!("it is given {} arguments", args.len()),
+            &format!("it is given {} arguments", arguments.len()),
         )
     }
 
-    pub(crate) fn data(&mut self, data: Data, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
-        if let Some(read) = self.endless_member(opcode, args) {
+    pub(crate) fn data(
+        &mut self,
+        data: Data,
+        opcode: &str,
+        arguments: &'a [Quint],
+    ) -> Read<Expression> {
+        if let Some(read) = self.endless_member(opcode, arguments) {
             return read;
         }
-        self.built(data, opcode, args)
+        self.built(data, opcode, arguments)
     }
 
     fn endless_name(&self, expression: &Quint) -> Option<&'a str> {
@@ -304,8 +314,8 @@ impl<'a> Reader<'a> {
         ENDLESS_NAMES.iter().copied().find(|each| *each == known)
     }
 
-    fn endless_member(&mut self, opcode: &str, args: &'a [Quint]) -> Option<Read<Expression>> {
-        let (item, set, every) = match (opcode, args) {
+    fn endless_member(&mut self, opcode: &str, arguments: &'a [Quint]) -> Option<Read<Expression>> {
+        let (item, set, every) = match (opcode, arguments) {
             ("in", [item, set]) | ("contains", [set, item]) => (item, set, false),
             ("subseteq", [item, set]) => (item, set, true),
             _ => return None,
@@ -327,34 +337,34 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    fn built(&mut self, data: Data, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
+    fn built(&mut self, data: Data, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
         match data {
             Data::Apply(operator, wanted) => {
-                self.given(opcode, args, wanted)?;
-                Ok(apply(operator, self.each(args)?))
+                self.given(opcode, arguments, wanted)?;
+                Ok(apply(operator, self.each(arguments)?))
             }
-            Data::Record => self.record(args, opcode),
+            Data::Record => self.record(arguments, opcode),
             Data::Field => {
-                self.given(opcode, args, 2)?;
-                let record = self.pure(&args[0])?;
-                let name = self.label(&args[1], opcode)?;
+                self.given(opcode, arguments, 2)?;
+                let record = self.pure(&arguments[0])?;
+                let name = self.label(&arguments[1], opcode)?;
                 Ok(Expression::Get(boxed(record), name))
             }
             Data::With => {
-                self.given(opcode, args, 3)?;
-                let record = self.pure(&args[0])?;
-                let name = self.label(&args[1], opcode)?;
-                let value = self.pure(&args[2])?;
+                self.given(opcode, arguments, 3)?;
+                let record = self.pure(&arguments[0])?;
+                let name = self.label(&arguments[1], opcode)?;
+                let value = self.pure(&arguments[2])?;
                 Ok(Expression::With(boxed(record), vec![(name, value)]))
             }
             Data::Tuple => {
-                let items = self.each(args)?;
+                let items = self.each(arguments)?;
                 Ok(self.tuple(items))
             }
             Data::Item => {
-                self.given(opcode, args, 2)?;
-                let tuple = self.pure(&args[0])?;
-                let Quint::Int { value } = &args[1] else {
+                self.given(opcode, arguments, 2)?;
+                let tuple = self.pure(&arguments[0])?;
+                let Quint::Int { value } = &arguments[1] else {
                     return self.refuse("`item`", "a tuple position that is not written out");
                 };
                 let Some(position) = value.as_u64().and_then(|at| usize::try_from(at).ok()) else {
@@ -364,49 +374,49 @@ impl<'a> Reader<'a> {
                 Ok(Expression::Get(boxed(tuple), name))
             }
             Data::Tuples => {
-                let sets = self.each(args)?;
+                let sets = self.each(arguments)?;
                 Ok(self.tuples(sets))
             }
             Data::Variant => {
-                self.given(opcode, args, 2)?;
-                let tag = self.label(&args[0], opcode)?;
-                let value = self.pure(&args[1])?;
+                self.given(opcode, arguments, 2)?;
+                let tag = self.label(&arguments[0], opcode)?;
+                let value = self.pure(&arguments[1])?;
                 let (tag_name, value_name) = (self.text(TAG), self.text(VALUE));
                 Ok(Expression::Record(vec![
                     (tag_name, Expression::Const(Value::Str(tag))),
                     (value_name, value),
                 ]))
             }
-            Data::Match => self.matched(args),
-            Data::Set => Ok(Expression::SetOf(self.each(args)?)),
-            Data::List => Ok(Expression::SeqOf(self.each(args)?)),
-            Data::Map => self.map_of(args),
+            Data::Match => self.matched(arguments),
+            Data::Set => Ok(Expression::SetOf(self.each(arguments)?)),
+            Data::List => Ok(Expression::SequenceOf(self.each(arguments)?)),
+            Data::Map => self.map_of(arguments),
             Data::In => {
-                self.given(opcode, args, 2)?;
-                self.member(&args[0], &args[1])
+                self.given(opcode, arguments, 2)?;
+                self.member(&arguments[0], &arguments[1])
             }
             Data::Contains => {
-                self.given(opcode, args, 2)?;
-                self.member(&args[1], &args[0])
+                self.given(opcode, arguments, 2)?;
+                self.member(&arguments[1], &arguments[0])
             }
             Data::Subset => {
-                self.given(opcode, args, 2)?;
-                self.subset(&args[0], &args[1])
+                self.given(opcode, arguments, 2)?;
+                self.subset(&arguments[0], &arguments[1])
             }
             Data::UpTo => {
-                self.given(opcode, args, 2)?;
-                self.up_to(&args[0], &args[1])
+                self.given(opcode, arguments, 2)?;
+                self.up_to(&arguments[0], &arguments[1])
             }
-            computed => self.computed(computed, opcode, args),
+            computed => self.computed(computed, opcode, arguments),
         }
     }
 
-    fn computed(&mut self, data: Data, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
+    fn computed(&mut self, data: Data, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
         match data {
             Data::Sweep(sweep, kept_as) => {
-                self.given(opcode, args, 2)?;
-                let source = self.pure(&args[0])?;
-                let lambda = self.lambda(&args[1], 1, opcode)?;
+                self.given(opcode, arguments, 2)?;
+                let source = self.pure(&arguments[0])?;
+                let lambda = self.lambda(&arguments[1], 1, opcode)?;
                 let slot = self.fresh();
                 let body = self.under(lambda, vec![Expression::Local(slot)])?;
                 Ok(Expression::Sweep {
@@ -418,9 +428,9 @@ impl<'a> Reader<'a> {
                 })
             }
             Data::SetMap | Data::MapBy => {
-                self.given(opcode, args, 2)?;
-                let source = self.pure(&args[0])?;
-                let lambda = self.lambda(&args[1], 1, opcode)?;
+                self.given(opcode, arguments, 2)?;
+                let source = self.pure(&arguments[0])?;
+                let lambda = self.lambda(&arguments[1], 1, opcode)?;
                 let carried = self.carried();
                 let image = self.under(lambda, vec![carried.item()])?;
                 let (start, body) = if data == Data::SetMap {
@@ -436,21 +446,21 @@ impl<'a> Reader<'a> {
                 Ok(Self::folded(&carried, source, start, body))
             }
             Data::Fold(kept_as) => {
-                self.given(opcode, args, 3)?;
-                let source = self.pure(&args[0])?;
-                let start = self.pure(&args[1])?;
-                let lambda = self.lambda(&args[2], 2, opcode)?;
+                self.given(opcode, arguments, 3)?;
+                let source = self.pure(&arguments[0])?;
+                let start = self.pure(&arguments[1])?;
+                let lambda = self.lambda(&arguments[2], 2, opcode)?;
                 let carried = self.carried();
                 let body = self.under(lambda, vec![carried.total(), carried.item()])?;
                 let (walked_as, items) = match kept_as {
-                    Shelf::Set => (Shelf::Seq, self.in_tlc_order(source)),
+                    Shelf::Set => (Shelf::Sequence, self.in_tlc_order(source)),
                     _ => (kept_as, source),
                 };
                 Ok(Self::folded_as(walked_as, &carried, items, start, body))
             }
             Data::Flatten => {
-                self.given(opcode, args, 1)?;
-                let source = self.pure(&args[0])?;
+                self.given(opcode, arguments, 1)?;
+                let source = self.pure(&arguments[0])?;
                 let carried = self.carried();
                 let body = apply(
                     Operator::Set(SetOperator::Union),
@@ -459,8 +469,8 @@ impl<'a> Reader<'a> {
                 Ok(Self::folded(&carried, source, empty_set(), body))
             }
             Data::SetToMap => {
-                self.given(opcode, args, 1)?;
-                let source = self.pure(&args[0])?;
+                self.given(opcode, arguments, 1)?;
+                let source = self.pure(&arguments[0])?;
                 let carried = self.carried();
                 let (key, value) = (self.position(1), self.position(2));
                 let body = apply(
@@ -473,20 +483,20 @@ impl<'a> Reader<'a> {
                 );
                 Ok(Self::folded(&carried, source, empty_map(), body))
             }
-            Data::Powerset => self.powerset(opcode, args),
-            Data::Only => self.only(opcode, args),
-            Data::FieldNames => self.field_names(opcode, args),
-            Data::FoldRight => self.fold_right(opcode, args),
+            Data::Powerset => self.powerset(opcode, arguments),
+            Data::Only => self.only(opcode, arguments),
+            Data::FieldNames => self.field_names(opcode, arguments),
+            Data::FoldRight => self.fold_right(opcode, arguments),
             Data::IsFinite => {
-                self.given(opcode, args, 1)?;
-                let source = self.pure(&args[0])?;
+                self.given(opcode, arguments, 1)?;
+                let source = self.pure(&arguments[0])?;
                 Ok(apply(Operator::Equal, vec![source.clone(), source]))
             }
-            Data::SetBy => self.set_by(opcode, args),
+            Data::SetBy => self.set_by(opcode, arguments),
             Data::Indices => {
-                self.given(opcode, args, 1)?;
-                let list = self.pure(&args[0])?;
-                let size = apply(Operator::Seq(SeqOperator::Size), vec![list]);
+                self.given(opcode, arguments, 1)?;
+                let list = self.pure(&arguments[0])?;
+                let size = apply(Operator::Sequence(SequenceOperator::Size), vec![list]);
                 let highest = apply(
                     Operator::Math(Math::Subtract),
                     vec![size, Expression::Const(Value::Int(1))],
@@ -496,18 +506,21 @@ impl<'a> Reader<'a> {
                     vec![Expression::Const(Value::Int(0)), highest],
                 ))
             }
-            _ => self.built(data, opcode, args),
+            _ => self.built(data, opcode, arguments),
         }
     }
 
     fn bound_ends(&mut self, range: &'a Quint) -> Read<Option<([usize; 2], Vec<Expression>)>> {
-        let Quint::App { opcode, args, .. } = range else {
+        let Quint::App {
+            opcode, arguments, ..
+        } = range
+        else {
             return Ok(None);
         };
-        if opcode != "to" || args.len() != 2 {
+        if opcode != "to" || arguments.len() != 2 {
             return Ok(None);
         }
-        let ends = self.each(args)?;
+        let ends = self.each(arguments)?;
         Ok(Some(([self.fresh(), self.fresh()], ends)))
     }
 
@@ -581,14 +594,14 @@ impl<'a> Reader<'a> {
         let chosen = Expression::Choose(
             boxed(counts_up),
             boxed(apply(Operator::Ascending, vec![low, high])),
-            boxed(Expression::SeqOf(Vec::new())),
+            boxed(Expression::SequenceOf(Vec::new())),
         );
         Ok(Self::bound(ends, values, chosen))
     }
 
-    fn powerset(&mut self, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
-        self.given(opcode, args, 1)?;
-        let source = self.pure(&args[0])?;
+    fn powerset(&mut self, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
+        self.given(opcode, arguments, 1)?;
+        let source = self.pure(&arguments[0])?;
         match self.constant(&source)? {
             Some(Value::Set(items))
                 if u32::try_from(items.len()).is_ok_and(|count| count <= MOST_POWERSET_ITEMS) =>
@@ -610,27 +623,30 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn fold_right(&mut self, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
-        self.given(opcode, args, 3)?;
-        let source = self.pure(&args[0])?;
-        let start = self.pure(&args[1])?;
-        let lambda = self.lambda(&args[2], 2, opcode)?;
+    fn fold_right(&mut self, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
+        self.given(opcode, arguments, 3)?;
+        let source = self.pure(&arguments[0])?;
+        let start = self.pure(&arguments[1])?;
+        let lambda = self.lambda(&arguments[2], 2, opcode)?;
         let flipped = self.carried();
         let reversed = apply(
-            Operator::Seq(SeqOperator::Concat),
-            vec![Expression::SeqOf(vec![flipped.item()]), flipped.total()],
+            Operator::Sequence(SequenceOperator::Concat),
+            vec![
+                Expression::SequenceOf(vec![flipped.item()]),
+                flipped.total(),
+            ],
         );
         let backwards = Self::folded_as(
-            Shelf::Seq,
+            Shelf::Sequence,
             &flipped,
             source,
-            Expression::SeqOf(Vec::new()),
+            Expression::SequenceOf(Vec::new()),
             reversed,
         );
         let carried = self.carried();
         let body = self.under(lambda, vec![carried.item(), carried.total()])?;
         Ok(Self::folded_as(
-            Shelf::Seq,
+            Shelf::Sequence,
             &carried,
             backwards,
             start,
@@ -638,9 +654,9 @@ impl<'a> Reader<'a> {
         ))
     }
 
-    fn only(&mut self, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
-        self.given(opcode, args, 1)?;
-        let source = self.pure(&args[0])?;
+    fn only(&mut self, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
+        self.given(opcode, arguments, 1)?;
+        let source = self.pure(&arguments[0])?;
         let slot = self.fresh();
         let carried = self.carried();
         let key = Expression::Const(Value::Int(ONLY_KEY));
@@ -663,15 +679,15 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn field_names(&mut self, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
-        self.given(opcode, args, 1)?;
-        let typed = match &args[0] {
+    fn field_names(&mut self, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
+        self.given(opcode, arguments, 1)?;
+        let typed = match &arguments[0] {
             Quint::Name { id, .. } | Quint::App { id, .. } => self.type_of(*id),
             _ => None,
         };
         let names = match typed.and_then(closed_fields) {
             Some(names) => names.into_iter().map(|name| self.text(name)).collect(),
-            None => self.read_field_names(&args[0])?,
+            None => self.read_field_names(&arguments[0])?,
         };
         Ok(Expression::Const(Value::set(
             names.into_iter().map(Value::Str).collect(),
@@ -705,11 +721,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn set_by(&mut self, opcode: &str, args: &'a [Quint]) -> Read<Expression> {
-        self.given(opcode, args, 3)?;
-        let map = self.pure(&args[0])?;
-        let key = self.pure(&args[1])?;
-        let lambda = self.lambda(&args[2], 1, opcode)?;
+    fn set_by(&mut self, opcode: &str, arguments: &'a [Quint]) -> Read<Expression> {
+        self.given(opcode, arguments, 3)?;
+        let map = self.pure(&arguments[0])?;
+        let key = self.pure(&arguments[1])?;
+        let lambda = self.lambda(&arguments[2], 1, opcode)?;
         let slot = self.fresh();
         let changed = self.under(lambda, vec![Expression::Local(slot)])?;
         let old = apply(
@@ -726,13 +742,13 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn each(&mut self, args: &'a [Quint]) -> Read<Vec<Expression>> {
-        args.iter().map(|each| self.pure(each)).collect()
+    fn each(&mut self, arguments: &'a [Quint]) -> Read<Vec<Expression>> {
+        arguments.iter().map(|each| self.pure(each)).collect()
     }
 
-    fn record(&mut self, args: &'a [Quint], opcode: &str) -> Read<Expression> {
-        let mut fields = Vec::with_capacity(args.len() / 2);
-        for pair in args.chunks(2) {
+    fn record(&mut self, arguments: &'a [Quint], opcode: &str) -> Read<Expression> {
+        let mut fields = Vec::with_capacity(arguments.len() / 2);
+        for pair in arguments.chunks(2) {
             let [name, value] = pair else {
                 return self.refuse("`Rec`", "a field without a value");
             };
@@ -779,10 +795,10 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn map_of(&mut self, args: &'a [Quint]) -> Read<Expression> {
+    fn map_of(&mut self, arguments: &'a [Quint]) -> Read<Expression> {
         let (key, value) = (self.position(1), self.position(2));
-        let mut entries = Vec::with_capacity(args.len());
-        for pair in self.each(args)? {
+        let mut entries = Vec::with_capacity(arguments.len());
+        for pair in self.each(arguments)? {
             let entry = match pair {
                 Expression::Record(fields) if fields.len() == 2 => {
                     let mut parts = fields.into_iter().map(|(_, part)| part);
@@ -801,8 +817,8 @@ impl<'a> Reader<'a> {
         Ok(Expression::MapOf(entries))
     }
 
-    fn matched(&mut self, args: &'a [Quint]) -> Read<Expression> {
-        let Some((subject, cases)) = args.split_first() else {
+    fn matched(&mut self, arguments: &'a [Quint]) -> Read<Expression> {
+        let Some((subject, cases)) = arguments.split_first() else {
             return self.refuse("`match`", "a `match` without a value");
         };
         let subject = self.pure(subject)?;

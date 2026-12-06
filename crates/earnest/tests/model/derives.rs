@@ -1,5 +1,5 @@
 use crate::Guest::{self, Ann, Bob, Cy};
-use earnest::model::{Domain, Lock, Map, Model, Queue, Request, Retry, Seq, Set, Timer};
+use earnest::model::{Domain, Lock, Map, Model, Queue, Request, Retry, Sequence, Set, Timer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 struct Seat {
@@ -28,7 +28,7 @@ struct Hall {
 struct Workshop {
     inside: Set<Guest>,
     stock: Map<Guest, bool>,
-    trail: Seq<Guest, 2>,
+    trail: Sequence<Guest, 2>,
     inbox: Queue<Guest, 2>,
     tray: Lock,
     job: Lock<Guest>,
@@ -50,8 +50,8 @@ struct Settled {
     seat: Seat,
     #[initial(Set::of([Ann, Cy]))]
     inside: Set<Guest>,
-    #[initial(Seq::of([Bob]))]
-    trail: Seq<Guest, 2>,
+    #[initial(Sequence::of([Bob]))]
+    trail: Sequence<Guest, 2>,
     #[initial(Map::of([(Ann, true)]))]
     stock: Map<Guest, bool>,
     #[initial(Timer::default().start())]
@@ -193,7 +193,7 @@ fn every_kind_of_field_takes_an_initial_value() {
             aisle: true,
         },
         inside: Set::of([Ann, Cy]),
-        trail: Seq::of([Bob]),
+        trail: Sequence::of([Bob]),
         stock: Map::of([(Ann, true)]),
         timer: Timer::default().start(),
     };

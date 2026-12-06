@@ -77,7 +77,7 @@ pub(crate) enum Shape {
         key: Arc<Keys>,
         value: Box<Layout>,
     },
-    Seq {
+    Sequence {
         item: Box<Layout>,
         most: usize,
         length_bits: u32,
@@ -213,13 +213,13 @@ impl Layout {
                     bits,
                 )
             }
-            Domain::Seq { item, max } => {
+            Domain::Sequence { item, max } => {
                 let item = Self::shaped(item)?;
                 let length_bits = bits_for(u128::try_from(*max).ok()?.checked_add(1)?);
                 let items = item.bits.checked_mul(u32::try_from(*max).ok()?)?;
                 let bits = items.checked_add(length_bits)?;
                 (
-                    Shape::Seq {
+                    Shape::Sequence {
                         item: Box::new(item),
                         most: *max,
                         length_bits,
@@ -306,12 +306,12 @@ impl Layout {
                 }
             }
             (
-                Shape::Seq {
+                Shape::Sequence {
                     item,
                     most,
                     length_bits,
                 },
-                Value::Seq(found),
+                Value::Sequence(found),
             ) => {
                 if found.len() > *most {
                     return false;
@@ -388,7 +388,7 @@ impl Layout {
                 }
                 Value::Map(Arc::new(entries))
             }
-            Shape::Seq {
+            Shape::Sequence {
                 item, length_bits, ..
             } => {
                 let length = read_bits(row, at, *length_bits);
@@ -398,7 +398,7 @@ impl Layout {
                     items.push(item.decode(row, place));
                     place += item.bits;
                 }
-                Value::Seq(Arc::new(items))
+                Value::Sequence(Arc::new(items))
             }
         }
     }
@@ -431,21 +431,21 @@ mod tests {
         vec![
             proc.clone(),
             Domain::Map(Box::new(pick.clone()), Box::new(proc)),
-            Domain::Seq {
+            Domain::Sequence {
                 item: Box::new(Domain::Optional(Box::new(pick.clone()))),
                 max: 3,
             },
             Domain::Set(Box::new(Domain::Optional(Box::new(pick.clone())))),
             Domain::Map(
                 Box::new(Domain::Int { low: 0, high: 2 }),
-                Box::new(Domain::Seq {
+                Box::new(Domain::Sequence {
                     item: Box::new(Domain::Bool),
                     max: 2,
                 }),
             ),
             Domain::Map(
                 Box::new(pick),
-                Box::new(Domain::Seq {
+                Box::new(Domain::Sequence {
                     item: Box::new(Domain::Int { low: 0, high: 1000 }),
                     max: 4,
                 }),
@@ -462,7 +462,7 @@ mod tests {
             .iter()
             .map(|name| Value::Str(symbols.intern(name)))
             .collect();
-        let numbers = |all: &[i64]| Value::seq(all.iter().copied().map(Value::Int).collect());
+        let numbers = |all: &[i64]| Value::sequence(all.iter().copied().map(Value::Int).collect());
         let mut samples = vec![Value::map(std::collections::BTreeMap::new())];
         for (at, name) in names.iter().enumerate() {
             let lengths = [&[][..], &[1000], &[0, 999, 7], &[5, 6, 7, 8]];
@@ -522,14 +522,14 @@ mod tests {
 
     #[test]
     fn a_value_outside_the_domain_is_not_written() {
-        let flat = Layout::of(&Domain::Seq {
+        let flat = Layout::of(&Domain::Sequence {
             item: Box::new(Domain::Int { low: 0, high: 2 }),
             max: 2,
         })
         .expect("fits");
         let mut row = vec![0; 1];
-        assert!(!flat.encode(&Value::seq(vec![Value::Int(3)]), &mut row, 0));
-        assert!(!flat.encode(&Value::seq(vec![Value::Int(0); 3]), &mut row, 0));
+        assert!(!flat.encode(&Value::sequence(vec![Value::Int(3)]), &mut row, 0));
+        assert!(!flat.encode(&Value::sequence(vec![Value::Int(0); 3]), &mut row, 0));
         assert!(!flat.encode(&Value::Int(0), &mut row, 0));
     }
 

@@ -55,7 +55,7 @@ fn collections_print_as_the_report_shows_them() {
     let second = text(&mut symbols, "b");
     let set = Value::set(BTreeSet::from([second.clone(), first.clone()]));
     assert_eq!(symbols.show(&set), "{\"a\", \"b\"}");
-    let sequence = Value::seq(vec![second.clone(), first.clone()]);
+    let sequence = Value::sequence(vec![second.clone(), first.clone()]);
     assert_eq!(symbols.show(&sequence), "[\"b\", \"a\"]");
     let map = Value::map(BTreeMap::from([
         (first.clone(), Value::Int(1)),
@@ -73,7 +73,7 @@ fn collections_print_as_the_report_shows_them() {
 fn empty_collections_print_their_brackets() {
     let symbols = Symbols::default();
     assert_eq!(symbols.show(&Value::set(BTreeSet::new())), "{}");
-    assert_eq!(symbols.show(&Value::seq(Vec::new())), "[]");
+    assert_eq!(symbols.show(&Value::sequence(Vec::new())), "[]");
     assert_eq!(symbols.show(&Value::map(BTreeMap::new())), "{}");
     assert_eq!(symbols.show(&Value::record(Vec::new())), "{}");
 }
@@ -85,7 +85,10 @@ fn a_label_drops_the_quotes_of_a_text_value_only_at_the_top() {
     assert_eq!(symbols.plain(&adding), "Adding");
     assert_eq!(symbols.plain(&Value::Int(2)), "2");
     assert_eq!(symbols.plain(&Value::Null), "null");
-    assert_eq!(symbols.plain(&Value::seq(vec![adding])), "[\"Adding\"]");
+    assert_eq!(
+        symbols.plain(&Value::sequence(vec![adding])),
+        "[\"Adding\"]"
+    );
 }
 
 #[test]
@@ -99,7 +102,7 @@ fn values_become_the_json_the_output_documents() {
     assert_eq!(symbols.json(&Value::Null), json!(null));
     let set = Value::set(BTreeSet::from([first.clone(), second.clone()]));
     assert_eq!(symbols.json(&set), json!(["a", "b"]));
-    let sequence = Value::seq(vec![second.clone(), first.clone()]);
+    let sequence = Value::sequence(vec![second.clone(), first.clone()]);
     assert_eq!(symbols.json(&sequence), json!(["b", "a"]));
     let map = Value::map(BTreeMap::from([
         (first.clone(), Value::Int(1)),
@@ -153,8 +156,8 @@ fn one_text_with_a_quote_and_a_comma_does_not_print_as_two_texts() {
     let one = text(&mut symbols, "a\", \"b");
     let first = text(&mut symbols, "a");
     let second = text(&mut symbols, "b");
-    let single = Value::seq(vec![one]);
-    let pair = Value::seq(vec![first, second]);
+    let single = Value::sequence(vec![one]);
+    let pair = Value::sequence(vec![first, second]);
     assert_eq!(symbols.show(&single), r#"["a\", \"b"]"#);
     assert_eq!(symbols.show(&pair), r#"["a", "b"]"#);
 }

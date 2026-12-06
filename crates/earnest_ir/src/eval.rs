@@ -1,5 +1,5 @@
 use crate::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{BigInt, IntType, MOST_SAFE_INTEGER, Notation, Symbol, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,7 +84,9 @@ impl Fault {
                 "takes a division with a negative number or a divisor below 1".to_owned()
             }
             Self::ByZero => "takes a division or a remainder by zero".to_owned(),
-            Self::Outside(ty) => format!("computes a number outside `{}`", ty.name()),
+            Self::Outside(value_type) => {
+                format!("computes a number outside `{}`", value_type.name())
+            }
             Self::Missing => "reads a key, a position or a case that is not there".to_owned(),
             Self::Undefined => {
                 "computes a power or a run of numbers that is not defined".to_owned()
@@ -474,7 +476,7 @@ pub fn eval(expression: &Expression, frame: &mut Frame<'_>) -> Result<Value, Fau
             Ok(changed(fields, named(changes, frame, eval)?))
         }
         Expression::SetOf(items) => Ok(Value::set(each(items, frame, eval)?.into_iter().collect())),
-        Expression::SeqOf(items) => Ok(Value::seq(each(items, frame, eval)?)),
+        Expression::SequenceOf(items) => Ok(Value::sequence(each(items, frame, eval)?)),
         Expression::MapOf(entries) => mapped(entries, frame, eval),
         Expression::Sweep {
             sweep,
@@ -532,7 +534,9 @@ impl<B> Folding<'_, B> {
     ) -> Evaluated {
         match (self.shelf, collection) {
             (Shelf::Set, Value::Set(items)) => self.through(items.iter(), first, frame, step),
-            (Shelf::Seq, Value::Seq(items)) => self.through(items.iter(), first, frame, step),
+            (Shelf::Sequence, Value::Sequence(items)) => {
+                self.through(items.iter(), first, frame, step)
+            }
             (_, other) => Err(wrong_or_null(other)),
         }
     }
@@ -644,7 +648,7 @@ impl<B> Test<'_, B> {
     ) -> Evaluated {
         match collection {
             Value::Set(items) => self.through(items.iter(), frame, judge),
-            Value::Seq(items) => self.through(items.iter(), frame, judge),
+            Value::Sequence(items) => self.through(items.iter(), frame, judge),
             other => Err(wrong_or_null(other)),
         }
     }
@@ -677,7 +681,7 @@ impl<B> Test<'_, B> {
             (Sweep::Every, _) => Value::Bool(true),
             (Sweep::Some, _) => Value::Bool(false),
             (Sweep::Filter, Shelf::Set) => Value::set(kept.into_iter().collect()),
-            (Sweep::Filter, Shelf::Seq) => Value::seq(kept),
+            (Sweep::Filter, Shelf::Sequence) => Value::sequence(kept),
         }
     }
 }
@@ -717,8 +721,8 @@ pub(crate) fn applied<T>(
         }
         Operator::Safe if is_safe(as_int(&first)?) => Ok(first),
         Operator::Safe => Err(Fault::Overflow),
-        Operator::Fit(ty) if ty.holds(as_int(&first)?) => Ok(first),
-        Operator::Fit(ty) => Err(Fault::Outside(ty)),
+        Operator::Fit(value_type) if value_type.holds(as_int(&first)?) => Ok(first),
+        Operator::Fit(value_type) => Err(Fault::Outside(value_type)),
         Operator::Equal => Ok(Value::Bool(first == second.ok_or(Fault::WrongKind)?)),
         Operator::Differ => Ok(Value::Bool(first != second.ok_or(Fault::WrongKind)?)),
         Operator::Order(order) => int_pair(&first, second.as_ref())
@@ -734,7 +738,9 @@ pub(crate) fn applied<T>(
         }
         Operator::Set(set_operator) => on_set(set_operator, first, second),
         Operator::Map(map_operator) => on_map(map_operator, first, second, third),
-        Operator::Seq(seq_operator) => on_seq(seq_operator, first, second, third),
+        Operator::Sequence(sequence_operator) => {
+            on_sequence(sequence_operator, first, second, third)
+        }
         Operator::Power => {
             let answer =
                 int_pair(&first, second.as_ref()).and_then(|(base, power)| raised(base, power));
@@ -755,12 +761,12 @@ pub(crate) fn applied<T>(
                     return Err(Fault::Undefined);
                 }
                 narrow(low, high)?;
-                Ok(Value::seq((low..high).map(Value::Int).collect()))
+                Ok(Value::sequence((low..high).map(Value::Int).collect()))
             })
             .or_else(|fault| beyond(operator, (&first, second.as_ref()), fault, frame)),
         Operator::InTlcOrder => {
             let tuple_items: Vec<Symbol> = match &second {
-                Some(Value::Seq(items)) => items
+                Some(Value::Sequence(items)) => items
                     .iter()
                     .filter_map(|item| match item {
                         Value::Str(name) => Some(*name),
@@ -769,7 +775,7 @@ pub(crate) fn applied<T>(
                     .collect(),
                 _ => Vec::new(),
             };
-            Ok(Value::seq(crate::tlc_order::listed(
+            Ok(Value::sequence(crate::tlc_order::listed(
                 set_in(&first)?,
                 &tuple_items,
             )))
@@ -825,7 +831,7 @@ fn beyond(
             if low > high {
                 return Err(Fault::Undefined);
             }
-            Ok(Value::seq(whole_range(low, &high)?.collect()))
+            Ok(Value::sequence(whole_range(low, &high)?.collect()))
         }
         _ => Err(fault),
     }
@@ -849,7 +855,7 @@ fn ordered(order: Order, found: std::cmp::Ordering) -> bool {
 
 fn bound_fault(operator: Operator) -> Fault {
     match operator {
-        Operator::Fit(ty) => Fault::Outside(ty),
+        Operator::Fit(value_type) => Fault::Outside(value_type),
         _ => Fault::Overflow,
     }
 }
@@ -954,8 +960,8 @@ fn map_in(value: &Value) -> Result<&BTreeMap<Value, Value>, Fault> {
     Ok(shared)
 }
 
-fn seq_in(value: &Value) -> Result<&[Value], Fault> {
-    let Value::Seq(shared) = value else {
+fn sequence_in(value: &Value) -> Result<&[Value], Fault> {
+    let Value::Sequence(shared) = value else {
         return Err(wrong_or_null(value));
     };
     Ok(shared)
@@ -975,8 +981,8 @@ fn as_map(value: Value) -> Result<BTreeMap<Value, Value>, Fault> {
     Ok(Arc::unwrap_or_clone(shared))
 }
 
-fn as_seq(value: Value) -> Result<Vec<Value>, Fault> {
-    let Value::Seq(shared) = value else {
+fn as_sequence(value: Value) -> Result<Vec<Value>, Fault> {
+    let Value::Sequence(shared) = value else {
         return Err(wrong_or_null(&value));
     };
     Ok(Arc::unwrap_or_clone(shared))
@@ -1020,14 +1026,14 @@ pub(crate) fn arithmetic(math: Math, left: i64, right: i64) -> Result<i64, Fault
             return Err(Fault::ByZero);
         }
         Math::TruncatedDivide => left.checked_div(right),
-        Math::TruncatedRemainder(ty) => {
-            if let Some(ty) = ty
+        Math::TruncatedRemainder(value_type) => {
+            if let Some(value_type) = value_type
                 && right == -1
                 && left
                     .checked_neg()
-                    .is_some_and(|quotient| quotient > ty.highest())
+                    .is_some_and(|quotient| quotient > value_type.highest())
             {
-                return Err(Fault::Outside(ty));
+                return Err(Fault::Outside(value_type));
             }
             left.checked_rem(right)
         }
@@ -1152,52 +1158,52 @@ fn position_in(items: &[Value], position: &Value) -> Result<usize, Fault> {
         .ok_or(Fault::Missing)
 }
 
-fn on_seq(
-    operator: SeqOperator,
+fn on_sequence(
+    operator: SequenceOperator,
     first: Value,
     second: Option<Value>,
     third: Option<Value>,
 ) -> Evaluated {
-    let items = seq_in(&first)?;
+    let items = sequence_in(&first)?;
     match operator {
-        SeqOperator::Size => size_of(items.len()),
-        SeqOperator::First => Ok(items.first().cloned().unwrap_or(Value::Null)),
-        SeqOperator::Last => Ok(items.last().cloned().unwrap_or(Value::Null)),
-        SeqOperator::Pop => {
-            let mut items = as_seq(first)?;
+        SequenceOperator::Size => size_of(items.len()),
+        SequenceOperator::First => Ok(items.first().cloned().unwrap_or(Value::Null)),
+        SequenceOperator::Last => Ok(items.last().cloned().unwrap_or(Value::Null)),
+        SequenceOperator::Pop => {
+            let mut items = as_sequence(first)?;
             items.pop();
-            Ok(Value::seq(items))
+            Ok(Value::sequence(items))
         }
-        SeqOperator::Get => {
+        SequenceOperator::Get => {
             let position = as_position(&needed(second)?)?;
             let found = usize::try_from(position)
                 .ok()
                 .and_then(|index| items.get(index));
             Ok(found.cloned().unwrap_or(Value::Null))
         }
-        SeqOperator::Push => {
+        SequenceOperator::Push => {
             let item = needed(second)?;
-            let mut items = as_seq(first)?;
+            let mut items = as_sequence(first)?;
             items.push(item);
-            Ok(Value::seq(items))
+            Ok(Value::sequence(items))
         }
-        SeqOperator::Includes => Ok(Value::Bool(items.contains(&needed(second)?))),
-        SeqOperator::Nth => {
+        SequenceOperator::Includes => Ok(Value::Bool(items.contains(&needed(second)?))),
+        SequenceOperator::Nth => {
             let index = position_in(items, &needed(second)?)?;
             items.get(index).cloned().ok_or(Fault::Missing)
         }
-        SeqOperator::Head => items.first().cloned().ok_or(Fault::Missing),
-        SeqOperator::Tail if items.is_empty() => Err(Fault::Missing),
-        SeqOperator::Shift | SeqOperator::Tail => {
-            Ok(Value::seq(items.iter().skip(1).cloned().collect()))
+        SequenceOperator::Head => items.first().cloned().ok_or(Fault::Missing),
+        SequenceOperator::Tail if items.is_empty() => Err(Fault::Missing),
+        SequenceOperator::Shift | SequenceOperator::Tail => {
+            Ok(Value::sequence(items.iter().skip(1).cloned().collect()))
         }
-        SeqOperator::Concat => {
+        SequenceOperator::Concat => {
             let other = needed(second)?;
-            let mut items = as_seq(first)?;
-            items.extend(seq_in(&other)?.iter().cloned());
-            Ok(Value::seq(items))
+            let mut items = as_sequence(first)?;
+            items.extend(sequence_in(&other)?.iter().cloned());
+            Ok(Value::sequence(items))
         }
-        SeqOperator::Slice => {
+        SequenceOperator::Slice => {
             let from = as_position(&needed(second)?)?;
             let to = as_position(&needed(third)?)?;
             let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
@@ -1205,17 +1211,17 @@ fn on_seq(
             };
             items
                 .get(from..to)
-                .map(|part| Value::seq(part.to_vec()))
+                .map(|part| Value::sequence(part.to_vec()))
                 .ok_or(Fault::Missing)
         }
-        SeqOperator::ReplaceAt => {
+        SequenceOperator::ReplaceAt => {
             let index = position_in(items, &needed(second)?)?;
             let item = needed(third)?;
-            let mut items = as_seq(first)?;
+            let mut items = as_sequence(first)?;
             if let Some(place) = items.get_mut(index) {
                 *place = item;
             }
-            Ok(Value::seq(items))
+            Ok(Value::sequence(items))
         }
     }
 }

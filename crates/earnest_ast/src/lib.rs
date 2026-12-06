@@ -160,8 +160,8 @@ pub enum TermKind {
     },
     /// `m.setOf(a, b)` or `Set::of([a, b])`.
     SetOf(Vec<Term>),
-    /// `m.seqOf(a, b)` or `Seq::of([a, b])`.
-    SeqOf(Vec<Term>),
+    /// `m.sequenceOf(a, b)` or `Sequence::of([a, b])`.
+    SequenceOf(Vec<Term>),
     /// `m.mapOf([k, v])` or `Map::of([(k, v)])`, as key and value pairs.
     MapOf(Vec<(Term, Term)>),
     /// A function passed to `every`, `some`, `filter` or `is_some_and`. Anywhere else it is
@@ -225,10 +225,10 @@ pub enum TermKind {
     /// its own result; anywhere else it is refused, because the state is not a value.
     Updates(Box<Term>),
     /// `u8::from(value)` in Rust: a boolean as 0 or 1, or a number of a narrower type as the
-    /// number itself, in the integer type `ty`.
+    /// number itself, in the integer type `value_type`.
     Convert {
         /// The integer type the conversion gives.
-        ty: IntType,
+        value_type: IntType,
         /// The boolean or the number converted.
         value: Box<Term>,
     },
@@ -324,7 +324,7 @@ pub enum ShapeKind {
         high: i64,
         /// The integer type the file gives the number, which every result computed from it
         /// must stay inside. `None` in TypeScript.
-        ty: Option<IntType>,
+        value_type: Option<IntType>,
     },
     /// `m.enum([...])`, `m.oneOf([...])`, a Rust enum, or in Rust a number or a `&'static str`
     /// listed with `#[one_of(...)]`. Each choice is a [`TermKind::Text`], a
@@ -344,8 +344,8 @@ pub enum ShapeKind {
     Set(Box<Shape>),
     /// `m.map(K, V)` or `Map<K, V>`, as the key's shape then the value's.
     Map(Box<Shape>, Box<Shape>),
-    /// `m.seq(T, { max })` or `Seq<T, MAX>`.
-    Seq {
+    /// `m.sequence(T, { max })` or `Sequence<T, MAX>`.
+    Sequence {
         /// The shape of each item.
         item: Box<Shape>,
         /// The most items the sequence holds before the state is out of range.

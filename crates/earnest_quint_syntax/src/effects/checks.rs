@@ -125,17 +125,17 @@ fn by_kind(found: &mut Vec<(Kind, Vec<Entity>)>, kind: Kind) -> &mut Vec<Entity>
     &mut found[index].1
 }
 
-fn param_entities(params: &[Effect]) -> Vec<(Kind, Vec<Entity>)> {
+fn parameter_entities(parameters: &[Effect]) -> Vec<(Kind, Vec<Entity>)> {
     let mut found: Vec<(Kind, Vec<Entity>)> = Vec::new();
-    for param in params {
-        match param {
+    for parameter in parameters {
+        match parameter {
             Effect::Concrete(components) => {
                 for component in components {
                     concat_entity(by_kind(&mut found, component.kind), &component.entity);
                 }
             }
             Effect::Arrow(inner, result) => {
-                for (kind, entities) in param_entities(inner) {
+                for (kind, entities) in parameter_entities(inner) {
                     let list = by_kind(&mut found, kind);
                     for entity in &entities {
                         concat_entity(list, entity);
@@ -153,14 +153,14 @@ fn param_entities(params: &[Effect]) -> Vec<(Kind, Vec<Entity>)> {
     found
 }
 
-fn added_entities(params: &[Entity], result: &Entity) -> Vec<Entity> {
+fn added_entities(parameters: &[Entity], result: &Entity) -> Vec<Entity> {
     match result {
         Entity::Union(entities) => entities
             .iter()
-            .flat_map(|entity| added_entities(params, entity))
+            .flat_map(|entity| added_entities(parameters, entity))
             .collect(),
         Entity::Concrete(variables) if variables.is_empty() => Vec::new(),
-        Entity::Variable(_) if params.contains(result) => Vec::new(),
+        Entity::Variable(_) if parameters.contains(result) => Vec::new(),
         Entity::Concrete(_) | Entity::Variable(_) => vec![result.clone()],
     }
 }
@@ -193,11 +193,11 @@ fn mode_for_effect(scheme: &Scheme, annotated: &str) -> Result<(String, String),
                 format!("{} variables {}", description(kind), joined(&entities)),
             ))
         }
-        Effect::Arrow(params, result) => {
-            let parameters = format!(
+        Effect::Arrow(parameters, result) => {
+            let parameter_count = format!(
                 "has {} parameter{}",
-                params.len(),
-                if params.len() > 1 { "s" } else { "" }
+                parameters.len(),
+                if parameters.len() > 1 { "s" } else { "" }
             );
             let components = match &**result {
                 Effect::Arrow(..) => {
@@ -206,15 +206,15 @@ fn mode_for_effect(scheme: &Scheme, annotated: &str) -> Result<(String, String),
                         effect_text(&scheme.effect)
                     )));
                 }
-                Effect::Variable(_) => return Ok(("puredef".to_owned(), parameters)),
+                Effect::Variable(_) => return Ok(("puredef".to_owned(), parameter_count)),
                 Effect::Concrete(components) => components,
             };
-            let mut from_params = param_entities(params);
+            let mut from_parameters = parameter_entities(parameters);
             let mut added: Vec<(Kind, Vec<Entity>)> = Vec::new();
             for component in components {
-                let mut entities = by_kind(&mut from_params, component.kind).clone();
+                let mut entities = by_kind(&mut from_parameters, component.kind).clone();
                 if component.kind == Kind::Temporal {
-                    entities.extend(by_kind(&mut from_params, Kind::Update).iter().cloned());
+                    entities.extend(by_kind(&mut from_parameters, Kind::Update).iter().cloned());
                 }
                 *by_kind(&mut added, component.kind) = added_entities(&entities, &component.entity);
             }
@@ -224,10 +224,10 @@ fn mode_for_effect(scheme: &Scheme, annotated: &str) -> Result<(String, String),
                 })
             });
             if annotated == "val" && kind.is_none_or(|kind| kind == Kind::Read) {
-                return Ok(("def".to_owned(), parameters));
+                return Ok(("def".to_owned(), parameter_count));
             }
             let Some(kind) = kind else {
-                return Ok(("puredef".to_owned(), parameters));
+                return Ok(("puredef".to_owned(), parameter_count));
             };
             let entities: Vec<&Entity> = by_kind(&mut added, kind).iter().collect();
             Ok((
@@ -465,9 +465,9 @@ impl UpdatesChecker {
                     }
                 }
             }
-            Effect::Arrow(params, result) => {
-                for param in params {
-                    self.walk(param);
+            Effect::Arrow(parameters, result) => {
+                for parameter in parameters {
+                    self.walk(parameter);
                 }
                 self.walk(result);
             }

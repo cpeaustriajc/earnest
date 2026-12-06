@@ -197,8 +197,8 @@ fn take_role(attributes: &mut Vec<Attribute>) -> syn::Result<Option<Role>> {
 }
 
 fn gives_self(signature: &syn::Signature) -> bool {
-    matches!(&signature.output, syn::ReturnType::Type(_, ty)
-        if matches!(ty.as_ref(), syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("Self")))
+    matches!(&signature.output, syn::ReturnType::Type(_, value_type)
+        if matches!(value_type.as_ref(), syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("Self")))
 }
 
 fn takes_self(method: &ImplItemFn) -> bool {
@@ -236,8 +236,8 @@ fn eventually_of(method: &ImplItemFn, role: &Role) -> TokenStream {
 }
 
 fn gives_bool(signature: &syn::Signature) -> bool {
-    matches!(&signature.output, syn::ReturnType::Type(_, ty)
-        if matches!(ty.as_ref(), syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("bool")))
+    matches!(&signature.output, syn::ReturnType::Type(_, value_type)
+        if matches!(value_type.as_ref(), syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("bool")))
 }
 
 fn witness_of(method: &ImplItemFn, role: &Role) -> TokenStream {

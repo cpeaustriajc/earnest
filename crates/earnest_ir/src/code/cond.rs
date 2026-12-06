@@ -1,6 +1,6 @@
 use super::number::{Operand, Stop, int_at, pair};
+use super::prepared_value::{Binding, Place, PreparedValue};
 use super::shared::Shared;
-use super::val::{Binding, Place, Val};
 use crate::eval::{as_bool, compare};
 use crate::{Expression, Fault, Frame, Operator, Order};
 use earnest_value::Value;
@@ -56,14 +56,14 @@ pub(super) enum Cond {
         wanted: Wanted,
     },
     Alike(Box<(Place, Place)>, Wanted),
-    Same(Box<(Val, Val)>, Wanted),
+    Same(Box<(PreparedValue, PreparedValue)>, Wanted),
     Read(Place),
     Not(Box<Self>),
     All(Box<[Self]>),
     Any(Box<[Self]>),
     Choose(Box<(Self, Self, Self)>),
     Bind(Box<Binding<Self>>),
-    Value(Box<Val>),
+    Value(Box<PreparedValue>),
 }
 
 impl Cond {
@@ -80,7 +80,7 @@ impl Cond {
             ))),
             _ => match Place::of(expression) {
                 Some(place) => Self::Read(place),
-                None => Self::Value(Box::new(Val::of(expression, shared))),
+                None => Self::Value(Box::new(PreparedValue::of(expression, shared))),
             },
         }
     }
@@ -147,7 +147,10 @@ impl Cond {
             },
             (Some(first), Some(second), _, _) => Self::Alike(Box::new((first, second)), wanted),
             _ => Self::Same(
-                Box::new((Val::of(left, shared), Val::of(right, shared))),
+                Box::new((
+                    PreparedValue::of(left, shared),
+                    PreparedValue::of(right, shared),
+                )),
                 wanted,
             ),
         }

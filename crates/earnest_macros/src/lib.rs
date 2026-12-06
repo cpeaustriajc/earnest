@@ -29,7 +29,7 @@ fn finish(expanded: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
 /// are every combination of the fields' values. The type must also be `Clone`.
 ///
 /// `earnest verify` refuses a few types this derive accepts, because it can't read them as
-/// Rust runs them: an `Option` as the value of a `Map` or the item of a `Seq` or a `Queue`,
+/// Rust runs them: an `Option` as the value of a `Map` or the item of a `Sequence` or a `Queue`,
 /// where `get`, `first`, `last` and `head` give `Some(None)`; a `Lock<Owner>` held the same
 /// way; `Option<Option<T>>`; and a range that reaches outside its integer type.
 #[proc_macro_derive(Domain, attributes(range, one_of))]
@@ -54,7 +54,7 @@ pub fn derive_domain(input: TokenStream) -> TokenStream {
 /// `Clone`.
 ///
 /// `earnest verify` refuses a few field types this derive accepts, because it can't read
-/// them as Rust runs them: `Map<K, Option<V>>`, `Seq<Option<T>, MAX>` and
+/// them as Rust runs them: `Map<K, Option<V>>`, `Sequence<Option<T>, MAX>` and
 /// `Queue<Option<T>, CAPACITY>`, where `get`, `first`, `last` and `head` give `Some(None)`,
 /// which the checker can't tell from `None`; a `Lock<Owner>` held the same way;
 /// `Option<Option<T>>` and `Lock<Option<T>>`; and a range that reaches outside its integer

@@ -1,4 +1,4 @@
-use earnest::model::{Domain, Map, Model, Seq, Set, model, require};
+use earnest::model::{Domain, Map, Model, Sequence, Set, model, require};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 enum Tone {
@@ -37,12 +37,12 @@ struct Shapes {
     #[initial(Set::of([Set::of([2]), Set::of([1, 3]), Set::of([1, 2]), Set::of([])]))]
     groups: Set<Set<u8>>,
     #[initial(Set::of([
-        Seq::of([Tone::Mid]),
-        Seq::of([Tone::Low, Tone::Mid]),
-        Seq::of([Tone::Low]),
-        Seq::of([]),
+        Sequence::of([Tone::Mid]),
+        Sequence::of([Tone::Low, Tone::Mid]),
+        Sequence::of([Tone::Low]),
+        Sequence::of([]),
     ]))]
-    lines: Set<Seq<Tone, 2>>,
+    lines: Set<Sequence<Tone, 2>>,
     #[range(0, 3)]
     #[initial(Set::of([
         Map::of([(Tone::Mid, 1)]),

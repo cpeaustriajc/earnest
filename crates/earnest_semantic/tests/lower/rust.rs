@@ -1,8 +1,8 @@
 use crate::build::{
     binary, bind, boolean, call, declared, draft, equal, field, helper, helper_call, int, lambda,
     lock_shape, lowered, map_shape, method, method_call, name, negate, null, one_of, optional,
-    queue_shape, range, record, refused, rule, rust, seq_of, seq_shape, set_of, set_shape,
-    starting, the_problem, typed_range, verdict_of, whole, with_rule, wrap, yes,
+    queue_shape, range, record, refused, rule, rust, sequence_of, sequence_shape, set_of,
+    set_shape, starting, the_problem, typed_range, verdict_of, whole, with_rule, wrap, yes,
 };
 use earnest_ast::{Binary, Draft, Shape, Term};
 use earnest_ir::Fault;
@@ -18,7 +18,7 @@ fn fields_with(number: fn(IntType, i64, i64) -> Shape) -> Vec<(&'static str, Sha
             "maybe",
             starting(optional(number(IntType::U8, 0, 3)), int(2)),
         ),
-        ("items", seq_shape(boolean(), 2)),
+        ("items", sequence_shape(boolean(), 2)),
         ("on", starting(boolean(), yes())),
     ]
 }
@@ -42,8 +42,8 @@ fn refused_in_rust(condition: Term) -> String {
     the_problem(&rust(with_rule(fields(), condition))).feature
 }
 
-fn outside(ty: IntType) -> Result<bool, Fault> {
-    Err(Fault::Outside(ty))
+fn outside(value_type: IntType) -> Result<bool, Fault> {
+    Err(Fault::Outside(value_type))
 }
 
 fn less(left: Term, right: Term) -> Term {
@@ -362,7 +362,7 @@ fn an_optional_value_in_a_map_a_sequence_or_a_queue_is_refused_in_rust_only() {
         "an optional value as a map value"
     );
     assert_eq!(
-        refused_shape(&rust(declaring(seq_shape(maybe(), 1)))),
+        refused_shape(&rust(declaring(sequence_shape(maybe(), 1)))),
         "an optional value as a sequence item"
     );
     assert_eq!(
@@ -371,7 +371,7 @@ fn an_optional_value_in_a_map_a_sequence_or_a_queue_is_refused_in_rust_only() {
     );
     for kept in [
         map_shape(keys(), maybe()),
-        seq_shape(maybe(), 1),
+        sequence_shape(maybe(), 1),
         queue_shape(maybe(), 1),
     ] {
         assert_eq!(
@@ -400,7 +400,7 @@ fn a_lock_with_an_owner_in_a_map_a_sequence_or_a_queue_is_refused_in_both_langua
             "a lock with an owner as a map value"
         );
         assert_eq!(
-            refused_shape(&language(declaring(seq_shape(owned(), 1)))),
+            refused_shape(&language(declaring(sequence_shape(owned(), 1)))),
             "a lock with an owner as a sequence item"
         );
         assert_eq!(
@@ -426,7 +426,7 @@ fn a_lock_with_an_owner_in_a_map_a_sequence_or_a_queue_is_refused_in_both_langua
 
 #[test]
 fn an_optional_read_from_a_written_collection_of_optionals_is_refused_in_rust_only() {
-    let gaps = || seq_of(vec![null(), wrap(yes())]);
+    let gaps = || sequence_of(vec![null(), wrap(yes())]);
     let first_is_absent = || equal(call(gaps(), "first", Vec::new()), null());
     assert_eq!(
         refused_in_rust(first_is_absent()),

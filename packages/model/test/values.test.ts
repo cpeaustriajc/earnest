@@ -56,7 +56,7 @@ test("two sets with the same members are the same value", () => {
   expect(m.setOf<string>("a").add("b")).toBe(m.setOf("a", "b"));
   expect(m.setOf<string>("a", "b").delete("b")).toBe(m.setOf("a"));
   expect(m.setOf("a")).not.toBe(m.setOf("b"));
-  expect(m.setOf("a")).not.toBe(m.seqOf("a"));
+  expect(m.setOf("a")).not.toBe(m.sequenceOf("a"));
   expect(m.setOf(1, 2).key).toBe(m.setOf(2, 1).key);
 });
 
@@ -108,7 +108,7 @@ test("map operations give new maps and leave the old one as it was", () => {
 });
 
 test("a sequence keeps order and reads by position", () => {
-  const steps = m.seqOf("x", "y", "z");
+  const steps = m.sequenceOf("x", "y", "z");
   expect(steps.size).toBe(3);
   expect(steps.isEmpty).toBe(false);
   expect(steps.get(0)).toBe("x");
@@ -119,7 +119,7 @@ test("a sequence keeps order and reads by position", () => {
   expect(steps.last).toBe("z");
   expect(steps.includes("y")).toBe(true);
   expect(json(steps)).toStrictEqual(["x", "y", "z"]);
-  const none = m.seqOf<string>();
+  const none = m.sequenceOf<string>();
   expect(none.isEmpty).toBe(true);
   expect(none.first).toBe(null);
   expect(none.last).toBe(null);
@@ -127,19 +127,19 @@ test("a sequence keeps order and reads by position", () => {
 });
 
 test("sequence operations give new sequences and leave the old one as it was", () => {
-  const steps = m.seqOf<string>("x", "y");
+  const steps = m.sequenceOf<string>("x", "y");
   expect(json(steps.push("x"))).toStrictEqual(["x", "y", "x"]);
   expect(json(steps.shift())).toStrictEqual(["y"]);
   expect(json(steps.pop())).toStrictEqual(["x"]);
   expect(json(steps.filter((step) => step === "y"))).toStrictEqual(["y"]);
-  expect(json(m.seqOf<string>().shift())).toStrictEqual([]);
-  expect(json(m.seqOf<string>().pop())).toStrictEqual([]);
+  expect(json(m.sequenceOf<string>().shift())).toStrictEqual([]);
+  expect(json(m.sequenceOf<string>().pop())).toStrictEqual([]);
   expect(json(steps)).toStrictEqual(["x", "y"]);
   expect(steps.every((step) => step !== "z")).toBe(true);
   expect(steps.some((step) => step === "z")).toBe(false);
   expect(steps.push("z").pop()).toBe(steps);
-  expect(m.seqOf("x", "y")).toBe(m.seqOf("x", "y"));
-  expect(m.seqOf("x", "y")).not.toBe(m.seqOf("y", "x"));
+  expect(m.sequenceOf("x", "y")).toBe(m.sequenceOf("x", "y"));
+  expect(m.sequenceOf("x", "y")).not.toBe(m.sequenceOf("y", "x"));
 });
 
 test("a queue is first in, first out and knows when it is full", () => {
@@ -283,7 +283,7 @@ test("forall and exists range over a declaration or a collection", () => {
   expect(m.exists(Digit, (digit) => digit === 3)).toBe(true);
   expect(m.exists(Digit, (digit) => digit === 4)).toBe(false);
   expect(m.forall(m.setOf(1, 2), (digit) => digit > 0)).toBe(true);
-  expect(m.exists(m.seqOf(1, 2), (digit) => digit > 1)).toBe(true);
+  expect(m.exists(m.sequenceOf(1, 2), (digit) => digit > 1)).toBe(true);
   expect(m.exists(QueueValue.of(2, [1, 2]), (digit) => digit > 2)).toBe(false);
   expect(m.forall(m.setOf<number>(), () => false)).toBe(true);
   expect(m.exists(m.setOf<number>(), () => true)).toBe(false);
@@ -346,7 +346,7 @@ test("a quantifier over a set stops at the first item in that order", () => {
 
 test("a record put in a collection can no longer be changed", () => {
   const point = { x: 1 };
-  const points = m.seqOf(point);
+  const points = m.sequenceOf(point);
   expect(Object.isFrozen(point)).toBe(true);
   expect(json(points)).toStrictEqual([{ x: 1 }]);
 });

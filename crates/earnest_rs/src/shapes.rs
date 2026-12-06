@@ -26,12 +26,12 @@ impl Declares<'_> {
     }
 }
 
-fn is_str(ty: &Type) -> bool {
-    matches!(ty, Type::Path(named) if named.qself.is_none() && named.path.is_ident("str"))
+fn is_str(value_type: &Type) -> bool {
+    matches!(value_type, Type::Path(named) if named.qself.is_none() && named.path.is_ident("str"))
 }
 
-fn holds_listable(ty: &Type) -> bool {
-    match ty {
+fn holds_listable(value_type: &Type) -> bool {
+    match value_type {
         Type::Reference(borrowed) => is_str(&borrowed.elem),
         Type::Paren(inner) => holds_listable(&inner.elem),
         Type::Group(inner) => holds_listable(&inner.elem),
@@ -69,9 +69,9 @@ fn shaped(span: Span, kind: ShapeKind) -> Shape {
 }
 
 impl Reader<'_> {
-    pub(crate) fn shape(&mut self, ty: &Type, attributes: &[Attribute]) -> Shape {
+    pub(crate) fn shape(&mut self, value_type: &Type, attributes: &[Attribute]) -> Shape {
         if let Some(listed) = attribute(attributes, LISTED_VALUES) {
-            if !holds_listable(ty) {
+            if !holds_listable(value_type) {
                 let feature = self.short_text(listed.span());
                 self.refuse(
                     listed.span(),
@@ -93,15 +93,15 @@ impl Reader<'_> {
                 );
             }
         }
-        self.declared_shape(ty, Declares::Values(attributes))
+        self.declared_shape(value_type, Declares::Values(attributes))
     }
 
-    pub(crate) fn type_shape(&mut self, ty: &Type) -> Shape {
-        self.declared_shape(ty, Declares::Type)
+    pub(crate) fn type_shape(&mut self, value_type: &Type) -> Shape {
+        self.declared_shape(value_type, Declares::Type)
     }
 
-    pub(crate) fn of_type(&mut self, ty: &Type, value: Term) -> Term {
-        let shape = self.type_shape(ty);
+    pub(crate) fn of_type(&mut self, value_type: &Type, value: Term) -> Term {
+        let shape = self.type_shape(value_type);
         Term::new(
             value.place,
             TermKind::Declared {
@@ -111,21 +111,21 @@ impl Reader<'_> {
         )
     }
 
-    fn declared_shape(&mut self, ty: &Type, declares: Declares<'_>) -> Shape {
-        let span = ty.span();
+    fn declared_shape(&mut self, value_type: &Type, declares: Declares<'_>) -> Shape {
+        let span = value_type.span();
         if self.depth >= MOST_NESTING {
             let feature = self.short_text(span);
             self.refuse(span, &feature, TOO_DEEP);
             return shaped(span, ShapeKind::Bool);
         }
         self.depth = self.depth.saturating_add(1);
-        let found = self.shape_inside(ty, declares, span);
+        let found = self.shape_inside(value_type, declares, span);
         self.depth = self.depth.saturating_sub(1);
         found
     }
 
-    fn shape_inside(&mut self, ty: &Type, declares: Declares<'_>, span: Span) -> Shape {
-        let kind = match ty {
+    fn shape_inside(&mut self, value_type: &Type, declares: Declares<'_>, span: Span) -> Shape {
+        let kind = match value_type {
             Type::Paren(inner) => return self.declared_shape(&inner.elem, declares),
             Type::Group(inner) => return self.declared_shape(&inner.elem, declares),
             Type::Reference(borrowed)
@@ -162,7 +162,7 @@ impl Reader<'_> {
             span,
             &feature,
             "the checker knows `bool`, the integer types, `&'static str`, `Option<T>`, `Set<T>`, \
-             `Map<K, V>`, `Seq<T, MAX>`, `Queue<T, CAPACITY>`, `Lock`, `Timer`, `Request`, \
+             `Map<K, V>`, `Sequence<T, MAX>`, `Queue<T, CAPACITY>`, `Lock`, `Timer`, `Request`, \
              `Retry<MAX>`, `Self` for the state, and an enum or a struct of this file that \
              derives `Domain`: write one of those, or derive `Domain` on the type",
         );
@@ -179,8 +179,8 @@ impl Reader<'_> {
             PathArguments::AngleBracketed(listed) => listed.args.iter().collect(),
             PathArguments::Parenthesized(_) => return self.unknown_type(span),
         };
-        if let Some(ty) = IntType::named(name) {
-            return self.number_shape(span, ty, declares);
+        if let Some(value_type) = IntType::named(name) {
+            return self.number_shape(span, value_type, declares);
         }
         if let Some(variants) = self.enums.get(name) {
             let choices = variants
@@ -222,10 +222,10 @@ impl Reader<'_> {
                 let values = self.held_shape(value, "Map", "get", declares)?;
                 Some(ShapeKind::Map(Box::new(keys), Box::new(values)))
             }
-            ("Seq", [inner, most]) => {
-                let item = Box::new(self.held_shape(inner, "Seq", "first", declares)?);
+            ("Sequence", [inner, most]) => {
+                let item = Box::new(self.held_shape(inner, "Sequence", "first", declares)?);
                 let max = self.size(span, most)?;
-                Some(ShapeKind::Seq { item, max })
+                Some(ShapeKind::Sequence { item, max })
             }
             ("Queue", [inner, most]) => {
                 let item = Box::new(self.held_shape(inner, "Queue", "head", declares)?);
@@ -246,8 +246,8 @@ impl Reader<'_> {
         argument: &GenericArgument,
         declares: Declares<'_>,
     ) -> Option<Shape> {
-        if let GenericArgument::Type(ty) = argument {
-            return Some(self.declared_shape(ty, declares));
+        if let GenericArgument::Type(value_type) = argument {
+            return Some(self.declared_shape(value_type, declares));
         }
         let feature = self.short_text(span);
         self.refuse(span, &feature, NEEDS_ITEM);
@@ -344,7 +344,7 @@ impl Reader<'_> {
         None
     }
 
-    fn listed_numbers(&mut self, listed: &Attribute, ty: IntType) -> Option<ShapeKind> {
+    fn listed_numbers(&mut self, listed: &Attribute, value_type: IntType) -> Option<ShapeKind> {
         let choices = self.listed_values(listed)?;
         let mut numbers = Vec::with_capacity(choices.len());
         for choice in &choices {
@@ -357,16 +357,16 @@ impl Reader<'_> {
                 );
                 return None;
             };
-            if !ty.holds(number) {
+            if !value_type.holds(number) {
                 let feature = self.short_text(choice.span());
                 self.refuse(
                     choice.span(),
                     &feature,
                     &format!(
                         "a `{}` holds {} to {}, so a listed number must lie inside that",
-                        ty.name(),
-                        ty.lowest(),
-                        ty.highest()
+                        value_type.name(),
+                        value_type.lowest(),
+                        value_type.highest()
                     ),
                 );
                 return None;
@@ -374,9 +374,9 @@ impl Reader<'_> {
             let shape = Shape {
                 place: place_of(choice.span()),
                 kind: ShapeKind::Int {
-                    low: ty.lowest(),
-                    high: ty.highest(),
-                    ty: Some(ty),
+                    low: value_type.lowest(),
+                    high: value_type.highest(),
+                    value_type: Some(value_type),
                 },
                 initial: None,
             };
@@ -394,23 +394,23 @@ impl Reader<'_> {
     fn number_shape(
         &mut self,
         span: Span,
-        ty: IntType,
+        value_type: IntType,
         declares: Declares<'_>,
     ) -> Option<ShapeKind> {
         if let Some(listed) = attribute(declares.attributes(), LISTED_VALUES) {
-            return self.listed_numbers(listed, ty);
+            return self.listed_numbers(listed, value_type);
         }
         let Some(range) = attribute(declares.attributes(), "range") else {
             if matches!(declares, Declares::Type) {
                 return Some(ShapeKind::Int {
-                    low: ty.lowest(),
-                    high: ty.highest(),
-                    ty: Some(ty),
+                    low: value_type.lowest(),
+                    high: value_type.highest(),
+                    value_type: Some(value_type),
                 });
             }
             self.refuse(
                 span,
-                ty.name(),
+                value_type.name(),
                 "a number needs `#[range(lo, hi)]`, so the checker knows every value it can take",
             );
             return None;
@@ -434,16 +434,16 @@ impl Reader<'_> {
             );
             return None;
         };
-        if !ty.holds(*low) || !ty.holds(*high) {
+        if !value_type.holds(*low) || !value_type.holds(*high) {
             let feature = self.short_text(range.span());
             self.refuse(
                 range.span(),
                 &feature,
                 &format!(
                     "a `{}` holds {} to {}, so the range must lie inside that",
-                    ty.name(),
-                    ty.lowest(),
-                    ty.highest()
+                    value_type.name(),
+                    value_type.lowest(),
+                    value_type.highest()
                 ),
             );
             return None;
@@ -451,7 +451,7 @@ impl Reader<'_> {
         Some(ShapeKind::Int {
             low: *low,
             high: *high,
-            ty: Some(ty),
+            value_type: Some(value_type),
         })
     }
 

@@ -38,7 +38,7 @@ TypeScript. A model needs no `pub` and no documentation: `#[derive(Model)]` uses
 | `explore::<Type>(max_states)` | Searches every state the model can reach, breadth first, and gives an `Exploration`: its `status` (`Pass`, `Fail` or `Unfinished`), the count of `states`, each rule's `Verdict` (`Holds`, `Broken` with the shortest `Path`, or `Unknown`), the first `stuck` state, and the `reason` an unfinished search stopped (`state limit of 3`). `DEFAULT_MAX_STATES` is the limit of `earnest verify`, 5,000,000. Each step of a path is a `Move`, so `replay` walks it again |
 | `search(starts, moves, &rules, end, max_states)`, `Rule` | The same search over states it can't look inside: the start states, a function that gives each move with the state after it, each `Rule::new(id, says, holds)` and the end test. `exploration.path_to(&state)` gives the shortest path to any state it reached |
 | `require!` | `require!(condition);` in an action: the action returns `None` when the condition is false |
-| `Set<T>`, `Map<K, V>`, `Seq<T, MAX>`, `Queue<T, CAPACITY>` | The collections, written with `Set::of([a, b])`, `Seq::of([a, b])` and `Map::of([(k, v)])` |
+| `Set<T>`, `Map<K, V>`, `Sequence<T, MAX>`, `Queue<T, CAPACITY>` | The collections, written with `Set::of([a, b])`, `Sequence::of([a, b])` and `Map::of([(k, v)])` |
 | `Lock`, `Lock<Owner>`, `Timer`, `Request`, `Retry<MAX>` | The parts |
 | `forall::<T>(f)`, `exists::<T>(f)` | A test over every value of a type that has a `Domain` |
 | `Start` | Where a field of a type starts. The derive uses it; a model file does not |

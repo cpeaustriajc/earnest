@@ -1,6 +1,6 @@
 use crate::build::{Sketch, apply, below, counter, int, is, not, plus, steps, texts, yes};
 use earnest_check::{Finding, FindingKind, Outcome, Status, Verdict};
-use earnest_ir::{Expression, Math, Operator, Order, SeqOperator};
+use earnest_ir::{Expression, Math, Operator, Order, SequenceOperator};
 use earnest_value::{Domain, IntType, Value};
 
 const STUCK: &str = "no action can happen here, and the model does not mark it as an end";
@@ -152,12 +152,12 @@ fn a_state_out_of_range_is_not_searched_further_and_its_rules_are_not_judged() {
 #[test]
 fn sending_to_a_full_queue_is_out_of_range() {
     let mut sketch = Sketch::new();
-    let domain = Domain::Seq {
+    let domain = Domain::Sequence {
         item: Box::new(Domain::Bool),
         max: 1,
     };
-    let queue = sketch.field("queue", domain, vec![Value::seq(Vec::new())]);
-    let sent = apply(Operator::Seq(SeqOperator::Push), &queue, yes());
+    let queue = sketch.field("queue", domain, vec![Value::sequence(Vec::new())]);
+    let sent = apply(Operator::Sequence(SequenceOperator::Push), &queue, yes());
     sketch.action("send", yes(), &[(&queue, sent)]);
     let outcome = sketch.explored();
     assert_eq!(outcome.states, 3);

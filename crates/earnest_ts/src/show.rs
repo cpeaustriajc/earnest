@@ -80,7 +80,7 @@ pub(crate) fn show(term: &Term) -> String {
         }
         TermKind::Record { base, fields, .. } => record(base.as_deref(), fields),
         TermKind::SetOf(items) => format!("set({})", listed(items)),
-        TermKind::SeqOf(items) => format!("seq({})", listed(items)),
+        TermKind::SequenceOf(items) => format!("seq({})", listed(items)),
         TermKind::MapOf(entries) => {
             let shown: Vec<String> = entries
                 .iter()
@@ -132,7 +132,7 @@ fn show_kind(kind: &ShapeKind) -> String {
         }
         ShapeKind::Set(item) => format!("set({})", show_shape(item)),
         ShapeKind::Map(key, value) => format!("map({}, {})", show_shape(key), show_shape(value)),
-        ShapeKind::Seq { item, max } => format!("seq({}, {max})", show_shape(item)),
+        ShapeKind::Sequence { item, max } => format!("seq({}, {max})", show_shape(item)),
         ShapeKind::Queue { item, capacity } => format!("queue({}, {capacity})", show_shape(item)),
         ShapeKind::Lock(None) => "lock".to_owned(),
         ShapeKind::Lock(Some(owner)) => format!("lock({})", show_shape(owner)),

@@ -138,11 +138,11 @@ fn effect_json(effect: &Effect) -> Json {
                 ),
             ),
         ]),
-        Effect::Arrow(params, result) => Json::object(vec![
+        Effect::Arrow(parameters, result) => Json::object(vec![
             ("kind", Json::text("arrow")),
             (
                 "params",
-                Json::List(params.iter().map(effect_json).collect()),
+                Json::List(parameters.iter().map(effect_json).collect()),
             ),
             ("result", effect_json(result)),
         ]),
@@ -300,13 +300,13 @@ fn write_effect(effect: &Effect, out: &mut impl Write) -> fmt::Result {
             Ok(())
         }
         Effect::Variable(name) => out.write_str(name),
-        Effect::Arrow(params, result) => {
+        Effect::Arrow(parameters, result) => {
             out.write_char('(')?;
-            for (index, param) in params.iter().enumerate() {
+            for (index, parameter) in parameters.iter().enumerate() {
                 if index > 0 {
                     out.write_str(", ")?;
                 }
-                write_effect(param, out)?;
+                write_effect(parameter, out)?;
             }
             out.write_str(") => ")?;
             write_effect(result, out)
@@ -386,9 +386,9 @@ fn collect_names(effect: &Effect, names: &mut Names) {
                 }
             }
         }
-        Effect::Arrow(params, result) => {
-            for param in params {
-                collect_names(param, names);
+        Effect::Arrow(parameters, result) => {
+            for parameter in parameters {
+                collect_names(parameter, names);
             }
             collect_names(result, names);
         }
@@ -472,8 +472,8 @@ pub(crate) fn simplify(effect: &Effect) -> Effect {
                 .collect(),
         ),
         Effect::Variable(_) => effect.clone(),
-        Effect::Arrow(params, result) => Effect::Arrow(
-            params.iter().map(simplify).collect(),
+        Effect::Arrow(parameters, result) => Effect::Arrow(
+            parameters.iter().map(simplify).collect(),
             Box::new(simplify(result)),
         ),
     }
@@ -516,10 +516,10 @@ pub(crate) fn apply(substitutions: &Substitutions, effect: &Effect) -> Effect {
             Some(Substitution::Effect(_, value)) => value.clone(),
             _ => effect.clone(),
         },
-        Effect::Arrow(params, result) => Effect::Arrow(
-            params
+        Effect::Arrow(parameters, result) => Effect::Arrow(
+            parameters
                 .iter()
-                .map(|param| apply(substitutions, param))
+                .map(|parameter| apply(substitutions, parameter))
                 .collect(),
             Box::new(apply(substitutions, result)),
         ),
@@ -616,8 +616,12 @@ pub(crate) fn unify(first: &Effect, second: &Effect) -> Result<Substitutions, Er
         return Ok(Vec::new());
     }
     match (&one, &other) {
-        (Effect::Arrow(params, result), Effect::Arrow(other_params, other_result)) => {
-            unify_arrows(&location, (params, result), (other_params, other_result))
+        (Effect::Arrow(parameters, result), Effect::Arrow(other_parameters, other_result)) => {
+            unify_arrows(
+                &location,
+                (parameters, result),
+                (other_parameters, other_result),
+            )
         }
         (Effect::Concrete(components), Effect::Concrete(other_components)) => {
             unify_concrete(components, other_components)
@@ -638,29 +642,29 @@ pub(crate) fn unify(first: &Effect, second: &Effect) -> Result<Substitutions, Er
 
 fn unify_arrows(
     location: &dyn Fn() -> String,
-    (params, result): (&[Effect], &Effect),
-    (other_params, other_result): (&[Effect], &Effect),
+    (parameters, result): (&[Effect], &Effect),
+    (other_parameters, other_result): (&[Effect], &Effect),
 ) -> Result<Substitutions, ErrorTree> {
-    if params.len() != other_params.len() {
+    if parameters.len() != other_parameters.len() {
         return Err(ErrorTree::leaf(
             location(),
             format!(
                 "Expected {} arguments, got {}",
-                params.len(),
-                other_params.len()
+                parameters.len(),
+                other_parameters.len()
             ),
         ));
     }
     let none = Vec::new();
     let result = apply(&none, result);
     let other_result = apply(&none, other_result);
-    let (arrow, substitutions) = simplify_arrow(params, result);
-    let (other_arrow, other_substitutions) = simplify_arrow(other_params, other_result);
+    let (arrow, substitutions) = simplify_arrow(parameters, result);
+    let (other_arrow, other_substitutions) = simplify_arrow(other_parameters, other_result);
     let substitutions = compose(&compose(&substitutions, &other_substitutions), &none);
     let unified = (|| {
         let mut substitutions = substitutions;
-        for (param, other_param) in arrow.0.iter().zip(&other_arrow.0) {
-            substitutions = applied_and_unified(&substitutions, param, other_param)?;
+        for (parameter, other_parameter) in arrow.0.iter().zip(&other_arrow.0) {
+            substitutions = applied_and_unified(&substitutions, parameter, other_parameter)?;
         }
         applied_and_unified(&substitutions, &arrow.1, &other_arrow.1)
     })();
@@ -676,9 +680,9 @@ fn applied_and_unified(
     Ok(compose(&new, substitutions))
 }
 
-fn simplify_arrow(params: &[Effect], result: Effect) -> ((Vec<Effect>, Effect), Substitutions) {
-    if let [Effect::Concrete(components)] = params
-        && same_text(&params[0], &result)
+fn simplify_arrow(parameters: &[Effect], result: Effect) -> ((Vec<Effect>, Effect), Substitutions) {
+    if let [Effect::Concrete(components)] = parameters
+        && same_text(&parameters[0], &result)
     {
         let hashed = components
             .iter()
@@ -700,7 +704,7 @@ fn simplify_arrow(params: &[Effect], result: Effect) -> ((Vec<Effect>, Effect), 
             .collect();
         return ((vec![Effect::Concrete(hashed)], result), substitutions);
     }
-    ((params.to_vec(), result), Vec::new())
+    ((parameters.to_vec(), result), Vec::new())
 }
 
 fn hashed_entity(entity: &Entity) -> Entity {
@@ -929,10 +933,10 @@ fn namespaced_entity(entity: &Entity, prefix: &str, origins: &mut u64) -> Entity
 pub(crate) fn namespaced(effect: &Effect, namespaces: &[String], origins: &mut u64) -> Effect {
     match effect {
         Effect::Variable(_) => effect.clone(),
-        Effect::Arrow(params, result) => Effect::Arrow(
-            params
+        Effect::Arrow(parameters, result) => Effect::Arrow(
+            parameters
                 .iter()
-                .map(|param| namespaced(param, namespaces, origins))
+                .map(|parameter| namespaced(parameter, namespaces, origins))
                 .collect(),
             Box::new(namespaced(result, namespaces, origins)),
         ),

@@ -34,9 +34,9 @@ Anything else is a problem with its 1-based line and column, the construct in ba
 sentence: a loop, `match`, `if let`, a clock, a random number, input or output, `unsafe`, an
 unknown macro or method, a change in place (`let mut`, `=`, `+=`, `&mut self`), a cast, a character,
 a byte or a number with a decimal point, `format!` anywhere but in a view's labels, an import from outside `earnest`, any other top-level item, an `Option` as the value of a
-`Map` or the item of a `Seq` or a `Queue` (reading it would give `Some(None)`, which the checker
+`Map` or the item of a `Sequence` or a `Queue` (reading it would give `Some(None)`, which the checker
 can't tell from `None`), a `#[range]` that reaches outside its integer type, an item or a value
-named `forall`, `exists`, `Some`, `None`, `Set`, `Seq` or `Map` that the file calls or uses as the
+named `forall`, `exists`, `Some`, `None`, `Set`, `Sequence` or `Map` that the file calls or uses as the
 library's, an item of the library imported under another name, a nesting deeper than 1000 levels,
 any other `#[cfg]` or
 `#[cfg_attr]` (a part of a model kept in one build only can't be checked for every build), and
@@ -51,7 +51,7 @@ move on any path (E0382); a type that is not the one Rust expects in a compariso
 an argument, a result, a `let` with a type or a closure's parameter (E0308, E0631); and a name in a
 pattern, which is a constant of the file or `None`, `Some`, `Ok` or `Err` before it is a new name,
 so a constant in a refutable pattern is a comparison and in an irrefutable one is refused (E0005,
-E0530). `ty.rs` holds the types it reasons with: each enum and each record is a type of its own.
+E0530). `rust_type.rs` holds the types it reasons with: each enum and each record is a type of its own.
 `tests/rustc` compiles each case as real Rust and compares.
 
 Every draft has the language `Rust`, which tells the lowering to compute each number in its

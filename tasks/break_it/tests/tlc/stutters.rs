@@ -126,12 +126,12 @@ impl Writer {
         json!({ "id": id, "kind": "name", "name": name })
     }
 
-    fn app(&mut self, opcode: &str, args: Vec<Value>) -> Value {
+    fn app(&mut self, opcode: &str, arguments: Vec<Value>) -> Value {
         let mut made = Map::new();
         made.insert("id".to_owned(), json!(self.id()));
         made.insert("kind".to_owned(), json!("app"));
         made.insert("opcode".to_owned(), json!(opcode));
-        made.insert("args".to_owned(), Value::Array(args));
+        made.insert("args".to_owned(), Value::Array(arguments));
         Value::Object(made)
     }
 
@@ -213,7 +213,7 @@ impl Writer {
     }
 }
 
-fn def(writer: &mut Writer, name: &str, qualifier: &str, expression: Value) -> (Value, u64) {
+fn definition(writer: &mut Writer, name: &str, qualifier: &str, expression: Value) -> (Value, u64) {
     let id = writer.id();
     let mut made = Map::new();
     made.insert("id".to_owned(), json!(id));
@@ -303,7 +303,7 @@ fn generated(seed: u64) -> Generated {
         })
         .collect();
     let init_body = writer.app("actionAll", starts);
-    let (init, init_id) = def(&mut writer, "init", "action", init_body);
+    let (init, init_id) = definition(&mut writer, "init", "action", init_body);
     declarations.push(init);
     let mut actions = Vec::new();
     for number in 0..=writer.draw.below(4) {
@@ -316,7 +316,7 @@ fn generated(seed: u64) -> Generated {
         }
         let body = writer.app("actionAll", parts);
         let name = format!("a{number}");
-        let (made, id) = def(&mut writer, &name, "action", body);
+        let (made, id) = definition(&mut writer, &name, "action", body);
         declarations.push(made);
         actions.push((name, id));
     }
@@ -325,7 +325,7 @@ fn generated(seed: u64) -> Generated {
         .map(|(name, id)| writer.name(name, "def", *id))
         .collect();
     let step_body = writer.app("actionAny", branches);
-    let (step, step_id) = def(&mut writer, "step", "action", step_body);
+    let (step, step_id) = definition(&mut writer, "step", "action", step_body);
     declarations.push(step);
     let mut fairness = Vec::new();
     let mut properties = Vec::new();
@@ -334,20 +334,20 @@ fn generated(seed: u64) -> Generated {
         fairness.push(fair);
         let body = property(&mut writer, fair, step_id, &actions);
         let name = format!("p{number}");
-        let (made, id) = def(&mut writer, &name, "temporal", body);
+        let (made, id) = definition(&mut writer, &name, "temporal", body);
         declarations.push(made);
         properties.push((name, id));
     }
     let init_name = writer.name("init", "def", init_id);
-    let (q_init, _) = def(&mut writer, "q::init", "action", init_name);
+    let (q_init, _) = definition(&mut writer, "q::init", "action", init_name);
     let step_name = writer.name("step", "def", step_id);
-    let (q_step, _) = def(&mut writer, "q::step", "action", step_name);
+    let (q_step, _) = definition(&mut writer, "q::step", "action", step_name);
     let listed = properties
         .iter()
         .map(|(name, id)| writer.name(name, "def", *id))
         .collect();
     let all = writer.app("and", listed);
-    let (q_properties, _) = def(&mut writer, "q::temporalProps", "temporal", all);
+    let (q_properties, _) = definition(&mut writer, "q::temporalProps", "temporal", all);
     declarations.extend([q_init, q_step, q_properties]);
     let main = format!("m{seed}");
     let compiled = json!({

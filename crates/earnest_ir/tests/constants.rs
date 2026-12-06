@@ -54,8 +54,8 @@ fn a_set_sequence_and_map_of_constants_keep_what_building_them_each_time_keeps()
         Value::set([Value::Int(1), Value::Int(2)].into_iter().collect())
     );
     assert_eq!(
-        agreed(&Expression::SeqOf(vec![int(2), int(1), int(2)]), &[]),
-        Value::seq(vec![Value::Int(2), Value::Int(1), Value::Int(2)])
+        agreed(&Expression::SequenceOf(vec![int(2), int(1), int(2)]), &[]),
+        Value::sequence(vec![Value::Int(2), Value::Int(1), Value::Int(2)])
     );
     assert_eq!(
         agreed(
@@ -66,20 +66,23 @@ fn a_set_sequence_and_map_of_constants_keep_what_building_them_each_time_keeps()
     );
     assert_eq!(
         agreed(
-            &Expression::SetOf(vec![Expression::SeqOf(vec![]), Expression::SeqOf(vec![])]),
+            &Expression::SetOf(vec![
+                Expression::SequenceOf(vec![]),
+                Expression::SequenceOf(vec![])
+            ]),
             &[]
         ),
-        Value::set([Value::seq(vec![])].into_iter().collect())
+        Value::set([Value::sequence(vec![])].into_iter().collect())
     );
 }
 
 #[test]
 fn a_part_that_reads_the_state_is_read_in_each_state() {
-    let built = Expression::SeqOf(vec![int(1), Expression::Field(0)]);
+    let built = Expression::SequenceOf(vec![int(1), Expression::Field(0)]);
     for field in [Value::Int(3), Value::Int(4)] {
         assert_eq!(
             agreed(&built, std::slice::from_ref(&field)),
-            Value::seq(vec![Value::Int(1), field.clone()])
+            Value::sequence(vec![Value::Int(1), field.clone()])
         );
     }
 }

@@ -3,8 +3,8 @@
 //! prepared [`Code`], which must agree, and is checked against values worked out by hand.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SeqOperator, SetOperator, Shelf,
-    eval,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SequenceOperator, SetOperator,
+    Shelf, eval,
 };
 use earnest_value::Value;
 
@@ -46,8 +46,8 @@ fn set_value(numbers: &[i64]) -> Value {
     Value::set(ints(numbers).into_iter().collect())
 }
 
-fn seq_value(numbers: &[i64]) -> Value {
-    Value::seq(ints(numbers))
+fn sequence_value(numbers: &[i64]) -> Value {
+    Value::sequence(ints(numbers))
 }
 
 fn map_value(pairs: &[(i64, i64)]) -> Value {
@@ -61,7 +61,7 @@ fn map_value(pairs: &[(i64, i64)]) -> Value {
 
 fn fold(source: Value, start: Expression, body: Expression) -> Expression {
     let shelf = match source {
-        Value::Seq(_) => Shelf::Seq,
+        Value::Sequence(_) => Shelf::Sequence,
         _ => Shelf::Set,
     };
     Expression::Fold {
@@ -87,7 +87,7 @@ fn digits_after(total: Expression) -> Expression {
 #[test]
 fn a_fold_over_a_sequence_takes_the_items_in_order() {
     let answer = both(&fold(
-        seq_value(&[1, 2, 3]),
+        sequence_value(&[1, 2, 3]),
         int(0),
         digits_after(Expression::Local(TOTAL)),
     ));
@@ -143,7 +143,7 @@ fn a_fault_in_a_step_of_a_fold_is_the_folds_fault() {
 #[test]
 fn a_fold_over_a_set_declared_a_sequence_is_of_the_wrong_kind() {
     let declared = Expression::Fold {
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         source: Box::new(Expression::Const(set_value(&[1]))),
         start: Box::new(int(0)),
         total: TOTAL,
@@ -189,17 +189,17 @@ fn a_replace_changes_a_present_key_and_faults_on_a_missing_one() {
     assert_eq!(replace(2), Err(Fault::Missing), "2 is not a key");
 }
 
-fn on_seq(operator: SeqOperator, arguments: &[Expression]) -> Result<Value, Fault> {
-    both(&apply(Operator::Seq(operator), arguments))
+fn on_sequence(operator: SequenceOperator, arguments: &[Expression]) -> Result<Value, Fault> {
+    both(&apply(Operator::Sequence(operator), arguments))
 }
 
-fn seq(numbers: &[i64]) -> Expression {
-    Expression::Const(seq_value(numbers))
+fn sequence(numbers: &[i64]) -> Expression {
+    Expression::Const(sequence_value(numbers))
 }
 
 #[test]
 fn nth_counts_from_zero_and_faults_outside_the_sequence() {
-    let at = |position| on_seq(SeqOperator::Nth, &[seq(&[5, 6]), int(position)]);
+    let at = |position| on_sequence(SequenceOperator::Nth, &[sequence(&[5, 6]), int(position)]);
     assert_eq!(at(0), Ok(Value::Int(5)), "the first item");
     assert_eq!(at(1), Ok(Value::Int(6)), "the second item");
     assert_eq!(at(2), Err(Fault::Missing), "past the end");
@@ -209,22 +209,22 @@ fn nth_counts_from_zero_and_faults_outside_the_sequence() {
 #[test]
 fn head_and_tail_fault_on_an_empty_sequence() {
     assert_eq!(
-        on_seq(SeqOperator::Head, &[seq(&[5, 6])]),
+        on_sequence(SequenceOperator::Head, &[sequence(&[5, 6])]),
         Ok(Value::Int(5)),
         "the first item"
     );
     assert_eq!(
-        on_seq(SeqOperator::Tail, &[seq(&[5, 6])]),
-        Ok(seq_value(&[6])),
+        on_sequence(SequenceOperator::Tail, &[sequence(&[5, 6])]),
+        Ok(sequence_value(&[6])),
         "all but the first"
     );
     assert_eq!(
-        on_seq(SeqOperator::Head, &[seq(&[])]),
+        on_sequence(SequenceOperator::Head, &[sequence(&[])]),
         Err(Fault::Missing),
         "no first item"
     );
     assert_eq!(
-        on_seq(SeqOperator::Tail, &[seq(&[])]),
+        on_sequence(SequenceOperator::Tail, &[sequence(&[])]),
         Err(Fault::Missing),
         "nothing to drop"
     );
@@ -233,17 +233,29 @@ fn head_and_tail_fault_on_an_empty_sequence() {
 #[test]
 fn concat_joins_two_sequences_in_order() {
     assert_eq!(
-        on_seq(SeqOperator::Concat, &[seq(&[1, 2]), seq(&[3])]),
-        Ok(seq_value(&[1, 2, 3])),
+        on_sequence(
+            SequenceOperator::Concat,
+            &[sequence(&[1, 2]), sequence(&[3])]
+        ),
+        Ok(sequence_value(&[1, 2, 3])),
         "the first, then the second"
     );
 }
 
 #[test]
 fn slice_takes_a_part_and_faults_on_positions_out_of_order_or_outside() {
-    let slice = |from, to| on_seq(SeqOperator::Slice, &[seq(&[1, 2, 3]), int(from), int(to)]);
-    assert_eq!(slice(1, 3), Ok(seq_value(&[2, 3])), "from 1 up to 3");
-    assert_eq!(slice(3, 3), Ok(seq_value(&[])), "an empty part at the end");
+    let slice = |from, to| {
+        on_sequence(
+            SequenceOperator::Slice,
+            &[sequence(&[1, 2, 3]), int(from), int(to)],
+        )
+    };
+    assert_eq!(slice(1, 3), Ok(sequence_value(&[2, 3])), "from 1 up to 3");
+    assert_eq!(
+        slice(3, 3),
+        Ok(sequence_value(&[])),
+        "an empty part at the end"
+    );
     assert_eq!(slice(2, 1), Err(Fault::Missing), "out of order");
     assert_eq!(slice(0, 4), Err(Fault::Missing), "past the end");
     assert_eq!(slice(-1, 2), Err(Fault::Missing), "before the start");
@@ -252,12 +264,16 @@ fn slice_takes_a_part_and_faults_on_positions_out_of_order_or_outside() {
 #[test]
 fn replace_at_changes_one_item_and_faults_outside_the_sequence() {
     let replace = |position| {
-        on_seq(
-            SeqOperator::ReplaceAt,
-            &[seq(&[1, 2, 3]), int(position), int(9)],
+        on_sequence(
+            SequenceOperator::ReplaceAt,
+            &[sequence(&[1, 2, 3]), int(position), int(9)],
         )
     };
-    assert_eq!(replace(1), Ok(seq_value(&[1, 9, 3])), "the second item");
+    assert_eq!(
+        replace(1),
+        Ok(sequence_value(&[1, 9, 3])),
+        "the second item"
+    );
     assert_eq!(replace(3), Err(Fault::Missing), "past the end");
 }
 
@@ -294,8 +310,12 @@ fn an_interval_holds_both_ends_and_is_empty_when_it_counts_down() {
 #[test]
 fn an_ascending_run_leaves_out_its_end_and_faults_when_it_counts_down() {
     let run = |low, high| both(&apply(Operator::Ascending, &[int(low), int(high)]));
-    assert_eq!(run(-2, 1), Ok(seq_value(&[-2, -1, 0])), "up to 1, not 1");
-    assert_eq!(run(3, 3), Ok(seq_value(&[])), "empty");
+    assert_eq!(
+        run(-2, 1),
+        Ok(sequence_value(&[-2, -1, 0])),
+        "up to 1, not 1"
+    );
+    assert_eq!(run(3, 3), Ok(sequence_value(&[])), "empty");
     assert_eq!(run(5, 1), Err(Fault::Undefined), "it counts down");
 }
 
@@ -319,7 +339,7 @@ fn a_fold_inside_a_binding_of_its_own_slots_reads_the_fold_values() {
         slot: TOTAL,
         value: Box::new(int(100)),
         body: Box::new(fold(
-            seq_value(&[1, 2]),
+            sequence_value(&[1, 2]),
             Expression::Local(TOTAL),
             apply(
                 Operator::Math(Math::Add),

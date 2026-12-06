@@ -39,7 +39,7 @@ fn a_number_past_64_bits_prints_every_digit() {
 fn a_number_past_64_bits_is_an_itf_bigint_in_json() {
     let symbols = quint();
     assert_eq!(
-        symbols.json(&Value::seq(vec![
+        symbols.json(&Value::sequence(vec![
             Value::Int(1),
             number("-9223372036854775809")
         ])),

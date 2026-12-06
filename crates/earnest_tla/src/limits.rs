@@ -47,7 +47,7 @@ impl Found {
                     self.value(symbols, item);
                 }
             }
-            Value::Seq(items) => {
+            Value::Sequence(items) => {
                 for item in items.iter() {
                     self.value(symbols, item);
                 }
@@ -84,7 +84,7 @@ impl Found {
                 self.domain(symbols, key);
                 self.domain(symbols, value);
             }
-            Domain::Seq { item, .. } => self.domain(symbols, item),
+            Domain::Sequence { item, .. } => self.domain(symbols, item),
             _ => {}
         }
     }
@@ -127,7 +127,7 @@ impl Found {
                     self.expression(symbols, inner);
                 }
             }
-            Expression::SetOf(items) | Expression::SeqOf(items) => {
+            Expression::SetOf(items) | Expression::SequenceOf(items) => {
                 for item in items {
                     self.expression(symbols, item);
                 }

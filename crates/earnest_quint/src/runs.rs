@@ -1,6 +1,6 @@
 use crate::Runs;
 use crate::code;
-use crate::json::{Declaration, Def, Expression as Quint, Param};
+use crate::json::{Declaration, Definition, Expression as Quint, Parameter};
 use crate::model::{action, ids, picks};
 use crate::names::Short;
 use crate::reader::{
@@ -41,7 +41,7 @@ const EACH_MEMBER_STARTS: &str = "Quint plays the chain of each member after the
      state the member before left, in an order of its own, so earnest plays it only where it \
      starts with an action that gives each variable a value without reading one, such as `init`";
 
-type Helper<'a> = (&'a Def, &'a [Param], &'a Quint, &'a [Quint]);
+type Helper<'a> = (&'a Definition, &'a [Parameter], &'a Quint, &'a [Quint]);
 type FirstStates = (Option<Vec<Vec<Value>>>, Vec<(String, Value)>);
 
 struct Alternative<'a> {
@@ -113,7 +113,7 @@ struct Run<'r, 'a> {
     fields: Vec<String>,
     own: bool,
     differs: Option<String>,
-    init: Option<&'a Def>,
+    init: Option<&'a Definition>,
     name: &'a str,
     actions: Vec<Action>,
     plans: Vec<Plan>,
@@ -136,7 +136,7 @@ fn chain_in<'q>(
         Quint::App { opcode, .. } if CHAINS.contains(&opcode.as_str()) => {
             Some((expression, holder))
         }
-        Quint::App { args, .. } => args
+        Quint::App { arguments, .. } => arguments
             .iter()
             .find_map(|each| chain_in(each, Some(expression))),
         Quint::Let {
@@ -202,41 +202,50 @@ impl<'a> Run<'_, 'a> {
             })
     }
 
-    fn called_run(&self, expression: &Quint) -> Option<&'a Def> {
+    fn called_run(&self, expression: &Quint) -> Option<&'a Definition> {
         let Quint::Name { id, name } = expression else {
             return None;
         };
-        self.reader
-            .definition(*id, name)
-            .ok()
-            .filter(|def| def.qualifier == "run" && !matches!(def.expression, Quint::Lambda { .. }))
+        self.reader.definition(*id, name).ok().filter(|definition| {
+            definition.qualifier == "run" && !matches!(definition.expression, Quint::Lambda { .. })
+        })
     }
 
     fn helper(&self, expression: &'a Quint, depth: usize) -> Option<Helper<'a>> {
-        let (id, name, args): (u64, &str, &'a [Quint]) = match expression {
+        let (id, name, arguments): (u64, &str, &'a [Quint]) = match expression {
             Quint::Name { id, name } => (*id, name, &[]),
-            Quint::App { id, opcode, args } if !CHAINS.contains(&opcode.as_str()) => {
-                (*id, opcode, args)
-            }
+            Quint::App {
+                id,
+                opcode,
+                arguments,
+            } if !CHAINS.contains(&opcode.as_str()) => (*id, opcode, arguments),
             _ => return None,
         };
-        let def = self.reader.definition(id, name).ok()?;
-        let (params, body): (&'a [Param], &'a Quint) = match &def.expression {
-            Quint::Lambda { params, expression } => (params, expression),
+        let definition = self.reader.definition(id, name).ok()?;
+        let (parameters, body): (&'a [Parameter], &'a Quint) = match &definition.expression {
+            Quint::Lambda {
+                parameters,
+                expression,
+            } => (parameters, expression),
             body => (&[], body),
         };
-        (params.len() == args.len() && self.chains(body, depth))
-            .then_some((def, params, body, args))
+        (parameters.len() == arguments.len() && self.chains(body, depth))
+            .then_some((definition, parameters, body, arguments))
     }
 
     fn chains(&self, expression: &'a Quint, depth: usize) -> bool {
         match expression {
             Quint::App { opcode, .. } if CHAINS.contains(&opcode.as_str()) => true,
-            Quint::App { opcode, args, .. } if opcode == "ite" => {
-                args.iter().skip(1).any(|each| self.chains(each, depth))
-            }
-            Quint::App { opcode, args, .. } if JOINS.contains(&opcode.as_str()) => {
-                args.iter().any(|each| self.chains(each, depth))
+            Quint::App {
+                opcode, arguments, ..
+            } if opcode == "ite" => arguments
+                .iter()
+                .skip(1)
+                .any(|each| self.chains(each, depth)),
+            Quint::App {
+                opcode, arguments, ..
+            } if JOINS.contains(&opcode.as_str()) => {
+                arguments.iter().any(|each| self.chains(each, depth))
             }
             Quint::Let { expression, .. } => self.chains(expression, depth),
             _ => depth < MOST_ALIASES && self.helper(expression, depth.saturating_add(1)).is_some(),
@@ -244,7 +253,10 @@ impl<'a> Run<'_, 'a> {
     }
 
     fn over_chains(&self, expression: &'a Quint) -> bool {
-        let Quint::App { opcode, args, .. } = expression else {
+        let Quint::App {
+            opcode, arguments, ..
+        } = expression
+        else {
             return false;
         };
         let [
@@ -252,7 +264,7 @@ impl<'a> Run<'_, 'a> {
             Quint::Lambda {
                 expression: body, ..
             },
-        ] = args.as_slice()
+        ] = arguments.as_slice()
         else {
             return false;
         };
@@ -262,32 +274,32 @@ impl<'a> Run<'_, 'a> {
 
     fn walk_helper(
         &mut self,
-        (def, params, body, args): Helper<'a>,
+        (definition, parameters, body, arguments): Helper<'a>,
         place: Place,
         drawn: &mut Vec<Drawn>,
     ) -> Read<()> {
-        let mut held = Vec::with_capacity(params.len());
-        for (param, arg) in params.iter().zip(args) {
-            let value = self.reader.pure(arg)?;
+        let mut held = Vec::with_capacity(parameters.len());
+        for (parameter, argument) in parameters.iter().zip(arguments) {
+            let value = self.reader.pure(argument)?;
             if constant(&value, self.reader.slots)?.is_none() {
                 return self.refuse_at(
-                    arg,
-                    &format!("`{}`", def.name),
+                    argument,
+                    &format!("`{}`", definition.name),
                     &format!(
                         "an argument of `{}`, a chain of steps, that reads the state: give it a \
                          value that is known before the run starts, such as a constant or the \
                          run's own `nondet`",
-                        def.name
+                        definition.name
                     ),
                 );
             }
-            held.push((param.id, value));
+            held.push((parameter.id, value));
         }
         let mut was = Vec::with_capacity(held.len());
         for (id, value) in held {
             was.push((id, self.reader.hold(id, value)));
         }
-        self.called = Some(&def.name);
+        self.called = Some(&definition.name);
         let walked = self.walk(body, place, drawn);
         for (id, before) in was.into_iter().rev() {
             self.reader.release(id, before);
@@ -339,8 +351,8 @@ impl<'a> Run<'_, 'a> {
     }
 
     fn plans(&mut self, expression: &'a Quint, chosen: &mut Vec<(String, Value)>) -> Read<()> {
-        if let Some(def) = self.called_run(expression) {
-            return self.plans(&def.expression, chosen);
+        if let Some(definition) = self.called_run(expression) {
+            return self.plans(&definition.expression, chosen);
         }
         match expression {
             Quint::Let { opdef, expression } if opdef.qualifier == "nondet" => {
@@ -387,23 +399,24 @@ impl<'a> Run<'_, 'a> {
                 self.reader.release(opdef.id, was);
                 played
             }
-            Quint::App { opcode, args, .. } if opcode == "ite" && self.chains(expression, 0) => {
-                let branch = self.branch(expression, args)?;
+            Quint::App {
+                opcode, arguments, ..
+            } if opcode == "ite" && self.chains(expression, 0) => {
+                let branch = self.branch(expression, arguments)?;
                 self.plans(branch, chosen)
             }
-            Quint::App { opcode, args, .. }
-                if opcode == "or" && args.iter().any(|each| self.chains(each, 0)) =>
-            {
-                self.or_of_chains(args, chosen)
+            Quint::App {
+                opcode, arguments, ..
+            } if opcode == "or" && arguments.iter().any(|each| self.chains(each, 0)) => {
+                self.or_of_chains(arguments, chosen)
             }
-            Quint::App { opcode, args, .. }
-                if JOINS.contains(&opcode.as_str())
-                    && args.iter().any(|each| self.chains(each, 0)) =>
-            {
-                self.plan(expression, chosen)
-            }
-            Quint::App { opcode, args, .. } if self.over_chains(expression) => {
-                self.members(expression, (opcode, args), chosen)
+            Quint::App {
+                opcode, arguments, ..
+            } if self.joins_chains(opcode, arguments) => self.plan(expression, chosen),
+            Quint::App {
+                opcode, arguments, ..
+            } if self.over_chains(expression) => {
+                self.members(expression, (opcode, arguments), chosen)
             }
             Quint::App { opcode, .. }
                 if matches!(opcode.as_str(), "then" | "reps" | "expect" | "fail") =>
@@ -440,7 +453,7 @@ impl<'a> Run<'_, 'a> {
     fn members(
         &mut self,
         quantifier: &'a Quint,
-        (opcode, args): (&str, &'a [Quint]),
+        (opcode, arguments): (&str, &'a [Quint]),
         chosen: &mut Vec<(String, Value)>,
     ) -> Read<()> {
         let feature = format!("`{opcode}`");
@@ -463,14 +476,14 @@ impl<'a> Run<'_, 'a> {
                  `let`s and `if`s, or directly inside another such `forall`",
             );
         }
-        let [set, Quint::Lambda { params, expression }] = args else {
+        let Some((set, parameters, expression)) = set_and_operator(arguments) else {
             return self.refuse_at(
                 quantifier,
                 &feature,
                 "a `forall` without a set and an operator",
             );
         };
-        let [member] = params.as_slice() else {
+        let [member] = parameters else {
             return self.refuse_at(
                 quantifier,
                 &feature,
@@ -542,9 +555,17 @@ impl<'a> Run<'_, 'a> {
         Ok(())
     }
 
-    fn or_of_chains(&mut self, args: &'a [Quint], chosen: &mut Vec<(String, Value)>) -> Read<()> {
+    fn joins_chains(&self, opcode: &str, arguments: &'a [Quint]) -> bool {
+        JOINS.contains(&opcode) && arguments.iter().any(|each| self.chains(each, 0))
+    }
+
+    fn or_of_chains(
+        &mut self,
+        arguments: &'a [Quint],
+        chosen: &mut Vec<(String, Value)>,
+    ) -> Read<()> {
         self.nondets = true;
-        for (part, number) in args.iter().zip(1_i64..) {
+        for (part, number) in arguments.iter().zip(1_i64..) {
             chosen.push(("or".to_owned(), Value::Int(number)));
             self.retried.push(false);
             self.ordered.push(true);
@@ -614,9 +635,9 @@ impl<'a> Run<'_, 'a> {
 
     fn walk(&mut self, expression: &'a Quint, place: Place, drawn: &mut Vec<Drawn>) -> Read<()> {
         let called = self.called.take();
-        if let Some(def) = self.called_run(expression) {
-            self.called = Some(&def.name);
-            return self.walk(&def.expression, place, drawn);
+        if let Some(definition) = self.called_run(expression) {
+            self.called = Some(&definition.name);
+            return self.walk(&definition.expression, place, drawn);
         }
         if let Some(helper) = self.helper(expression, 0) {
             return self.walk_helper(helper, place, drawn);
@@ -624,10 +645,13 @@ impl<'a> Run<'_, 'a> {
         if let Some(walked) = self.around(expression, (place, called), drawn) {
             return walked;
         }
-        let Quint::App { opcode, args, .. } = expression else {
+        let Quint::App {
+            opcode, arguments, ..
+        } = expression
+        else {
             return self.leaf(expression, place, drawn);
         };
-        match (opcode.as_str(), args.as_slice()) {
+        match (opcode.as_str(), arguments.as_slice()) {
             ("then", [first, second]) => {
                 self.walk(first, Place::Inside, drawn)?;
                 self.walk(second, place, drawn)
@@ -674,7 +698,7 @@ impl<'a> Run<'_, 'a> {
             ("then" | "reps" | "expect" | "fail", _) => self.refuse_at(
                 expression,
                 &format!("`{opcode}`"),
-                &format!("it is given {} arguments", args.len()),
+                &format!("it is given {} arguments", arguments.len()),
             ),
             _ if self.over_chains(expression) => self.refuse_at(
                 expression,
@@ -721,21 +745,24 @@ impl<'a> Run<'_, 'a> {
                 self.reader.release(opdef.id, was);
                 Some(walked)
             }
-            Quint::App { opcode, args, .. } if opcode == "ite" && self.chains(expression, 0) => {
-                let branch = match self.branch(expression, args) {
+            Quint::App {
+                opcode, arguments, ..
+            } if opcode == "ite" && self.chains(expression, 0) => {
+                let branch = match self.branch(expression, arguments) {
                     Ok(branch) => branch,
                     Err(refused) => return Some(Err(refused)),
                 };
                 self.called = called;
                 Some(self.walk(branch, place, drawn))
             }
-            Quint::App { opcode, args, .. }
-                if JOINS.contains(&opcode.as_str())
-                    && args.iter().any(|each| self.chains(each, 0)) =>
+            Quint::App {
+                opcode, arguments, ..
+            } if JOINS.contains(&opcode.as_str())
+                && arguments.iter().any(|each| self.chains(each, 0)) =>
             {
                 Some(match opcode.as_str() {
-                    "actionAny" => self.any_of_chains(args, place, drawn),
-                    "and" => self.and_of_chains(expression, args, place, drawn),
+                    "actionAny" => self.any_of_chains(arguments, place, drawn),
+                    "and" => self.and_of_chains(expression, arguments, place, drawn),
                     _ => self.refuse_at(
                         expression,
                         "`or`",
@@ -750,8 +777,8 @@ impl<'a> Run<'_, 'a> {
         }
     }
 
-    fn branch(&mut self, expression: &'a Quint, args: &'a [Quint]) -> Read<&'a Quint> {
-        let [condition, then, otherwise] = args else {
+    fn branch(&mut self, expression: &'a Quint, arguments: &'a [Quint]) -> Read<&'a Quint> {
+        let [condition, then, otherwise] = arguments else {
             return self.refuse_at(
                 expression,
                 "`if`",
@@ -775,7 +802,7 @@ impl<'a> Run<'_, 'a> {
 
     fn scoped(
         &mut self,
-        opdef: &'a Def,
+        opdef: &'a Definition,
         body: &'a Quint,
         (place, called): (Place, Option<&'a str>),
         drawn: &mut Vec<Drawn>,
@@ -825,11 +852,11 @@ impl<'a> Run<'_, 'a> {
 
     fn any_of_chains(
         &mut self,
-        args: &'a [Quint],
+        arguments: &'a [Quint],
         place: Place,
         drawn: &mut Vec<Drawn>,
     ) -> Read<()> {
-        let bodies = args
+        let bodies = arguments
             .iter()
             .zip(1_i64..)
             .map(|(body, number)| Alternative {
@@ -846,7 +873,7 @@ impl<'a> Run<'_, 'a> {
     fn and_of_chains(
         &mut self,
         expression: &'a Quint,
-        args: &'a [Quint],
+        arguments: &'a [Quint],
         place: Place,
         drawn: &mut Vec<Drawn>,
     ) -> Read<()> {
@@ -860,7 +887,7 @@ impl<'a> Run<'_, 'a> {
                  the top of a run and before more steps",
             );
         }
-        let Some((last, parts)) = args.split_last() else {
+        let Some((last, parts)) = arguments.split_last() else {
             return Ok(());
         };
         for part in parts {
@@ -984,13 +1011,13 @@ impl<'a> Run<'_, 'a> {
 
     fn reps(&mut self, count: &'a Quint, repeated: &'a Quint, drawn: &mut Vec<Drawn>) -> Read<()> {
         let Quint::Lambda {
-            params,
+            parameters,
             expression: body,
         } = repeated
         else {
             return self.refuse("`reps`", "a `reps` whose step is not written as `i => ...`");
         };
-        let [index] = params.as_slice() else {
+        let [index] = parameters.as_slice() else {
             return self.refuse("`reps`", "a `reps` whose step does not take one index");
         };
         let counted = self.reader.pure(count)?;
@@ -1027,8 +1054,8 @@ impl<'a> Run<'_, 'a> {
         Ok(())
     }
 
-    fn aliased(&self, def: &'a Def) -> &'a Def {
-        let mut found = def;
+    fn aliased(&self, definition: &'a Definition) -> &'a Definition {
+        let mut found = definition;
         for _ in 0..MOST_ALIASES {
             let Quint::Name { id, name } = &found.expression else {
                 break;
@@ -1047,7 +1074,7 @@ impl<'a> Run<'_, 'a> {
         };
         self.reader
             .definition(*id, name)
-            .is_ok_and(|def| self.aliased(def).id == self.aliased(init).id)
+            .is_ok_and(|definition| self.aliased(definition).id == self.aliased(init).id)
     }
 
     fn action_name(&self, expression: &Quint) -> String {
@@ -1267,9 +1294,11 @@ impl<'a> Run<'_, 'a> {
 
     fn step(&mut self, expression: &'a Quint) -> Read<Step> {
         let (asserted, rest): (&[Quint], &[Quint]) = match expression {
-            Quint::App { opcode, args, .. } if opcode == "actionAll" => {
-                let leading = args.iter().take_while(|each| is_assert(each)).count();
-                args.split_at(leading)
+            Quint::App {
+                opcode, arguments, ..
+            } if opcode == "actionAll" => {
+                let leading = arguments.iter().take_while(|each| is_assert(each)).count();
+                arguments.split_at(leading)
             }
             _ => (&[], std::slice::from_ref(expression)),
         };
@@ -1283,10 +1312,10 @@ impl<'a> Run<'_, 'a> {
         }
         let mut asserts = Vec::with_capacity(asserted.len());
         for each in asserted {
-            let Quint::App { args, .. } = each else {
+            let Quint::App { arguments, .. } = each else {
                 continue;
             };
-            let [condition] = args.as_slice() else {
+            let [condition] = arguments.as_slice() else {
                 return self.refuse("`assert`", "an `assert` without one condition");
             };
             asserts.push(self.reader.pure(condition)?);
@@ -1430,12 +1459,12 @@ fn own_fields(run: &mut Run<'_, '_>, touched: &[&(u64, String, Domain)]) -> Vec<
 
 fn script<'a>(
     reader: &mut Reader<'a>,
-    (def, number): (&'a Def, usize),
-    init: Option<&'a Def>,
+    (definition, number): (&'a Definition, usize),
+    init: Option<&'a Definition>,
     variables: &Variables<'_>,
 ) -> Read<(Script, Vec<Pick>)> {
-    def.name.clone_into(&mut reader.within);
-    let reached = reader.variables_reached(&[&def.expression]);
+    definition.name.clone_into(&mut reader.within);
+    let reached = reader.variables_reached(&[&definition.expression]);
     let touched: Vec<&(u64, String, Domain)> = variables
         .every
         .iter()
@@ -1469,7 +1498,7 @@ fn script<'a>(
         own,
         differs,
         init,
-        name: &def.name,
+        name: &definition.name,
         actions: Vec::new(),
         plans: Vec::new(),
         number,
@@ -1482,7 +1511,7 @@ fn script<'a>(
         called: None,
         members: false,
     };
-    let played = run.plans(&def.expression, &mut Vec::new());
+    let played = run.plans(&definition.expression, &mut Vec::new());
     if let Some(outer) = outer {
         run.reader.place_fields(outer);
     }
@@ -1491,8 +1520,8 @@ fn script<'a>(
     let slots = run.reader.slots;
     let picked = std::mem::take(&mut run.picks);
     let script = Script {
-        id: def.name.clone(),
-        says: format!("Quint run `{}`", def.name),
+        id: definition.name.clone(),
+        says: format!("Quint run `{}`", definition.name),
         line: DECLARED_ON,
         actions: run.actions,
         fields,
@@ -1516,37 +1545,41 @@ fn not_found(name: &str, imported: &[String]) -> Refusal {
 fn chosen<'a>(
     (declarations, imported): (&'a [Declaration], &[String]),
     runs: &Runs,
-) -> Result<Vec<&'a Def>, Vec<Refusal>> {
+) -> Result<Vec<&'a Definition>, Vec<Refusal>> {
     let every = declarations
         .iter()
         .filter_map(|declaration| match declaration {
-            Declaration::Def(def) if def.qualifier == "run" => Some(def),
+            Declaration::Definition(definition) if definition.qualifier == "run" => {
+                Some(definition)
+            }
             _ => None,
         });
-    let all: Vec<&Def> = every.collect();
-    let short = Short::of(all.iter().map(|def| def.name.as_str()));
+    let all: Vec<&Definition> = every.collect();
+    let short = Short::of(all.iter().map(|definition| definition.name.as_str()));
     let by_ending = matches!(runs, Runs::Tests | Runs::TestsAnd(_));
-    let mut found: Vec<&Def> = all
+    let mut found: Vec<&Definition> = all
         .iter()
-        .filter(|def| by_ending && def.name.ends_with(TESTS_END_WITH))
+        .filter(|definition| by_ending && definition.name.ends_with(TESTS_END_WITH))
         .copied()
         .collect();
-    found.sort_by_key(|def| def.id);
+    found.sort_by_key(|definition| definition.id);
     let mut missing = Vec::new();
     for name in runs.listed() {
-        let named = all.iter().find(|def| {
-            def.name == *name
-                || short.name(&def.name) == *name
-                || def.name.ends_with(&format!("::{name}"))
+        let named = all.iter().find(|definition| {
+            definition.name == *name
+                || short.name(&definition.name) == *name
+                || definition.name.ends_with(&format!("::{name}"))
         });
         match named {
-            Some(def) if !found.iter().any(|kept| kept.id == def.id) => found.push(*def),
+            Some(definition) if !found.iter().any(|kept| kept.id == definition.id) => {
+                found.push(*definition);
+            }
             Some(_) => {}
             None => missing.push(not_found(name, imported)),
         }
     }
     if let Runs::TestsAnd(_) = runs {
-        found.sort_by_key(|def| def.id);
+        found.sort_by_key(|definition| definition.id);
     }
     if missing.is_empty() {
         Ok(found)
@@ -1558,25 +1591,25 @@ fn chosen<'a>(
 pub(crate) fn scripts<'a>(
     reader: &mut Reader<'a>,
     declarations: (&'a [Declaration], &[String]),
-    (init, runs): (Option<&'a Def>, &Runs),
+    (init, runs): (Option<&'a Definition>, &Runs),
     variables: &Variables<'_>,
 ) -> Result<(Vec<Script>, Vec<Pick>), Vec<Refusal>> {
     let played_runs = chosen(declarations, runs).inspect_err(|_| reader.unread.whole = true)?;
     let mut played = Vec::with_capacity(played_runs.len());
     let mut picked = Vec::new();
     let mut refused = Vec::new();
-    for def in played_runs {
-        if reader.left.runs.contains(&def.name) {
+    for definition in played_runs {
+        if reader.left.runs.contains(&definition.name) {
             continue;
         }
-        match script(reader, (def, played.len()), init, variables) {
+        match script(reader, (definition, played.len()), init, variables) {
             Ok((script, picks)) => {
                 played.push(script);
                 picked.extend(picks);
             }
             Err(refusal) => {
                 refused.push(refusal);
-                reader.unread.runs.push(def.name.clone());
+                reader.unread.runs.push(definition.name.clone());
             }
         }
     }
@@ -1584,5 +1617,18 @@ pub(crate) fn scripts<'a>(
         Ok((played, picked))
     } else {
         Err(refused)
+    }
+}
+
+fn set_and_operator(arguments: &[Quint]) -> Option<(&Quint, &[Parameter], &Quint)> {
+    match arguments {
+        [
+            set,
+            Quint::Lambda {
+                parameters,
+                expression,
+            },
+        ] => Some((set, parameters, expression)),
+        _ => None,
     }
 }

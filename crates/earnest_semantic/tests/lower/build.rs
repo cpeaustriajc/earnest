@@ -157,8 +157,8 @@ pub(crate) fn set_of(items: Vec<Term>) -> Term {
     term(TermKind::SetOf(items))
 }
 
-pub(crate) fn seq_of(items: Vec<Term>) -> Term {
-    term(TermKind::SeqOf(items))
+pub(crate) fn sequence_of(items: Vec<Term>) -> Term {
+    term(TermKind::SequenceOf(items))
 }
 
 pub(crate) fn map_of(entries: Vec<(Term, Term)>) -> Term {
@@ -190,20 +190,20 @@ pub(crate) fn range(low: i64, high: i64) -> Shape {
     shape(ShapeKind::Int {
         low,
         high,
-        ty: None,
+        value_type: None,
     })
 }
 
-pub(crate) fn typed_range(ty: IntType, low: i64, high: i64) -> Shape {
+pub(crate) fn typed_range(value_type: IntType, low: i64, high: i64) -> Shape {
     shape(ShapeKind::Int {
         low,
         high,
-        ty: Some(ty),
+        value_type: Some(value_type),
     })
 }
 
-pub(crate) fn whole(ty: IntType) -> Shape {
-    typed_range(ty, ty.lowest(), ty.highest())
+pub(crate) fn whole(value_type: IntType) -> Shape {
+    typed_range(value_type, value_type.lowest(), value_type.highest())
 }
 
 pub(crate) fn one_of(choices: &[&str]) -> Shape {
@@ -238,8 +238,8 @@ pub(crate) fn map_shape(key: Shape, value: Shape) -> Shape {
     shape(ShapeKind::Map(Box::new(key), Box::new(value)))
 }
 
-pub(crate) fn seq_shape(item: Shape, max: usize) -> Shape {
-    shape(ShapeKind::Seq {
+pub(crate) fn sequence_shape(item: Shape, max: usize) -> Shape {
+    shape(ShapeKind::Sequence {
         item: Box::new(item),
         max,
     })

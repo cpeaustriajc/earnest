@@ -1,4 +1,4 @@
-use super::ty::{Atoms, Recipe, Ty, explode_known, implode, recipe, ty_of};
+use super::flat_type::{Atoms, FlatType, Recipe, explode_known, implode, recipe, type_of};
 use earnest_value::{Domain, Value};
 use rustc_hash::{FxHashMap, FxHasher};
 use std::collections::BTreeSet;
@@ -95,7 +95,7 @@ impl Bags {
 #[derive(Debug)]
 pub(super) struct BagSpace {
     pub(super) domain: Domain,
-    pub(super) item: Ty,
+    pub(super) item: FlatType,
     pub(super) recipe: Recipe,
 }
 
@@ -115,11 +115,11 @@ pub(super) fn bag_space(domain: &Domain, atoms: &mut Atoms) -> Option<Arc<BagSpa
     if !(FEWEST_ITEMS..=u128::from(u32::MAX)).contains(&count) {
         return None;
     }
-    let ty = ty_of(item, atoms)?;
-    let recipe = recipe(item, &ty, atoms)?;
+    let value_type = type_of(item, atoms)?;
+    let recipe = recipe(item, &value_type, atoms)?;
     Some(Arc::new(BagSpace {
         domain: (**item).clone(),
-        item: ty,
+        item: value_type,
         recipe,
     }))
 }

@@ -41,7 +41,7 @@ fn quint_s_notation_writes_tuples_variants_sets_maps_and_records_as_its_repl_doe
     ]);
     let set = Value::set(BTreeSet::from([Value::Int(2), Value::Int(1)]));
     let map = Value::map(BTreeMap::from([(pair.clone(), held.clone())]));
-    let list = Value::seq(vec![Value::Int(1), Value::Int(2)]);
+    let list = Value::sequence(vec![Value::Int(1), Value::Int(2)]);
     let all = [unit, pair, empty, held, of_pair, named, set, map, list];
     let quint = symbols.clone().written_in(Notation::Quint(BOTH));
     let shown: Vec<String> = all.iter().map(|value| quint.show(value)).collect();

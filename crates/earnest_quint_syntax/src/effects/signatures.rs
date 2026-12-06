@@ -217,7 +217,7 @@ enum Updates {
     AsTemporal,
 }
 
-fn param_effect(kinds: &[Kind], index: usize, updates: Updates) -> Effect {
+fn parameter_effect(kinds: &[Kind], index: usize, updates: Updates) -> Effect {
     let mut all = kinds.to_vec();
     if updates == Updates::AsTemporal {
         all.push(Kind::Update);
@@ -256,26 +256,26 @@ fn result_effect(kinds: &[Kind], arity: usize, updates: Updates) -> Effect {
 }
 
 fn propagated(kinds: &[Kind], updates: Updates, arity: usize) -> Scheme {
-    let params = (1..=arity)
-        .map(|index| param_effect(kinds, index, updates))
+    let parameters = (1..=arity)
+        .map(|index| parameter_effect(kinds, index, updates))
         .collect();
     let result = result_effect(kinds, arity, updates);
-    Scheme::quantified_over_all(Effect::Arrow(params, Box::new(result)))
+    Scheme::quantified_over_all(Effect::Arrow(parameters, Box::new(result)))
 }
 
 fn propagated_with_lambda(kinds: &[Kind], arity: usize) -> Scheme {
-    let mut params: Vec<Effect> = (1..arity)
-        .map(|index| param_effect(kinds, index, Updates::AsTemporal))
+    let mut parameters: Vec<Effect> = (1..arity)
+        .map(|index| parameter_effect(kinds, index, Updates::AsTemporal))
         .collect();
-    let lambda_params = (1..arity)
-        .map(|index| param_effect(kinds, index, Updates::Left))
+    let lambda_parameters = (1..arity)
+        .map(|index| parameter_effect(kinds, index, Updates::Left))
         .collect();
-    params.push(Effect::Arrow(
-        lambda_params,
-        Box::new(param_effect(kinds, arity, Updates::AsTemporal)),
+    parameters.push(Effect::Arrow(
+        lambda_parameters,
+        Box::new(parameter_effect(kinds, arity, Updates::AsTemporal)),
     ));
     let result = result_effect(kinds, arity, Updates::AsTemporal);
-    Scheme::quantified_over_all(Effect::Arrow(params, Box::new(result)))
+    Scheme::quantified_over_all(Effect::Arrow(parameters, Box::new(result)))
 }
 
 struct Reader<'a> {
@@ -322,9 +322,9 @@ impl Reader<'_> {
         match self.peek() {
             "(" => {
                 self.next();
-                let mut params = Vec::new();
+                let mut parameters = Vec::new();
                 while self.peek() != ")" {
-                    params.push(self.effect());
+                    parameters.push(self.effect());
                     if self.peek() == "," {
                         self.next();
                     }
@@ -332,7 +332,7 @@ impl Reader<'_> {
                 self.next();
                 self.next();
                 let result = self.effect();
-                Effect::Arrow(params, Box::new(result))
+                Effect::Arrow(parameters, Box::new(result))
             }
             "Pure" => {
                 self.next();

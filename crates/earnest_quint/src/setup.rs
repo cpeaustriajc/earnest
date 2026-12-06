@@ -155,10 +155,10 @@ fn typed_ids(value: &Value, wanted: &mut HashSet<String>) {
                 wanted.insert(id.to_string());
             }
             if kind == Some("app") && text(value, "opcode") == Some(FIELD_NAMES) {
-                let args = list(value, "args")
+                let arguments = list(value, "args")
                     .iter()
-                    .filter_map(|arg| number(arg, "id"));
-                wanted.extend(args.map(|id| id.to_string()));
+                    .filter_map(|argument| number(argument, "id"));
+                wanted.extend(arguments.map(|id| id.to_string()));
             }
             fields.values().for_each(|field| typed_ids(field, wanted));
         }
@@ -233,7 +233,7 @@ impl<'c> Setup<'c> {
         }
     }
 
-    /// The same check with the chart labels it was asked for: each `val` named in `labels`, as
+    /// The same check with the chart labels it was asked for: each `value` named in `labels`, as
     /// the module sees it, ends the invariants as `name == name`, after every invariant, as
     /// `quint compile --invariant "inv,name == name"` writes it. The equality is true in every
     /// state and well typed for a value of any type, so the module keeps the label's
@@ -1709,9 +1709,9 @@ impl<'t> Filler<'t> {
             "app" => {
                 let id = number(expression, "id")?;
                 if text(expression, "opcode") == Some(FIELD_NAMES) {
-                    for arg in list(expression, "args") {
-                        if let Some(arg) = number(arg, "id") {
-                            self.keep_type(within, arg)?;
+                    for argument in list(expression, "args") {
+                        if let Some(argument) = number(argument, "id") {
+                            self.keep_type(within, argument)?;
                         }
                     }
                 }
@@ -1720,30 +1720,30 @@ impl<'t> Filler<'t> {
                 copy["args"] = Value::Array(
                     list(expression, "args")
                         .iter()
-                        .map(|arg| self.expression(arg, within))
+                        .map(|argument| self.expression(argument, within))
                         .collect::<Fill<Vec<Value>>>()?,
                 );
             }
             "lambda" => {
                 let lambda = number(expression, "id")?;
-                let mut params = Vec::new();
-                for param in list(expression, "params") {
-                    let id = number(param, "id")?;
-                    let unshadowed = format!("{}_{lambda}", text(param, "name")?);
+                let mut parameters = Vec::new();
+                for parameter in list(expression, "params") {
+                    let id = number(parameter, "id")?;
+                    let unshadowed = format!("{}_{lambda}", text(parameter, "name")?);
                     self.renamed.insert((within, id), unshadowed.clone());
-                    let mut renamed = param.clone();
+                    let mut renamed = parameter.clone();
                     renamed["id"] = json!(self.id_in(within, id));
                     renamed["name"] = Value::String(self.renamed_name(&unshadowed, within));
-                    params.push(renamed);
+                    parameters.push(renamed);
                 }
-                copy["params"] = Value::Array(params);
+                copy["params"] = Value::Array(parameters);
                 copy["expr"] = self.expression(expression.get("expr")?, within)?;
             }
             "let" => {
                 let opdef = expression.get("opdef")?;
-                let def = number(opdef, "id")?;
+                let definition = number(opdef, "id")?;
                 let shadowing = self
-                    .entry(def)
+                    .entry(definition)
                     .and_then(|entry| entry.get("shadowing"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
@@ -1754,10 +1754,11 @@ impl<'t> Filler<'t> {
                     written.to_owned()
                 };
                 if shadowing {
-                    self.renamed.insert((within, def), unshadowed.clone());
+                    self.renamed
+                        .insert((within, definition), unshadowed.clone());
                 }
                 let mut renamed = opdef.clone();
-                renamed["id"] = json!(self.id_in(within, def));
+                renamed["id"] = json!(self.id_in(within, definition));
                 renamed["name"] = Value::String(self.renamed_name(&unshadowed, within));
                 renamed["expr"] = self.expression(opdef.get("expr")?, within)?;
                 copy["opdef"] = renamed;
@@ -1829,19 +1830,19 @@ impl<'t> Filler<'t> {
     }
 
     fn special(&mut self, (name, qualifier): (&str, &str), listed: &[Target]) -> Fill<()> {
-        let mut args = Vec::with_capacity(listed.len());
+        let mut arguments = Vec::with_capacity(listed.len());
         for (within, raw, shown, kind) in listed {
             self.reach(*raw, *within)?;
             let target = self.id_in(*within, *raw);
             let id = self.fresh();
             self.entries
                 .insert(id.to_string(), json!({ "kind": kind, "id": target }));
-            args.push(json!({ "id": id, "kind": "name", "name": shown }));
+            arguments.push(json!({ "id": id, "kind": "name", "name": shown }));
         }
         let expression = if qualifier == "action" {
-            args.pop()?
+            arguments.pop()?
         } else {
-            json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": args })
+            json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": arguments })
         };
         let id = self.fresh();
         self.push(
@@ -1860,16 +1861,17 @@ impl<'t> Filler<'t> {
     }
 
     fn labelled_invariants(&mut self, listed: &[Target], labels: &[Target]) -> Fill<()> {
-        let mut args = Vec::with_capacity(listed.len().saturating_add(labels.len()));
+        let mut arguments = Vec::with_capacity(listed.len().saturating_add(labels.len()));
         for each in listed {
-            args.push(self.name_of(each)?);
+            arguments.push(self.name_of(each)?);
         }
         for each in labels {
             let both = [self.name_of(each)?, self.name_of(each)?];
-            args.push(json!({ "id": self.fresh(), "kind": "app", "opcode": "eq", "args": both }));
+            arguments
+                .push(json!({ "id": self.fresh(), "kind": "app", "opcode": "eq", "args": both }));
         }
         let expression =
-            json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": args });
+            json!({ "id": self.fresh(), "kind": "app", "opcode": "and", "args": arguments });
         let id = self.fresh();
         self.push(
             json!({ "id": id, "kind": "def", "name": "q::inv", "qualifier": "val", "expr": expression }),

@@ -1,4 +1,4 @@
-use earnest::model::{Domain, Model, Seq, model, require};
+use earnest::model::{Domain, Model, Sequence, model, require};
 
 const CAPACITY: usize = 4;
 const RECEIVED_BOUND: usize = 5;
@@ -12,8 +12,8 @@ pub enum Item {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Queue {
-    queue: Seq<Item, 4>,
-    received: Seq<Item, 5>,
+    queue: Sequence<Item, 4>,
+    received: Sequence<Item, 5>,
 }
 
 #[model]

@@ -144,8 +144,8 @@ fn field_names_arguments(value: &Json, found: &mut Vec<(String, String)>) {
     match value {
         Json::Object(fields) => {
             if value.get("opcode") == Some(&Json::Text("fieldNames".to_owned()))
-                && let Some(Json::List(args)) = value.get("args")
-                && let Some(argument) = args.first()
+                && let Some(Json::List(arguments)) = value.get("args")
+                && let Some(argument) = arguments.first()
                 && let Some(id) = argument.get("id")
             {
                 let named = argument

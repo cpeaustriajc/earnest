@@ -999,8 +999,8 @@ mod tests {
         json!({ "id": id, "kind": "int", "value": value })
     }
 
-    fn app(id: u64, opcode: &str, args: &[Value]) -> Value {
-        json!({ "id": id, "kind": "app", "opcode": opcode, "args": args })
+    fn app(id: u64, opcode: &str, arguments: &[Value]) -> Value {
+        json!({ "id": id, "kind": "app", "opcode": opcode, "args": arguments })
     }
 
     fn block(id: u64, local: &str, defined: &Value, body: &Value) -> Value {

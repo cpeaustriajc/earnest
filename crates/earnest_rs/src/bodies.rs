@@ -97,7 +97,7 @@ impl Reader<'_> {
                          here, test with `if let Some(x) = value { .. } else { .. }`",
                     );
                 }
-                self.bound.push(plain(bound.name.clone(), bound.ty));
+                self.bound.push(plain(bound.name.clone(), bound.value_type));
                 let inner = self.rest(later, body, close);
                 self.bound.pop();
                 at(
@@ -251,7 +251,7 @@ impl Reader<'_> {
             Stmt::Local(local) => {
                 let span = local.let_token.span;
                 let bound = self.binding(local);
-                self.bound.push(plain(bound.name.clone(), bound.ty));
+                self.bound.push(plain(bound.name.clone(), bound.value_type));
                 let inner = self.guard(later);
                 self.bound.pop();
                 let name = bound.name;
@@ -421,7 +421,7 @@ impl Reader<'_> {
             return Bound {
                 name,
                 value,
-                ty: stated.cloned(),
+                value_type: stated.cloned(),
                 test: None,
                 equals: None,
             };
@@ -448,7 +448,7 @@ impl Reader<'_> {
         }
         let Some(optional) = optional else {
             let value = self.term(source);
-            let ty = stated.cloned().or_else(|| self.static_type(source));
+            let value_type = stated.cloned().or_else(|| self.static_type(source));
             let value = match stated {
                 Some(declared) => self.of_type(declared, value),
                 None => value,
@@ -456,7 +456,7 @@ impl Reader<'_> {
             return Bound {
                 name,
                 value,
-                ty,
+                value_type,
                 test: None,
                 equals: None,
             };
@@ -464,7 +464,7 @@ impl Reader<'_> {
         self.refuse_borrowed_option(optional);
         let test = self.term(optional);
         let present = Term::new(test.place, TermKind::Present(Box::new(test.clone())));
-        let ty = stated.cloned().or_else(|| {
+        let value_type = stated.cloned().or_else(|| {
             let found = self.static_type(optional)?;
             inside_option(&found).cloned()
         });
@@ -475,7 +475,7 @@ impl Reader<'_> {
         Bound {
             name,
             value,
-            ty,
+            value_type,
             test: Some(test),
             equals,
         }
@@ -594,7 +594,7 @@ impl Reader<'_> {
 pub(crate) struct Bound {
     pub(crate) name: String,
     pub(crate) value: Term,
-    pub(crate) ty: Option<Type>,
+    pub(crate) value_type: Option<Type>,
     pub(crate) test: Option<Term>,
     pub(crate) equals: Option<Term>,
 }

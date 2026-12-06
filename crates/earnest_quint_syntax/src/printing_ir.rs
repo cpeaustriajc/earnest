@@ -57,7 +57,7 @@ fn write_expression(expression: &Json, out: &mut String) {
             out.push_str("((");
             let names: Vec<&str> = items(expression, "params")
                 .iter()
-                .map(|param| text(param, "name"))
+                .map(|parameter| text(parameter, "name"))
                 .collect();
             out.push_str(&names.join(", "));
             out.push_str(") => ");
