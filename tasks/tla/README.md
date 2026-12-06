@@ -84,3 +84,17 @@ This compares whether a module parses and whether its names resolve, not the err
 its place. Whether earnest's tree groups each expression as
 SANY's does is checked by the tests in `crates/earnest_tla_syntax/tests/parse.rs`, each case
 checked against SANY by hand; a comparison with SANY's whole tree comes with the semantic phase.
+
+## Values compared with TLC
+
+`crates/earnest_tla_values/tests/tlc_values.rs` builds values as TLC builds them for a list of
+probes and checks that earnest prints, sorts and refuses them as TLC does. `values.py` runs the
+same probes through TLC's `PrintT`, one module for the printed values and one for each refusal,
+and prints each probe with TLC's answer:
+
+```sh
+python3 -I tasks/tla/values.py target/values
+```
+
+The strings and names of the probes are interned in the tests in the order TLC first meets them,
+since TLC sorts strings by that order.

@@ -1,0 +1,11 @@
+[package]
+name = "earnest_tla_values"
+version.workspace = true
+edition.workspace = true
+description = "Internal part of earnest: the values TLC computes with, compared and printed as TLC does"
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
