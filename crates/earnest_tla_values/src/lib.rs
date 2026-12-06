@@ -13,11 +13,13 @@ mod compare;
 mod convert;
 mod error;
 mod normalize;
+mod pretty;
 mod print;
 mod text;
 mod value;
 
 pub use error::ValueError;
+pub use pretty::pretty;
 pub use text::{InternTable, Text};
 pub use value::{
     FunctionDomain, FunctionValue, InfiniteSet, Interval, ModelValue, RecordValue, SetValue, Value,

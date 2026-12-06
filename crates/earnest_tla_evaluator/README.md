@@ -26,7 +26,7 @@ It evaluates as TLC does:
   order SANY parses the modules, then string literals as each definition is reached.
 - `INSTANCE M` and `LOCAL INSTANCE M` work for a module `M` with no constants or variables.
 
-`tests/assumptions` holds 32 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
+`tests/assumptions` holds 36 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
 records it again. The test compares every line, with each place written `<place>`: TLC names
 where an expression ends, and earnest's syntax tree keeps only where it starts.
 
@@ -40,5 +40,4 @@ Not yet here:
 - `INSTANCE` with substitutions, and names reached through an instance, such as `M!F`,
 - variables, primes, `ENABLED` and the temporal operators,
 - the exact message when a recursive function is applied outside its domain, which prints the
-  function,
-- TLC's wrapping of a value longer than 80 columns (`Values.ppr`).
+  function.

@@ -118,7 +118,7 @@ fn kind_string(value: &Value) -> &'static str {
 }
 
 fn shown(value: &Value) -> Result<String, EvaluationError> {
-    Ok(value.print()?)
+    Ok(value.print_pretty()?)
 }
 
 impl<'program> Evaluator<'program> {
