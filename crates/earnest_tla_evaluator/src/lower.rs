@@ -824,8 +824,7 @@ impl Lowerer<'_> {
                 let place = bound
                     .names
                     .first()
-                    .map(|name| name.place)
-                    .unwrap_or_default();
+                    .map_or_else(Place::default, |name| name.place);
                 return unsupported("an unbounded quantifier", place);
             };
             lowered.push(BoundNode {
