@@ -2,6 +2,11 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.4.0-nightly - 2026-12-06
+
+### Changed
+- Name the flags of which input combinations are enabled ([#187](https://github.com/cpeaustriajc/earnest/issues/187))
+
 ## v0.3.5-nightly - 2026-12-04
 
 ### Changed
