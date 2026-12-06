@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 26 of module UnionMixed failed.
+Attempted to check equality of integer 1 with non-integer:
+"a"

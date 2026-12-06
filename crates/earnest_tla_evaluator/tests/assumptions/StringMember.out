@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 19 of module StringMember failed.
+Attempted to check if the value:
+1
+is an element of STRING.

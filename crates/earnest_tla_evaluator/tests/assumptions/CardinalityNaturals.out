@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 27 of module CardinalityNaturals failed.
+Attempted to compute cardinality of the value
+Nat

@@ -29,9 +29,15 @@ pub enum Value {
     Function(Rc<FunctionValue>),
     /// A set TLC can't list, such as `Nat`, that only answers whether a value is in it.
     Infinite(InfiniteSet),
+    /// `Seq(S)`, the sequences of elements of `S`, which TLC implements in Java and which only
+    /// answers whether a value is in it.
+    Sequences(Rc<Value>),
+    /// A set TLC keeps as the expression that made it, such as `SUBSET S`, and lists only when
+    /// it must.
+    Lazy(Rc<LazySet>),
 }
 
-/// A set of the standard modules that TLC can't list.
+/// A set of the language or the standard modules that TLC can't list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InfiniteSet {
@@ -39,16 +45,62 @@ pub enum InfiniteSet {
     Naturals,
     /// `Int`, from `Integers`.
     Integers,
+    /// `STRING`, the set of all strings.
+    Strings,
 }
 
 impl InfiniteSet {
-    /// The name the standard module gives the set, which TLC prints.
+    /// The name the set is written with, which TLC prints.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             InfiniteSet::Naturals => "Nat",
             InfiniteSet::Integers => "Int",
+            InfiniteSet::Strings => "STRING",
         }
+    }
+}
+
+/// A set kept as the expression that made it, as TLC keeps it.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum LazySet {
+    /// `SUBSET S`.
+    PowerSet(Value),
+    /// `[S -> T]`.
+    Functions {
+        /// `S`.
+        domain: Value,
+        /// `T`.
+        range: Value,
+    },
+    /// `[a : S, b : T]`, its fields sorted by name in TLC's order of strings.
+    Records {
+        /// The field names.
+        names: Vec<Text>,
+        /// The set each field takes its values from.
+        sets: Vec<Value>,
+    },
+    /// `S \X T`.
+    Product(Vec<Value>),
+    /// `S \cup T` where neither set is listed.
+    Union(Value, Value),
+    /// `S \cap T` where neither set is listed.
+    Intersection(Value, Value),
+    /// `S \ T` where `S` is not listed.
+    Difference(Value, Value),
+    /// `UNION S` where `S` or one of its elements is not listed.
+    BigUnion(Value),
+}
+
+impl LazySet {
+    /// `[a : S, b : T]` with its fields sorted as TLC sorts them.
+    #[must_use]
+    pub fn records(names: Vec<Text>, sets: Vec<Value>) -> Self {
+        let mut fields: Vec<(Text, Value)> = names.into_iter().zip(sets).collect();
+        fields.sort_by(|left, right| left.0.cmp(&right.0));
+        let (names, sets) = fields.into_iter().unzip();
+        LazySet::Records { names, sets }
     }
 }
 

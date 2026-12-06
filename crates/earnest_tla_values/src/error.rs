@@ -4,11 +4,30 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValueError {
     message: String,
+    raised_by_override: bool,
 }
 
 impl ValueError {
     pub(crate) fn new(message: String) -> Self {
-        Self { message }
+        Self {
+            message,
+            raised_by_override: false,
+        }
+    }
+
+    /// An error a standard module's Java code raises, such as asking whether a string is in
+    /// `Nat`. TLC reports these differently from its other errors in some places.
+    pub(crate) fn from_override(message: String) -> Self {
+        Self {
+            message,
+            raised_by_override: true,
+        }
+    }
+
+    /// Whether a standard module's Java code raised the error rather than TLC's own checks.
+    #[must_use]
+    pub fn is_raised_by_override(&self) -> bool {
+        self.raised_by_override
     }
 
     /// TLC's message for the error, word for word.

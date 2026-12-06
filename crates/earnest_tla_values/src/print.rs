@@ -2,9 +2,22 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use crate::error::ValueError;
-use crate::value::{FunctionDomain, FunctionValue, Value};
+use crate::value::{FunctionDomain, FunctionValue, LazySet, Value};
 
 const RECORD_ARROW: &str = " |-> ";
+
+/// TLC lists a set of functions, records or tuples when printing it only below this size.
+const ENUMERATION_BOUND: i64 = 2000;
+
+/// TLC lists `SUBSET S` when printing it only when `S` has fewer elements than this.
+const POWER_SET_BOUND: usize = 7;
+
+/// Whether a listing error stops printing (`PrintT`) or shows the lazy set's expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Propagate,
+    Swallow,
+}
 
 impl Value {
     /// The value written as TLC writes it on one line, the text `PrintT` and TLC's messages
@@ -20,7 +33,30 @@ impl Value {
     /// Gives TLC's error when a set or a function domain in the value can't be normalized.
     pub fn print(&self) -> Result<String, ValueError> {
         let mut output = String::new();
-        self.write_to(&mut output)?;
+        self.write_to(&mut output, Check::Propagate)?;
+        Ok(output)
+    }
+
+    /// The value as TLC's messages show it, laid out by [`pretty`](crate::pretty); a lazy set that
+    /// can't be listed shows its expression.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when a set or a function domain given by its elements can't be
+    /// normalized.
+    pub fn describe(&self) -> Result<String, ValueError> {
+        Ok(crate::pretty(&self.describe_plain()?))
+    }
+
+    /// [`Value::describe`] on one line, before it is laid out.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when a set or a function domain given by its elements can't be
+    /// normalized.
+    pub fn describe_plain(&self) -> Result<String, ValueError> {
+        let mut output = String::new();
+        self.write_to(&mut output, Check::Swallow)?;
         Ok(output)
     }
 
@@ -34,7 +70,7 @@ impl Value {
         Ok(crate::pretty(&self.print()?))
     }
 
-    fn write_to(&self, output: &mut String) -> Result<(), ValueError> {
+    fn write_to(&self, output: &mut String, check: Check) -> Result<(), ValueError> {
         match self {
             Value::Boolean(true) => output.push_str("TRUE"),
             Value::Boolean(false) => output.push_str("FALSE"),
@@ -46,7 +82,7 @@ impl Value {
             Value::Set(set) => {
                 let set = set.normalized()?;
                 output.push('{');
-                write_separated(&set.elements, ", ", output)?;
+                write_separated(&set.elements, output, check)?;
                 output.push('}');
             }
             Value::Interval(interval) => {
@@ -58,7 +94,7 @@ impl Value {
             }
             Value::Tuple(elements) => {
                 output.push_str("<<");
-                write_separated(elements, ", ", output)?;
+                write_separated(elements, output, check)?;
                 output.push_str(">>");
             }
             Value::Record(record) => {
@@ -69,27 +105,29 @@ impl Value {
                     }
                     output.push_str(name.content());
                     output.push_str(RECORD_ARROW);
-                    value.write_to(output)?;
+                    value.write_to(output, check)?;
                 }
                 output.push(']');
             }
-            Value::Function(function) => write_function(function, output)?,
+            Value::Function(function) => write_function(function, output, check)?,
             Value::Infinite(set) => output.push_str(set.name()),
+            Value::Sequences(range) => {
+                output.push_str("Seq(");
+                range.write_to(output, check)?;
+                output.push(')');
+            }
+            Value::Lazy(lazy) => write_lazy(lazy, self, output, check)?,
         }
         Ok(())
     }
 }
 
-fn write_separated(
-    values: &[Value],
-    separator: &str,
-    output: &mut String,
-) -> Result<(), ValueError> {
+fn write_separated(values: &[Value], output: &mut String, check: Check) -> Result<(), ValueError> {
     for (i, value) in values.iter().enumerate() {
         if i > 0 {
-            output.push_str(separator);
+            output.push_str(", ");
         }
-        value.write_to(output)?;
+        value.write_to(output, check)?;
     }
     Ok(())
 }
@@ -110,7 +148,11 @@ fn write_string(content: &str, output: &mut String) {
     output.push('"');
 }
 
-fn write_function(function: &Rc<FunctionValue>, output: &mut String) -> Result<(), ValueError> {
+fn write_function(
+    function: &Rc<FunctionValue>,
+    output: &mut String,
+    check: Check,
+) -> Result<(), ValueError> {
     if function.values.is_empty() {
         output.push_str("<<>>");
         return Ok(());
@@ -127,7 +169,7 @@ fn write_function(function: &Rc<FunctionValue>, output: &mut String) -> Result<(
                 output.push_str(name.content());
             }
             output.push_str(RECORD_ARROW);
-            value.write_to(output)?;
+            value.write_to(output, check)?;
         }
         output.push(']');
         return Ok(());
@@ -135,7 +177,7 @@ fn write_function(function: &Rc<FunctionValue>, output: &mut String) -> Result<(
     let (is_tuple, function) = tuple_shape(function)?;
     if is_tuple {
         output.push_str("<<");
-        write_separated(&function.values, ", ", output)?;
+        write_separated(&function.values, output, check)?;
         output.push_str(">>");
         return Ok(());
     }
@@ -144,9 +186,9 @@ fn write_function(function: &Rc<FunctionValue>, output: &mut String) -> Result<(
         if i > 0 {
             output.push_str(" @@ ");
         }
-        function.domain_value(i).write_to(output)?;
+        function.domain_value(i).write_to(output, check)?;
         output.push_str(" :> ");
-        value.write_to(output)?;
+        value.write_to(output, check)?;
     }
     output.push(')');
     Ok(())
@@ -197,4 +239,170 @@ fn is_record_field(element: &Value) -> bool {
     }
     let is_fairness = name.starts_with("WF_") || name.starts_with("SF_");
     has_letter && (name.chars().count() < 4 || !is_fairness)
+}
+
+/// Lists the lazy set when TLC would, or gives `None` when TLC prints the expression instead.
+fn listed_for_printing(
+    lazy: &LazySet,
+    set: &Value,
+    check: Check,
+) -> Result<Option<Value>, ValueError> {
+    if let LazySet::PowerSet(base) = lazy {
+        let small = match base.size() {
+            Ok(size) => size < POWER_SET_BOUND,
+            Err(_) if check == Check::Swallow => false,
+            Err(error) => return Err(error),
+        };
+        if !small {
+            return Ok(None);
+        }
+        return Ok(set.enumerated()?.map(Value::Set));
+    }
+    let attempt = || -> Result<Option<Value>, ValueError> {
+        let small = match lazy {
+            LazySet::Functions { domain, range } => {
+                domain.is_empty_set()?
+                    || function_count(domain.size()?, range.size()?) < ENUMERATION_BOUND
+            }
+            LazySet::Records { sets, .. } | LazySet::Product(sets) => {
+                product_count(sets)? < ENUMERATION_BOUND
+            }
+            _ => true,
+        };
+        if !small {
+            return Ok(None);
+        }
+        Ok(set.enumerated()?.map(Value::Set))
+    };
+    let swallowed = check == Check::Swallow && !matches!(lazy, LazySet::BigUnion(_));
+    match attempt() {
+        Ok(listed) => Ok(listed),
+        Err(_) if swallowed => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The number of functions between sets of these sizes, stopping past 32 bits as TLC does.
+fn function_count(domain_size: usize, range_size: usize) -> i64 {
+    let range_size = i64::try_from(range_size).unwrap_or(i64::MAX);
+    let mut count: i64 = 1;
+    for _ in 0..domain_size {
+        if count > i64::from(i32::MAX) {
+            break;
+        }
+        count = count.saturating_mul(range_size);
+    }
+    count
+}
+
+fn product_count(sets: &[Value]) -> Result<i64, ValueError> {
+    let mut count: i64 = 1;
+    for set in sets {
+        let size = i64::try_from(set.size()?).unwrap_or(i64::MAX);
+        if size == 0 {
+            return Ok(0);
+        }
+        if count <= i64::from(i32::MAX) {
+            count = count.saturating_mul(size);
+        }
+    }
+    Ok(count)
+}
+
+fn write_lazy(
+    lazy: &LazySet,
+    set: &Value,
+    output: &mut String,
+    check: Check,
+) -> Result<(), ValueError> {
+    if let Some(listed) = listed_for_printing(lazy, set, check)? {
+        return listed.write_to(output, check);
+    }
+    match lazy {
+        LazySet::PowerSet(base) => {
+            output.push_str("SUBSET ");
+            let parenthesized = match base {
+                Value::Interval(_) => true,
+                Value::Lazy(inner) => matches!(
+                    inner.as_ref(),
+                    LazySet::Union(..) | LazySet::Intersection(..) | LazySet::Difference(..)
+                ),
+                _ => false,
+            };
+            if parenthesized {
+                output.push('(');
+                base.write_to(output, check)?;
+                output.push(')');
+            } else {
+                base.write_to(output, check)?;
+            }
+        }
+        LazySet::Functions { domain, range } => {
+            output.push('[');
+            domain.write_to(output, check)?;
+            output.push_str(" -> ");
+            range.write_to(output, check)?;
+            output.push(']');
+        }
+        LazySet::Records { names, sets } => {
+            output.push('[');
+            for (i, (name, field_set)) in names.iter().zip(sets).enumerate() {
+                if i > 0 {
+                    output.push_str(", ");
+                }
+                output.push_str(name.content());
+                output.push_str(": ");
+                field_set.write_to(output, check)?;
+            }
+            output.push(']');
+        }
+        LazySet::Product(sets) => {
+            if !sets.is_empty() {
+                output.push('(');
+            }
+            for (i, part) in sets.iter().enumerate() {
+                if i > 0 {
+                    output.push_str(" \\X ");
+                }
+                part.write_to(output, check)?;
+            }
+            if !sets.is_empty() {
+                output.push(')');
+            }
+        }
+        LazySet::Union(left, right) => write_binary(left, " \\cup ", right, output, check)?,
+        LazySet::Intersection(left, right) => {
+            write_binary(left, " \\cap ", right, output, check)?;
+        }
+        LazySet::Difference(left, right) => write_binary(left, " \\ ", right, output, check)?,
+        LazySet::BigUnion(sets) => {
+            output.push_str("UNION(");
+            sets.write_to(output, check)?;
+            output.push(')');
+        }
+    }
+    Ok(())
+}
+
+fn write_binary(
+    left: &Value,
+    operator: &str,
+    right: &Value,
+    output: &mut String,
+    check: Check,
+) -> Result<(), ValueError> {
+    write_operand(left, output, check)?;
+    output.push_str(operator);
+    write_operand(right, output, check)
+}
+
+/// An operand of `\cup`, `\cap` or `\`, in parentheses when it is a set TLC can go through.
+fn write_operand(operand: &Value, output: &mut String, check: Check) -> Result<(), ValueError> {
+    if operand.is_enumerable() {
+        output.push('(');
+        operand.write_to(output, check)?;
+        output.push(')');
+        return Ok(());
+    }
+    operand.write_to(output, check)
 }

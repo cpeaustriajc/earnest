@@ -28,6 +28,8 @@ pub(crate) enum BuiltIn {
     False,
     Naturals,
     Integers,
+    Strings,
+    Sequences,
     Plus,
     Minus,
     Times,
@@ -73,6 +75,7 @@ impl BuiltIn {
             "UNION" => BuiltIn::BigUnion,
             "DOMAIN" => BuiltIn::Domain,
             "BOOLEAN" => BuiltIn::Booleans,
+            "STRING" => BuiltIn::Strings,
             "TRUE" => BuiltIn::True,
             "FALSE" => BuiltIn::False,
             _ => return None,
@@ -105,6 +108,7 @@ impl BuiltIn {
             ("TLC", "@@") => BuiltIn::CombineFunctions,
             ("TLC", "ToString") => BuiltIn::ToString,
             ("FiniteSets", "Cardinality") => BuiltIn::Cardinality,
+            ("Sequences", "Seq") => BuiltIn::Sequences,
             ("Sequences", "Len") => BuiltIn::Length,
             ("Sequences", "Append") => BuiltIn::Append,
             ("Sequences", "Head") => BuiltIn::Head,
@@ -142,6 +146,7 @@ impl BuiltIn {
             BuiltIn::SingleFunction => (value, "TLC", "MakeFcn", vec![value, value]),
             BuiltIn::CombineFunctions => (value, "TLC", "CombineFcn", vec![value, value]),
             BuiltIn::ToString => (value, "TLC", "ToString", vec![value]),
+            BuiltIn::Cardinality => (integer, "FiniteSets", "Cardinality", vec![value]),
             _ => return None,
         };
         Some(format!(
@@ -335,7 +340,7 @@ fn power(base: i32, exponent: i32) -> Result<i32, EvaluationError> {
 }
 
 fn shown(value: &Value) -> Result<String, EvaluationError> {
-    Ok(value.print_pretty()?)
+    Ok(value.describe()?)
 }
 
 fn apply_to_values(
@@ -352,10 +357,12 @@ fn apply_to_values(
         }
         (BuiltIn::Naturals, []) => Ok(Value::Infinite(InfiniteSet::Naturals)),
         (BuiltIn::Integers, []) => Ok(Value::Infinite(InfiniteSet::Integers)),
+        (BuiltIn::Strings, []) => Ok(Value::Infinite(InfiniteSet::Strings)),
+        (BuiltIn::Sequences, [range]) => Ok(Value::Sequences(Rc::new(range.clone()))),
         (BuiltIn::Equal, [left, right]) => Ok(Value::Boolean(left.equals(right)?)),
         (BuiltIn::NotEqual, [left, right]) => Ok(Value::Boolean(!left.equals(right)?)),
-        (BuiltIn::In, [element, set]) => Ok(Value::Boolean(sets::member(element, set)?)),
-        (BuiltIn::NotIn, [element, set]) => Ok(Value::Boolean(!sets::member(element, set)?)),
+        (BuiltIn::In, [element, set]) => Ok(Value::Boolean(set.contains(element)?)),
+        (BuiltIn::NotIn, [element, set]) => Ok(Value::Boolean(!set.contains(element)?)),
         (BuiltIn::Not, [operand]) => match operand {
             Value::Boolean(value) => Ok(Value::Boolean(!value)),
             _ => Err(EvaluationError::evaluation(format!(
@@ -369,12 +376,12 @@ fn apply_to_values(
                 "Attempted to apply <=> to a non-boolean.".to_owned(),
             )),
         },
-        (BuiltIn::Union, [left, right]) => sets::union(left, right),
-        (BuiltIn::Intersection, [left, right]) => sets::intersection(left, right),
-        (BuiltIn::Difference, [left, right]) => sets::difference(left, right),
-        (BuiltIn::SubsetOf, [left, right]) => Ok(Value::Boolean(sets::subset_of(left, right)?)),
-        (BuiltIn::PowerSet, [set]) => sets::power_set(set),
-        (BuiltIn::BigUnion, [set]) => sets::big_union(set),
+        (BuiltIn::Union, [left, right]) => Ok(left.union(right)?),
+        (BuiltIn::Intersection, [left, right]) => Ok(left.intersection(right)?),
+        (BuiltIn::Difference, [left, right]) => Ok(left.difference(right)?),
+        (BuiltIn::SubsetOf, [left, right]) => sets::subset_of(left, right),
+        (BuiltIn::PowerSet, [set]) => Ok(set.power_set()),
+        (BuiltIn::BigUnion, [set]) => Ok(set.big_union()?),
         (BuiltIn::Domain, [function]) => sets::domain(function),
         (BuiltIn::Less, [left, right]) => compare_integers(left, right, "<", Ordering::is_lt),
         (BuiltIn::LessOrEqual, [left, right]) => {
@@ -443,7 +450,7 @@ fn compare_integers(
 }
 
 fn argument_error(position: &str, operator: &str, value: &Value) -> EvaluationError {
-    let shown = value.print_pretty().unwrap_or_default();
+    let shown = value.describe().unwrap_or_default();
     EvaluationError::evaluation(format!(
         "The {position} argument of {operator} should be an integer, but instead it is:\n{shown}"
     ))

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use earnest_tla_values::{
-    FunctionDomain, FunctionValue, InternTable, RecordValue, SetValue, Text, Value,
+    FunctionDomain, FunctionValue, InternTable, LazySet, RecordValue, SetValue, Text, Value,
 };
 
 use crate::built_in::{self, BuiltIn, Surroundings};
@@ -113,12 +113,23 @@ fn kind_string(value: &Value) -> &'static str {
         Value::Tuple(_) => "a tuple",
         Value::Record(_) => "a record",
         Value::Function(_) => "a function  of the form (d1 :> e1 @@ ... @@ dN :> eN)",
+        Value::Lazy(lazy) => match lazy.as_ref() {
+            LazySet::PowerSet(_) => "a set of the form SUBSET S",
+            LazySet::Functions { .. } => "a set of the form [S -> T]",
+            LazySet::Records { .. } => "a set of the form [d1 : S1, ... , dN : SN]",
+            LazySet::Product(_) => "a cartesian product",
+            LazySet::Union(..) => "a set of the form S \\cup T",
+            LazySet::Intersection(..) => "a set of the form S \\cap T",
+            LazySet::Difference(..) => "a set of the form S \\ T",
+            LazySet::BigUnion(_) => "a set of the form UNION  S",
+            _ => "a special set constant",
+        },
         _ => "a special set constant",
     }
 }
 
 fn shown(value: &Value) -> Result<String, EvaluationError> {
-    Ok(value.print_pretty()?)
+    Ok(value.describe()?)
 }
 
 impl<'program> Evaluator<'program> {
@@ -223,7 +234,7 @@ impl<'program> Evaluator<'program> {
             NodeKind::Functions(domain, range) => {
                 let domain = self.evaluate(domain, environment)?;
                 let range = self.evaluate(range, environment)?;
-                functions(&domain, &range)
+                Ok(Value::Lazy(Rc::new(LazySet::Functions { domain, range })))
             }
             NodeKind::Record(fields) => {
                 let mut names = Vec::with_capacity(fields.len());
@@ -247,7 +258,7 @@ impl<'program> Evaluator<'program> {
             NodeKind::Field(record, name) => self.field(record, name, environment, node),
             NodeKind::Product(items) => {
                 let sets = self.evaluate_all(items, environment)?;
-                product(&sets)
+                Ok(Value::Lazy(Rc::new(LazySet::Product(sets))))
             }
             NodeKind::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
             _ => Err(EvaluationError::unsupported(format!(
@@ -751,14 +762,14 @@ impl<'program> Evaluator<'program> {
         node: &'program Node,
     ) -> Evaluated {
         let set = self.evaluate(&bound.set, environment)?;
-        if !matches!(set, Value::Set(_) | Value::Interval(_)) {
+        let Some(listed) = set.enumerated()? else {
             return Err(self.located(
                 "Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.",
                 node,
             ));
-        }
+        };
         let slot = Slot {
-            elements: sets::elements(&set)?,
+            elements: listed.elements().to_vec(),
             parts: bound.tuple.then_some(bound.names),
         };
         let slots = [slot];
@@ -1050,22 +1061,13 @@ impl<'program> Evaluator<'program> {
         fields: &'program [(Text, Node)],
         environment: &Environment<'program>,
     ) -> Evaluated {
-        let mut slots = Vec::with_capacity(fields.len());
         let mut names = Vec::with_capacity(fields.len());
+        let mut sets = Vec::with_capacity(fields.len());
         for (name, set) in fields {
-            let set = self.evaluate(set, environment)?;
-            slots.push(Slot {
-                elements: sets::elements(&set)?,
-                parts: None,
-            });
             names.push(name.clone());
+            sets.push(self.evaluate(set, environment)?);
         }
-        let mut records = Vec::new();
-        for choice in Self::choices(&slots) {
-            let record = RecordValue::new(names.clone(), choice);
-            records.push(Value::Record(Rc::new(record)));
-        }
-        Ok(Value::Set(Rc::new(SetValue::new(records))))
+        Ok(Value::Lazy(Rc::new(LazySet::records(names, sets))))
     }
 
     fn except(
@@ -1243,39 +1245,4 @@ fn replace_in_function(function: &FunctionValue, key: &Value, changed: Value) ->
     }
     let rebuilt = FunctionValue::over_listed(domain, values);
     Ok(Value::Function(Rc::new(rebuilt)))
-}
-
-/// `[S -> T]`, with every function listed.
-fn functions(domain: &Value, range: &Value) -> Evaluated {
-    let keys = sets::elements(domain)?;
-    let targets = sets::elements(range)?;
-    let slots: Vec<Slot> = keys
-        .iter()
-        .map(|_| Slot {
-            elements: targets.clone(),
-            parts: None,
-        })
-        .collect();
-    let mut listed = Vec::new();
-    for choice in Evaluator::choices(&slots) {
-        let function = FunctionValue::over_listed(keys.clone(), choice);
-        listed.push(Value::Function(Rc::new(function)));
-    }
-    Ok(Value::Set(Rc::new(SetValue::new(listed))))
-}
-
-/// `S \X T`, with every tuple listed.
-fn product(sets_given: &[Value]) -> Evaluated {
-    let mut slots = Vec::with_capacity(sets_given.len());
-    for set in sets_given {
-        slots.push(Slot {
-            elements: sets::elements(set)?,
-            parts: None,
-        });
-    }
-    let tuples = Evaluator::choices(&slots)
-        .into_iter()
-        .map(|choice| Value::Tuple(choice.into()))
-        .collect();
-    Ok(Value::Set(Rc::new(SetValue::new(tuples))))
 }
