@@ -100,3 +100,17 @@ python3 -I tasks/tla/values.py target/values
 
 The strings and names of the probes are interned in the tests in the order TLC first meets them,
 since TLC sorts strings by that order.
+
+## Assumptions compared with TLC
+
+`crates/earnest_tla_evaluator/tests/assumptions` holds probe modules, each with the lines TLC
+prints while it checks the module's assumptions in the `.out` file beside it. `assumptions.py`
+runs every probe through TLC and writes the `.out` files again; `cargo test -p
+earnest_tla_evaluator` then compares earnest's lines with them:
+
+```sh
+python3 -I tasks/tla/assumptions.py target/assumptions
+```
+
+A probe that stops with an error needs a module of its own, as TLC stops at the first assumption
+that fails.

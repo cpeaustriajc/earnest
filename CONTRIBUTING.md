@@ -22,6 +22,7 @@ The repository follows the workspace layout used by oxc: one crate per concern, 
 | `crates/earnest_tla` | TLA+ module and TLC config writer |
 | `crates/earnest_tla_syntax` | TLA+ reader: a `.tla` file to a syntax tree with its names resolved, as SANY reads it |
 | `crates/earnest_tla_values` | The values TLC computes with: compared, normalized and printed as TLC does |
+| `crates/earnest_tla_evaluator` | TLA+ expressions evaluated as TLC evaluates them: a spec's assumptions, with TLC's messages |
 | `crates/earnest_chart` | Mermaid statechart and Markdown report writer |
 | `crates/earnest`, `crates/earnest_macros` | Rust model library and proc macros |
 | `crates/earnest_smlang` | Searches an smlang state machine from a Rust test |
@@ -89,7 +90,7 @@ just docs                                # builds apps/docs and llms.txt sets
 
 ## Releasing to crates.io and npm
 
-`.github/workflows/release.yml` publishes all 19 crates and the eight `@earnestjs` npm packages. A tag `v<version>` that matches the workspace version starts it. The checker is under the GPL (`LICENSE`); the `earnest`, `earnest_macros` and `earnest_smlang` crates, `@earnestjs/model` and `@earnestjs/xstate` are under the LGPL (`LICENSE.LESSER`).
+`.github/workflows/release.yml` publishes all 20 crates and the eight `@earnestjs` npm packages. A tag `v<version>` that matches the workspace version starts it. The checker is under the GPL (`LICENSE`); the `earnest`, `earnest_macros` and `earnest_smlang` crates, `@earnestjs/model` and `@earnestjs/xstate` are under the LGPL (`LICENSE.LESSER`).
 
 1. Set one version in `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), in each `earnest = { path = ... }` line of `crates/earnest_rs`, `crates/earnest_smlang`, `tasks/break_it` and `tasks/models`, in `packages/cli/package.json` with its `optionalDependencies`, in `packages/model/package.json`, in `packages/xstate/package.json` with its `@earnestjs/model` dependency, and in each `packages/cli/platforms/*/package.json`. Update the nightly tag in `install-nightly.sh` and `install-nightly.ps1` too. The release workflow attaches the archives to the GitHub release of the tag, and `install.sh` and `install.ps1` install the newest such release.
 2. Run the workflow by hand with **publish** off. It builds the five binaries, packs every npm tarball and runs `cargo publish --workspace --dry-run`.

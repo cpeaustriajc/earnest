@@ -4,7 +4,8 @@ The values TLC computes with, compared, normalized and printed as TLC 1.8.0 does
 part of earnest's own TLC evaluator: issue #178 keeps the rest.
 
 A `Value` is a boolean, a 32-bit integer, a string, a model value, a set, an interval, a tuple, a
-record or a function with a finite domain. Each behaves as TLC's class of the same kind:
+record, a function with a finite domain, or `Nat` or `Int`, which TLC keeps as names that only
+answer whether a value is in them. Each behaves as TLC's class of the same kind:
 
 - `compare` and `equals` follow TLC's `compareTo` and `equals` case for case. TLC asks the left
   value, so `{1, "a"}` fails as a string compared with an integer and `{"a", 1}` as an integer

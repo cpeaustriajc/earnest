@@ -20,5 +20,5 @@ mod value;
 pub use error::ValueError;
 pub use text::{InternTable, Text};
 pub use value::{
-    FunctionDomain, FunctionValue, Interval, ModelValue, RecordValue, SetValue, Value,
+    FunctionDomain, FunctionValue, InfiniteSet, Interval, ModelValue, RecordValue, SetValue, Value,
 };

@@ -1,0 +1,20 @@
+---- MODULE Arithmetic ----
+EXTENDS Integers, TLC
+ASSUME PrintT(1 + 2 * 3)
+ASSUME PrintT(7 \div 2)
+ASSUME PrintT(-7 \div 2)
+ASSUME PrintT(-7 % 2)
+ASSUME PrintT(7 % 3)
+ASSUME PrintT(2 ^ 10)
+ASSUME PrintT(-5 \div 2)
+ASSUME PrintT(-(5))
+ASSUME PrintT(3 - 10)
+ASSUME PrintT(<<1 < 2, 2 <= 2, 3 > 4, 4 >= 4>>)
+ASSUME PrintT(2147483647)
+ASSUME PrintT(1..0)
+ASSUME PrintT(3..5)
+ASSUME PrintT(5 \in Nat)
+ASSUME PrintT(-5 \in Nat)
+ASSUME PrintT(-5 \in Int)
+ASSUME PrintT(\b101 + \o17 + \h1F)
+====

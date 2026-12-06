@@ -1,0 +1,29 @@
+3
+<<1, 2>>
+"h"
+<<"t">>
+<<1, 2, 3>>
+<<2, 3>>
+3
+10
+"<<1, \"a\">>"
+<<"one", "two">>
+<<"a">>
+[x |-> 1]
+"printed"  TRUE
+TRUE
+120
+<<2, 4, 6>>
+7
+<<1, 2>>
+TRUE
+{<<1, 2>>}
+2
+{"a", "b"}
+[a |-> 1, b |-> 2]
+TRUE
+{1, 2, 3, 7}
+{FALSE, TRUE}
+Error: Evaluating assumption line 29, col 8 to line 29, col 28 of module Library failed.
+Attempted to compare integer 1 with non-integer:
+TRUE
