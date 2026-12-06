@@ -281,6 +281,11 @@ jobs:
     env:
       TAG: v${{ needs.versions.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release-notes
+          path: source
       - uses: actions/download-artifact@v8
         with:
           pattern: archive-*
@@ -297,5 +302,10 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --generate-notes
+            notes="source/.github/release-notes/$TAG.md"
+            if [ -f "$notes" ]; then
+              gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --notes-file "$notes" --generate-notes
+            else
+              gh release create "$TAG" dist/* --verify-tag --latest --title "$TAG" --generate-notes
+            fi
           fi
