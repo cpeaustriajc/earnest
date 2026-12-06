@@ -160,8 +160,8 @@ pub enum TermKind {
     },
     /// `m.setOf(a, b)` or `Set::of([a, b])`.
     SetOf(Vec<Term>),
-    /// `m.seqOf(a, b)` or `Seq::of([a, b])`.
-    SeqOf(Vec<Term>),
+    /// `m.sequenceOf(a, b)` or `Sequence::of([a, b])`.
+    SequenceOf(Vec<Term>),
     /// `m.mapOf([k, v])` or `Map::of([(k, v)])`, as key and value pairs.
     MapOf(Vec<(Term, Term)>),
     /// A function passed to `every`, `some`, `filter` or `is_some_and`. Anywhere else it is
@@ -344,8 +344,8 @@ pub enum ShapeKind {
     Set(Box<Shape>),
     /// `m.map(K, V)` or `Map<K, V>`, as the key's shape then the value's.
     Map(Box<Shape>, Box<Shape>),
-    /// `m.seq(T, { max })` or `Seq<T, MAX>`.
-    Seq {
+    /// `m.sequence(T, { max })` or `Sequence<T, MAX>`.
+    Sequence {
         /// The shape of each item.
         item: Box<Shape>,
         /// The most items the sequence holds before the state is out of range.

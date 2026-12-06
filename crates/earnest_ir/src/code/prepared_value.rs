@@ -6,7 +6,7 @@ use crate::eval::{
     wrong_or_null,
 };
 use crate::{
-    Expression, Fault, Frame, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, Fault, Frame, MapOperator, Operator, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Symbol, Value};
 use std::sync::Arc;
@@ -154,7 +154,7 @@ pub(super) enum PreparedValue {
     With(Box<Self>, Box<[(Symbol, Self)]>),
     Apply(Operator, Box<[Self]>),
     SetOf(Box<[Self]>),
-    SeqOf(Box<[Self]>),
+    SequenceOf(Box<[Self]>),
     MapOf(Box<[(Self, Self)]>),
     Sweep(Box<Sweeping>),
     Fold(Box<Carrying>),
@@ -219,9 +219,9 @@ impl PreparedValue {
                     Self::Const(Value::set(built.into_iter().collect()))
                 })
             }
-            Expression::SeqOf(items) => {
+            Expression::SequenceOf(items) => {
                 let items = all_of(items, shared);
-                constants(&items).map_or(Self::SeqOf(items), |built| Self::Const(Value::seq(built)))
+                constants(&items).map_or(Self::SequenceOf(items), |built| Self::Const(Value::sequence(built)))
             }
             Expression::MapOf(entries) => {
                 let entries: Box<[(Self, Self)]> = entries
@@ -334,7 +334,7 @@ impl PreparedValue {
             Self::SetOf(items) => Ok(Value::set(
                 each(items, frame, Self::eval)?.into_iter().collect(),
             )),
-            Self::SeqOf(items) => Ok(Value::seq(each(items, frame, Self::eval)?)),
+            Self::SequenceOf(items) => Ok(Value::sequence(each(items, frame, Self::eval)?)),
             Self::MapOf(entries) => mapped(entries, frame, Self::eval),
             Self::Sweep(sweeping) => {
                 let test = Test {
@@ -378,7 +378,7 @@ impl Step {
             (Operator::Set(SetOperator::Add), [added]) => {
                 Some(Self::Add(PreparedValue::of(added, shared)))
             }
-            (Operator::Seq(SeqOperator::Push), [pushed]) => {
+            (Operator::Sequence(SequenceOperator::Push), [pushed]) => {
                 Some(Self::Push(PreparedValue::of(pushed, shared)))
             }
             (Operator::Map(MapOperator::Set), [key, value]) => Some(Self::Put(
@@ -401,7 +401,7 @@ impl Step {
             Self::Push(pushed) => {
                 let pushed = pushed.eval(frame)?;
                 match so_far {
-                    Value::Seq(items) => Arc::make_mut(items).push(pushed),
+                    Value::Sequence(items) => Arc::make_mut(items).push(pushed),
                     other => return Err(wrong_or_null(other)),
                 }
             }
@@ -425,7 +425,7 @@ impl Growing {
         let mut so_far = self.start.eval(frame)?;
         match (self.shelf, &collection) {
             (Shelf::Set, Value::Set(items)) => self.through(items.iter(), &mut so_far, frame)?,
-            (Shelf::Seq, Value::Seq(items)) => self.through(items.iter(), &mut so_far, frame)?,
+            (Shelf::Sequence, Value::Sequence(items)) => self.through(items.iter(), &mut so_far, frame)?,
             (_, other) => return Err(wrong_or_null(other)),
         }
         Ok(so_far)

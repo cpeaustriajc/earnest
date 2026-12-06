@@ -10,7 +10,7 @@ pub(crate) enum Kind {
     Record(Vec<(Symbol, Kind)>),
     Set(Box<Kind>),
     Map(Box<Kind>, Box<Kind>),
-    Seq(Box<Kind>),
+    Sequence(Box<Kind>),
 }
 
 impl Kind {
@@ -22,8 +22,8 @@ impl Kind {
         Self::Set(Box::new(item))
     }
 
-    pub(crate) fn seq(item: Self) -> Self {
-        Self::Seq(Box::new(item))
+    pub(crate) fn sequence(item: Self) -> Self {
+        Self::Sequence(Box::new(item))
     }
 
     pub(crate) fn map(key: Self, value: Self) -> Self {
@@ -47,7 +47,7 @@ impl Kind {
                 Self::of_values(entries.keys()),
                 Self::of_values(entries.values()),
             ),
-            Value::Seq(items) => Self::seq(Self::of_values(items.iter())),
+            Value::Sequence(items) => Self::sequence(Self::of_values(items.iter())),
             _ => Self::Unknown,
         }
     }
@@ -72,7 +72,7 @@ impl Kind {
             ),
             Domain::Set(item) => Self::set(Self::of_domain(item)),
             Domain::Map(key, value) => Self::map(Self::of_domain(key), Self::of_domain(value)),
-            Domain::Seq { item, .. } => Self::seq(Self::of_domain(item)),
+            Domain::Sequence { item, .. } => Self::sequence(Self::of_domain(item)),
             _ => Self::Unknown,
         }
     }
@@ -85,7 +85,7 @@ impl Kind {
                 Self::optional(inner.join(bare))
             }
             (Self::Set(left), Self::Set(right)) => Self::set(left.join(right)),
-            (Self::Seq(left), Self::Seq(right)) => Self::seq(left.join(right)),
+            (Self::Sequence(left), Self::Sequence(right)) => Self::sequence(left.join(right)),
             (Self::Map(left_key, left_value), Self::Map(right_key, right_value)) => {
                 Self::map(left_key.join(right_key), left_value.join(right_value))
             }
@@ -115,7 +115,7 @@ impl Kind {
 
     pub(crate) fn item(&self) -> Self {
         match self {
-            Self::Set(item) | Self::Seq(item) => (**item).clone(),
+            Self::Set(item) | Self::Sequence(item) => (**item).clone(),
             _ => Self::Unknown,
         }
     }
@@ -177,8 +177,8 @@ mod tests {
         assert_eq!(Kind::Unknown.join(&Kind::Int), Kind::Int);
         assert_eq!(Kind::Int.join(&Kind::Unknown), Kind::Int);
         assert_eq!(
-            Kind::seq(Kind::Unknown).join(&Kind::seq(Kind::Text)),
-            Kind::seq(Kind::Text)
+            Kind::sequence(Kind::Unknown).join(&Kind::sequence(Kind::Text)),
+            Kind::sequence(Kind::Text)
         );
         assert_eq!(
             Kind::map(Kind::Unknown, Kind::Int).join(&Kind::map(Kind::Text, Kind::Unknown)),
@@ -202,7 +202,7 @@ mod tests {
     fn two_kinds_that_do_not_fit_keep_the_first() {
         assert_eq!(Kind::Int.join(&Kind::Text), Kind::Int);
         assert_eq!(
-            Kind::set(Kind::Int).join(&Kind::seq(Kind::Int)),
+            Kind::set(Kind::Int).join(&Kind::sequence(Kind::Int)),
             Kind::set(Kind::Int)
         );
     }
@@ -237,8 +237,8 @@ mod tests {
     #[test]
     fn an_empty_collection_does_not_know_its_items() {
         assert_eq!(
-            Kind::of_value(&Value::seq(Vec::new())),
-            Kind::seq(Kind::Unknown)
+            Kind::of_value(&Value::sequence(Vec::new())),
+            Kind::sequence(Kind::Unknown)
         );
         assert_eq!(
             Kind::of_value(&Value::map(BTreeMap::new())),
@@ -269,11 +269,11 @@ mod tests {
             Kind::map(Kind::Text, Kind::Bool)
         );
         assert_eq!(
-            Kind::of_domain(&Domain::Seq {
+            Kind::of_domain(&Domain::Sequence {
                 item: Box::new(choices.clone()),
                 max: 2
             }),
-            Kind::seq(Kind::Text)
+            Kind::sequence(Kind::Text)
         );
         assert_eq!(
             Kind::of_domain(&Domain::Set(Box::new(choices))),

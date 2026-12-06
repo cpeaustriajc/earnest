@@ -1,7 +1,7 @@
 use crate::build::{
     action, after, bind, choose, draft, equal, fails, field, helper, helper_call, holds, int,
     lowered, map_of, map_shape, name, null, one_of, optional, range, record, record_shape, refusal,
-    seq_of, seq_shape, spread, starting, take, text,
+    sequence_of, sequence_shape, spread, starting, take, text,
 };
 use earnest_ast::{ActionDraft, Draft, Shape, Term};
 use earnest_ir::{Expression, Model, Operator};
@@ -42,7 +42,7 @@ fn wrapped(expression: &Expression) -> usize {
         Expression::Apply(Operator::SomeOf, operands) => 1 + inside(operands),
         Expression::Apply(_, operands)
         | Expression::SetOf(operands)
-        | Expression::SeqOf(operands) => inside(operands),
+        | Expression::SequenceOf(operands) => inside(operands),
         Expression::And(left, right) | Expression::Or(left, right) => {
             wrapped(left) + wrapped(right)
         }
@@ -254,13 +254,13 @@ fn the_entries_of_a_map_literal_join_into_one_record_type() {
 
 #[test]
 fn a_map_literal_inside_a_sequence_literal_is_coerced_as_deep_as_it_goes() {
-    let mut source = draft(vec![("rows", seq_shape(map_shape(guest(), item()), 2))]);
+    let mut source = draft(vec![("rows", sequence_shape(map_shape(guest(), item()), 2))]);
     source.actions.push(action(
         "add",
         None,
         record(vec![(
             "rows",
-            seq_of(vec![map_of(vec![(
+            sequence_of(vec![map_of(vec![(
                 text("bob"),
                 record(vec![("qty", int(0)), ("who", text("bob"))]),
             )])]),

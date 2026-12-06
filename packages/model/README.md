@@ -104,7 +104,7 @@ export type State = m.Infer<typeof Turnstile>;
 | `m.record({...})`           | an object with exactly those fields              | every value                   |
 | `m.set(T)`                  | `SetValue<T>`                                    | the empty set                 |
 | `m.map(K, V)`               | `MapValue<K, V>`                                 | the empty map                 |
-| `m.seq(T, { max })`         | `SeqValue<T>` of at most `max` items             | the empty sequence            |
+| `m.sequence(T, { max })`    | `SeqValue<T>` of at most `max` items             | the empty sequence            |
 | `m.queue(T, { capacity })`  | `QueueValue<T>` of at most `capacity` items      | the empty queue               |
 | `m.lock()`, `m.lock(Owner)` | `LockValue`, `OwnedLockValue<Owner>`             | free                          |
 | `m.timer()`                 | `TimerValue`: idle, running, fired               | idle                          |
@@ -125,8 +125,8 @@ exact for every safe integer: `/` is not allowed in a model file, since JavaScri
 fraction, and `m.div` by zero is the same fault. A `NaN` given to either is a fault too. `m.some(value)` is the value inside an optional: `%`'s sibling for `!`, and for `as`, `satisfies` and `<Type>value`, which a model
 file may not write (only `as const` is read). `m.some(null)` is a fault that `explore` and `replay` report as `earnest
 verify` does ("reads a value that is null"), where JavaScript would go on with `null` as 0, so
-a number read from an optional goes through it. `m.setOf(a, b)`, `m.seqOf(a, b)` and `m.mapOf([k, v])` write collection values; a queue's
-`.initial` takes `m.seqOf(...)`. `m.forall(T, f)` and `m.exists(T, f)` range over a declaration
+a number read from an optional goes through it. `m.setOf(a, b)`, `m.sequenceOf(a, b)` and `m.mapOf([k, v])` write collection values; a queue's
+`.initial` takes `m.sequenceOf(...)`. `m.forall(T, f)` and `m.exists(T, f)` range over a declaration
 or a collection. Every declaration has `values()`, which lists what it declares in the order the
 checker tries them, `has(value)`, `starts()`, `count` and `fromJson(json)`. Its `libraryKind` is
 `null` when every value is plain JavaScript (booleans, numbers, texts, `null` and records of

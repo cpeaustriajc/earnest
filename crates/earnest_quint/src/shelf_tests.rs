@@ -29,7 +29,7 @@ fn labels(symbols: &mut Symbols, names: &[&str]) -> Value {
 
 fn boxes(symbols: &mut Symbols, count: usize) -> Value {
     let kinds: [&[&str]; 3] = [&["a"], &["a", "b"], &["b"]];
-    Value::seq(
+    Value::sequence(
         (0..count)
             .map(|at| {
                 let held = labels(symbols, kinds.get(at % kinds.len()).copied().unwrap_or(&[]));

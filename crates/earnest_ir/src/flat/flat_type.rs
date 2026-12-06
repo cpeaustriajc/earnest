@@ -32,7 +32,7 @@ pub(super) enum FlatType {
     Record(Vec<(Symbol, FlatType)>),
     Set(Arc<Space>),
     Map(Arc<Space>, Box<FlatType>),
-    Seq(Box<FlatType>, usize),
+    Sequence(Box<FlatType>, usize),
     Bag(Arc<super::bags::BagSpace>),
 }
 
@@ -49,7 +49,7 @@ impl FlatType {
                 .values
                 .len()
                 .saturating_mul(value.width().saturating_add(1)),
-            Self::Seq(item, most) => most.saturating_mul(item.width()).saturating_add(1),
+            Self::Sequence(item, most) => most.saturating_mul(item.width()).saturating_add(1),
         }
     }
 
@@ -354,7 +354,7 @@ pub(super) fn type_of(domain: &Domain, atoms: &mut Atoms) -> Option<FlatType> {
             space(key, MOST_MAP_KEYS, atoms)?,
             Box::new(type_of(value, atoms)?),
         ),
-        Domain::Seq { item, max } => FlatType::Seq(Box::new(type_of(item, atoms)?), *max),
+        Domain::Sequence { item, max } => FlatType::Sequence(Box::new(type_of(item, atoms)?), *max),
         _ => return None,
     })
 }
@@ -417,7 +417,7 @@ pub(super) fn explode(
                     .copy_from_slice(&slot);
             }
         }
-        (FlatType::Seq(item, most), Value::Seq(found)) => {
+        (FlatType::Sequence(item, most), Value::Sequence(found)) => {
             if found.len() > *most {
                 return None;
             }

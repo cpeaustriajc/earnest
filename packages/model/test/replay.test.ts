@@ -107,7 +107,7 @@ test("collections come back in JSON form, and a set may be listed in any order",
   const Letter = m.enum(["a", "b"]);
   const Seen = m.model("Seen", {
     seen: m.set(Letter),
-    order: m.seq(Letter, { max: 2 }),
+    order: m.sequence(Letter, { max: 2 }),
     count: m.map(Letter, m.int(0, 2)),
   });
   const see = m.action(Seen, "a letter is seen", {

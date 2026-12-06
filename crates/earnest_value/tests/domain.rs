@@ -20,8 +20,8 @@ fn int(low: i64, high: i64) -> Domain {
     Domain::Int { low, high }
 }
 
-fn seq(item: Domain, max: usize) -> Domain {
-    Domain::Seq {
+fn sequence(item: Domain, max: usize) -> Domain {
+    Domain::Sequence {
         item: Box::new(item),
         max,
     }
@@ -54,7 +54,7 @@ fn small_domain() -> impl Strategy<Value = Domain> {
         .prop_recursive(2, 8, 2, move |inner| {
             prop_oneof![
                 inner.clone().prop_map(|item| Domain::Set(Box::new(item))),
-                (inner.clone(), 0_usize..=2).prop_map(|(item, max)| seq(item, max)),
+                (inner.clone(), 0_usize..=2).prop_map(|(item, max)| sequence(item, max)),
                 (inner.clone(), inner.clone())
                     .prop_map(|(key, value)| Domain::Map(Box::new(key), Box::new(value))),
                 (inner.clone(), inner.clone()).prop_map(move |(first, second)| Domain::Record(
@@ -125,8 +125,8 @@ proptest! {
 
     #[test]
     fn a_sequence_longer_than_its_max_is_outside(max in 0_usize..=3, length in 0_usize..=5) {
-        let value = Value::seq(vec![Value::Bool(true); length]);
-        prop_assert_eq!(seq(Domain::Bool, max).contains(&value), length <= max);
+        let value = Value::sequence(vec![Value::Bool(true); length]);
+        prop_assert_eq!(sequence(Domain::Bool, max).contains(&value), length <= max);
     }
 }
 
@@ -148,7 +148,7 @@ fn each_kind_of_domain_counts_what_its_declaration_says() {
         Domain::Map(Box::new(Domain::Bool), Box::new(int(0, 1))).count(),
         9
     );
-    assert_eq!(seq(Domain::Bool, 2).count(), 7);
+    assert_eq!(sequence(Domain::Bool, 2).count(), 7);
     assert_eq!(
         Domain::Record(vec![(name_a, Domain::Bool), (name_b, int(0, 2))]).count(),
         6
@@ -211,8 +211,8 @@ fn a_set_domain_lists_every_subset() {
 fn a_queue_of_capacity_two_over_two_messages_has_seven_contents() {
     let [name_a, name_b, _] = names();
     let messages = Domain::OneOf(vec![Value::Str(name_a), Value::Str(name_b)]);
-    let listed: BTreeSet<Value> = seq(messages, 2).values().into_iter().collect();
-    let text = |items: &[Symbol]| Value::seq(items.iter().copied().map(Value::Str).collect());
+    let listed: BTreeSet<Value> = sequence(messages, 2).values().into_iter().collect();
+    let text = |items: &[Symbol]| Value::sequence(items.iter().copied().map(Value::Str).collect());
     let expected: BTreeSet<Value> = [
         text(&[]),
         text(&[name_a]),
@@ -239,8 +239,8 @@ fn a_value_of_another_kind_is_outside() {
     assert!(one_of.contains(&Value::Str(name_b)));
     assert!(!one_of.contains(&Value::Str(name_c)));
     assert!(!one_of.contains(&Value::Null));
-    assert!(!Domain::Set(Box::new(Domain::Bool)).contains(&Value::seq(Vec::new())));
-    assert!(!seq(Domain::Bool, 2).contains(&set_of(&[])));
+    assert!(!Domain::Set(Box::new(Domain::Bool)).contains(&Value::sequence(Vec::new())));
+    assert!(!sequence(Domain::Bool, 2).contains(&set_of(&[])));
 }
 
 #[test]
@@ -257,9 +257,9 @@ fn a_collection_with_one_item_outside_is_outside() {
     let set = Domain::Set(Box::new(numbers.clone()));
     assert!(set.contains(&set_of(&[Value::Int(0), Value::Int(1)])));
     assert!(!set.contains(&set_of(&[Value::Int(0), Value::Int(2)])));
-    let sequence = seq(numbers.clone(), 3);
-    assert!(sequence.contains(&Value::seq(vec![Value::Int(1), Value::Int(1)])));
-    assert!(!sequence.contains(&Value::seq(vec![Value::Int(1), Value::Int(2)])));
+    let sequence = sequence(numbers.clone(), 3);
+    assert!(sequence.contains(&Value::sequence(vec![Value::Int(1), Value::Int(1)])));
+    assert!(!sequence.contains(&Value::sequence(vec![Value::Int(1), Value::Int(2)])));
     let map = Domain::Map(Box::new(Domain::Bool), Box::new(numbers));
     let entry = |key: Value, value: Value| Value::map(BTreeMap::from([(key, value)]));
     assert!(map.contains(&entry(Value::Bool(true), Value::Int(1))));

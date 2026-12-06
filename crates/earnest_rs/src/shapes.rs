@@ -162,7 +162,7 @@ impl Reader<'_> {
             span,
             &feature,
             "the checker knows `bool`, the integer types, `&'static str`, `Option<T>`, `Set<T>`, \
-             `Map<K, V>`, `Seq<T, MAX>`, `Queue<T, CAPACITY>`, `Lock`, `Timer`, `Request`, \
+             `Map<K, V>`, `Sequence<T, MAX>`, `Queue<T, CAPACITY>`, `Lock`, `Timer`, `Request`, \
              `Retry<MAX>`, `Self` for the state, and an enum or a struct of this file that \
              derives `Domain`: write one of those, or derive `Domain` on the type",
         );
@@ -222,10 +222,10 @@ impl Reader<'_> {
                 let values = self.held_shape(value, "Map", "get", declares)?;
                 Some(ShapeKind::Map(Box::new(keys), Box::new(values)))
             }
-            ("Seq", [inner, most]) => {
-                let item = Box::new(self.held_shape(inner, "Seq", "first", declares)?);
+            ("Sequence", [inner, most]) => {
+                let item = Box::new(self.held_shape(inner, "Sequence", "first", declares)?);
                 let max = self.size(span, most)?;
-                Some(ShapeKind::Seq { item, max })
+                Some(ShapeKind::Sequence { item, max })
             }
             ("Queue", [inner, most]) => {
                 let item = Box::new(self.held_shape(inner, "Queue", "head", declares)?);

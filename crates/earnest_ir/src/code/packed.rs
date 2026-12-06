@@ -150,7 +150,7 @@ struct Reads {
 
 fn small_constant(source: &Expression) -> bool {
     match source {
-        Expression::Const(Value::Seq(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
+        Expression::Const(Value::Sequence(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
         Expression::Const(Value::Set(items)) => items.len() <= MOST_SWEPT_CONSTANTS,
         _ => false,
     }
@@ -1001,7 +1001,7 @@ fn given(expression: &Expression, inputs: &[(usize, Value)]) -> Expression {
         Expression::Get(inner, name) => Expression::Get(boxed(inner), *name),
         Expression::With(base, changes) => Expression::With(boxed(base), named(changes)),
         Expression::SetOf(items) => Expression::SetOf(each(items)),
-        Expression::SeqOf(items) => Expression::SeqOf(each(items)),
+        Expression::SequenceOf(items) => Expression::SequenceOf(each(items)),
         Expression::MapOf(entries) => Expression::MapOf(
             entries
                 .iter()

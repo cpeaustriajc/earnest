@@ -85,7 +85,7 @@ impl Lowerer<'_> {
             TermKind::Choose(test, yes, no) => self.choose(test, yes, no, place, scope),
             TermKind::Record { .. } => self.record_literal(term, scope),
             TermKind::SetOf(items) => self.listed(items, Shelf::Set, place, scope),
-            TermKind::SeqOf(items) => self.listed(items, Shelf::Seq, place, scope),
+            TermKind::SequenceOf(items) => self.listed(items, Shelf::Sequence, place, scope),
             TermKind::MapOf(entries) => self.map_of(entries, place, scope),
             TermKind::Lambda { .. } => Err(self.stop(
                 place,
@@ -970,8 +970,8 @@ impl Lowerer<'_> {
             )
         } else {
             Typed::new(
-                Expression::SeqOf(expressions),
-                Type::Seq(Box::new(item_type)),
+                Expression::SequenceOf(expressions),
+                Type::Sequence(Box::new(item_type)),
             )
         })
     }
@@ -1028,7 +1028,7 @@ impl Lowerer<'_> {
                 sweep,
                 shelf: Shelf::Set,
                 slot,
-                source: Box::new(Expression::Const(Value::seq(values))),
+                source: Box::new(Expression::Const(Value::sequence(values))),
                 body: Box::new(inner?),
             },
             Type::Bool,
@@ -1101,10 +1101,10 @@ impl Lowerer<'_> {
                 Expression::SetOf(self.coerce_each(items, &item, wanted, place)?),
             ),
             (
-                Expression::SeqOf(items),
-                Type::Seq(item),
-                Type::Seq(wanted) | Type::Queue(wanted, _),
-            ) => Ok(Expression::SeqOf(
+                Expression::SequenceOf(items),
+                Type::Sequence(item),
+                Type::Sequence(wanted) | Type::Queue(wanted, _),
+            ) => Ok(Expression::SequenceOf(
                 self.coerce_each(items, &item, wanted, place)?,
             )),
             (

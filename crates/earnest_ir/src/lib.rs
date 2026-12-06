@@ -119,7 +119,7 @@ pub enum MapOperator {
 /// A primitive on a sequence or a queue. The sequence is the first argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum SeqOperator {
+pub enum SequenceOperator {
     /// How many items it holds.
     Size,
     /// The item at the position in the second argument, counted from 0, or `null` when there
@@ -188,7 +188,7 @@ pub enum Operator {
     /// A primitive on a map.
     Map(MapOperator),
     /// A primitive on a sequence or a queue.
-    Seq(SeqOperator),
+    Sequence(SequenceOperator),
     /// The first number to the power of the second. A negative power and zero to the power
     /// zero are [`Fault::Undefined`].
     Power,
@@ -233,7 +233,7 @@ pub enum Shelf {
     /// A set.
     Set,
     /// A sequence or a queue.
-    Seq,
+    Sequence,
 }
 
 /// An expression over one state.
@@ -277,7 +277,7 @@ pub enum Expression {
     /// A set of these items.
     SetOf(Vec<Self>),
     /// A sequence of these items, in order.
-    SeqOf(Vec<Self>),
+    SequenceOf(Vec<Self>),
     /// A map of these key and value pairs. A later pair replaces an earlier one with the same
     /// key.
     MapOf(Vec<(Self, Self)>),

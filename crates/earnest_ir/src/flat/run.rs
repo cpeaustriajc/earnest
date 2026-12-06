@@ -119,32 +119,32 @@ pub(super) enum Inst {
         bin: SetBin,
     },
     Count(usize, usize),
-    SeqAt {
+    SequenceAt {
         to: usize,
-        seq: usize,
+        sequence: usize,
         index: usize,
         width: usize,
     },
-    SeqEnd {
+    SequenceEnd {
         to: usize,
-        seq: usize,
+        sequence: usize,
         width: usize,
         last: bool,
     },
-    SeqPush {
-        seq: usize,
+    SequencePush {
+        sequence: usize,
         from: usize,
         width: usize,
         most: usize,
     },
-    SeqDrop {
-        seq: usize,
+    SequenceDrop {
+        sequence: usize,
         width: usize,
         first: bool,
     },
-    SeqHas {
+    SequenceHas {
         to: usize,
-        seq: usize,
+        sequence: usize,
         item: usize,
         width: usize,
     },
@@ -512,11 +512,11 @@ fn scalar(inst: &Inst, regs: &mut [i64]) -> Option<()> {
 #[inline]
 fn collection(inst: &Inst, regs: &mut [i64]) -> Option<()> {
     match inst {
-        Inst::SeqAt { .. }
-        | Inst::SeqEnd { .. }
-        | Inst::SeqPush { .. }
-        | Inst::SeqDrop { .. }
-        | Inst::SeqHas { .. }
+        Inst::SequenceAt { .. }
+        | Inst::SequenceEnd { .. }
+        | Inst::SequencePush { .. }
+        | Inst::SequenceDrop { .. }
+        | Inst::SequenceHas { .. }
         | Inst::Unrank { .. }
         | Inst::Item { .. }
         | Inst::AddBit { .. } => sequence(inst, regs),
@@ -652,7 +652,7 @@ fn keyed_second(inst: &Inst, regs: &mut [i64]) -> Option<()> {
 #[inline]
 fn sequence(inst: &Inst, regs: &mut [i64]) -> Option<()> {
     match inst {
-        Inst::SeqAt { .. } | Inst::SeqEnd { .. } | Inst::SeqPush { .. } | Inst::SeqDrop { .. } => {
+        Inst::SequenceAt { .. } | Inst::SequenceEnd { .. } | Inst::SequencePush { .. } | Inst::SequenceDrop { .. } => {
             sequence_first(inst, regs)
         }
         _ => sequence_second(inst, regs),
@@ -662,17 +662,17 @@ fn sequence(inst: &Inst, regs: &mut [i64]) -> Option<()> {
 #[inline]
 fn sequence_first(inst: &Inst, regs: &mut [i64]) -> Option<()> {
     match inst {
-        Inst::SeqAt {
+        Inst::SequenceAt {
             to,
-            seq,
+            sequence,
             index,
             width,
         } => {
-            let length = reg(regs, *seq)?;
+            let length = reg(regs, *sequence)?;
             let index = reg(regs, *index)?;
             if (0..length).contains(&index) {
                 let index = usize::try_from(index).ok()?;
-                let from = seq
+                let from = sequence
                     .checked_add(1)?
                     .checked_add(index.checked_mul(*width)?)?;
                 put(regs, *to, 1)?;
@@ -682,45 +682,45 @@ fn sequence_first(inst: &Inst, regs: &mut [i64]) -> Option<()> {
                     .fill(0);
             }
         }
-        Inst::SeqEnd {
+        Inst::SequenceEnd {
             to,
-            seq,
+            sequence,
             width,
             last,
         } => {
-            let length = usize::try_from(reg(regs, *seq)?).ok()?;
+            let length = usize::try_from(reg(regs, *sequence)?).ok()?;
             if length == 0 {
                 regs.get_mut(*to..to.checked_add(width.checked_add(1)?)?)?
                     .fill(0);
             } else {
                 let index = if *last { length.checked_sub(1)? } else { 0 };
-                let from = seq
+                let from = sequence
                     .checked_add(1)?
                     .checked_add(index.checked_mul(*width)?)?;
                 put(regs, *to, 1)?;
                 copy(regs, to.checked_add(1)?, from, *width)?;
             }
         }
-        Inst::SeqPush {
-            seq,
+        Inst::SequencePush {
+            sequence,
             from,
             width,
             most,
         } => {
-            let length = usize::try_from(reg(regs, *seq)?).ok()?;
+            let length = usize::try_from(reg(regs, *sequence)?).ok()?;
             if length >= *most {
                 return None;
             }
-            let place = seq
+            let place = sequence
                 .checked_add(1)?
                 .checked_add(length.checked_mul(*width)?)?;
             copy(regs, place, *from, *width)?;
-            put(regs, *seq, i64::try_from(length.checked_add(1)?).ok()?)?;
+            put(regs, *sequence, i64::try_from(length.checked_add(1)?).ok()?)?;
         }
-        Inst::SeqDrop { seq, width, first } => {
-            let length = usize::try_from(reg(regs, *seq)?).ok()?;
+        Inst::SequenceDrop { sequence, width, first } => {
+            let length = usize::try_from(reg(regs, *sequence)?).ok()?;
             if length > 0 {
-                let items = seq.checked_add(1)?;
+                let items = sequence.checked_add(1)?;
                 let kept = length.checked_sub(1)?;
                 if *first {
                     copy(
@@ -732,7 +732,7 @@ fn sequence_first(inst: &Inst, regs: &mut [i64]) -> Option<()> {
                 }
                 let last = items.checked_add(kept.checked_mul(*width)?)?;
                 regs.get_mut(last..last.checked_add(*width)?)?.fill(0);
-                put(regs, *seq, i64::try_from(kept).ok()?)?;
+                put(regs, *sequence, i64::try_from(kept).ok()?)?;
             }
         }
         _ => {}
@@ -743,16 +743,16 @@ fn sequence_first(inst: &Inst, regs: &mut [i64]) -> Option<()> {
 #[inline]
 fn sequence_second(inst: &Inst, regs: &mut [i64]) -> Option<()> {
     match inst {
-        Inst::SeqHas {
+        Inst::SequenceHas {
             to,
-            seq,
+            sequence,
             item,
             width,
         } => {
-            let length = usize::try_from(reg(regs, *seq)?).ok()?;
+            let length = usize::try_from(reg(regs, *sequence)?).ok()?;
             let mut found = false;
             for index in 0..length {
-                let at = seq
+                let at = sequence
                     .checked_add(1)?
                     .checked_add(index.checked_mul(*width)?)?;
                 if same(regs, at, *item, *width)? {

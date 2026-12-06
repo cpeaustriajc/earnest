@@ -37,7 +37,7 @@ pub(super) enum Lane {
         slot_regs: usize,
         value: Box<Lane>,
     },
-    Seq {
+    Sequence {
         length_bits: u32,
         most: usize,
         item: Box<Lane>,
@@ -146,13 +146,13 @@ impl Lane {
                 }
             }
             (
-                Shape::Seq {
+                Shape::Sequence {
                     item,
                     most,
                     length_bits,
                 },
-                FlatType::Seq(item_type, type_most),
-            ) if most == type_most => Self::Seq {
+                FlatType::Sequence(item_type, type_most),
+            ) if most == type_most => Self::Sequence {
                 length_bits: *length_bits,
                 most: *most,
                 item: Box::new(Self::of(item, item_type, atoms)?),
@@ -230,7 +230,7 @@ impl Lane {
                     reg = reg.checked_add(*slot_regs)?;
                 }
             }
-            Self::Seq {
+            Self::Sequence {
                 length_bits,
                 most,
                 item,
@@ -319,7 +319,7 @@ impl Lane {
                     reg = reg.checked_add(*slot_regs)?;
                 }
             }
-            Self::Seq {
+            Self::Sequence {
                 length_bits,
                 most,
                 item,

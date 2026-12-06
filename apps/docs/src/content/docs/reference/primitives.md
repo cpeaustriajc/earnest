@@ -16,7 +16,7 @@ Every primitive has the same semantics in TypeScript, in Rust, and in the TLA+ e
 | Record | `m.record({...})` / `struct` | field read, `{ ...r, field: v }` / `R { field: v, ..r.clone() }` |
 | Set | `m.set(T)` / `Set<T>` | `has(x)`, `add(x)`, `delete(x)`, `union(s)`, `intersect(s)`, `subtract(s)`, `isSubset(s)`, `size`, `isEmpty`, `every(f)`, `some(f)`, `filter(f)` |
 | Map | `m.map(K, V)` / `Map<K, V>` | `has(k)`, `get(k)` (optional), `set(k, v)`, `delete(k)`, `size`, `isEmpty`, `keys` |
-| Sequence | `m.seq(T, { max })` / `Seq<T, MAX>` | `size`, `isEmpty`, `get(i)`, `first`, `last` (optional), `push(x)`, `shift()`, `pop()`, `includes(x)`, `every(f)`, `some(f)`, `filter(f)` |
+| Sequence | `m.sequence(T, { max })` / `Sequence<T, MAX>` | `size`, `isEmpty`, `get(i)`, `first`, `last` (optional), `push(x)`, `shift()`, `pop()`, `includes(x)`, `every(f)`, `some(f)`, `filter(f)` |
 | Choice | `input` / action parameters | `m.forall(T, f)`, `m.exists(T, f)` over a declaration or collection / `forall::<T>(f)`, `exists::<T>(f)` |
 | Queue | `m.queue(T, { capacity })` / `Queue<T, CAPACITY>` | `size`, `isEmpty`, `isFull`, `head` (optional), `send(x)`, `receive()`, `includes(x)`, `clear()`, `every(f)`, `some(f)` |
 | Lock | `m.lock()`, `m.lock(Owner)` / `Lock`, `Lock<Owner>` | `isFree`, `isHeld`, `acquire()`, `release()`; with an owner: `acquire(o)`, `isHeldBy(o)`, `holder` (optional) |
@@ -26,7 +26,7 @@ Every primitive has the same semantics in TypeScript, in Rust, and in the TLA+ e
 
 ## Collection literals and value rules
 
-- **Literals:** Write collection values with `m.setOf(a, b)`, `m.seqOf(a, b)`, and `m.mapOf([k, v])` in TypeScript, or `Set::of([a, b])`, `Seq::of([a, b])`, and `Map::of([(k, v)])` in Rust.
+- **Literals:** Write collection values with `m.setOf(a, b)`, `m.sequenceOf(a, b)`, and `m.mapOf([k, v])` in TypeScript, or `Set::of([a, b])`, `Sequence::of([a, b])`, and `Map::of([(k, v)])` in Rust.
 - **Out-of-range transitions:** Sending to a full queue, pushing past a sequence's `max`, or stepping a number outside its declared range is not a panic or syntax error. The checker reports the resulting state as `out of range` with the shortest path to it.
 - **Owned locks in collections:** A lock with an owner (`m.lock(Owner)` / `Lock<Owner>`) cannot be a map value or a sequence/queue item in either language, because a free owned lock is `null` and could not be distinguished from a missing entry. Both the checker and `@earnestjs/model` refuse it. An unowned lock can be stored in collections, and an owned lock can be a state field, a record field, or a set item.
 - **Ordering on optionals:** Optional values have no order. Comparing two optional values with `<`, `<=`, `>`, or `>=` makes the file `unreadable` (including in Rust, where `None < Some(5)` compiles; write `value.is_some_and(|n| n < 5)`). In TypeScript, comparing or adding an optional number or spreading an optional record requires `m.some(...)` (`{ ...m.some(s.chosen), qty: 1 }`), which faults if the value is `null`.

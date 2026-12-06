@@ -2,7 +2,7 @@ use super::bags::BagSpace;
 use super::flat_type::{Atoms, FlatType, Space, explode, guess};
 use super::run::{Bound, Inst, SetBin};
 use crate::eval::OWN_SLOT;
-use crate::{Expression, MapOperator, Operator, SeqOperator, SetOperator, Shelf, Sweep};
+use crate::{Expression, MapOperator, Operator, SequenceOperator, SetOperator, Shelf, Sweep};
 use earnest_value::{Symbol, Value};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -46,7 +46,7 @@ impl Registers {
     pub(super) fn know(&mut self, value_type: &FlatType) {
         match value_type {
             FlatType::Bool | FlatType::Int | FlatType::Atom | FlatType::Bag(_) => return,
-            FlatType::Optional(inner) | FlatType::Seq(inner, _) => self.know(inner),
+            FlatType::Optional(inner) | FlatType::Sequence(inner, _) => self.know(inner),
             FlatType::Record(fields) => {
                 for (_, inner) in fields {
                     self.know(inner);
@@ -131,7 +131,7 @@ fn one(items: &[Expression]) -> Option<&Expression> {
 fn lazy(expression: &Expression) -> bool {
     match expression {
         Expression::Const(value) => guess(value).is_none(),
-        Expression::SetOf(items) | Expression::SeqOf(items) => items.is_empty(),
+        Expression::SetOf(items) | Expression::SequenceOf(items) => items.is_empty(),
         Expression::MapOf(entries) => entries.is_empty(),
         _ => false,
     }
@@ -219,8 +219,8 @@ impl<'c> Compiler<'c> {
                 self.copy_into(wrapped.at.checked_add(1)?, &span);
                 Some(wrapped)
             }
-            FlatType::Seq(item, most) => match &span.value_type {
-                FlatType::Seq(have, fewer) if have == item && fewer <= most => {
+            FlatType::Sequence(item, most) => match &span.value_type {
+                FlatType::Sequence(have, fewer) if have == item && fewer <= most => {
                     let mut grown = self.temp(want.clone())?;
                     grown.varies = span.varies;
                     self.emit(Inst::Zero {
@@ -308,7 +308,7 @@ impl<'c> Compiler<'c> {
             }
             Expression::With(base, changes) => self.with(base, changes, want),
             Expression::SetOf(items) => self.set_of(items, want),
-            Expression::SeqOf(items) => self.seq_of(items, want),
+            Expression::SequenceOf(items) => self.sequence_of(items, want),
             Expression::MapOf(entries) => self.map_of(entries, want),
             Expression::Sweep {
                 sweep,
@@ -489,7 +489,7 @@ impl<'c> Compiler<'c> {
             Expression::Local(slot) => self.inlined_at(*slot).is_some(),
             Expression::Apply(Operator::SomeOf, items)
             | Expression::SetOf(items)
-            | Expression::SeqOf(items) => items.iter().all(|item| self.never_faults(item)),
+            | Expression::SequenceOf(items) => items.iter().all(|item| self.never_faults(item)),
             Expression::Record(fields) => fields.iter().all(|(_, inner)| self.never_faults(inner)),
             _ => false,
         }
@@ -601,8 +601,8 @@ impl<'c> Compiler<'c> {
         Some(to)
     }
 
-    fn seq_of(&mut self, items: &[Expression], want: Option<&FlatType>) -> Option<Span> {
-        let (item, most) = if let Some(FlatType::Seq(item, most)) = want {
+    fn sequence_of(&mut self, items: &[Expression], want: Option<&FlatType>) -> Option<Span> {
+        let (item, most) = if let Some(FlatType::Sequence(item, most)) = want {
             ((**item).clone(), *most)
         } else {
             let first = items.first()?;
@@ -611,14 +611,14 @@ impl<'c> Compiler<'c> {
         if items.len() > most {
             return None;
         }
-        let value_type = FlatType::Seq(Box::new(item.clone()), most);
-        let seq = self.result(value_type.clone(), 0)?;
+        let value_type = FlatType::Sequence(Box::new(item.clone()), most);
+        let sequence = self.result(value_type.clone(), 0)?;
         self.emit(Inst::Zero {
-            to: seq.at,
+            to: sequence.at,
             width: value_type.width(),
         });
-        self.emit(Inst::Set(seq.at, i64::try_from(items.len()).ok()?));
-        let mut at = seq.at.checked_add(1)?;
+        self.emit(Inst::Set(sequence.at, i64::try_from(items.len()).ok()?));
+        let mut at = sequence.at.checked_add(1)?;
         let mut varies = 0;
         for each in items {
             let given = self.typed(each, &item)?;
@@ -626,7 +626,7 @@ impl<'c> Compiler<'c> {
             self.copy_into(at, &given);
             at = at.checked_add(item.width())?;
         }
-        Some(Span { varies, ..seq })
+        Some(Span { varies, ..sequence })
     }
 
     fn apply(
@@ -711,7 +711,7 @@ impl<'c> Compiler<'c> {
             }
             Operator::Set(set_operator) => self.set(set_operator, items, want),
             Operator::Map(map_operator) => self.map(map_operator, items, want),
-            Operator::Seq(seq_operator) => self.seq(seq_operator, items, want),
+            Operator::Sequence(sequence_operator) => self.sequence(sequence_operator, items, want),
             Operator::Assert => {
                 let holds = self.truth(one(items)?)?;
                 self.emit(Inst::BailUnless(holds.at));
@@ -767,18 +767,18 @@ impl<'c> Compiler<'c> {
                 plain: first.at,
                 width,
             });
-        } else if let (FlatType::Seq(item, _), FlatType::Seq(other, _)) =
+        } else if let (FlatType::Sequence(item, _), FlatType::Sequence(other, _)) =
             (&first.value_type, &second.value_type)
             && item == other
         {
             let most = first.value_type.width().max(second.value_type.width());
             let longest = match (&first.value_type, &second.value_type) {
-                (FlatType::Seq(_, first_length), FlatType::Seq(_, second_length)) => {
+                (FlatType::Sequence(_, first_length), FlatType::Sequence(_, second_length)) => {
                     (*first_length).max(*second_length)
                 }
                 _ => return None,
             };
-            let value_type = FlatType::Seq(item.clone(), longest);
+            let value_type = FlatType::Sequence(item.clone(), longest);
             let first = self.coerce(first, &value_type)?;
             let second = self.coerce(second, &value_type)?;
             self.emit(Inst::Same {
@@ -1065,87 +1065,87 @@ impl<'c> Compiler<'c> {
         }
     }
 
-    fn seq(
+    fn sequence(
         &mut self,
-        operator: SeqOperator,
+        operator: SequenceOperator,
         items: &[Expression],
         want: Option<&FlatType>,
     ) -> Option<Span> {
         let (first, rest) = items.split_first()?;
         let wanted = match want {
-            Some(value_type @ FlatType::Seq(..)) => Some(value_type),
+            Some(value_type @ FlatType::Sequence(..)) => Some(value_type),
             _ => None,
         };
-        let seq = self.expression(first, wanted)?;
-        let FlatType::Seq(item, most) = &seq.value_type else {
+        let sequence = self.expression(first, wanted)?;
+        let FlatType::Sequence(item, most) = &sequence.value_type else {
             return None;
         };
         let (item, most) = ((**item).clone(), *most);
         let width = item.width();
         let found_type = FlatType::Optional(Box::new(item.clone()));
         match (operator, rest) {
-            (SeqOperator::Size, []) => seq.part(0, FlatType::Int),
-            (SeqOperator::Get | SeqOperator::Nth, [index]) => {
+            (SequenceOperator::Size, []) => sequence.part(0, FlatType::Int),
+            (SequenceOperator::Get | SequenceOperator::Nth, [index]) => {
                 let index = self.int(index)?;
-                let to = self.result(found_type, seq.varies | index.varies)?;
-                self.emit(Inst::SeqAt {
+                let to = self.result(found_type, sequence.varies | index.varies)?;
+                self.emit(Inst::SequenceAt {
                     to: to.at,
-                    seq: seq.at,
+                    sequence: sequence.at,
                     index: index.at,
                     width,
                 });
-                if operator == SeqOperator::Nth {
+                if operator == SequenceOperator::Nth {
                     self.emit(Inst::BailUnless(to.at));
                     return to.part(1, item);
                 }
                 Some(to)
             }
-            (SeqOperator::First | SeqOperator::Last | SeqOperator::Head, []) => {
-                let to = self.result(found_type, seq.varies)?;
-                self.emit(Inst::SeqEnd {
+            (SequenceOperator::First | SequenceOperator::Last | SequenceOperator::Head, []) => {
+                let to = self.result(found_type, sequence.varies)?;
+                self.emit(Inst::SequenceEnd {
                     to: to.at,
-                    seq: seq.at,
+                    sequence: sequence.at,
                     width,
-                    last: operator == SeqOperator::Last,
+                    last: operator == SequenceOperator::Last,
                 });
-                if operator == SeqOperator::Head {
+                if operator == SequenceOperator::Head {
                     self.emit(Inst::BailUnless(to.at));
                     return to.part(1, item);
                 }
                 Some(to)
             }
-            (SeqOperator::Push, [given]) => {
+            (SequenceOperator::Push, [given]) => {
                 let given = self.typed(given, &item)?;
-                let seq = self.owned(seq)?;
-                self.emit(Inst::SeqPush {
-                    seq: seq.at,
+                let sequence = self.owned(sequence)?;
+                self.emit(Inst::SequencePush {
+                    sequence: sequence.at,
                     from: given.at,
                     width,
                     most,
                 });
                 Some(Span {
-                    varies: seq.varies | given.varies,
-                    ..seq
+                    varies: sequence.varies | given.varies,
+                    ..sequence
                 })
             }
-            (SeqOperator::Shift | SeqOperator::Pop | SeqOperator::Tail, []) => {
-                if operator == SeqOperator::Tail {
-                    self.emit(Inst::BailUnless(seq.at));
+            (SequenceOperator::Shift | SequenceOperator::Pop | SequenceOperator::Tail, []) => {
+                if operator == SequenceOperator::Tail {
+                    self.emit(Inst::BailUnless(sequence.at));
                 }
-                let seq = self.owned(seq)?;
-                self.emit(Inst::SeqDrop {
-                    seq: seq.at,
+                let sequence = self.owned(sequence)?;
+                self.emit(Inst::SequenceDrop {
+                    sequence: sequence.at,
                     width,
-                    first: operator != SeqOperator::Pop,
+                    first: operator != SequenceOperator::Pop,
                 });
-                Some(seq)
+                Some(sequence)
             }
-            (SeqOperator::Includes, [given]) => {
+            (SequenceOperator::Includes, [given]) => {
                 let given = self.typed(given, &item)?;
-                let to = self.result(FlatType::Bool, seq.varies | given.varies)?;
-                self.emit(Inst::SeqHas {
+                let to = self.result(FlatType::Bool, sequence.varies | given.varies)?;
+                self.emit(Inst::SequenceHas {
                     to: to.at,
-                    seq: seq.at,
+                    sequence: sequence.at,
                     item: given.at,
                     width,
                 });
@@ -1164,7 +1164,7 @@ impl<'c> Compiler<'c> {
         body: &Expression,
     ) -> Option<Span> {
         let source = match source {
-            Expression::Const(value @ (Value::Set(_) | Value::Seq(_))) => self.listed(value)?,
+            Expression::Const(value @ (Value::Set(_) | Value::Sequence(_))) => self.listed(value)?,
             _ => self.expression(source, None)?,
         };
         if let FlatType::Bag(space) = &source.value_type {
@@ -1174,7 +1174,7 @@ impl<'c> Compiler<'c> {
         let result_type = match (sweep, kind, &source.value_type) {
             (Sweep::Every | Sweep::Some, _, _) => FlatType::Bool,
             (Sweep::Filter, Shelf::Set, FlatType::Set(_))
-            | (Sweep::Filter, Shelf::Seq, FlatType::Seq(..)) => source.value_type.clone(),
+            | (Sweep::Filter, Shelf::Sequence, FlatType::Sequence(..)) => source.value_type.clone(),
             _ => return None,
         };
         let to = self.result(result_type, 0)?;
@@ -1236,9 +1236,9 @@ impl<'c> Compiler<'c> {
                             bit: cursor,
                         });
                     }
-                    (Step::Items(..), FlatType::Seq(_, most)) => {
-                        self.emit(Inst::SeqPush {
-                            seq: to.at,
+                    (Step::Items(..), FlatType::Sequence(_, most)) => {
+                        self.emit(Inst::SequencePush {
+                            sequence: to.at,
                             from: var,
                             width: item_type.width(),
                             most: *most,
@@ -1267,7 +1267,7 @@ impl<'c> Compiler<'c> {
         let result_type = match (sweep, kind) {
             (Sweep::Every | Sweep::Some, _) => FlatType::Bool,
             (Sweep::Filter, Shelf::Set) => source.value_type.clone(),
-            (Sweep::Filter, Shelf::Seq) => return None,
+            (Sweep::Filter, Shelf::Sequence) => return None,
         };
         let to = self.result(result_type, 0)?;
         match sweep {
@@ -1321,7 +1321,7 @@ impl<'c> Compiler<'c> {
                 });
                 Some((space.item.clone(), bit, Step::Bits(left, Arc::clone(space))))
             }
-            FlatType::Seq(item, _) => {
+            FlatType::Sequence(item, _) => {
                 let index = self.regs.alloc(1)?;
                 self.emit(Inst::Set(index, -1));
                 Some((
@@ -1374,16 +1374,16 @@ impl<'c> Compiler<'c> {
     fn listed(&mut self, value: &Value) -> Option<Span> {
         let items: Vec<&Value> = match value {
             Value::Set(items) => items.iter().collect(),
-            Value::Seq(items) => items.iter().collect(),
+            Value::Sequence(items) => items.iter().collect(),
             _ => return None,
         };
         let item = match items.first() {
             Some(first) => guess(first)?,
             None => FlatType::Int,
         };
-        let value_type = FlatType::Seq(Box::new(item), items.len());
-        let as_seq = Value::seq(items.into_iter().cloned().collect());
-        let at = self.regs.constant(&value_type, &as_seq)?;
+        let value_type = FlatType::Sequence(Box::new(item), items.len());
+        let as_sequence = Value::sequence(items.into_iter().cloned().collect());
+        let at = self.regs.constant(&value_type, &as_sequence)?;
         Some(Span::fixed(at, value_type))
     }
 
@@ -1469,7 +1469,7 @@ impl<'c> Compiler<'c> {
             | Operator::Fit(_)
             | Operator::Set(SetOperator::Size)
             | Operator::Map(MapOperator::Size)
-            | Operator::Seq(SeqOperator::Size) => FlatType::Int,
+            | Operator::Sequence(SequenceOperator::Size) => FlatType::Int,
             Operator::SomeOf => {
                 let inner = self.peek(one(items)?)?;
                 match inner {
@@ -1495,18 +1495,18 @@ impl<'c> Compiler<'c> {
                     _ => map,
                 }
             }
-            Operator::Seq(seq_operator) => {
-                let seq = self.peek(items.first()?)?;
-                let FlatType::Seq(item, _) = &seq else {
+            Operator::Sequence(sequence_operator) => {
+                let sequence = self.peek(items.first()?)?;
+                let FlatType::Sequence(item, _) = &sequence else {
                     return None;
                 };
-                match seq_operator {
-                    SeqOperator::Get | SeqOperator::First | SeqOperator::Last => {
+                match sequence_operator {
+                    SequenceOperator::Get | SequenceOperator::First | SequenceOperator::Last => {
                         FlatType::Optional(item.clone())
                     }
-                    SeqOperator::Nth | SeqOperator::Head => (**item).clone(),
-                    SeqOperator::Includes => FlatType::Bool,
-                    _ => seq,
+                    SequenceOperator::Nth | SequenceOperator::Head => (**item).clone(),
+                    SequenceOperator::Includes => FlatType::Bool,
+                    _ => sequence,
                 }
             }
             _ => return None,

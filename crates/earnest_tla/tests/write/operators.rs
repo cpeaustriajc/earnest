@@ -1,5 +1,5 @@
 use crate::build::{SMALL, Sketch, boxed, helpers_of, int, null, one, two};
-use earnest_ir::{Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator};
+use earnest_ir::{Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator};
 use earnest_value::{Domain, Value};
 
 pub(crate) struct Stage {
@@ -33,7 +33,7 @@ pub(crate) fn stage() -> Stage {
     );
     let line = sketch.field(
         "line",
-        Domain::Seq {
+        Domain::Sequence {
             item: boxed(SMALL),
             max: 2,
         },
@@ -41,7 +41,7 @@ pub(crate) fn stage() -> Stage {
     );
     let gaps = sketch.field(
         "gaps",
-        Domain::Seq {
+        Domain::Sequence {
             item: boxed(Domain::Optional(boxed(SMALL))),
             max: 2,
         },
@@ -357,14 +357,14 @@ fn the_size_of_a_sequence_is_its_length_and_a_push_appends() {
     assert_eq!(
         first
             .sketch
-            .shown(one(Operator::Seq(SeqOperator::Size), &first.line)),
+            .shown(one(Operator::Sequence(SequenceOperator::Size), &first.line)),
         "Len(line)"
     );
     let second = stage();
     assert_eq!(
         second
             .sketch
-            .shown(two(Operator::Seq(SeqOperator::Push), &second.line, int(1))),
+            .shown(two(Operator::Sequence(SequenceOperator::Push), &second.line, int(1))),
         "Append(line, 1)"
     );
 }
@@ -373,25 +373,25 @@ fn the_size_of_a_sequence_is_its_length_and_a_push_appends() {
 fn reading_a_sequence_goes_through_a_helper_that_is_null_where_there_is_no_item() {
     let cases = [
         (
-            SeqOperator::First,
+            SequenceOperator::First,
             "SeqFirst(line)",
             "SeqFirstOptional(gaps)",
         ),
-        (SeqOperator::Last, "SeqLast(line)", "SeqLastOptional(gaps)"),
+        (SequenceOperator::Last, "SeqLast(line)", "SeqLastOptional(gaps)"),
     ];
     for (operator, plain, optional) in cases {
         let first = stage();
         assert_eq!(
             first
                 .sketch
-                .shown(one(Operator::Seq(operator), &first.line)),
+                .shown(one(Operator::Sequence(operator), &first.line)),
             plain
         );
         let second = stage();
         assert_eq!(
             second
                 .sketch
-                .shown(one(Operator::Seq(operator), &second.gaps)),
+                .shown(one(Operator::Sequence(operator), &second.gaps)),
             optional
         );
     }
@@ -399,14 +399,14 @@ fn reading_a_sequence_goes_through_a_helper_that_is_null_where_there_is_no_item(
     assert_eq!(
         third
             .sketch
-            .shown(two(Operator::Seq(SeqOperator::Get), &third.line, int(0))),
+            .shown(two(Operator::Sequence(SequenceOperator::Get), &third.line, int(0))),
         "SeqGet(line, 0)"
     );
     let fourth = stage();
     assert_eq!(
         fourth
             .sketch
-            .shown(two(Operator::Seq(SeqOperator::Get), &fourth.gaps, int(0))),
+            .shown(two(Operator::Sequence(SequenceOperator::Get), &fourth.gaps, int(0))),
         "SeqGetOptional(gaps, 0)"
     );
 }
@@ -416,10 +416,10 @@ fn taking_from_a_sequence_goes_through_a_helper_that_keeps_an_empty_one() {
     let mut stage = stage();
     stage
         .sketch
-        .rule("shift", one(Operator::Seq(SeqOperator::Shift), &stage.line));
+        .rule("shift", one(Operator::Sequence(SequenceOperator::Shift), &stage.line));
     stage
         .sketch
-        .rule("pop", one(Operator::Seq(SeqOperator::Pop), &stage.line));
+        .rule("pop", one(Operator::Sequence(SequenceOperator::Pop), &stage.line));
     let module = stage.sketch.written().module;
     assert!(
         module.contains("    InRange => SeqShift(line)\n"),
@@ -440,7 +440,7 @@ fn a_sequence_includes_an_item_through_a_helper_over_its_positions() {
     let mut stage = stage();
     stage.sketch.rule(
         "has",
-        two(Operator::Seq(SeqOperator::Includes), &stage.line, int(1)),
+        two(Operator::Sequence(SequenceOperator::Includes), &stage.line, int(1)),
     );
     let module = stage.sketch.written().module;
     assert!(

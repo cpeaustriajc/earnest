@@ -19,7 +19,7 @@ use syn::{
 const ROLES: [&str; 6] = ["action", "rule", "end", "eventually", "witness", "setup"];
 const NEEDS_A_START: &str = "write the starting value in the brackets, `#[initial(value)]`, or \
     each value the field starts at, `#[initial(A, B)]`";
-const LIBRARY_NAMES: [&str; 7] = ["forall", "exists", "Some", "None", "Set", "Seq", "Map"];
+const LIBRARY_NAMES: [&str; 7] = ["forall", "exists", "Some", "None", "Set", "Sequence", "Map"];
 const STATE: &str = "self";
 const PLAIN_ROLE: &str = "`#[model]` knows an action, a rule, an end, a rule about runs, a \
     witness and a setup only by the plain attribute: write `#[action(\"...\")]`, \

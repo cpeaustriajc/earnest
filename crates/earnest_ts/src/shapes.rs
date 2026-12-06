@@ -257,7 +257,7 @@ impl Reader<'_> {
                 Box::new(self.shape_argument(call, 0)),
                 Box::new(self.shape_argument(call, 1)),
             ),
-            "seq" => ShapeKind::Seq {
+            "sequence" => ShapeKind::Sequence {
                 item: Box::new(self.shape_argument(call, 0)),
                 max: self.size_option(call, 1, "max"),
             },
@@ -480,7 +480,7 @@ mod tests {
             "a map"
         );
         assert_eq!(
-            shown("m.seq(Kind, { max: 2 })"),
+            shown("m.sequence(Kind, { max: 2 })"),
             "seq(enum(\"a\", \"b\"), 2)",
             "a sequence"
         );
@@ -560,9 +560,9 @@ mod tests {
             "a fraction as a bound"
         );
         assert_eq!(features("m.int(0)"), ["`m.int`"], "a missing bound");
-        assert_eq!(features("m.seq(Kind)"), ["`m.seq`"], "a missing size");
+        assert_eq!(features("m.sequence(Kind)"), ["`m.sequence`"], "a missing size");
         assert_eq!(
-            features("m.seq(Kind, { max: -1 })"),
+            features("m.sequence(Kind, { max: -1 })"),
             ["`max`"],
             "a size below zero"
         );

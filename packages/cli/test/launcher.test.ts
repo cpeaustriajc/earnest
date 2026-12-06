@@ -54,9 +54,12 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-const launch = (args: readonly string[], env: NodeJS.ProcessEnv = {}): ChildProcess =>
-  spawn("node", [LAUNCHER, ...args], {
-    env: { ...process.env, [BINARY_VARIABLE]: fake, ...env },
+const launch = (
+  commandArguments: readonly string[],
+  environment: NodeJS.ProcessEnv = {},
+): ChildProcess =>
+  spawn("node", [LAUNCHER, ...commandArguments], {
+    env: { ...process.env, [BINARY_VARIABLE]: fake, ...environment },
     stdio: ["pipe", "pipe", "pipe"],
   });
 

@@ -4,7 +4,7 @@
 //! when the total is not of the kind the step needs.
 
 use earnest_ir::{
-    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SeqOperator, SetOperator, Shelf,
+    Code, Expression, Fault, Frame, MapOperator, Math, Operator, SequenceOperator, SetOperator, Shelf,
     Sweep, eval,
 };
 use earnest_value::Value;
@@ -32,8 +32,8 @@ fn set_value(numbers: &[i64]) -> Value {
     Value::set(ints(numbers).into_iter().collect())
 }
 
-fn seq_value(numbers: &[i64]) -> Value {
-    Value::seq(ints(numbers))
+fn sequence_value(numbers: &[i64]) -> Value {
+    Value::sequence(ints(numbers))
 }
 
 fn fold(shelf: Shelf, source: Expression, start: Expression, body: Expression) -> Expression {
@@ -101,17 +101,17 @@ fn a_set_map_adds_each_image_once() {
 #[test]
 fn an_append_keeps_the_items_in_order() {
     let answer = alone(&fold(
-        Shelf::Seq,
-        Expression::Const(seq_value(&[5, 3, 5])),
-        Expression::Const(seq_value(&[9])),
+        Shelf::Sequence,
+        Expression::Const(sequence_value(&[5, 3, 5])),
+        Expression::Const(sequence_value(&[9])),
         apply(
-            Operator::Seq(SeqOperator::Push),
+            Operator::Sequence(SequenceOperator::Push),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
     assert_eq!(
         answer,
-        Ok(seq_value(&[9, 5, 3, 5])),
+        Ok(sequence_value(&[9, 5, 3, 5])),
         "the start, then each item"
     );
 }
@@ -145,11 +145,11 @@ fn a_map_by_puts_each_key_with_its_image() {
 #[test]
 fn a_step_that_faults_on_an_item_is_the_folds_fault() {
     let answer = alone(&fold(
-        Shelf::Seq,
-        Expression::Const(seq_value(&[1, 0])),
-        Expression::Const(seq_value(&[])),
+        Shelf::Sequence,
+        Expression::Const(sequence_value(&[1, 0])),
+        Expression::Const(sequence_value(&[])),
         apply(
-            Operator::Seq(SeqOperator::Push),
+            Operator::Sequence(SequenceOperator::Push),
             &[
                 Expression::Local(TOTAL),
                 apply(
@@ -199,11 +199,11 @@ fn a_total_of_the_wrong_kind_faults_only_after_the_item_is_worked_out() {
 #[test]
 fn a_total_of_the_wrong_kind_is_no_fault_when_there_is_no_item() {
     let answer = alone(&fold(
-        Shelf::Seq,
-        Expression::Const(seq_value(&[])),
+        Shelf::Sequence,
+        Expression::Const(sequence_value(&[])),
         int(3),
         apply(
-            Operator::Seq(SeqOperator::Push),
+            Operator::Sequence(SequenceOperator::Push),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     ));
@@ -236,19 +236,19 @@ fn a_step_that_reads_its_total_again_is_still_folded_item_by_item() {
 fn a_start_that_another_part_still_holds_is_left_as_it_was() {
     let start = Expression::Local(INPUT);
     let grown = fold(
-        Shelf::Seq,
-        Expression::Const(seq_value(&[1, 2])),
+        Shelf::Sequence,
+        Expression::Const(sequence_value(&[1, 2])),
         start.clone(),
         apply(
-            Operator::Seq(SeqOperator::Push),
+            Operator::Sequence(SequenceOperator::Push),
             &[Expression::Local(TOTAL), Expression::Local(ITEM)],
         ),
     );
-    let both = Expression::SeqOf(vec![grown, start]);
-    let answer = agreed(&[], &seq_value(&[0]), &both).0;
+    let both = Expression::SequenceOf(vec![grown, start]);
+    let answer = agreed(&[], &sequence_value(&[0]), &both).0;
     assert_eq!(
         answer,
-        Ok(Value::seq(vec![seq_value(&[0, 1, 2]), seq_value(&[0])])),
+        Ok(Value::sequence(vec![sequence_value(&[0, 1, 2]), sequence_value(&[0])])),
         "the input keeps its one item"
     );
 }
@@ -287,7 +287,7 @@ fn any_small() -> impl Strategy<Value = Value> {
         4 => (-2_i64..4).prop_map(Value::Int),
         1 => Just(Value::Null),
         2 => proptest::collection::btree_set((-2_i64..4).prop_map(Value::Int), 0..4).prop_map(Value::set),
-        2 => proptest::collection::vec((-2_i64..4).prop_map(Value::Int), 0..4).prop_map(Value::seq),
+        2 => proptest::collection::vec((-2_i64..4).prop_map(Value::Int), 0..4).prop_map(Value::sequence),
         1 => proptest::collection::btree_map((-2_i64..4).prop_map(Value::Int), (-2_i64..4).prop_map(Value::Int), 0..3)
             .prop_map(Value::map),
     ]
@@ -316,7 +316,7 @@ fn grown(
     let total = Expression::Local(TOTAL);
     let body = match growth {
         Growth::Add => apply(Operator::Set(SetOperator::Add), &[total, image]),
-        Growth::Push => apply(Operator::Seq(SeqOperator::Push), &[total, image]),
+        Growth::Push => apply(Operator::Sequence(SequenceOperator::Push), &[total, image]),
         Growth::Put => apply(
             Operator::Map(MapOperator::Set),
             &[total, Expression::Local(ITEM), image],
@@ -331,7 +331,7 @@ proptest! {
     #[test]
     fn a_fold_that_grows_its_total_agrees_with_the_reference_walk(
         growth in any_growth(),
-        shelf in prop_oneof![Just(Shelf::Set), Just(Shelf::Seq)],
+        shelf in prop_oneof![Just(Shelf::Set), Just(Shelf::Sequence)],
         source in any_small(),
         start in any_small(),
         image in any_image(),
@@ -349,16 +349,16 @@ proptest! {
         let expression = if inside_a_sweep {
             Expression::Sweep {
                 sweep: Sweep::Filter,
-                shelf: Shelf::Seq,
+                shelf: Shelf::Sequence,
                 slot: OUTER,
-                source: Box::new(Expression::Const(Value::seq(vec![outer, Value::Int(1)]))),
+                source: Box::new(Expression::Const(Value::sequence(vec![outer, Value::Int(1)]))),
                 body: Box::new(apply(
                     Operator::Differ,
                     &[folded, Expression::Const(Value::Null)],
                 )),
             }
         } else {
-            Expression::SeqOf(vec![folded.clone(), folded])
+            Expression::SequenceOf(vec![folded.clone(), folded])
         };
         let _ = agreed(&[field], &input, &expression);
     }

@@ -157,8 +157,8 @@ pub(crate) fn set_of(items: Vec<Term>) -> Term {
     term(TermKind::SetOf(items))
 }
 
-pub(crate) fn seq_of(items: Vec<Term>) -> Term {
-    term(TermKind::SeqOf(items))
+pub(crate) fn sequence_of(items: Vec<Term>) -> Term {
+    term(TermKind::SequenceOf(items))
 }
 
 pub(crate) fn map_of(entries: Vec<(Term, Term)>) -> Term {
@@ -238,8 +238,8 @@ pub(crate) fn map_shape(key: Shape, value: Shape) -> Shape {
     shape(ShapeKind::Map(Box::new(key), Box::new(value)))
 }
 
-pub(crate) fn seq_shape(item: Shape, max: usize) -> Shape {
-    shape(ShapeKind::Seq {
+pub(crate) fn sequence_shape(item: Shape, max: usize) -> Shape {
+    shape(ShapeKind::Sequence {
         item: Box::new(item),
         max,
     })

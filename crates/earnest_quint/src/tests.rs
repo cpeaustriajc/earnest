@@ -314,7 +314,7 @@ fn bounded_variables_of_the_bank_infer_their_domain_and_unbounded_ones_stay_any(
     assert_eq!(
         bank.runs.starts,
         Some(vec![vec![
-            Value::seq(Vec::new()),
+            Value::sequence(Vec::new()),
             Value::Int(0),
             Value::map(std::collections::BTreeMap::new())
         ]]),

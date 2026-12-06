@@ -1,7 +1,7 @@
 use crate::json::{Expression as Quint, Scheme};
 use crate::reader::{Read, Reader, endless};
 use earnest_ir::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{MOST_VALUES_LISTED, Symbol, Value};
 use std::collections::BTreeSet;
@@ -68,10 +68,10 @@ pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
         "filter" => Data::Sweep(Sweep::Filter, Shelf::Set),
         "exists" => Data::Sweep(Sweep::Some, Shelf::Set),
         "forall" => Data::Sweep(Sweep::Every, Shelf::Set),
-        "select" => Data::Sweep(Sweep::Filter, Shelf::Seq),
+        "select" => Data::Sweep(Sweep::Filter, Shelf::Sequence),
         "map" => Data::SetMap,
         "fold" => Data::Fold(Shelf::Set),
-        "foldl" => Data::Fold(Shelf::Seq),
+        "foldl" => Data::Fold(Shelf::Sequence),
         "flatten" => Data::Flatten,
         "powerset" => Data::Powerset,
         "isFinite" => Data::IsFinite,
@@ -83,18 +83,18 @@ pub(crate) fn data_builtin(opcode: &str) -> Option<Data> {
         "setBy" => Data::SetBy,
         "mapBy" => Data::MapBy,
         "setToMap" => Data::SetToMap,
-        "append" => Data::Apply(Operator::Seq(SeqOperator::Push), 2),
-        "concat" => Data::Apply(Operator::Seq(SeqOperator::Concat), 2),
-        "head" => Data::Apply(Operator::Seq(SeqOperator::Head), 1),
-        "tail" => Data::Apply(Operator::Seq(SeqOperator::Tail), 1),
-        "length" => Data::Apply(Operator::Seq(SeqOperator::Size), 1),
-        "nth" => Data::Apply(Operator::Seq(SeqOperator::Nth), 2),
+        "append" => Data::Apply(Operator::Sequence(SequenceOperator::Push), 2),
+        "concat" => Data::Apply(Operator::Sequence(SequenceOperator::Concat), 2),
+        "head" => Data::Apply(Operator::Sequence(SequenceOperator::Head), 1),
+        "tail" => Data::Apply(Operator::Sequence(SequenceOperator::Tail), 1),
+        "length" => Data::Apply(Operator::Sequence(SequenceOperator::Size), 1),
+        "nth" => Data::Apply(Operator::Sequence(SequenceOperator::Nth), 2),
         "indices" => Data::Indices,
         "getOnlyElement" => Data::Only,
         "fieldNames" => Data::FieldNames,
         "foldr" => Data::FoldRight,
-        "replaceAt" => Data::Apply(Operator::Seq(SeqOperator::ReplaceAt), 3),
-        "slice" => Data::Apply(Operator::Seq(SeqOperator::Slice), 3),
+        "replaceAt" => Data::Apply(Operator::Sequence(SequenceOperator::ReplaceAt), 3),
+        "slice" => Data::Apply(Operator::Sequence(SequenceOperator::Slice), 3),
         "range" => Data::UpTo,
         "ipow" => Data::Apply(Operator::Power, 2),
         _ => return None,
@@ -389,7 +389,7 @@ impl<'a> Reader<'a> {
             }
             Data::Match => self.matched(arguments),
             Data::Set => Ok(Expression::SetOf(self.each(arguments)?)),
-            Data::List => Ok(Expression::SeqOf(self.each(arguments)?)),
+            Data::List => Ok(Expression::SequenceOf(self.each(arguments)?)),
             Data::Map => self.map_of(arguments),
             Data::In => {
                 self.given(opcode, arguments, 2)?;
@@ -453,7 +453,7 @@ impl<'a> Reader<'a> {
                 let carried = self.carried();
                 let body = self.under(lambda, vec![carried.total(), carried.item()])?;
                 let (walked_as, items) = match kept_as {
-                    Shelf::Set => (Shelf::Seq, self.in_tlc_order(source)),
+                    Shelf::Set => (Shelf::Sequence, self.in_tlc_order(source)),
                     _ => (kept_as, source),
                 };
                 Ok(Self::folded_as(walked_as, &carried, items, start, body))
@@ -496,7 +496,7 @@ impl<'a> Reader<'a> {
             Data::Indices => {
                 self.given(opcode, arguments, 1)?;
                 let list = self.pure(&arguments[0])?;
-                let size = apply(Operator::Seq(SeqOperator::Size), vec![list]);
+                let size = apply(Operator::Sequence(SequenceOperator::Size), vec![list]);
                 let highest = apply(
                     Operator::Math(Math::Subtract),
                     vec![size, Expression::Const(Value::Int(1))],
@@ -594,7 +594,7 @@ impl<'a> Reader<'a> {
         let chosen = Expression::Choose(
             boxed(counts_up),
             boxed(apply(Operator::Ascending, vec![low, high])),
-            boxed(Expression::SeqOf(Vec::new())),
+            boxed(Expression::SequenceOf(Vec::new())),
         );
         Ok(Self::bound(ends, values, chosen))
     }
@@ -630,20 +630,20 @@ impl<'a> Reader<'a> {
         let lambda = self.lambda(&arguments[2], 2, opcode)?;
         let flipped = self.carried();
         let reversed = apply(
-            Operator::Seq(SeqOperator::Concat),
-            vec![Expression::SeqOf(vec![flipped.item()]), flipped.total()],
+            Operator::Sequence(SequenceOperator::Concat),
+            vec![Expression::SequenceOf(vec![flipped.item()]), flipped.total()],
         );
         let backwards = Self::folded_as(
-            Shelf::Seq,
+            Shelf::Sequence,
             &flipped,
             source,
-            Expression::SeqOf(Vec::new()),
+            Expression::SequenceOf(Vec::new()),
             reversed,
         );
         let carried = self.carried();
         let body = self.under(lambda, vec![carried.item(), carried.total()])?;
         Ok(Self::folded_as(
-            Shelf::Seq,
+            Shelf::Sequence,
             &carried,
             backwards,
             start,

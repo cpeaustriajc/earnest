@@ -460,9 +460,9 @@ impl Reader<'_> {
                 let items = self.listed(call, &text);
                 at(span, TermKind::SetOf(items))
             }
-            (["Seq", "of"], _) => {
+            (["Sequence", "of"], _) => {
                 let items = self.listed(call, &text);
-                at(span, TermKind::SeqOf(items))
+                at(span, TermKind::SequenceOf(items))
             }
             (["Map", "of"], _) => {
                 let entries = self.pairs(call);

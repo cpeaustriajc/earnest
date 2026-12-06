@@ -1,4 +1,4 @@
-use earnest::model::{Domain, Map, Model, Seq, Set, model, require};
+use earnest::model::{Domain, Map, Model, Sequence, Set, model, require};
 
 const MAX_CLOCK: u8 = 6;
 const CHANNEL_CAPACITY: usize = 3;
@@ -55,14 +55,14 @@ pub struct LamportMutex {
     #[initial(Map::of([(Proc::P1, Set::of([])), (Proc::P2, Set::of([])), (Proc::P3, Set::of([]))]))]
     ack: Map<Proc, Set<Proc>>,
     #[initial(Map::of([
-        (Link { from: Proc::P1, to: Proc::P2 }, Seq::of([])),
-        (Link { from: Proc::P1, to: Proc::P3 }, Seq::of([])),
-        (Link { from: Proc::P2, to: Proc::P1 }, Seq::of([])),
-        (Link { from: Proc::P2, to: Proc::P3 }, Seq::of([])),
-        (Link { from: Proc::P3, to: Proc::P1 }, Seq::of([])),
-        (Link { from: Proc::P3, to: Proc::P2 }, Seq::of([])),
+        (Link { from: Proc::P1, to: Proc::P2 }, Sequence::of([])),
+        (Link { from: Proc::P1, to: Proc::P3 }, Sequence::of([])),
+        (Link { from: Proc::P2, to: Proc::P1 }, Sequence::of([])),
+        (Link { from: Proc::P2, to: Proc::P3 }, Sequence::of([])),
+        (Link { from: Proc::P3, to: Proc::P1 }, Sequence::of([])),
+        (Link { from: Proc::P3, to: Proc::P2 }, Sequence::of([])),
     ]))]
-    network: Map<Link, Seq<Msg, 3>>,
+    network: Map<Link, Sequence<Msg, 3>>,
     #[initial(Set::of([]))]
     crit: Set<Proc>,
 }

@@ -286,7 +286,7 @@ pub(crate) fn reads_state(expression: &Expression, bound: &[usize]) -> bool {
         Expression::Local(slot) => !bound.contains(slot),
         Expression::Apply(_, arguments)
         | Expression::SetOf(arguments)
-        | Expression::SeqOf(arguments) => any(arguments),
+        | Expression::SequenceOf(arguments) => any(arguments),
         Expression::And(first, second) | Expression::Or(first, second) => {
             reads_state(first, bound) || reads_state(second, bound)
         }
@@ -1375,7 +1375,7 @@ impl<'a> Reader<'a> {
         let arguments = if tuple_items.len() < TUPLE_ITEMS_OUT_OF_NAME_ORDER {
             vec![set]
         } else {
-            vec![set, Expression::Const(Value::seq(tuple_items))]
+            vec![set, Expression::Const(Value::sequence(tuple_items))]
         };
         Expression::Apply(Operator::InTlcOrder, arguments)
     }
@@ -1483,7 +1483,7 @@ impl<'a> Reader<'a> {
                 let listed =
                     self.in_tlc_order(Expression::Const(Value::Set(std::sync::Arc::clone(&items))));
                 let values = match self.constant(&listed)? {
-                    Some(Value::Seq(values)) => values.to_vec(),
+                    Some(Value::Sequence(values)) => values.to_vec(),
                     _ => items.iter().cloned().collect(),
                 };
                 Ok(Picked::Listed(Domain::OneOf(values.clone()), values))

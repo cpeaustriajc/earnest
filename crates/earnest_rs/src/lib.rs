@@ -66,7 +66,7 @@ pub use library::{declares_a_model, uses_library};
 /// parameter needs no `#[range]`; a field and an action's input do, and the range must lie
 /// inside the integer type.
 ///
-/// An `Option` as the value of a `Map` or the item of a `Seq` or a `Queue` is a problem:
+/// An `Option` as the value of a `Map` or the item of a `Sequence` or a `Queue` is a problem:
 /// `get`, `first`, `last` and `head` would give `Some(None)`, which the checker can't tell
 /// from `None`. So is a function named `forall`, `exists` or `Some`, whose calls are read as
 /// the library's.

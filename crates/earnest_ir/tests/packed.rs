@@ -6,7 +6,7 @@
 //! end of a word and in a second word.
 
 use earnest_ir::{
-    Code, Coding, Expression, Frame, Math, Operator, Order, SeqOperator, Shelf, Slot, Sweep, eval,
+    Code, Coding, Expression, Frame, Math, Operator, Order, SequenceOperator, Shelf, Slot, Sweep, eval,
     truth,
 };
 use earnest_value::{IntType, Symbols, Value};
@@ -1047,7 +1047,7 @@ fn queues(letters: &[Value], longest: usize) -> Vec<Value> {
             .collect();
         all.extend(grown.iter().cloned());
     }
-    all.into_iter().map(Value::seq).collect()
+    all.into_iter().map(Value::sequence).collect()
 }
 
 fn tallies(symbols: &mut Symbols) -> (Vec<Value>, earnest_value::Symbol, earnest_value::Symbol) {
@@ -1125,7 +1125,7 @@ fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_cod
         first,
         second,
     } = tabled_fields();
-    let size = apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(0)]);
+    let size = apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(0)]);
     let get = |name| Expression::Get(Box::new(Expression::Field(1)), name);
     let faulting = apply(
         Operator::Order(Order::Less),
@@ -1152,7 +1152,7 @@ fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_cod
     );
     let every_letter_red = Expression::Sweep {
         sweep: Sweep::Every,
-        shelf: Shelf::Seq,
+        shelf: Shelf::Sequence,
         slot: 1,
         source: Box::new(Expression::Field(0)),
         body: Box::new(apply(
@@ -1193,11 +1193,11 @@ fn a_test_that_reads_one_field_of_few_values_is_answered_from_a_table_of_its_cod
         every_letter_red,
         Expression::Sweep {
             sweep: Sweep::Some,
-            shelf: Shelf::Seq,
+            shelf: Shelf::Sequence,
             slot: 3,
-            source: Box::new(Expression::Const(Value::seq(letters))),
+            source: Box::new(Expression::Const(Value::sequence(letters))),
             body: Box::new(apply(
-                Operator::Seq(SeqOperator::Includes),
+                Operator::Sequence(SequenceOperator::Includes),
                 vec![Expression::Field(0), Expression::Local(3)],
             )),
         },
@@ -1228,7 +1228,7 @@ fn an_update_that_reads_one_field_of_few_values_is_written_from_a_table_of_its_c
         first,
         second,
     } = tabled_fields();
-    let size = apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(0)]);
+    let size = apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(0)]);
     let get = |name| Expression::Get(Box::new(Expression::Field(1)), name);
     let mut tally = Tally::default();
     let with = |name, change: Expression| {
@@ -1241,14 +1241,14 @@ fn an_update_that_reads_one_field_of_few_values_is_written_from_a_table_of_its_c
         (
             0,
             apply(
-                Operator::Seq(SeqOperator::Shift),
+                Operator::Sequence(SequenceOperator::Shift),
                 vec![Expression::Field(0)],
             ),
         ),
         (
             0,
             apply(
-                Operator::Seq(SeqOperator::Push),
+                Operator::Sequence(SequenceOperator::Push),
                 vec![Expression::Field(0), Expression::Const(letters[1].clone())],
             ),
         ),
@@ -1260,10 +1260,10 @@ fn an_update_that_reads_one_field_of_few_values_is_written_from_a_table_of_its_c
         (2, raised()),
         (2, size),
         (4, Expression::Field(3)),
-        (0, Expression::SeqOf(Vec::new())),
+        (0, Expression::SequenceOf(Vec::new())),
         (
             0,
-            Expression::SeqOf(vec![Expression::Const(letters[2].clone())]),
+            Expression::SequenceOf(vec![Expression::Const(letters[2].clone())]),
         ),
         (4, math(Math::Add, int(2), int(3))),
         (
@@ -1304,12 +1304,12 @@ fn an_expression_of_no_field_of_two_fields_or_of_a_constant_sweep_is_not_tabled(
         whole(0, (1 << 20) - 1),
     ];
     let slots = laid_out(&fields, 0);
-    let size = |of: Expression| apply(Operator::Seq(SeqOperator::Size), vec![of]);
+    let size = |of: Expression| apply(Operator::Sequence(SequenceOperator::Size), vec![of]);
     let below = |left: Expression, right: Expression| {
         apply(Operator::Order(Order::Less), vec![left, right])
     };
-    let constant = Expression::Const(Value::seq(vec![Value::Int(1), Value::Int(2)]));
-    let many = Expression::Const(Value::seq((0..17).map(Value::Int).collect()));
+    let constant = Expression::Const(Value::sequence(vec![Value::Int(1), Value::Int(2)]));
+    let many = Expression::Const(Value::sequence((0..17).map(Value::Int).collect()));
     let not_tabled = [
         below(size(Expression::Field(0)), size(Expression::Field(1))),
         bind(0, Expression::Field(2), below(Expression::Local(0), int(3))),
@@ -1317,19 +1317,19 @@ fn an_expression_of_no_field_of_two_fields_or_of_a_constant_sweep_is_not_tabled(
         below(size(Expression::Field(0)), Expression::Local(5)),
         Expression::Sweep {
             sweep: Sweep::Every,
-            shelf: Shelf::Seq,
+            shelf: Shelf::Sequence,
             slot: 0,
             source: Box::new(many),
             body: Box::new(below(size(Expression::Field(0)), Expression::Local(0))),
         },
         Expression::Sweep {
             sweep: Sweep::Every,
-            shelf: Shelf::Seq,
+            shelf: Shelf::Sequence,
             slot: 0,
             source: Box::new(constant.clone()),
             body: Box::new(Expression::Sweep {
                 sweep: Sweep::Some,
-                shelf: Shelf::Seq,
+                shelf: Shelf::Sequence,
                 slot: 1,
                 source: Box::new(constant),
                 body: Box::new(below(size(Expression::Field(0)), Expression::Local(1))),

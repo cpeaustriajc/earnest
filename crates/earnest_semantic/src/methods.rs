@@ -4,7 +4,7 @@ use super::{Lowerer, Lowering};
 use earnest_ast::{Term, TermKind};
 use earnest_diagnostics::Place;
 use earnest_ir::{
-    Expression, MapOperator, Math, Operator, Order, SeqOperator, SetOperator, Shelf, Sweep,
+    Expression, MapOperator, Math, Operator, Order, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{IntType, Value};
 
@@ -87,33 +87,33 @@ fn map_signature(name: &str) -> Option<Signature> {
     })
 }
 
-fn seq_signature(name: &str) -> Option<Signature> {
+fn sequence_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Operator::Seq(SeqOperator::Size), Takes::Nothing, Gives::Int),
+        "size" => (Operator::Sequence(SequenceOperator::Size), Takes::Nothing, Gives::Int),
         "get" => (
-            Operator::Seq(SeqOperator::Get),
+            Operator::Sequence(SequenceOperator::Get),
             Takes::Number,
             Gives::OptionalItem,
         ),
         "first" => (
-            Operator::Seq(SeqOperator::First),
+            Operator::Sequence(SequenceOperator::First),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
         "last" => (
-            Operator::Seq(SeqOperator::Last),
+            Operator::Sequence(SequenceOperator::Last),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
-        "push" => (Operator::Seq(SeqOperator::Push), Takes::Item, Gives::Same),
+        "push" => (Operator::Sequence(SequenceOperator::Push), Takes::Item, Gives::Same),
         "shift" => (
-            Operator::Seq(SeqOperator::Shift),
+            Operator::Sequence(SequenceOperator::Shift),
             Takes::Nothing,
             Gives::Same,
         ),
-        "pop" => (Operator::Seq(SeqOperator::Pop), Takes::Nothing, Gives::Same),
+        "pop" => (Operator::Sequence(SequenceOperator::Pop), Takes::Nothing, Gives::Same),
         "includes" => (
-            Operator::Seq(SeqOperator::Includes),
+            Operator::Sequence(SequenceOperator::Includes),
             Takes::Item,
             Gives::Bool,
         ),
@@ -123,20 +123,20 @@ fn seq_signature(name: &str) -> Option<Signature> {
 
 fn queue_signature(name: &str) -> Option<Signature> {
     Some(match name {
-        "size" => (Operator::Seq(SeqOperator::Size), Takes::Nothing, Gives::Int),
+        "size" => (Operator::Sequence(SequenceOperator::Size), Takes::Nothing, Gives::Int),
         "head" => (
-            Operator::Seq(SeqOperator::First),
+            Operator::Sequence(SequenceOperator::First),
             Takes::Nothing,
             Gives::OptionalItem,
         ),
-        "send" => (Operator::Seq(SeqOperator::Push), Takes::Item, Gives::Same),
+        "send" => (Operator::Sequence(SequenceOperator::Push), Takes::Item, Gives::Same),
         "receive" => (
-            Operator::Seq(SeqOperator::Shift),
+            Operator::Sequence(SequenceOperator::Shift),
             Takes::Nothing,
             Gives::Same,
         ),
         "includes" => (
-            Operator::Seq(SeqOperator::Includes),
+            Operator::Sequence(SequenceOperator::Includes),
             Takes::Item,
             Gives::Bool,
         ),
@@ -193,7 +193,7 @@ impl Lowerer<'_> {
                 };
                 self.on_map(on.expression, &shelves, &call, scope)
             }
-            Type::Seq(item) => {
+            Type::Sequence(item) => {
                 let shelves = Shelves {
                     same: on.value_type,
                     item: *item,
@@ -203,8 +203,8 @@ impl Lowerer<'_> {
                 self.on_shelf(
                     on.expression,
                     &shelves,
-                    Shelf::Seq,
-                    seq_signature(name),
+                    Shelf::Sequence,
+                    sequence_signature(name),
                     &call,
                     scope,
                 )
@@ -358,7 +358,7 @@ impl Lowerer<'_> {
         let size = if kind == Shelf::Set {
             Operator::Set(SetOperator::Size)
         } else {
-            Operator::Seq(SeqOperator::Size)
+            Operator::Sequence(SequenceOperator::Size)
         };
         let sweep = match call.name {
             "is_empty" => {
@@ -452,7 +452,7 @@ impl Lowerer<'_> {
         match call.name {
             "is_full" => {
                 self.arity(call, 0)?;
-                let size = apply(Operator::Seq(SeqOperator::Size), vec![on]);
+                let size = apply(Operator::Sequence(SequenceOperator::Size), vec![on]);
                 let at_capacity = apply(
                     Operator::Order(Order::GreaterOrEqual),
                     vec![size, int(full)],
@@ -462,11 +462,11 @@ impl Lowerer<'_> {
             "clear" => {
                 self.arity(call, 0)?;
                 Ok(Typed::new(
-                    Expression::SeqOf(Vec::new()),
+                    Expression::SequenceOf(Vec::new()),
                     shelves.same.clone(),
                 ))
             }
-            _ => self.on_shelf(on, shelves, Shelf::Seq, None, call, scope),
+            _ => self.on_shelf(on, shelves, Shelf::Sequence, None, call, scope),
         }
     }
 
@@ -642,7 +642,7 @@ struct Call<'a> {
 fn with_item(same: &Type, given: Type) -> Type {
     match same {
         Type::Set(_) => Type::Set(Box::new(given)),
-        Type::Seq(_) => Type::Seq(Box::new(given)),
+        Type::Sequence(_) => Type::Sequence(Box::new(given)),
         Type::Queue(_, capacity) => Type::Queue(Box::new(given), *capacity),
         Type::Unknown
         | Type::Null

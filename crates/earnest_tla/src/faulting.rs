@@ -9,11 +9,11 @@ pub(crate) fn faults(helper: Helper) -> bool {
         helper,
         Helper::MapMustGet
             | Helper::MapReplace
-            | Helper::SeqNth
-            | Helper::SeqHead
-            | Helper::SeqTail
-            | Helper::SeqSlice
-            | Helper::SeqReplaceAt
+            | Helper::SequenceNth
+            | Helper::SequenceHead
+            | Helper::SequenceTail
+            | Helper::SequenceSlice
+            | Helper::SequenceReplaceAt
             | Helper::Power
             | Helper::Ascending
     )
@@ -39,37 +39,37 @@ pub(crate) fn definition(helper: Helper, names: &mut Names) -> String {
             let then = format!("[{map} EXCEPT ![{key}] = {value}]");
             guarded(&head, &holds, &then, MISSING_FAULT)
         }
-        Helper::SeqNth | Helper::SeqReplaceAt => {
-            let seq = names.claim("seq");
+        Helper::SequenceNth | Helper::SequenceReplaceAt => {
+            let sequence = names.claim("seq");
             let index = names.claim("index");
-            let holds = format!("({index} >= 0) /\\ ({index} < Len({seq}))");
-            if helper == Helper::SeqNth {
-                let head = format!("{name}({seq}, {index})");
-                return guarded(&head, &holds, &format!("{seq}[{index} + 1]"), MISSING_FAULT);
+            let holds = format!("({index} >= 0) /\\ ({index} < Len({sequence}))");
+            if helper == Helper::SequenceNth {
+                let head = format!("{name}({sequence}, {index})");
+                return guarded(&head, &holds, &format!("{sequence}[{index} + 1]"), MISSING_FAULT);
             }
             let item = names.claim("item");
-            let head = format!("{name}({seq}, {index}, {item})");
-            let then = format!("[{seq} EXCEPT ![{index} + 1] = {item}]");
+            let head = format!("{name}({sequence}, {index}, {item})");
+            let then = format!("[{sequence} EXCEPT ![{index} + 1] = {item}]");
             guarded(&head, &holds, &then, MISSING_FAULT)
         }
-        Helper::SeqHead | Helper::SeqTail => {
-            let seq = names.claim("seq");
-            let head = format!("{name}({seq})");
-            let taken = if helper == Helper::SeqHead {
+        Helper::SequenceHead | Helper::SequenceTail => {
+            let sequence = names.claim("seq");
+            let head = format!("{name}({sequence})");
+            let taken = if helper == Helper::SequenceHead {
                 "Head"
             } else {
                 "Tail"
             };
-            let holds = format!("Len({seq}) > 0");
-            guarded(&head, &holds, &format!("{taken}({seq})"), MISSING_FAULT)
+            let holds = format!("Len({sequence}) > 0");
+            guarded(&head, &holds, &format!("{taken}({sequence})"), MISSING_FAULT)
         }
-        Helper::SeqSlice => {
-            let seq = names.claim("seq");
+        Helper::SequenceSlice => {
+            let sequence = names.claim("seq");
             let from = names.claim("from");
             let to = names.claim("to");
-            let head = format!("{name}({seq}, {from}, {to})");
-            let holds = format!("(0 <= {from}) /\\ ({from} <= {to}) /\\ ({to} <= Len({seq}))");
-            let then = format!("SubSeq({seq}, {from} + 1, {to})");
+            let head = format!("{name}({sequence}, {from}, {to})");
+            let holds = format!("(0 <= {from}) /\\ ({from} <= {to}) /\\ ({to} <= Len({sequence}))");
+            let then = format!("SubSeq({sequence}, {from} + 1, {to})");
             guarded(&head, &holds, &then, MISSING_FAULT)
         }
         Helper::Power => {
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn a_position_counts_from_zero_and_faults_outside_the_sequence() {
         assert_eq!(
-            defined(Helper::SeqNth),
+            defined(Helper::SequenceNth),
             "SeqNth(seq, index) == IF (index >= 0) /\\ (index < Len(seq)) THEN seq[index + 1] \
              ELSE Fault(\"a key, a position or a case that is not there\")"
         );
@@ -137,12 +137,12 @@ mod tests {
     #[test]
     fn head_and_tail_fault_on_an_empty_sequence() {
         assert_eq!(
-            defined(Helper::SeqHead),
+            defined(Helper::SequenceHead),
             "SeqHead(seq) == IF Len(seq) > 0 THEN Head(seq) \
              ELSE Fault(\"a key, a position or a case that is not there\")"
         );
         assert_eq!(
-            defined(Helper::SeqTail),
+            defined(Helper::SequenceTail),
             "SeqTail(seq) == IF Len(seq) > 0 THEN Tail(seq) \
              ELSE Fault(\"a key, a position or a case that is not there\")"
         );
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn a_slice_counts_from_zero_and_leaves_out_its_end() {
         assert_eq!(
-            defined(Helper::SeqSlice),
+            defined(Helper::SequenceSlice),
             "SeqSlice(seq, from, to) == IF (0 <= from) /\\ (from <= to) /\\ (to <= Len(seq)) \
              THEN SubSeq(seq, from + 1, to) \
              ELSE Fault(\"a key, a position or a case that is not there\")"
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn every_helper_that_can_fault_needs_the_fault() {
-        assert_eq!(Helper::SeqSlice.needs(), Some(Helper::Fault));
+        assert_eq!(Helper::SequenceSlice.needs(), Some(Helper::Fault));
         assert_eq!(Helper::Ascending.needs(), Some(Helper::Fault));
     }
 }

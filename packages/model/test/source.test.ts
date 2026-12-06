@@ -14,7 +14,7 @@ test("source writes each declaration back as the m expression that builds it", (
   ).toBe('m.record({ seat: m.enum(["A"]), "two words": m.boolean().optional() }).optional()');
   expect(m.set(m.int(0, 1)).source).toBe("m.set(m.int(0, 1))");
   expect(m.map(m.enum(["a"]), m.boolean()).source).toBe('m.map(m.enum(["a"]), m.boolean())');
-  expect(m.seq(m.int(0, 1), { max: 2 }).source).toBe("m.seq(m.int(0, 1), { max: 2 })");
+  expect(m.sequence(m.int(0, 1), { max: 2 }).source).toBe("m.sequence(m.int(0, 1), { max: 2 })");
   expect(m.queue(m.int(0, 1), { capacity: 2 }).source).toBe(
     "m.queue(m.int(0, 1), { capacity: 2 })",
   );

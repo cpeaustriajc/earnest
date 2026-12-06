@@ -29,8 +29,8 @@ fn set(items: &[Value]) -> Value {
     Value::set(items.iter().cloned().collect())
 }
 
-fn seq(items: &[Value]) -> Value {
-    Value::seq(items.to_vec())
+fn sequence(items: &[Value]) -> Value {
+    Value::sequence(items.to_vec())
 }
 
 fn ints(numbers: &[i64]) -> Vec<Value> {
@@ -59,7 +59,7 @@ fn apply(operator: Operator, arguments: &[Value]) -> Result<Value, Fault> {
 fn numbers_keep_their_order() {
     assert_eq!(
         in_tlc_order(&ints(&[3, -1, 2])),
-        Ok(seq(&ints(&[-1, 2, 3])))
+        Ok(sequence(&ints(&[-1, 2, 3])))
     );
 }
 
@@ -71,24 +71,24 @@ fn smaller_sets_come_first_then_item_by_item() {
         set(&ints(&[1, 4])),
     );
     let ordered = in_tlc_order(&[large.clone(), small.clone(), other.clone(), set(&[])]);
-    assert_eq!(ordered, Ok(seq(&[set(&[]), small, other, large])));
+    assert_eq!(ordered, Ok(sequence(&[set(&[]), small, other, large])));
 }
 
 #[test]
 fn shorter_lists_come_first_then_item_by_item() {
     let lists = [
-        seq(&ints(&[1, 2, 3])),
-        seq(&ints(&[2])),
-        seq(&ints(&[1, 9])),
-        seq(&ints(&[1, 2])),
+        sequence(&ints(&[1, 2, 3])),
+        sequence(&ints(&[2])),
+        sequence(&ints(&[1, 9])),
+        sequence(&ints(&[1, 2])),
     ];
     let expected = [
-        seq(&ints(&[2])),
-        seq(&ints(&[1, 2])),
-        seq(&ints(&[1, 9])),
-        seq(&ints(&[1, 2, 3])),
+        sequence(&ints(&[2])),
+        sequence(&ints(&[1, 2])),
+        sequence(&ints(&[1, 9])),
+        sequence(&ints(&[1, 2, 3])),
     ];
-    assert_eq!(in_tlc_order(&lists), Ok(seq(&expected)));
+    assert_eq!(in_tlc_order(&lists), Ok(sequence(&expected)));
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn maps_compare_their_size_then_every_key_then_the_values() {
     let low_keys = map(&[(int(1), int(9)), (int(2), int(9))]);
     let high_keys = map(&[(int(1), int(0)), (int(3), int(0))]);
     let ordered = in_tlc_order(&[high_keys.clone(), low_keys.clone(), one.clone()]);
-    assert_eq!(ordered, Ok(seq(&[one, low_keys, high_keys])));
+    assert_eq!(ordered, Ok(sequence(&[one, low_keys, high_keys])));
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn sets_inside_sets_are_put_in_the_same_order_before_they_are_compared() {
     let late = set(&[set(&ints(&[6])), set(&ints(&[0, 1]))]);
     assert_eq!(
         in_tlc_order(&[late.clone(), early.clone()]),
-        Ok(seq(&[early, late])),
+        Ok(sequence(&[early, late])),
         "{{5}} is the first item of both before {{1, 2}} and {{6}} before {{0, 1}}, and 5 < 6"
     );
 }
@@ -120,7 +120,7 @@ fn records_compare_their_fields_by_name() {
     };
     assert_eq!(
         in_tlc_order(&[record(2, 0), record(1, 5), record(1, 3)]),
-        Ok(seq(&[record(1, 3), record(1, 5), record(2, 0)]))
+        Ok(sequence(&[record(1, 3), record(1, 5), record(2, 0)]))
     );
 }
 
@@ -197,7 +197,7 @@ fn a_tuple_given_its_item_names_compares_its_items_by_position() {
     };
     let (second, tenth) = (tuple(1), tuple(9));
     let items = set(&[second.clone(), tenth.clone()]);
-    let positions = seq(&names.iter().copied().map(Value::Str).collect::<Vec<_>>());
+    let positions = sequence(&names.iter().copied().map(Value::Str).collect::<Vec<_>>());
     assert_eq!(
         both(&Expression::Apply(
             Operator::InTlcOrder,
@@ -206,7 +206,7 @@ fn a_tuple_given_its_item_names_compares_its_items_by_position() {
                 Expression::Const(positions)
             ]
         )),
-        Ok(seq(&[tenth.clone(), second.clone()])),
+        Ok(sequence(&[tenth.clone(), second.clone()])),
         "TLC compares a tuple from its first item: a 1 in the tenth comes before a 1 in the second"
     );
     assert_eq!(
@@ -214,7 +214,7 @@ fn a_tuple_given_its_item_names_compares_its_items_by_position() {
             Operator::InTlcOrder,
             vec![Expression::Const(items)]
         )),
-        Ok(seq(&[second, tenth])),
+        Ok(sequence(&[second, tenth])),
         "without the item names a record compares its fields by name, `_10` before `_2`"
     );
 }

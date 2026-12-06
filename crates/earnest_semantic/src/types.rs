@@ -16,7 +16,7 @@ pub(crate) enum Type {
     },
     Set(Box<Type>),
     Map(Box<Type>, Box<Type>),
-    Seq(Box<Type>),
+    Sequence(Box<Type>),
     Queue(Box<Type>, usize),
     Lock(Option<Box<Type>>),
     Timer,
@@ -37,7 +37,7 @@ impl Type {
             Self::Record { .. } => "a record",
             Self::Set(_) => "a set",
             Self::Map(_, _) => "a map",
-            Self::Seq(_) => "a sequence",
+            Self::Sequence(_) => "a sequence",
             Self::Queue(_, _) => "a queue",
             Self::Lock(_) => "a lock",
             Self::Timer => "a timer",
@@ -63,7 +63,7 @@ impl Type {
             (Self::Optional(left), Self::Optional(right))
             | (Self::Set(left), Self::Set(right))
             | (Self::Lock(Some(left)), Self::Lock(Some(right)))
-            | (Self::Seq(left) | Self::Queue(left, _), Self::Seq(right) | Self::Queue(right, _)) => {
+            | (Self::Sequence(left) | Self::Queue(left, _), Self::Sequence(right) | Self::Queue(right, _)) => {
                 left.fits(right)
             }
             (Self::Map(left_key, left_value), Self::Map(right_key, right_value)) => {
@@ -105,10 +105,10 @@ impl Type {
                 Self::Optional(Box::new(left.merged(right)))
             }
             (Self::Set(left), Self::Set(right)) => Self::Set(Box::new(left.merged(right))),
-            (Self::Seq(left), Self::Seq(right) | Self::Queue(right, _)) => {
-                Self::Seq(Box::new(left.merged(right)))
+            (Self::Sequence(left), Self::Sequence(right) | Self::Queue(right, _)) => {
+                Self::Sequence(Box::new(left.merged(right)))
             }
-            (Self::Queue(left, capacity), Self::Seq(right) | Self::Queue(right, _)) => {
+            (Self::Queue(left, capacity), Self::Sequence(right) | Self::Queue(right, _)) => {
                 Self::Queue(Box::new(left.merged(right)), *capacity)
             }
             (Self::Map(left_key, left_value), Self::Map(right_key, right_value)) => Self::Map(
@@ -176,7 +176,7 @@ impl Type {
             Self::Int(value_type) => value_type.is_none(),
             Self::Optional(inner)
             | Self::Set(inner)
-            | Self::Seq(inner)
+            | Self::Sequence(inner)
             | Self::Queue(inner, _)
             | Self::Lock(Some(inner)) => inner.has_a_number_without_a_type(),
             Self::Map(key, value) => {
@@ -461,12 +461,12 @@ mod tests {
     fn collections_fit_when_their_items_do() {
         assert!(set(Type::Int(None)).fits(&set(Type::Int(None))));
         assert!(!set(Type::Int(None)).fits(&set(Type::Text)));
-        assert!(!set(Type::Int(None)).fits(&Type::Seq(Box::new(Type::Int(None)))));
+        assert!(!set(Type::Int(None)).fits(&Type::Sequence(Box::new(Type::Int(None)))));
     }
 
     #[test]
     fn a_sequence_and_a_queue_of_the_same_items_fit_each_other() {
-        let sequence = Type::Seq(Box::new(Type::Int(None)));
+        let sequence = Type::Sequence(Box::new(Type::Int(None)));
         let queue = Type::Queue(Box::new(Type::Int(None)), 3);
         assert!(sequence.fits(&queue));
         assert!(queue.fits(&sequence));
@@ -500,7 +500,7 @@ mod tests {
             set(Type::Int(None))
         );
         let queue = Type::Queue(Box::new(Type::Unknown), 3);
-        let sequence = Type::Seq(Box::new(Type::Int(None)));
+        let sequence = Type::Sequence(Box::new(Type::Int(None)));
         assert_eq!(
             queue.merged(&sequence),
             Type::Queue(Box::new(Type::Int(None)), 3)

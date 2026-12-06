@@ -3,7 +3,7 @@ import { m } from "@earnestjs/model";
 const Stop = m.enum(["North", "South"]);
 
 export const Trail = m.model("Trail", {
-	visited: m.seq(Stop, { max: 2 }),
+	visited: m.sequence(Stop, { max: 2 }),
 });
 
 export const visit = m.action(Trail, "the walker reaches a stop", {
@@ -37,7 +37,7 @@ export const kept = m.rule(
 		state.visited.every((stop) => state.visited.includes(stop)) &&
 		(!state.visited.includes("North") || state.visited.some((stop) => stop === "North")) &&
 		state.visited.filter((stop) => stop === "North").size <= state.visited.size &&
-		m.seqOf("South", "North").last === "North",
+		m.sequenceOf("South", "North").last === "North",
 );
 
 export const ordered = m.rule(

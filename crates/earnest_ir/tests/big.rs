@@ -3,7 +3,7 @@
 //! exact arithmetic gives, where a plain code gives [`Fault::Overflow`].
 
 use earnest_ir::Scalar;
-use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Order, SeqOperator, eval, truth};
+use earnest_ir::{Code, Expression, Fault, Frame, Math, Operator, Order, SequenceOperator, eval, truth};
 use earnest_value::{BigInt, Notation, Quint, Value};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
@@ -375,7 +375,7 @@ fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
     );
     assert_eq!(
         both(&across, &[]).0,
-        Ok(Value::seq(vec![
+        Ok(Value::sequence(vec![
             Value::Int(i64::MAX),
             number("9223372036854775808")
         ]))
@@ -384,14 +384,14 @@ fn a_range_between_ends_past_64_bits_holds_its_numbers_and_stays_capped() {
 
 #[test]
 fn a_position_past_64_bits_is_not_in_a_list() {
-    let list = constant(Value::seq(vec![Value::Int(1)]));
+    let list = constant(Value::sequence(vec![Value::Int(1)]));
     let nth = apply(
-        Operator::Seq(SeqOperator::Nth),
+        Operator::Sequence(SequenceOperator::Nth),
         vec![list.clone(), constant(number("18446744073709551616"))],
     );
     assert_eq!(both(&nth, &[]).0, Err(Fault::Missing));
     let get = apply(
-        Operator::Seq(SeqOperator::Get),
+        Operator::Sequence(SequenceOperator::Get),
         vec![list, constant(number("-18446744073709551616"))],
     );
     assert_eq!(both(&get, &[]).0, Ok(Value::Null));

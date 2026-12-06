@@ -156,7 +156,7 @@ fn as_quint_prints(value: &Value, symbols: &Symbols) -> String {
         Value::Big(big) => big.number().to_string(),
         Value::Str(text) => format!("\"{}\"", symbols.name(*text)),
         Value::Set(items) => listed("Set(", items.iter().map(show), ")"),
-        Value::Seq(items) => listed("[", items.iter().map(show), "]"),
+        Value::Sequence(items) => listed("[", items.iter().map(show), "]"),
         Value::Map(entries) => listed(
             "Map(",
             entries

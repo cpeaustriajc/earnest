@@ -1589,7 +1589,7 @@ mod tests {
     use crate::store::{Lookup, Store};
     use earnest_ir::{Action, Expression, Input};
     use earnest_ir::{
-        Code, End, Fault, Field, Frame, Math, Model, Operator, Order, Rule, SeqOperator, View,
+        Code, End, Fault, Field, Frame, Math, Model, Operator, Order, Rule, SequenceOperator, View,
         eval, truth,
     };
     use earnest_value::Symbols;
@@ -2540,7 +2540,7 @@ mod tests {
     fn random_domain(seed: &mut Seed, colours: &[Value]) -> Domain {
         match seed.below(9) {
             0 => Domain::Bool,
-            7 => Domain::Seq {
+            7 => Domain::Sequence {
                 item: Box::new(Domain::OneOf(colours.to_vec())),
                 max: 2,
             },
@@ -2636,12 +2636,12 @@ mod tests {
                 self.seed.below(9)
             };
             match choice {
-                7 => match self.of_kind(|domain| matches!(domain, Domain::Seq { .. })) {
+                7 => match self.of_kind(|domain| matches!(domain, Domain::Sequence { .. })) {
                     Some(field) => Expression::Apply(
                         Operator::Order(Order::Less),
                         vec![
                             Expression::Apply(
-                                Operator::Seq(SeqOperator::Size),
+                                Operator::Sequence(SequenceOperator::Size),
                                 vec![Expression::Field(field)],
                             ),
                             int(i64::try_from(self.seed.below(3)).expect("a small number")),
@@ -2712,22 +2712,22 @@ mod tests {
         fn update(&mut self, into: usize) -> Expression {
             match &self.fields[into].domain {
                 Domain::Bool => self.test(1),
-                Domain::Seq { .. } => match self.seed.below(3) {
+                Domain::Sequence { .. } => match self.seed.below(3) {
                     0 => Expression::Apply(
-                        Operator::Seq(SeqOperator::Shift),
+                        Operator::Sequence(SequenceOperator::Shift),
                         vec![Expression::Field(into)],
                     ),
-                    1 => Expression::SeqOf(Vec::new()),
+                    1 => Expression::SequenceOf(Vec::new()),
                     _ => {
                         let item = samples(&self.fields[into].domain)
                             .into_iter()
                             .find_map(|value| match value {
-                                Value::Seq(items) => items.first().cloned(),
+                                Value::Sequence(items) => items.first().cloned(),
                                 _ => None,
                             })
                             .unwrap_or(Value::Null);
                         Expression::Apply(
-                            Operator::Seq(SeqOperator::Push),
+                            Operator::Sequence(SequenceOperator::Push),
                             vec![Expression::Field(into), Expression::Const(item)],
                         )
                     }

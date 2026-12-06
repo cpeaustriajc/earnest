@@ -57,7 +57,7 @@ impl Turnstile {
 
 A field's domain comes from its Rust type and attributes:
 
-- `bool`, integer types with `#[range(lo, hi)]` or `#[one_of(...)]`, `&'static str` with `#[one_of(...)]`, enums or structs deriving `Domain`, `Option<T>`, and the library types `Set<T>`, `Map<K, V>`, `Seq<T, MAX>`, `Queue<T, CAPACITY>`, `Lock`, `Lock<Owner>`, `Timer`, `Request`, and `Retry<MAX>`.
+- `bool`, integer types with `#[range(lo, hi)]` or `#[one_of(...)]`, `&'static str` with `#[one_of(...)]`, enums or structs deriving `Domain`, `Option<T>`, and the library types `Set<T>`, `Map<K, V>`, `Sequence<T, MAX>`, `Queue<T, CAPACITY>`, `Lock`, `Lock<Owner>`, `Timer`, `Request`, and `Retry<MAX>`.
 - A model struct does not need `pub` or doc comments: `#[derive(Model)]` references the type so `rustc` emits no dead-code warnings, and the file passes `clippy`.
 - `#[one_of(a, b)]` is the Rust form of `m.oneOf([a, b])`. Use it on a field, an action parameter, or a field of a `Domain` struct:
 
@@ -111,7 +111,7 @@ An enum field without `#[initial]` starts at every variant. `#[one_of]` is for i
 - **Language-native ids:** A Rust model and a TypeScript twin use each language's identifier spelling (`no_edit_after_approval` vs `noEditAfterApproval`). Pass `--rule` using the id as spelled in the file.
 - **Raw identifiers:** Treated as their plain names everywhere (`fn r#fn` has rule id `fn`, `fn r#loop` has action id `loop`, field `r#type` is `type` in output, `--rule`, JSON, and TLA+).
 - **Reserved names and imports:**
-  - Do not name any function, constant, struct, enum, or local value `forall`, `exists`, `Some`, `None`, `Set`, `Seq`, or `Map`, or shadow a called helper function.
+  - Do not name any function, constant, struct, enum, or local value `forall`, `exists`, `Some`, `None`, `Set`, `Sequence`, or `Map`, or shadow a called helper function.
   - Import library items under their own names (`as` renames are refused except `as _`).
   - Re-exporting the library (`pub use earnest::...`, `pub(crate) use ...`, `r#earnest`) is refused.
   - `use` inside a function body, `macro_rules!`, `type` aliases, and path-qualified `#[action]`/`#[rule]`/`#[end]`/`#[eventually]`/`#[witness]`/`#[setup]` attributes are refused.
@@ -255,7 +255,7 @@ Where reading a Rust file statically could diverge from compiling and running it
 ### `let` scoping and `Option<Option<T>>`
 
 - `let` follows Rust scoping: the right-hand side of `let n = n + 1;` reads the previous `n`, and uses before a later `let` read the outer binding.
-- Because `get`, `first`, `last`, and `head` return `Option`, `Map` values and `Seq`/`Queue` items cannot themselves be `Option` (wrap them in a struct with an `Option` field or omit the entry). `Option<Option<T>>`, `Some(None)`, and `Lock<Option<T>>` are also refused. `Set<Option<T>>` and `Map<Option<K>, V>` are allowed.
+- Because `get`, `first`, `last`, and `head` return `Option`, `Map` values and `Sequence`/`Queue` items cannot themselves be `Option` (wrap them in a struct with an `Option` field or omit the entry). `Option<Option<T>>`, `Some(None)`, and `Lock<Option<T>>` are also refused. `Set<Option<T>>` and `Map<Option<K>, V>` are allowed.
 
 ### Reading values inside `Option`
 
@@ -290,7 +290,7 @@ fn add(&self) -> Option<Self> {
 - **Pattern resolution:** Names in patterns resolve first against in-scope constants and `None`/`Some`/`Ok`/`Err`. A constant in a refutable pattern (`if let Some(TOP) = value`, `let Some(TOP) = value else { return None; }`, or a `match`/`matches!` arm) compares against that constant's value. Using a constant or `Some`/`Ok`/`Err`/`None` in an irrefutable binding position (`let TOP = ...`, parameters, closure parameters) is refused (`E0005`, `E0530`).
 - **Move checking:** Non-`Copy` values follow Rust move semantics everywhere (`let`, arguments, primitives, record fields, `?`, `unwrap_or`, `map_or`, `is_some_and`, closures, struct update remainders). Moving out of `&self`, a reference field, or a repeated closure (`E0507`) and use-after-move (`E0382`) are refused with a suggested fix (derive `Copy`, call `.clone()`, or pass by reference).
   - `Copy` types: integers, `bool`, `&'static str`, references, `Timer`, `Request`, `Retry`, `Lock` of a `Copy` owner, enums/structs deriving `Copy`, and `Option`/tuples of `Copy` types.
-  - Non-`Copy` types: `Set`, `Seq`, `Queue`, `Map`, and enums/structs without `Copy`.
+  - Non-`Copy` types: `Set`, `Sequence`, `Queue`, `Map`, and enums/structs without `Copy`.
   - Non-moving reads: `&self` methods, comparisons (`==`, `<`), binding-free `match`, `&x`, and `x.clone()`.
 - **Nominal types:** Every enum and struct is a distinct type. Two enums with identical variant names or two structs with identical fields never compare, assign, or match across types (`E0308`, `E0631`, `E0277`).
 

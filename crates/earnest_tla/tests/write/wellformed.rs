@@ -593,7 +593,7 @@ fn the_checks_know_every_way_the_export_binds_a_name() {
         &[],
         &["seq"],
         "\\E a \\in S, b \\in T : (LET local == a IN (LET Keep(item) == (item = b) IN \
-         SelectSeq({other \\in {seq[index] : index \\in DOMAIN seq} : TRUE}, Keep)) = \
+         SelectSeq({other \\in {sequence[index] : index \\in DOMAIN seq} : TRUE}, Keep)) = \
          [key \\in S |-> local])"
     ));
 }

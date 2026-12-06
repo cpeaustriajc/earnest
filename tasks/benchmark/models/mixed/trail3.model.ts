@@ -3,7 +3,7 @@ import { m } from "@earnestjs/model";
 const Stop = m.enum(["North", "South", "East"]);
 
 export const Trail = m.model("Trail", {
-	visited: m.seq(Stop, { max: 3 }),
+	visited: m.sequence(Stop, { max: 3 }),
 });
 
 export const visit = m.action(Trail, "the walker visits a stop", {

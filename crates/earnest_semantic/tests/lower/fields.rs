@@ -1,6 +1,6 @@
 use crate::build::{
     FILE, HERE, binary, boolean, draft, here, int, ints, lock_shape, lowered, map_shape, name,
-    null, one_of, optional, queue_shape, range, record_shape, seq_of, seq_shape, set_of, set_shape,
+    null, one_of, optional, queue_shape, range, record_shape, sequence_of, sequence_shape, set_of, set_shape,
     shape, starting, text, the_problem, yes,
 };
 use earnest_ast::{Binary, Shape, ShapeKind};
@@ -113,7 +113,7 @@ fn a_field_with_a_starting_value_starts_only_there() {
 fn collections_without_a_starting_value_start_empty() {
     assert_eq!(starts_of(set_shape(range(0, 2))), ["{}"]);
     assert_eq!(starts_of(map_shape(range(0, 2), boolean())), ["{}"]);
-    assert_eq!(starts_of(seq_shape(range(0, 2), 3)), ["[]"]);
+    assert_eq!(starts_of(sequence_shape(range(0, 2), 3)), ["[]"]);
     assert_eq!(starts_of(queue_shape(range(0, 2), 3)), ["[]"]);
 }
 
@@ -124,8 +124,8 @@ fn a_collection_with_a_starting_value_starts_there() {
         starts_of(starting(numbers, set_of(ints(&[2, 1])))),
         ["{1, 2}"]
     );
-    let list = seq_shape(range(0, 5), 3);
-    assert_eq!(starts_of(starting(list, seq_of(ints(&[2, 1])))), ["[2, 1]"]);
+    let list = sequence_shape(range(0, 5), 3);
+    assert_eq!(starts_of(starting(list, sequence_of(ints(&[2, 1])))), ["[2, 1]"]);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn each_declaration_has_as_many_values_as_it_declares() {
     assert_eq!(count(optional(press())), 4);
     assert_eq!(count(set_shape(press())), 8);
     assert_eq!(count(map_shape(boolean(), press())), 16);
-    assert_eq!(count(seq_shape(boolean(), 2)), 7);
+    assert_eq!(count(sequence_shape(boolean(), 2)), 7);
     assert_eq!(count(queue_shape(one_of(&["a", "b"]), 2)), 7);
     assert_eq!(count(lock_shape(None)), 2);
     assert_eq!(count(lock_shape(Some(press()))), 4);
@@ -211,7 +211,7 @@ fn a_starting_collection_with_an_item_outside_or_too_many_items_is_refused() {
         the_problem(&draft(vec![("items", wide)])).feature,
         "the starting value {1, 5}"
     );
-    let long = starting(seq_shape(range(0, 2), 2), here(seq_of(ints(&[0, 1, 2]))));
+    let long = starting(sequence_shape(range(0, 2), 2), here(sequence_of(ints(&[0, 1, 2]))));
     let problem = the_problem(&draft(vec![("items", long)]));
     assert_eq!(problem.place(), HERE);
     assert_eq!(problem.feature, "the starting value [0, 1, 2]");

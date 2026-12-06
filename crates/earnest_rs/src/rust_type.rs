@@ -13,7 +13,7 @@ pub(crate) enum RustType {
     Record(String),
     Option(Box<RustType>),
     Set(Box<RustType>),
-    Seq(Box<RustType>),
+    Sequence(Box<RustType>),
     Queue(Box<RustType>),
     Map(Box<RustType>, Box<RustType>),
     Lock(Option<Box<RustType>>),
@@ -56,7 +56,7 @@ impl RustType {
 
     pub(crate) fn item(&self) -> Self {
         match self.peeled() {
-            Self::Set(item) | Self::Seq(item) | Self::Queue(item) => (**item).clone(),
+            Self::Set(item) | Self::Sequence(item) | Self::Queue(item) => (**item).clone(),
             Self::Map(key, _) => (**key).clone(),
             _ => Self::Unknown,
         }
@@ -88,7 +88,7 @@ impl RustType {
             }
             (Self::Option(left), Self::Option(right))
             | (Self::Set(left), Self::Set(right))
-            | (Self::Seq(left), Self::Seq(right))
+            | (Self::Sequence(left), Self::Sequence(right))
             | (Self::Queue(left), Self::Queue(right)) => left.compatible(right),
             (Self::Lock(left), Self::Lock(right)) => match (left, right) {
                 (Some(left), Some(right)) => left.compatible(right),
@@ -112,7 +112,7 @@ impl RustType {
             Self::Enum(name) | Self::Record(name) => format!("a `{name}`"),
             Self::Option(inner) => format!("an `Option` of {}", inner.shown()),
             Self::Set(item) => format!("a `Set` of {}", item.shown()),
-            Self::Seq(item) => format!("a `Seq` of {}", item.shown()),
+            Self::Sequence(item) => format!("a `Sequence` of {}", item.shown()),
             Self::Queue(item) => format!("a `Queue` of {}", item.shown()),
             Self::Map(key, value) => format!("a `Map` of {} to {}", key.shown(), value.shown()),
             Self::Lock(_) => "a `Lock`".to_owned(),
@@ -159,7 +159,7 @@ impl Reader<'_> {
             "bool" => RustType::Bool,
             "Option" => RustType::option_of(first),
             "Set" => RustType::Set(Box::new(first)),
-            "Seq" => RustType::Seq(Box::new(first)),
+            "Sequence" => RustType::Sequence(Box::new(first)),
             "Queue" => RustType::Queue(Box::new(first)),
             "Map" => RustType::Map(
                 Box::new(first),
@@ -187,7 +187,7 @@ impl Reader<'_> {
             RustType::Enum(name) | RustType::Record(name) => self.copies.contains(name),
             RustType::Option(inner) => self.is_copy_type(inner),
             RustType::Lock(Some(owner)) => self.is_copy_type(owner),
-            RustType::Set(_) | RustType::Seq(_) | RustType::Queue(_) | RustType::Map(_, _) => false,
+            RustType::Set(_) | RustType::Sequence(_) | RustType::Queue(_) | RustType::Map(_, _) => false,
             RustType::Unknown
             | RustType::Never
             | RustType::Bool

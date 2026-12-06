@@ -406,7 +406,7 @@ impl Walk<'_, '_> {
                 self.expression(value, How::Move);
                 RustType::Int(IntType::named(owner))
             }
-            ([owner, of], _) if of == "of" && ["Set", "Seq", "Map"].contains(&owner.as_str()) => {
+            ([owner, of], _) if of == "of" && ["Set", "Sequence", "Map"].contains(&owner.as_str()) => {
                 self.collection(owner, &arguments)
             }
             ([word], _) if word == "forall" || word == "exists" => {
@@ -462,7 +462,7 @@ impl Walk<'_, '_> {
         }
         match owner {
             "Set" => RustType::Set(Box::new(item)),
-            "Seq" => RustType::Seq(Box::new(item)),
+            "Sequence" => RustType::Sequence(Box::new(item)),
             _ => RustType::Map(Box::new(item), Box::new(value)),
         }
     }
@@ -586,7 +586,7 @@ impl Walk<'_, '_> {
         let _ = arguments;
         match (on.peeled(), name) {
             (
-                RustType::Set(item) | RustType::Seq(item) | RustType::Queue(item),
+                RustType::Set(item) | RustType::Sequence(item) | RustType::Queue(item),
                 "has" | "add" | "delete" | "push" | "includes" | "send",
             ) => {
                 vec![(**item).clone()]
@@ -641,7 +641,7 @@ impl Walk<'_, '_> {
                 .unwrap_or(RustType::Unknown)
                 .joined(closure),
             (_, "size") => usize_type,
-            (RustType::Seq(_) | RustType::Queue(_), "get" | "first" | "last" | "head") => {
+            (RustType::Sequence(_) | RustType::Queue(_), "get" | "first" | "last" | "head") => {
                 RustType::option_of(item)
             }
             (RustType::Map(_, value), "get") => RustType::option_of((**value).clone()),
@@ -650,7 +650,7 @@ impl Walk<'_, '_> {
             (_, "clone")
             | (
                 RustType::Set(_)
-                | RustType::Seq(_)
+                | RustType::Sequence(_)
                 | RustType::Queue(_)
                 | RustType::Map(_, _)
                 | RustType::Timer

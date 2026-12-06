@@ -940,26 +940,26 @@ impl Lowerer<'_> {
                     start: Some(Value::map(BTreeMap::new())),
                 })
             }
-            ShapeKind::Seq { item, max } => {
+            ShapeKind::Sequence { item, max } => {
                 let shaped = self.held(item, "a sequence item")?;
                 Ok(Shaped {
-                    domain: Domain::Seq {
+                    domain: Domain::Sequence {
                         item: Box::new(shaped.domain),
                         max: *max,
                     },
-                    value_type: Type::Seq(Box::new(shaped.value_type)),
-                    start: Some(Value::seq(Vec::new())),
+                    value_type: Type::Sequence(Box::new(shaped.value_type)),
+                    start: Some(Value::sequence(Vec::new())),
                 })
             }
             ShapeKind::Queue { item, capacity } => {
                 let shaped = self.held(item, "a queue item")?;
                 Ok(Shaped {
-                    domain: Domain::Seq {
+                    domain: Domain::Sequence {
                         item: Box::new(shaped.domain),
                         max: *capacity,
                     },
                     value_type: Type::Queue(Box::new(shaped.value_type), *capacity),
-                    start: Some(Value::seq(Vec::new())),
+                    start: Some(Value::sequence(Vec::new())),
                 })
             }
             ShapeKind::Lock(owner) => self.lock_shape(owner.as_deref(), shape.place),

@@ -1,12 +1,12 @@
 use earnest_ir::{
-    Action, Expression, Guess, MapOperator, Math, Operator, Order, Pick, SeqOperator, SetOperator,
+    Action, Expression, Guess, MapOperator, Math, Operator, Order, Pick, SequenceOperator, SetOperator,
     Shelf, Sweep,
 };
 use earnest_value::{Domain, Symbol, Value};
 use std::collections::HashMap;
 
 const MAX_ONE_OF: usize = 256;
-const MAX_SEQ_LEN: usize = 1024;
+const MAX_SEQUENCE_LEN: usize = 1024;
 const MAX_NORM_NODES: usize = 32;
 const DIRECT_STEPS: usize = 16;
 const WIDEN_STEPS: usize = 16;
@@ -26,7 +26,7 @@ enum Bounds {
 #[derive(Clone, Debug, Default)]
 struct Thresholds {
     int: Vec<i64>,
-    seq: Vec<usize>,
+    sequence: Vec<usize>,
 }
 
 impl Thresholds {
@@ -41,17 +41,17 @@ impl Thresholds {
         }
     }
 
-    fn add_seq(&mut self, value: i64) {
+    fn add_sequence(&mut self, value: i64) {
         for candidate in [value.checked_sub(1), Some(value), value.checked_add(1)]
             .into_iter()
             .flatten()
         {
             if let Ok(len) = usize::try_from(candidate)
-                && len <= MAX_SEQ_LEN
-                && !self.seq.contains(&len)
-                && self.seq.len() < MAX_FIELD_THRESHOLDS
+                && len <= MAX_SEQUENCE_LEN
+                && !self.sequence.contains(&len)
+                && self.sequence.len() < MAX_FIELD_THRESHOLDS
             {
-                self.seq.push(len);
+                self.sequence.push(len);
             }
         }
     }
@@ -59,12 +59,12 @@ impl Thresholds {
     fn finish(&mut self) {
         self.int.sort_unstable();
         self.int.dedup();
-        self.seq.sort_unstable();
-        self.seq.dedup();
+        self.sequence.sort_unstable();
+        self.sequence.dedup();
     }
 
     fn len(&self) -> usize {
-        self.int.len().max(self.seq.len())
+        self.int.len().max(self.sequence.len())
     }
 
     fn next_int_high(&self, value: i64) -> Option<i64> {
@@ -75,8 +75,8 @@ impl Thresholds {
         self.int.iter().rev().copied().find(|bound| *bound <= value)
     }
 
-    fn next_seq_max(&self, value: usize) -> Option<usize> {
-        self.seq.iter().copied().find(|bound| *bound >= value)
+    fn next_sequence_max(&self, value: usize) -> Option<usize> {
+        self.sequence.iter().copied().find(|bound| *bound >= value)
     }
 }
 
@@ -89,7 +89,7 @@ enum Abs {
     Record(Vec<(Symbol, Self)>),
     Set(Box<Self>),
     Map { key: Box<Self>, value: Box<Self> },
-    Seq { item: Box<Self>, max: Option<usize> },
+    Sequence { item: Box<Self>, max: Option<usize> },
     Top,
 }
 
@@ -154,11 +154,11 @@ impl Abs {
                     value: Box::new(value),
                 }
             }
-            Value::Seq(items) => {
+            Value::Sequence(items) => {
                 let item = items.iter().fold(Self::Bottom, |accumulator, each| {
                     accumulator.join(&Self::of_value(each))
                 });
-                Self::Seq {
+                Self::Sequence {
                     item: Box::new(item),
                     max: Some(items.len()),
                 }
@@ -191,7 +191,7 @@ impl Abs {
                 key: Box::new(Self::of_domain(key)),
                 value: Box::new(Self::of_domain(value)),
             },
-            Domain::Seq { item, max } => Self::Seq {
+            Domain::Sequence { item, max } => Self::Sequence {
                 item: Box::new(Self::of_domain(item)),
                 max: Some(*max),
             },
@@ -235,7 +235,7 @@ impl Abs {
                 key: Box::new(k1.join(k2)),
                 value: Box::new(v1.join(v2)),
             },
-            (Self::Seq { item: i1, max: m1 }, Self::Seq { item: i2, max: m2 }) => Self::Seq {
+            (Self::Sequence { item: i1, max: m1 }, Self::Sequence { item: i2, max: m2 }) => Self::Sequence {
                 item: Box::new(i1.join(i2)),
                 max: max_len(*m1, *m2),
             },
@@ -280,13 +280,13 @@ impl Abs {
                 key: Box::new(k1.widen(k2, thresholds)),
                 value: Box::new(v1.widen(v2, thresholds)),
             },
-            (Self::Seq { item: i1, max: m1 }, Self::Seq { item: i2, max: m2 }) => {
+            (Self::Sequence { item: i1, max: m1 }, Self::Sequence { item: i2, max: m2 }) => {
                 let max = match (*m1, *m2) {
-                    (Some(old), Some(new)) if new > old => thresholds.next_seq_max(new),
+                    (Some(old), Some(new)) if new > old => thresholds.next_sequence_max(new),
                     (None, _) | (_, None) => None,
                     (Some(old), Some(_)) => Some(old),
                 };
-                Self::Seq {
+                Self::Sequence {
                     item: Box::new(i1.widen(i2, thresholds)),
                     max,
                 }
@@ -325,7 +325,7 @@ impl Abs {
             (Self::Map { key: k1, value: v1 }, Self::Map { key: k2, value: v2 }) => {
                 k1.subset_of(k2) && v1.subset_of(v2)
             }
-            (Self::Seq { item: i1, max: m1 }, Self::Seq { item: i2, max: m2 }) => {
+            (Self::Sequence { item: i1, max: m1 }, Self::Sequence { item: i2, max: m2 }) => {
                 let max_ok = match (*m1, *m2) {
                     (_, None) => true,
                     (None, Some(_)) => false,
@@ -361,14 +361,14 @@ impl Abs {
                 Box::new(key.to_inner_domain(Bounds::Proven)?),
                 Box::new(value.to_inner_domain(bounds)?),
             )),
-            Self::Seq {
+            Self::Sequence {
                 item,
                 max: Some(max),
-            } if *max <= MAX_SEQ_LEN => Some(Domain::Seq {
+            } if *max <= MAX_SEQUENCE_LEN => Some(Domain::Sequence {
                 item: Box::new(item.to_inner_domain(bounds)?),
                 max: *max,
             }),
-            Self::Bottom | Self::Top | Self::Int { .. } | Self::Seq { .. } => None,
+            Self::Bottom | Self::Top | Self::Int { .. } | Self::Sequence { .. } => None,
         }
     }
 
@@ -413,7 +413,7 @@ impl Abs {
                 key: Box::new(key.capped()),
                 value: Box::new(value.capped()),
             },
-            Self::Seq { item, max } => Self::Seq {
+            Self::Sequence { item, max } => Self::Sequence {
                 item: Box::new(item.capped()),
                 max: *max,
             },
@@ -476,8 +476,8 @@ fn clamp_int(
 struct Facts {
     int_bounds: Vec<(Expression, Option<i64>, Option<i64>)>,
     int_ne: Vec<(Expression, i64)>,
-    seq_max: Vec<(Expression, usize)>,
-    seq_ne: Vec<(Expression, usize)>,
+    sequence_max: Vec<(Expression, usize)>,
+    sequence_ne: Vec<(Expression, usize)>,
     diff_ge: Vec<(Expression, Expression, i64)>,
     in_set: Vec<(Expression, Vec<Value>)>,
 }
@@ -486,8 +486,8 @@ struct Facts {
 struct Mark {
     int_bounds: usize,
     int_ne: usize,
-    seq_max: usize,
-    seq_ne: usize,
+    sequence_max: usize,
+    sequence_ne: usize,
     diff_ge: usize,
     in_set: usize,
 }
@@ -497,8 +497,8 @@ impl Facts {
         Mark {
             int_bounds: self.int_bounds.len(),
             int_ne: self.int_ne.len(),
-            seq_max: self.seq_max.len(),
-            seq_ne: self.seq_ne.len(),
+            sequence_max: self.sequence_max.len(),
+            sequence_ne: self.sequence_ne.len(),
             diff_ge: self.diff_ge.len(),
             in_set: self.in_set.len(),
         }
@@ -507,8 +507,8 @@ impl Facts {
     fn rewind(&mut self, mark: Mark) {
         self.int_bounds.truncate(mark.int_bounds);
         self.int_ne.truncate(mark.int_ne);
-        self.seq_max.truncate(mark.seq_max);
-        self.seq_ne.truncate(mark.seq_ne);
+        self.sequence_max.truncate(mark.sequence_max);
+        self.sequence_ne.truncate(mark.sequence_ne);
         self.diff_ge.truncate(mark.diff_ge);
         self.in_set.truncate(mark.in_set);
     }
@@ -516,28 +516,28 @@ impl Facts {
     fn is_empty(&self) -> bool {
         self.int_bounds.is_empty()
             && self.int_ne.is_empty()
-            && self.seq_max.is_empty()
-            && self.seq_ne.is_empty()
+            && self.sequence_max.is_empty()
+            && self.sequence_ne.is_empty()
             && self.diff_ge.is_empty()
             && self.in_set.is_empty()
     }
 
     fn add_int_bound(&mut self, expression: Expression, low: Option<i64>, high: Option<i64>) {
-        if let Expression::Apply(Operator::Seq(SeqOperator::Size), arguments) = &expression
-            && let [seq_expression] = arguments.as_slice()
+        if let Expression::Apply(Operator::Sequence(SequenceOperator::Size), arguments) = &expression
+            && let [sequence_expression] = arguments.as_slice()
             && let Some(max) = high.and_then(|bound| usize::try_from(bound).ok())
         {
-            self.seq_max.push((seq_expression.clone(), max));
+            self.sequence_max.push((sequence_expression.clone(), max));
         }
         self.int_bounds.push((expression, low, high));
     }
 
     fn add_int_ne(&mut self, expression: Expression, value: i64) {
-        if let Expression::Apply(Operator::Seq(SeqOperator::Size), arguments) = &expression
-            && let [seq_expression] = arguments.as_slice()
+        if let Expression::Apply(Operator::Sequence(SequenceOperator::Size), arguments) = &expression
+            && let [sequence_expression] = arguments.as_slice()
             && let Ok(len) = usize::try_from(value)
         {
-            self.seq_ne.push((seq_expression.clone(), len));
+            self.sequence_ne.push((sequence_expression.clone(), len));
         }
         self.int_ne.push((expression, value));
     }
@@ -584,11 +584,11 @@ impl Facts {
         Abs::Int { low, high }
     }
 
-    fn tighten_seq(&self, target: &Expression, item: Box<Abs>, mut max: Option<usize>) -> Abs {
+    fn tighten_sequence(&self, target: &Expression, item: Box<Abs>, mut max: Option<usize>) -> Abs {
         let mut changed = true;
         while changed {
             changed = false;
-            for (expression, excluded) in &self.seq_ne {
+            for (expression, excluded) in &self.sequence_ne {
                 if expression != target {
                     continue;
                 }
@@ -601,11 +601,11 @@ impl Facts {
                 }
             }
         }
-        Abs::Seq { item, max }
+        Abs::Sequence { item, max }
     }
 
-    fn seq_limit(&self, target: &Expression) -> Option<usize> {
-        self.seq_max
+    fn sequence_limit(&self, target: &Expression) -> Option<usize> {
+        self.sequence_max
             .iter()
             .filter(|(expression, _)| expression == target)
             .map(|(_, limit)| *limit)
@@ -671,12 +671,12 @@ fn normalize(
             }
             Some(Expression::SetOf(out))
         }
-        Expression::SeqOf(items) => {
+        Expression::SequenceOf(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 out.push(normalize(item, binds, budget)?);
             }
-            Some(Expression::SeqOf(out))
+            Some(Expression::SequenceOf(out))
         }
         _ => None,
     }
@@ -984,13 +984,13 @@ impl<'e> Environment<'e> {
                     other => other,
                 }
             }
-            Abs::Seq { item, max } => {
-                let max = match (max, self.facts.seq_limit(&key)) {
+            Abs::Sequence { item, max } => {
+                let max = match (max, self.facts.sequence_limit(&key)) {
                     (Some(have), Some(limit)) => Some(have.min(limit)),
                     (None, Some(limit)) => Some(limit),
                     (have, None) => have,
                 };
-                self.facts.tighten_seq(&key, item, max)
+                self.facts.tighten_sequence(&key, item, max)
             }
             Abs::Top => {
                 let (bound_low, bound_high) = self.facts.int_bound(&key);
@@ -1054,9 +1054,9 @@ impl<'e> Environment<'e> {
             Expression::SetOf(items) => self
                 .eval_items(items)
                 .map_or(Abs::Bottom, |element| Abs::Set(Box::new(element))),
-            Expression::SeqOf(items) => {
+            Expression::SequenceOf(items) => {
                 self.eval_items(items)
-                    .map_or(Abs::Bottom, |element| Abs::Seq {
+                    .map_or(Abs::Bottom, |element| Abs::Sequence {
                         item: Box::new(element),
                         max: Some(items.len()),
                     })
@@ -1072,7 +1072,7 @@ impl<'e> Environment<'e> {
                 Sweep::Filter => match (shelf, self.eval(source)) {
                     (_, Abs::Bottom) => Abs::Bottom,
                     (Shelf::Set, set @ Abs::Set(_)) => set,
-                    (Shelf::Seq, seq @ Abs::Seq { .. }) => seq,
+                    (Shelf::Sequence, sequence @ Abs::Sequence { .. }) => sequence,
                     _ => Abs::Top,
                 },
                 _ => Abs::Top,
@@ -1245,7 +1245,7 @@ impl<'e> Environment<'e> {
                 let bound = element.cardinality();
                 (*element, bound)
             }
-            (Shelf::Seq, Abs::Seq { item, max }) => (*item, max),
+            (Shelf::Sequence, Abs::Sequence { item, max }) => (*item, max),
             _ => return Abs::Top,
         };
         if matches!(element, Abs::Bottom) || max_steps == Some(0) {
@@ -1333,7 +1333,7 @@ impl<'e> Environment<'e> {
                             .checked_sub(l1)
                             .map(|diff| diff.max(0))
                             .and_then(|diff| usize::try_from(diff).ok());
-                        Abs::Seq {
+                        Abs::Sequence {
                             item: Box::new(Abs::Int {
                                 low: Some(l1),
                                 high: h2.checked_sub(1),
@@ -1348,13 +1348,13 @@ impl<'e> Environment<'e> {
                 Some(Abs::Bottom) => Abs::Bottom,
                 Some(Abs::Set(element)) => {
                     let max = element.cardinality();
-                    Abs::Seq { item: element, max }
+                    Abs::Sequence { item: element, max }
                 }
                 _ => Abs::Top,
             },
             Operator::Set(set_operator) => self.eval_set(set_operator, arguments),
             Operator::Map(map_operator) => self.eval_map(map_operator, arguments),
-            Operator::Seq(seq_operator) => self.eval_seq(seq_operator, arguments),
+            Operator::Sequence(sequence_operator) => self.eval_sequence(sequence_operator, arguments),
             _ => Abs::Top,
         }
     }
@@ -1590,12 +1590,12 @@ impl<'e> Environment<'e> {
         }
     }
 
-    fn eval_seq(&mut self, operator: SeqOperator, arguments: &'e [Expression]) -> Abs {
+    fn eval_sequence(&mut self, operator: SequenceOperator, arguments: &'e [Expression]) -> Abs {
         match (operator, arguments) {
-            (SeqOperator::Includes, _) => Abs::Bool,
-            (SeqOperator::Size, [seq_expression]) => match self.eval(seq_expression) {
+            (SequenceOperator::Includes, _) => Abs::Bool,
+            (SequenceOperator::Size, [sequence_expression]) => match self.eval(sequence_expression) {
                 Abs::Bottom => Abs::Bottom,
-                Abs::Seq { max, .. } => Abs::Int {
+                Abs::Sequence { max, .. } => Abs::Int {
                     low: Some(0),
                     high: max.and_then(|limit| i64::try_from(limit).ok()),
                 },
@@ -1604,73 +1604,73 @@ impl<'e> Environment<'e> {
                     high: None,
                 },
             },
-            (SeqOperator::Head, [seq_expression]) => match self.eval(seq_expression) {
+            (SequenceOperator::Head, [sequence_expression]) => match self.eval(sequence_expression) {
                 Abs::Bottom => Abs::Bottom,
-                Abs::Seq { item, .. } => *item,
+                Abs::Sequence { item, .. } => *item,
                 _ => Abs::Top,
             },
-            (SeqOperator::Nth, [seq_expression, index_expression]) => {
-                let seq = self.eval(seq_expression);
+            (SequenceOperator::Nth, [sequence_expression, index_expression]) => {
+                let sequence = self.eval(sequence_expression);
                 let index = self.eval(index_expression);
-                if matches!(seq, Abs::Bottom) || matches!(index, Abs::Bottom) {
+                if matches!(sequence, Abs::Bottom) || matches!(index, Abs::Bottom) {
                     return Abs::Bottom;
                 }
-                match seq {
-                    Abs::Seq { item, .. } => *item,
+                match sequence {
+                    Abs::Sequence { item, .. } => *item,
                     _ => Abs::Top,
                 }
             }
-            (SeqOperator::Push, [seq_expression, item_expression]) => {
-                let seq = self.eval(seq_expression);
+            (SequenceOperator::Push, [sequence_expression, item_expression]) => {
+                let sequence = self.eval(sequence_expression);
                 let item = self.eval(item_expression);
-                if matches!(seq, Abs::Bottom) || matches!(item, Abs::Bottom) {
+                if matches!(sequence, Abs::Bottom) || matches!(item, Abs::Bottom) {
                     return Abs::Bottom;
                 }
-                match seq {
-                    Abs::Seq { item: items, max } => Abs::Seq {
+                match sequence {
+                    Abs::Sequence { item: items, max } => Abs::Sequence {
                         item: Box::new(items.join(&item)),
                         max: max.and_then(|limit| limit.checked_add(1)),
                     },
                     _ => Abs::Top,
                 }
             }
-            (SeqOperator::Tail | SeqOperator::Shift | SeqOperator::Pop, [seq_expression]) => {
-                match self.eval(seq_expression) {
+            (SequenceOperator::Tail | SequenceOperator::Shift | SequenceOperator::Pop, [sequence_expression]) => {
+                match self.eval(sequence_expression) {
                     Abs::Bottom => Abs::Bottom,
-                    Abs::Seq { item, max } => Abs::Seq {
+                    Abs::Sequence { item, max } => Abs::Sequence {
                         item,
                         max: max.map(|limit| limit.saturating_sub(1)),
                     },
                     _ => Abs::Top,
                 }
             }
-            (SeqOperator::Slice, [seq_expression, ..]) => self.eval(seq_expression),
-            (SeqOperator::ReplaceAt, [seq_expression, index_expression, value_expression]) => {
-                let seq = self.eval(seq_expression);
+            (SequenceOperator::Slice, [sequence_expression, ..]) => self.eval(sequence_expression),
+            (SequenceOperator::ReplaceAt, [sequence_expression, index_expression, value_expression]) => {
+                let sequence = self.eval(sequence_expression);
                 let index = self.eval(index_expression);
                 let value = self.eval(value_expression);
-                if matches!(seq, Abs::Bottom)
+                if matches!(sequence, Abs::Bottom)
                     || matches!(index, Abs::Bottom)
                     || matches!(value, Abs::Bottom)
                 {
                     return Abs::Bottom;
                 }
-                match seq {
-                    Abs::Seq { item, max } => Abs::Seq {
+                match sequence {
+                    Abs::Sequence { item, max } => Abs::Sequence {
                         item: Box::new(item.join(&value)),
                         max,
                     },
                     _ => Abs::Top,
                 }
             }
-            (SeqOperator::Concat, [left, right]) => {
+            (SequenceOperator::Concat, [left, right]) => {
                 let first = self.eval(left);
                 let second = self.eval(right);
                 if matches!(first, Abs::Bottom) || matches!(second, Abs::Bottom) {
                     return Abs::Bottom;
                 }
                 match (first, second) {
-                    (Abs::Seq { item: i1, max: m1 }, Abs::Seq { item: i2, max: m2 }) => Abs::Seq {
+                    (Abs::Sequence { item: i1, max: m1 }, Abs::Sequence { item: i2, max: m2 }) => Abs::Sequence {
                         item: Box::new(i1.join(&i2)),
                         max: m1
                             .zip(m2)
@@ -1764,7 +1764,7 @@ fn field_root(expression: &Expression) -> Option<usize> {
         Expression::Field(position) => Some(*position),
         Expression::Get(inner, _) => field_root(inner),
         Expression::Apply(
-            Operator::Seq(SeqOperator::Size) | Operator::Map(MapOperator::MustGet),
+            Operator::Sequence(SequenceOperator::Size) | Operator::Map(MapOperator::MustGet),
             arguments,
         ) => arguments.first().and_then(field_root),
         _ => None,
@@ -1788,9 +1788,9 @@ fn record_threshold(
     };
     if matches!(
         normed,
-        Expression::Apply(Operator::Seq(SeqOperator::Size), _)
+        Expression::Apply(Operator::Sequence(SequenceOperator::Size), _)
     ) {
-        bucket.add_seq(constant);
+        bucket.add_sequence(constant);
     } else {
         bucket.add_int(constant);
     }
@@ -1846,7 +1846,7 @@ fn collect_thresholds_expression<'e>(
             }
         }
         Expression::Get(inner, _) => collect_thresholds_expression(inner, binds, out),
-        Expression::SetOf(items) | Expression::SeqOf(items) => {
+        Expression::SetOf(items) | Expression::SequenceOf(items) => {
             for item in items {
                 collect_thresholds_expression(item, binds, out);
             }
@@ -2025,7 +2025,7 @@ mod tests {
     use crate::code;
     use earnest_ir::{
         Action, Expression, Guess, Input, Layout, MapOperator, Math, Operator, Order, Pick,
-        SeqOperator, SetOperator,
+        SequenceOperator, SetOperator,
     };
     use earnest_value::{Domain, Symbols, Value};
     use std::collections::{BTreeMap, BTreeSet};
@@ -2077,14 +2077,14 @@ mod tests {
             Expression::Apply(
                 Operator::Order(Order::Less),
                 vec![
-                    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(1)]),
+                    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(1)]),
                     Expression::Const(Value::Int(3)),
                 ],
             ),
             vec![
                 None,
                 Some(Expression::Apply(
-                    Operator::Seq(SeqOperator::Push),
+                    Operator::Sequence(SequenceOperator::Push),
                     vec![
                         Expression::Field(1),
                         Expression::Record(vec![
@@ -2103,7 +2103,7 @@ mod tests {
         item_symbol: earnest_value::Symbol,
         qty_symbol: earnest_value::Symbol,
     ) -> Action {
-        let head = Expression::Apply(Operator::Seq(SeqOperator::Head), vec![Expression::Field(1)]);
+        let head = Expression::Apply(Operator::Sequence(SequenceOperator::Head), vec![Expression::Field(1)]);
         let stock_of_o = Expression::Apply(
             Operator::Map(MapOperator::MustGet),
             vec![
@@ -2119,7 +2119,7 @@ mod tests {
                     Operator::Order(Order::Greater),
                     vec![
                         Expression::Apply(
-                            Operator::Seq(SeqOperator::Size),
+                            Operator::Sequence(SequenceOperator::Size),
                             vec![Expression::Field(1)],
                         ),
                         Expression::Const(Value::Int(0)),
@@ -2151,7 +2151,7 @@ mod tests {
                     )),
                 }),
                 Some(Expression::Apply(
-                    Operator::Seq(SeqOperator::Tail),
+                    Operator::Sequence(SequenceOperator::Tail),
                     vec![Expression::Field(1)],
                 )),
                 Some(Expression::Apply(
@@ -2228,7 +2228,7 @@ mod tests {
         init_stock.insert(text_c.clone(), Value::Int(6));
         let starts = vec![vec![
             Value::map(init_stock),
-            Value::seq(Vec::new()),
+            Value::sequence(Vec::new()),
             Value::set(BTreeSet::new()),
             Value::Int(0),
         ]];
@@ -2253,7 +2253,7 @@ mod tests {
         );
         assert_eq!(
             domains[1],
-            Domain::Seq {
+            Domain::Sequence {
                 item: Box::new(Domain::Record(vec![
                     (item_symbol, Domain::OneOf(items)),
                     (qty_symbol, Domain::Int { low: 1, high: 2 }),
@@ -2494,23 +2494,23 @@ mod tests {
             Expression::Apply(
                 Operator::Differ,
                 vec![
-                    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![Expression::Field(0)]),
+                    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![Expression::Field(0)]),
                     Expression::Const(Value::Int(20)),
                 ],
             ),
             vec![Some(Expression::Apply(
-                Operator::Seq(SeqOperator::Push),
+                Operator::Sequence(SequenceOperator::Push),
                 vec![Expression::Field(0), Expression::Const(Value::Int(1))],
             ))],
         );
         assert_eq!(
             infer(
                 &[Domain::Any],
-                &[vec![Value::seq(Vec::new())]],
+                &[vec![Value::sequence(Vec::new())]],
                 &[grow],
                 &[]
             ),
-            [Domain::Seq {
+            [Domain::Sequence {
                 item: Box::new(Domain::Int { low: 1, high: 1 }),
                 max: 20,
             }],
@@ -2521,7 +2521,7 @@ mod tests {
     #[test]
     fn foldl_over_a_bounded_list_preserves_length_and_bounds_accumulators() {
         let starts = vec![vec![
-            Value::seq(vec![
+            Value::sequence(vec![
                 Value::Int(0),
                 Value::Int(1),
                 Value::Int(2),
@@ -2534,18 +2534,18 @@ mod tests {
             Expression::Const(Value::Bool(true)),
             vec![
                 Some(Expression::Fold {
-                    shelf: earnest_ir::Shelf::Seq,
+                    shelf: earnest_ir::Shelf::Sequence,
                     source: Box::new(Expression::Field(0)),
-                    start: Box::new(Expression::SeqOf(Vec::new())),
+                    start: Box::new(Expression::SequenceOf(Vec::new())),
                     total: 0,
                     item: 1,
                     body: Box::new(Expression::Apply(
-                        Operator::Seq(SeqOperator::Push),
+                        Operator::Sequence(SequenceOperator::Push),
                         vec![Expression::Local(0), Expression::Local(1)],
                     )),
                 }),
                 Some(Expression::Fold {
-                    shelf: earnest_ir::Shelf::Seq,
+                    shelf: earnest_ir::Shelf::Sequence,
                     source: Box::new(Expression::Field(0)),
                     start: Box::new(Expression::Const(Value::Int(0))),
                     total: 2,
@@ -2560,7 +2560,7 @@ mod tests {
         let domains = infer(&[Domain::Any, Domain::Any], &starts, &[rebuild], &[]);
         assert_eq!(
             domains[0],
-            Domain::Seq {
+            Domain::Sequence {
                 item: Box::new(Domain::Int { low: 0, high: 3 }),
                 max: 4,
             },
@@ -2581,8 +2581,8 @@ mod tests {
                 Value::Int(2),
                 Value::Int(3),
             ])),
-            Value::seq(Vec::new()),
-            Value::seq(Vec::new()),
+            Value::sequence(Vec::new()),
+            Value::sequence(Vec::new()),
         ]];
         let step = action(
             Vec::new(),
@@ -2592,11 +2592,11 @@ mod tests {
                 Some(Expression::Fold {
                     shelf: earnest_ir::Shelf::Set,
                     source: Box::new(Expression::Field(0)),
-                    start: Box::new(Expression::SeqOf(Vec::new())),
+                    start: Box::new(Expression::SequenceOf(Vec::new())),
                     total: 0,
                     item: 1,
                     body: Box::new(Expression::Apply(
-                        Operator::Seq(SeqOperator::Push),
+                        Operator::Sequence(SequenceOperator::Push),
                         vec![Expression::Local(0), Expression::Local(1)],
                     )),
                 }),
@@ -2614,7 +2614,7 @@ mod tests {
         );
         assert_eq!(
             domains[1],
-            Domain::Seq {
+            Domain::Sequence {
                 item: Box::new(Domain::Int { low: 1, high: 3 }),
                 max: 3,
             },
@@ -2622,7 +2622,7 @@ mod tests {
         );
         assert_eq!(
             domains[2],
-            Domain::Seq {
+            Domain::Sequence {
                 item: Box::new(Domain::Int { low: 1, high: 3 }),
                 max: 3,
             },

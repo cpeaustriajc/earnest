@@ -353,7 +353,7 @@ impl Porch {
 #[test]
 fn collections_are_written_with_of_and_a_range_reaches_numbers_inside_a_type() {
     let source = "\
-use earnest::model::{Domain, Map, Model, Seq, Set, model, require};
+use earnest::model::{Domain, Map, Model, Sequence, Set, model, require};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Domain)]
 pub enum Item {
@@ -368,8 +368,8 @@ pub struct Stock {
     count: Map<Item, u8>,
     #[initial(Set::of([Item::Pen]))]
     seen: Set<Item>,
-    #[initial(Seq::of([]))]
-    log: Seq<Item, 1>,
+    #[initial(Sequence::of([]))]
+    log: Sequence<Item, 1>,
 }
 
 #[model]
@@ -422,8 +422,8 @@ impl Stock {
         "`Map::of([(k, v)])`"
     );
     assert!(
-        matches!(draft.fields[2].shape.kind, ShapeKind::Seq { max: 1, .. }),
-        "`Seq<Item, 1>` holds at most one"
+        matches!(draft.fields[2].shape.kind, ShapeKind::Sequence { max: 1, .. }),
+        "`Sequence<Item, 1>` holds at most one"
     );
     let outcome = search(&draft);
     assert_eq!(outcome.states, 4, "restocked or not, logged or not");

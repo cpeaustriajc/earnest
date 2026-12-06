@@ -3,7 +3,7 @@ use super::{Given, Path, Seed, judged, model_of};
 use crate::store::{Lookup, Store};
 use earnest_ir::{
     Action, Code, End, Expression, Field, Flat, Frame, Input, MapOperator, Math, Model, Operator,
-    Order, Rule, SeqOperator, SetOperator, Shelf, Sweep,
+    Order, Rule, SequenceOperator, SetOperator, Shelf, Sweep,
 };
 use earnest_value::{Domain, IntType, Symbol, Symbols, Value};
 
@@ -24,7 +24,7 @@ enum FieldType {
     Maybe,
     Map,
     Set,
-    Seq,
+    Sequence,
     Record,
     Bag,
     Item,
@@ -37,7 +37,7 @@ const TYPES: [FieldType; 10] = [
     FieldType::Maybe,
     FieldType::Map,
     FieldType::Set,
-    FieldType::Seq,
+    FieldType::Sequence,
     FieldType::Record,
     FieldType::Bag,
     FieldType::Item,
@@ -49,7 +49,7 @@ const FIELD_TYPES: [FieldType; 8] = [
     FieldType::Colour,
     FieldType::Map,
     FieldType::Set,
-    FieldType::Seq,
+    FieldType::Sequence,
     FieldType::Record,
     FieldType::Bag,
 ];
@@ -117,7 +117,7 @@ impl Gen<'_> {
             },
             FieldType::Map => Expression::Field(3),
             FieldType::Set => Expression::Field(4),
-            FieldType::Seq => Expression::Field(5),
+            FieldType::Sequence => Expression::Field(5),
             FieldType::Record => Expression::Field(6),
             FieldType::Bag => Expression::Field(7),
             FieldType::Item => Expression::Record(vec![
@@ -171,9 +171,9 @@ impl Gen<'_> {
                 Shelf::Set,
             ),
             2 => (
-                self.expression(FieldType::Seq, depth),
+                self.expression(FieldType::Sequence, depth),
                 FieldType::Int,
-                Shelf::Seq,
+                Shelf::Sequence,
             ),
             _ => (
                 self.expression(FieldType::Bag, depth),
@@ -247,7 +247,7 @@ impl Gen<'_> {
             },
             FieldType::Map => self.map(less),
             FieldType::Set => self.set(less),
-            FieldType::Seq => self.seq(less),
+            FieldType::Sequence => self.sequence(less),
             FieldType::Record => self.record(less),
             FieldType::Bag => self.bag(less),
             FieldType::Item => self.leaf(FieldType::Item),
@@ -302,9 +302,9 @@ impl Gen<'_> {
                     ],
                 ),
                 2 => apply(
-                    Operator::Seq(SeqOperator::Includes),
+                    Operator::Sequence(SequenceOperator::Includes),
                     vec![
-                        self.expression(FieldType::Seq, less),
+                        self.expression(FieldType::Sequence, less),
                         self.expression(FieldType::Int, less),
                     ],
                 ),
@@ -363,8 +363,8 @@ impl Gen<'_> {
             ),
             5 => match self.seed.below(3) {
                 0 => apply(
-                    Operator::Seq(SeqOperator::Size),
-                    vec![self.expression(FieldType::Seq, less)],
+                    Operator::Sequence(SequenceOperator::Size),
+                    vec![self.expression(FieldType::Sequence, less)],
                 ),
                 1 => apply(
                     Operator::Set(SetOperator::Size),
@@ -380,9 +380,9 @@ impl Gen<'_> {
                 self.names.name_a,
             ),
             _ => apply(
-                Operator::Seq(SeqOperator::Nth),
+                Operator::Sequence(SequenceOperator::Nth),
                 vec![
-                    self.expression(FieldType::Seq, less),
+                    self.expression(FieldType::Sequence, less),
                     self.expression(FieldType::Int, less),
                 ],
             ),
@@ -462,29 +462,29 @@ impl Gen<'_> {
         }
     }
 
-    fn seq(&mut self, less: usize) -> Expression {
+    fn sequence(&mut self, less: usize) -> Expression {
         match self.seed.below(5) {
             0 => apply(
-                Operator::Seq(SeqOperator::Push),
+                Operator::Sequence(SequenceOperator::Push),
                 vec![
-                    self.expression(FieldType::Seq, less),
+                    self.expression(FieldType::Sequence, less),
                     self.expression(FieldType::Int, less),
                 ],
             ),
             1 => {
-                let operator = self.pick(&[SeqOperator::Shift, SeqOperator::Pop]);
+                let operator = self.pick(&[SequenceOperator::Shift, SequenceOperator::Pop]);
                 apply(
-                    Operator::Seq(operator),
-                    vec![self.expression(FieldType::Seq, less)],
+                    Operator::Sequence(operator),
+                    vec![self.expression(FieldType::Sequence, less)],
                 )
             }
             2 => {
-                let source = self.expression(FieldType::Seq, less);
+                let source = self.expression(FieldType::Sequence, less);
                 let slot = self.local();
                 let body = self.within(slot, FieldType::Int, FieldType::Bool, less);
                 Expression::Sweep {
                     sweep: Sweep::Filter,
-                    shelf: Shelf::Seq,
+                    shelf: Shelf::Sequence,
                     slot,
                     source: Box::new(source),
                     body: Box::new(body),
@@ -492,7 +492,7 @@ impl Gen<'_> {
             }
             _ => {
                 let count = self.seed.below(3);
-                Expression::SeqOf(
+                Expression::SequenceOf(
                     (0..count)
                         .map(|_| self.expression(FieldType::Int, less))
                         .collect(),
@@ -574,7 +574,7 @@ fn fields(names: &Names, symbols: &mut Symbols) -> Vec<Field> {
         colour.clone(),
         Domain::Map(Box::new(colour.clone()), Box::new(wider.clone())),
         Domain::Set(Box::new(colour.clone())),
-        Domain::Seq {
+        Domain::Sequence {
             item: Box::new(wider),
             max: 3,
         },
@@ -624,7 +624,7 @@ fn sample(seed: &mut Seed, names: &Names, value_type: FieldType) -> Value {
                 .cloned()
                 .collect(),
         ),
-        FieldType::Seq => Value::seq((0..seed.below(4)).map(|_| small(seed)).collect()),
+        FieldType::Sequence => Value::sequence((0..seed.below(4)).map(|_| small(seed)).collect()),
         FieldType::Record => {
             let maybe = if seed.below(3) == 0 {
                 Value::Null

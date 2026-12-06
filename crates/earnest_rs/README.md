@@ -34,9 +34,9 @@ Anything else is a problem with its 1-based line and column, the construct in ba
 sentence: a loop, `match`, `if let`, a clock, a random number, input or output, `unsafe`, an
 unknown macro or method, a change in place (`let mut`, `=`, `+=`, `&mut self`), a cast, a character,
 a byte or a number with a decimal point, `format!` anywhere but in a view's labels, an import from outside `earnest`, any other top-level item, an `Option` as the value of a
-`Map` or the item of a `Seq` or a `Queue` (reading it would give `Some(None)`, which the checker
+`Map` or the item of a `Sequence` or a `Queue` (reading it would give `Some(None)`, which the checker
 can't tell from `None`), a `#[range]` that reaches outside its integer type, an item or a value
-named `forall`, `exists`, `Some`, `None`, `Set`, `Seq` or `Map` that the file calls or uses as the
+named `forall`, `exists`, `Some`, `None`, `Set`, `Sequence` or `Map` that the file calls or uses as the
 library's, an item of the library imported under another name, a nesting deeper than 1000 levels,
 any other `#[cfg]` or
 `#[cfg_attr]` (a part of a model kept in one build only can't be checked for every build), and

@@ -1,7 +1,7 @@
 use crate::Guest::{self, Ann, Bob, Cy};
-use earnest::model::{Map, Queue, Seq, Set, Start};
+use earnest::model::{Map, Queue, Sequence, Set, Start};
 
-type Trail = Seq<Guest, 2>;
+type Trail = Sequence<Guest, 2>;
 type Inbox = Queue<Guest, 2>;
 
 #[test]

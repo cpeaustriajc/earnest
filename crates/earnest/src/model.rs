@@ -4,7 +4,7 @@
 //! [`Witnessed`] and [`Setup`].
 //!
 //! [`Domain`] and [`Model`] are each a trait and the derive that implements it. The value
-//! types ([`Set`], [`Map`], [`Seq`], [`Queue`], [`Lock`], [`Timer`], [`Request`], [`Retry`])
+//! types ([`Set`], [`Map`], [`Sequence`], [`Queue`], [`Lock`], [`Timer`], [`Request`], [`Retry`])
 //! never change in place: every operation gives back a new value and leaves the one it was
 //! called on as it was. An operation that only looks at an argument takes it by value or by
 //! reference, as you like; the checker reads `&x` and `x.clone()` as `x`.
@@ -17,7 +17,7 @@ mod replay;
 mod report;
 mod request;
 mod retry;
-mod seq;
+mod sequence;
 mod set;
 mod timer;
 mod view;
@@ -35,7 +35,7 @@ pub use replay::{Mismatch, Move, replay};
 pub use report::Report;
 pub use request::Request;
 pub use retry::Retry;
-pub use seq::Seq;
+pub use sequence::Sequence;
 pub use set::Set;
 pub use timer::Timer;
 pub use view::View;

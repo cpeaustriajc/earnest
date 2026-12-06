@@ -1,6 +1,6 @@
 use crate::expand::{FromRows, Move};
 use crate::store::{Lookup, Store};
-use earnest_ir::{Expression, MapOperator, Math, Model, Operator, SeqOperator, SetOperator};
+use earnest_ir::{Expression, MapOperator, Math, Model, Operator, SequenceOperator, SetOperator};
 use earnest_value::{Domain, Symbols, Value};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -170,7 +170,7 @@ fn format_domain(domain: &Domain, symbols: &Symbols) -> String {
             format_domain(key, symbols),
             format_domain(value, symbols)
         ),
-        Domain::Seq { item, max } => {
+        Domain::Sequence { item, max } => {
             format!("list({}, len <= {max})", format_domain(item, symbols))
         }
         Domain::Any => "any".to_owned(),
@@ -181,7 +181,7 @@ fn format_domain(domain: &Domain, symbols: &Symbols) -> String {
 fn contains_any(domain: &Domain) -> bool {
     match domain {
         Domain::Any => true,
-        Domain::Optional(inner) | Domain::Set(inner) | Domain::Seq { item: inner, .. } => {
+        Domain::Optional(inner) | Domain::Set(inner) | Domain::Sequence { item: inner, .. } => {
             contains_any(inner)
         }
         Domain::Map(key, value) => contains_any(key) || contains_any(value),
@@ -193,7 +193,7 @@ fn contains_any(domain: &Domain) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UpdateCause {
     Fold,
-    SeqGrowth,
+    SequenceGrowth,
     IntGrowth,
     SetGrowth,
     MapGrowth,
@@ -213,8 +213,8 @@ impl<'e> Causes<'e> {
     fn of(&mut self, expression: &'e Expression) -> Option<UpdateCause> {
         match expression {
             Expression::Fold { .. } => Some(UpdateCause::Fold),
-            Expression::Apply(Operator::Seq(SeqOperator::Push | SeqOperator::Concat), _) => {
-                Some(UpdateCause::SeqGrowth)
+            Expression::Apply(Operator::Sequence(SequenceOperator::Push | SequenceOperator::Concat), _) => {
+                Some(UpdateCause::SequenceGrowth)
             }
             Expression::Apply(
                 Operator::Math(Math::Add | Math::Subtract | Math::Multiply) | Operator::Power,
@@ -260,7 +260,7 @@ impl<'e> Causes<'e> {
                 self.found.insert(std::ptr::from_ref(value), found);
                 found
             }
-            Expression::Apply(_, arguments) | Expression::SeqOf(arguments) => {
+            Expression::Apply(_, arguments) | Expression::SequenceOf(arguments) => {
                 arguments.iter().find_map(|argument| self.of(argument))
             }
             Expression::Record(fields) => fields.iter().find_map(|(_, inner)| self.of(inner)),
@@ -325,7 +325,7 @@ fn missing_bound_reason(
     }
     let detail = match found_cause {
         Some(UpdateCause::Fold) => "fold update has no finite bound",
-        Some(UpdateCause::SeqGrowth) => "list length has no finite upper bound",
+        Some(UpdateCause::SequenceGrowth) => "list length has no finite upper bound",
         Some(UpdateCause::IntGrowth) => "integer update has no closing bound",
         Some(UpdateCause::SetGrowth) => "set elements have no finite bound",
         Some(UpdateCause::MapGrowth) => "map keys or values have no finite bound",

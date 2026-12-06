@@ -1,4 +1,4 @@
-use super::{Map, Queue, Request, Retry, Seq, Set, Timer, Unowned};
+use super::{Map, Queue, Request, Retry, Sequence, Set, Timer, Unowned};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -112,7 +112,7 @@ impl<K: Clone + Walk, V: Clone + Walk> Walk for Map<K, V> {
     }
 }
 
-impl<T: Walk, const MAX: usize> Walk for Seq<T, MAX> {
+impl<T: Walk, const MAX: usize> Walk for Sequence<T, MAX> {
     fn walk_cmp(&self, other: &Self) -> Ordering {
         walk_items(self.walked(), other.walked())
     }

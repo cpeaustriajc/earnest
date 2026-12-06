@@ -3,7 +3,7 @@ pub(crate) const LIBRARY_MODULE: &str = "@earnestjs/model";
 pub(crate) const LIBRARY_QUOTES: [&str; 2] = ["\"@earnestjs/model\"", "'@earnestjs/model'"];
 
 pub(crate) const DECLARATIONS: [&str; 13] = [
-    "boolean", "int", "enum", "oneOf", "record", "set", "map", "seq", "queue", "lock", "timer",
+    "boolean", "int", "enum", "oneOf", "record", "set", "map", "sequence", "queue", "lock", "timer",
     "request", "retry",
 ];
 

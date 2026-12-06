@@ -1,8 +1,8 @@
-use earnest::model::{Model, Queue, Seq, model, require};
+use earnest::model::{Model, Queue, Sequence, model, require};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Gaps {
-    items: Seq<Option<bool>, 1>,
+    items: Sequence<Option<bool>, 1>,
     inbox: Queue<Option<bool>, 1>,
 }
 

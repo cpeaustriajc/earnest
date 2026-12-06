@@ -70,14 +70,14 @@ fn lowering_refusals(source: &str) -> Vec<String> {
 
 fn counter(value_type: &str, range: &str, start: &str, methods: &str) -> String {
     format!(
-        "use earnest::model::{{Model, Seq, model, require}};
+        "use earnest::model::{{Model, Sequence, model, require}};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Count {{
     #[range({range})]
     #[initial({start})]
     n: {value_type},
-    items: Seq<bool, 2>,
+    items: Sequence<bool, 2>,
 }}
 
 #[model]
@@ -338,12 +338,12 @@ impl Pair {
 
 #[test]
 fn an_option_held_in_a_map_a_sequence_or_a_queue_is_refused_where_it_is_written() {
-    let source = "use earnest::model::{Map, Model, Queue, Seq, Set, model};
+    let source = "use earnest::model::{Map, Model, Queue, Sequence, Set, model};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Model)]
 pub struct Gaps {
     notes: Map<bool, Option<bool>>,
-    items: Seq<Option<bool>, 1>,
+    items: Sequence<Option<bool>, 1>,
     inbox: Queue<Option<bool>, 1>,
     seen: Set<Option<bool>>,
     keyed: Map<Option<bool>, bool>,
@@ -366,7 +366,7 @@ pub struct Gaps {
         messages[0]
     );
     assert!(
-        messages[1].starts_with("a `Seq` can't hold an `Option`: `first()` would give"),
+        messages[1].starts_with("a `Sequence` can't hold an `Option`: `first()` would give"),
         "{}",
         messages[1]
     );
@@ -553,8 +553,8 @@ fn a_constant_a_typed_let_and_a_number_with_a_suffix_carry_their_type() {
 ",
     )
     .replace(
-        "use earnest::model::{Model, Seq, model, require};\n",
-        "use earnest::model::{Model, Seq, model, require};\n\nconst TOP: u16 = 9;\n",
+        "use earnest::model::{Model, Sequence, model, require};\n",
+        "use earnest::model::{Model, Sequence, model, require};\n\nconst TOP: u16 = 9;\n",
     );
     let draft = only_draft("count.rs", &source);
     let declared_type = |kind: &TermKind| -> Option<(Option<IntType>, TermKind)> {

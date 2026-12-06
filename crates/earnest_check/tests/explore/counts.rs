@@ -1,27 +1,27 @@
 use crate::build::{Sketch, apply, below, both, counter, is, not, plus, yes};
 use earnest_check::{Outcome, Status, Verdict};
-use earnest_ir::{Expression, Operator, Order, SeqOperator};
+use earnest_ir::{Expression, Operator, Order, SequenceOperator};
 use earnest_value::{Domain, Value};
 
 fn size_of(queue: &Expression) -> Expression {
-    Expression::Apply(Operator::Seq(SeqOperator::Size), vec![queue.clone()])
+    Expression::Apply(Operator::Sequence(SequenceOperator::Size), vec![queue.clone()])
 }
 
 fn queue_of_two_messages() -> (Sketch, Expression) {
     let mut sketch = Sketch::new();
     let messages = vec![sketch.text("a"), sketch.text("b")];
-    let domain = Domain::Seq {
+    let domain = Domain::Sequence {
         item: Box::new(Domain::OneOf(messages.clone())),
         max: 2,
     };
-    let queue = sketch.field("queue", domain, vec![Value::seq(Vec::new())]);
+    let queue = sketch.field("queue", domain, vec![Value::sequence(Vec::new())]);
     let has_room = apply(
         Operator::Order(Order::Less),
         &size_of(&queue),
         Expression::Const(Value::Int(2)),
     );
     let sent = apply(
-        Operator::Seq(SeqOperator::Push),
+        Operator::Sequence(SequenceOperator::Push),
         &queue,
         Expression::Local(0),
     );
@@ -97,7 +97,7 @@ fn receiving_from_the_queue_reaches_no_new_contents() {
         &size_of(&queue),
         Expression::Const(Value::Int(0)),
     );
-    let received = Expression::Apply(Operator::Seq(SeqOperator::Shift), vec![queue.clone()]);
+    let received = Expression::Apply(Operator::Sequence(SequenceOperator::Shift), vec![queue.clone()]);
     sketch.action("receive", not_empty, &[(&queue, received)]);
     passes_with(&sketch.explored(), 7);
 }

@@ -327,7 +327,7 @@ test("sending to a full queue, pushing past max and retrying past the most are o
   expect(kinds(flooded)).toStrictEqual(["out-of-range"]);
   expect(only(flooded).path.steps[1]?.state).toStrictEqual([{ name: "queue", value: ["a", "a"] }]);
 
-  const Pile = m.model("Pile", { pile: m.seq(Letter, { max: 2 }) });
+  const Pile = m.model("Pile", { pile: m.sequence(Letter, { max: 2 }) });
   m.action(Pile, "a letter is piled on", { changes: (state) => ({ pile: state.pile.push("a") }) });
   const piled = explore(Pile);
   expect(piled.states).toBe(4);

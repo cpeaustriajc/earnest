@@ -29,7 +29,7 @@ enum Shape {
     Get(Id, Symbol),
     With(Id, Vec<(Symbol, Id)>),
     SetOf(Vec<Id>),
-    SeqOf(Vec<Id>),
+    SequenceOf(Vec<Id>),
     MapOf(Vec<(Id, Id)>),
     Sweep(Sweep, Shelf, usize, Id, Id),
     Fold(Shelf, Id, Id, usize, usize, Id),
@@ -39,7 +39,7 @@ impl Shape {
     fn each_child(&self, visit: &mut impl FnMut(Id)) {
         match self {
             Self::Const(_) | Self::Field(_) | Self::Local(_) => {}
-            Self::Apply(_, items) | Self::SetOf(items) | Self::SeqOf(items) => {
+            Self::Apply(_, items) | Self::SetOf(items) | Self::SequenceOf(items) => {
                 items.iter().copied().for_each(visit);
             }
             Self::And(left, right) | Self::Or(left, right) => {
@@ -108,7 +108,7 @@ fn step_of(operator: Operator) -> u32 {
     match operator {
         Operator::Set(_)
         | Operator::Map(_)
-        | Operator::Seq(_)
+        | Operator::Sequence(_)
         | Operator::Power
         | Operator::Interval
         | Operator::Ascending
@@ -341,7 +341,7 @@ impl Sketch {
                 Self::named(sketched, changes.iter().map(|(name, _)| *name))
             }
             Expression::SetOf(items) => self.each(12, items.iter(), COLLECTION_STEP),
-            Expression::SeqOf(items) => self.each(13, items.iter(), COLLECTION_STEP),
+            Expression::SequenceOf(items) => self.each(13, items.iter(), COLLECTION_STEP),
             Expression::MapOf(entries) => self.each(
                 14,
                 entries.iter().flat_map(|(key, value)| [key, value]),
@@ -497,7 +497,7 @@ impl Canon {
                 Shape::With(self.visit(base), self.all_named(changes))
             }
             Expression::SetOf(items) => Shape::SetOf(self.all(items)),
-            Expression::SeqOf(items) => Shape::SeqOf(self.all(items)),
+            Expression::SequenceOf(items) => Shape::SequenceOf(self.all(items)),
             Expression::MapOf(entries) => Shape::MapOf(
                 entries
                     .iter()
@@ -664,7 +664,7 @@ impl Canon {
             Shape::Record(_)
             | Shape::With(..)
             | Shape::SetOf(_)
-            | Shape::SeqOf(_)
+            | Shape::SequenceOf(_)
             | Shape::MapOf(_) => COLLECTION_STEP,
             Shape::Sweep(..) | Shape::Fold(..) => LOOKUP_STEP,
         };
@@ -742,7 +742,7 @@ impl Canon {
             Shape::Get(inner, name) => Expression::Get(build(inner), *name),
             Shape::With(base, changes) => Expression::With(build(base), all_named(changes)),
             Shape::SetOf(items) => Expression::SetOf(all(items)),
-            Shape::SeqOf(items) => Expression::SeqOf(all(items)),
+            Shape::SequenceOf(items) => Expression::SequenceOf(all(items)),
             Shape::MapOf(entries) => Expression::MapOf(
                 entries
                     .iter()
