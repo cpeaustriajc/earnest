@@ -29,8 +29,8 @@ Each night that `main` changes more than `CHANGELOG.md`, the [GitHub Releases](h
 
 | Tag | Replaced |
 |---|---|
-| `v0.4.0-nightly` | Every night that `main` changes more than `CHANGELOG.md` |
-| `v0.4.0-nightly.YYYYMMDD` (UTC date) | Never |
+| `v0.4.1-nightly` | Every night that `main` changes more than `CHANGELOG.md` |
+| `v0.4.1-nightly.YYYYMMDD` (UTC date) | Never |
 
 Dated releases older than 90 days are removed by the nightly workflow. A nightly has had no more checking than `main` itself. To install the newest one:
 
@@ -44,14 +44,14 @@ irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install-nightly.
 
 ## Pin a build
 
-Set `EARNEST_VERSION` for `install.sh` or `install.ps1` to a tag from the [GitHub Releases](https://github.com/cpeaustriajc/earnest/releases) page, such as `v0.4.0` or a dated nightly. The script downloads that release's archive for your machine and checks its SHA-256 against the `.sha256` file beside it. Every machine that names the tag gets the same binary.
+Set `EARNEST_VERSION` for `install.sh` or `install.ps1` to a tag from the [GitHub Releases](https://github.com/cpeaustriajc/earnest/releases) page, such as `v0.4.1` or a dated nightly. The script downloads that release's archive for your machine and checks its SHA-256 against the `.sha256` file beside it. Every machine that names the tag gets the same binary.
 
 ```sh title="macOS and Linux"
-curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh | EARNEST_VERSION=v0.4.0 sh
+curl -fsSL https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh | EARNEST_VERSION=v0.4.1 sh
 ```
 
 ```powershell title="Windows"
-$env:EARNEST_VERSION = 'v0.4.0'; irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex
+$env:EARNEST_VERSION = 'v0.4.1'; irm https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.ps1 | iex
 ```
 
 To fetch the archive yourself, download it and its `.sha256` file from `https://github.com/cpeaustriajc/earnest/releases/download/<tag>/`, keep both in one folder, and run:
