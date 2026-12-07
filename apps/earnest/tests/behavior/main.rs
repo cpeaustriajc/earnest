@@ -36,6 +36,7 @@ mod quint_samples;
 mod quint_setups;
 mod quint_switch_review;
 mod quint_temporal;
+mod quint_vacuous;
 mod quint_views;
 mod replay;
 mod results;

@@ -9,7 +9,7 @@ mod workers;
 pub(crate) use crate::arrows::Arrows;
 use crate::expand::{Asked, Budget, Expand, FromRows, Mark, Move, Whence, Width};
 use crate::helpers::Helpers;
-use crate::limits::{EVERY_EXPECTED_FOUND, Limits, TIME_LIMIT_REASON, asked};
+use crate::limits::{EVERY_EXPECTED_FOUND, Limits, asked, time_limit_reason};
 use crate::outcome::Outcome;
 use crate::store::{Lookup, Placed, Store};
 use earnest_ir::{Fault, Model};
@@ -44,6 +44,7 @@ pub(crate) struct Search<'a> {
     pub(crate) reason: Option<String>,
     pub(crate) computed_beyond_32_bits: bool,
     pub(crate) cut_short: bool,
+    pub(crate) start_states: Option<usize>,
     pub(crate) gives_graph: bool,
     stop_once_broken: Vec<usize>,
     judged: usize,
@@ -157,6 +158,7 @@ fn searched(model: &Model, limits: &Limits, asked: &Limits) -> Outcome {
         reason: None,
         computed_beyond_32_bits: false,
         cut_short: false,
+        start_states: None,
         gives_graph: asked.keep_graph,
         stop_once_broken: positions_of(model, &limits.stop_once_broken),
         judged: 0,
@@ -209,6 +211,7 @@ impl Search<'_> {
                 break;
             }
         }
+        self.start_states = Some(self.store.len());
         let mut frontier = 0..self.store.len();
         while !frontier.is_empty() && self.reason.is_none() {
             let found_before = self.store.len();
@@ -247,8 +250,7 @@ impl Search<'_> {
     }
 
     fn time_limit_reason(&self) -> String {
-        let seconds = self.limits.time_limit.map_or(0, |limit| limit.as_secs());
-        format!("{TIME_LIMIT_REASON} {seconds} s")
+        time_limit_reason(self.limits.time_limit.unwrap_or_default())
     }
 
     fn limit_reason(&self) -> String {

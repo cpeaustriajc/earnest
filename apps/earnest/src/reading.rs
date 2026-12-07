@@ -7,6 +7,7 @@ use earnest_ir::Model;
 use earnest_quint_syntax::on_large_stack;
 use earnest_semantic::lower;
 use serde::{Deserialize, Serialize};
+use std::time::Instant;
 use syn::{Attribute, ImplItem, Item, Type};
 
 const REPORTED_BY_ID: [&str; 3] = ["rule", "eventually", "witness"];
@@ -27,6 +28,8 @@ pub(crate) struct Readable {
     pub(crate) not_judged: Vec<String>,
     pub(crate) unread: Vec<Problem>,
     pub(crate) quint: Option<QuintCheck>,
+    pub(crate) read_until: Option<Instant>,
+    pub(crate) ran_out_of_time: bool,
 }
 
 impl Readable {
@@ -207,6 +210,8 @@ fn understand(reading: Reading) -> Content {
                     not_judged: Vec::new(),
                     unread: Vec::new(),
                     quint: None,
+                    read_until: None,
+                    ran_out_of_time: false,
                 });
                 models.extend(in_setups.into_iter().map(|model| Readable {
                     draft: Some(draft.clone()),
@@ -222,6 +227,8 @@ fn understand(reading: Reading) -> Content {
                     not_judged: Vec::new(),
                     unread: Vec::new(),
                     quint: None,
+                    read_until: None,
+                    ran_out_of_time: false,
                 }));
             }
             Err(found) => problems.extend(found),
@@ -267,6 +274,8 @@ fn quint(path: String, source: String) -> ModelFile {
                 not_judged: Vec::new(),
                 unread: Vec::new(),
                 quint: None,
+                read_until: None,
+                ran_out_of_time: false,
             }]),
         ),
         Err(problems) => (Vec::new(), Content::Unreadable(problems)),

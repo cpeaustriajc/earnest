@@ -1,14 +1,16 @@
 use crate::builtins::{Builtin, builtin, not_read};
 use crate::data::{ANY_OTHER_TAG, TAG, VALUE, data_builtin};
-use crate::held::{Holds, can_fault, copied_while_read, placed};
+use crate::held::{Holds, can_fault, copied_while_read, placed, reads_no_outer_slot};
 use crate::json::{
     Compiled, Declaration, Definition, Entry, Expression as Quint, Parameter, Scheme,
 };
 use crate::names::shortest;
 use crate::reach::variables_reached;
-use earnest_ir::{Expression, Fault, Operator, eval};
+use earnest_ir::{Code, Expression, Fault, Operator, eval};
 use earnest_value::{Domain, MOST_VALUES_LISTED, Symbols, Value};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::time::Instant;
 
 pub(crate) struct Refusal {
     pub(crate) feature: String,
@@ -42,6 +44,7 @@ pub(crate) struct Pieces {
     pub(crate) temporal: Vec<String>,
     pub(crate) runs: Vec<String>,
     pub(crate) whole: bool,
+    pub(crate) out_of_time: bool,
 }
 
 impl Pieces {
@@ -72,6 +75,7 @@ impl Pieces {
         self.invariants.extend(more.invariants);
         self.temporal.extend(more.temporal);
         self.runs.extend(more.runs);
+        self.out_of_time |= more.out_of_time;
     }
 
     pub(crate) fn has_invariant(&self, position: usize) -> bool {
@@ -234,6 +238,12 @@ struct Held {
     call: Option<(u64, Vec<Expression>)>,
 }
 
+struct Lowered {
+    in_init: bool,
+    arguments: Vec<Expression>,
+    expression: Expression,
+}
+
 fn faulting<'h>(held: impl IntoIterator<Item = &'h Held>) -> Vec<usize> {
     held.into_iter()
         .filter(|each| each.can_fault)
@@ -260,6 +270,10 @@ pub(crate) struct Reader<'a> {
     callers: HashMap<u64, (String, Vec<String>)>,
     types: &'a HashMap<String, Scheme>,
     declared: Vec<&'a str>,
+    lowered: HashMap<u64, Vec<Lowered>>,
+    pub(crate) remembers_calls: bool,
+    pub(crate) deadline: Option<Instant>,
+    conditions: Vec<(&'a Quint, Arc<Code>)>,
 }
 
 pub(crate) fn base_name(parameter: &str) -> &str {
@@ -427,6 +441,10 @@ impl<'a> Reader<'a> {
                     _ => None,
                 })
                 .collect(),
+            lowered: HashMap::new(),
+            remembers_calls: false,
+            deadline: None,
+            conditions: Vec::new(),
         }
     }
 
@@ -609,6 +627,63 @@ impl<'a> Reader<'a> {
             .map(|held| Expression::Local(held.slot))
     }
 
+    /// Compiles a condition that a run's `expect` reads, once for each place in the file that
+    /// writes it. Give only a condition that names nothing the reader holds for this reading.
+    pub(crate) fn compiled_condition(&mut self, condition: &'a Quint) -> Read<Arc<Code>> {
+        if let Some((_, found)) = self
+            .conditions
+            .iter()
+            .find(|(seen, _)| std::ptr::eq(*seen, condition))
+        {
+            return Ok(Arc::clone(found));
+        }
+        let lowered = self.pure(condition)?;
+        let compiled = Arc::new(crate::code(lowered));
+        if !self.in_init && reads_no_outer_slot(compiled.expression()) {
+            self.conditions.push((condition, Arc::clone(&compiled)));
+        }
+        Ok(compiled)
+    }
+
+    /// Whether the deadline of this reading has passed. A run read past it is left out and the
+    /// reading is marked [`Pieces::out_of_time`].
+    pub(crate) fn past_deadline(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
+    fn lowered_once(
+        &mut self,
+        definition: &'a Definition,
+        arguments: Vec<Bound<'a>>,
+        given: &[Expression],
+    ) -> Read<Expression> {
+        if let Some(found) = self.lowered_before(definition.id, given) {
+            return Ok(found);
+        }
+        let read =
+            self.scoped(|reader| reader.with_arguments(definition, arguments, Self::pure))?;
+        if reads_no_outer_slot(&read) {
+            self.lowered
+                .entry(definition.id)
+                .or_default()
+                .push(Lowered {
+                    in_init: self.in_init,
+                    arguments: given.to_vec(),
+                    expression: read.clone(),
+                });
+        }
+        Ok(read)
+    }
+
+    fn lowered_before(&self, id: u64, given: &[Expression]) -> Option<Expression> {
+        self.lowered
+            .get(&id)?
+            .iter()
+            .find(|lowered| lowered.in_init == self.in_init && lowered.arguments == given)
+            .map(|lowered| lowered.expression.clone())
+    }
+
     pub(crate) fn settled(&self, expression: &Expression) -> Expression {
         let mut faulting = faulting(&self.held);
         self.held
@@ -641,7 +716,13 @@ impl<'a> Reader<'a> {
         {
             return Ok(found);
         }
-        let read = self.with_arguments(definition, arguments, Self::pure)?;
+        let remembered_given = given
+            .as_ref()
+            .filter(|given| self.remembers_calls && given.iter().all(reads_no_outer_slot));
+        let read = match remembered_given {
+            Some(given) => self.lowered_once(definition, arguments, given)?,
+            None => self.with_arguments(definition, arguments, Self::pure)?,
+        };
         Ok(match given {
             Some(given) => self.kept(read, Some((definition.id, given))),
             None => read,
@@ -845,6 +926,27 @@ impl<'a> Reader<'a> {
         self.within = within;
         self.trail = trail;
         result
+    }
+
+    /// Whether the expression names something the reader holds for this reading only, such as a
+    /// parameter, a `nondet` or a `reps` index: then it reads differently where it is read again.
+    pub(crate) fn reads_bound_name(&self, expression: &Quint) -> bool {
+        let is_bound = |id: u64| {
+            self.table
+                .get(&id.to_string())
+                .is_some_and(|entry| self.bound.contains_key(&entry.id))
+        };
+        match expression {
+            Quint::Int { .. } | Quint::Bool { .. } | Quint::Str { .. } => false,
+            Quint::Name { id, .. } => is_bound(*id),
+            Quint::App { id, arguments, .. } => {
+                is_bound(*id) || arguments.iter().any(|each| self.reads_bound_name(each))
+            }
+            Quint::Lambda { expression, .. } => self.reads_bound_name(expression),
+            Quint::Let { opdef, expression } => {
+                self.reads_bound_name(&opdef.expression) || self.reads_bound_name(expression)
+            }
+        }
     }
 
     pub(crate) fn given_lambda(&self, id: u64) -> Option<(&'a [Parameter], &'a Quint)> {

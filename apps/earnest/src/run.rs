@@ -2,7 +2,10 @@ use crate::marks::{Kind, not_a_boolean};
 use crate::reading::Readable;
 use crate::workers::run_each;
 use earnest_chart::{chart_outline, chart_with_limit, detail_lines_in, one_line, path_lines_in};
-use earnest_check::{EVERY_EXPECTED_FOUND, Limits, Outcome, Status as Judged, Verdict, explore};
+use earnest_check::{
+    EVERY_EXPECTED_FOUND, Limits, Outcome, Status as Judged, Verdict, explore,
+    stopped_by_time_limit, time_limit_reason,
+};
 use earnest_ir::{Fault, Model};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -195,6 +198,38 @@ fn judge(outcome: &mut Outcome, expected: &[String]) {
     } else {
         Judged::Pass
     };
+}
+
+/// The bounds of the search of a check that started to be read earlier: the time limit counts
+/// from the start of the reading, so the search gets only the time left of it.
+pub(crate) fn bounds_left(bounds: Bounds, read_until: Option<Instant>) -> Bounds {
+    Bounds {
+        time_limit: read_until
+            .map(|until| until.saturating_duration_since(Instant::now()))
+            .or(bounds.time_limit),
+        ..bounds
+    }
+}
+
+/// Words a check that the time limit stopped, while it read its runs or while it searched, with
+/// the whole limit the caller gave, and keeps a check whose runs were not all read from passing.
+pub(crate) fn stopped_within(
+    outcome: &mut Outcome,
+    time_limit: Option<Duration>,
+    readable: &Readable,
+) {
+    let Some(limit) = time_limit else {
+        return;
+    };
+    let stopped =
+        readable.ran_out_of_time || outcome.reason.as_deref().is_some_and(stopped_by_time_limit);
+    if !stopped {
+        return;
+    }
+    outcome.reason = Some(time_limit_reason(limit));
+    if outcome.status == Judged::Pass {
+        outcome.status = Judged::Unfinished;
+    }
 }
 
 pub(crate) fn explore_one(

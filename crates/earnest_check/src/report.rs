@@ -11,6 +11,8 @@ use crate::picks::{combinations, sets_of};
 use earnest_value::Value;
 
 const STUCK: &str = "no action can happen here, and the model does not mark it as an end";
+const NO_START: &str = "the search found no start state, so it judged no state and its rules \
+     say nothing";
 
 impl Search<'_> {
     pub(crate) fn shown(&self, value: &Value) -> Shown {
@@ -144,6 +146,16 @@ impl Search<'_> {
 
     fn findings(&self, later: Option<&(usize, String)>) -> Vec<Finding> {
         let mut findings = Vec::new();
+        if self.start_states == Some(0) && !self.model.actions.is_empty() {
+            findings.push(Finding {
+                kind: FindingKind::NoStart,
+                message: NO_START.to_owned(),
+                path: Path {
+                    start: Vec::new(),
+                    steps: Vec::new(),
+                },
+            });
+        }
         if let Some(id) = self.stuck {
             findings.push(Finding {
                 kind: FindingKind::Stuck,
