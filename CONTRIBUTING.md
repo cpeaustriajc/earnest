@@ -119,7 +119,7 @@ Both registries set up trusted publishing only on a crate or package that alread
 4. Make a crates.io token that may change trusted publishers, and log in to npm. Run `CRATES_IO_TOKEN=<token> .github/scripts/trust_publishers.sh`. It sets the trusted publisher from the table above on every crate and package, and skips any that has one already. Revoke the token afterwards.
 5. Push the tag `v<version>` on that commit. The workflow finds every crate and package already published and skips them.
 
-A rerun skips each crate and package that already has this version, so a release that stopped halfway can finish.
+A rerun skips each crate and package that already has this version, so a release that stopped halfway can finish. When **publish** is on, the workflow's `versions` job checks, before it builds anything, that every crate and package is on its registry, and fails the run otherwise, so a new crate stops the release before any registry gets a part of it. It checks only that each one exists: a crate whose trusted publisher was never set still fails partway, so run step 4 for every new crate. After a failed check, publish what it names and re-run the workflow run; pushing the tag again starts nothing.
 
 ### The Homebrew tap
 
