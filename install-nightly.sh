@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-NIGHTLY_VERSION="v0.4.0-nightly"
+NIGHTLY_VERSION="v0.4.1-nightly"
 INSTALL_SCRIPT_URL="https://raw.githubusercontent.com/cpeaustriajc/earnest/main/install.sh"
 
 command -v curl >/dev/null 2>&1 || { echo "earnest install: curl is needed to download earnest" >&2; exit 1; }
