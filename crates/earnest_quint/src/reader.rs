@@ -627,8 +627,6 @@ impl<'a> Reader<'a> {
             .map(|held| Expression::Local(held.slot))
     }
 
-    /// Compiles a condition that a run's `expect` reads, once for each place in the file that
-    /// writes it. Give only a condition that names nothing the reader holds for this reading.
     pub(crate) fn compiled_condition(&mut self, condition: &'a Quint) -> Read<Arc<Code>> {
         if let Some((_, found)) = self
             .conditions
@@ -645,8 +643,6 @@ impl<'a> Reader<'a> {
         Ok(compiled)
     }
 
-    /// Whether the deadline of this reading has passed. A run read past it is left out and the
-    /// reading is marked [`Pieces::out_of_time`].
     pub(crate) fn past_deadline(&self) -> bool {
         self.deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
@@ -928,8 +924,6 @@ impl<'a> Reader<'a> {
         result
     }
 
-    /// Whether the expression names something the reader holds for this reading only, such as a
-    /// parameter, a `nondet` or a `reps` index: then it reads differently where it is read again.
     pub(crate) fn reads_bound_name(&self, expression: &Quint) -> bool {
         let is_bound = |id: u64| {
             self.table

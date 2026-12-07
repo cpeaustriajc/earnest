@@ -200,8 +200,6 @@ fn judge(outcome: &mut Outcome, expected: &[String]) {
     };
 }
 
-/// The bounds of the search of a check that started to be read earlier: the time limit counts
-/// from the start of the reading, so the search gets only the time left of it.
 pub(crate) fn bounds_left(bounds: Bounds, read_until: Option<Instant>) -> Bounds {
     Bounds {
         time_limit: read_until
@@ -211,8 +209,6 @@ pub(crate) fn bounds_left(bounds: Bounds, read_until: Option<Instant>) -> Bounds
     }
 }
 
-/// Words a check that the time limit stopped, while it read its runs or while it searched, with
-/// the whole limit the caller gave, and keeps a check whose runs were not all read from passing.
 pub(crate) fn stopped_within(
     outcome: &mut Outcome,
     time_limit: Option<Duration>,
