@@ -2,6 +2,11 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.4.1-nightly - 2026-12-07
+
+### Changed
+- Stop a release before it publishes when a crate or package is new to its registry ([#195](https://github.com/cpeaustriajc/earnest/issues/195))
+
 ## v0.4.0-nightly - 2026-12-07
 
 ### Changed
