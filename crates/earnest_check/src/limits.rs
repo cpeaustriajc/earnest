@@ -94,6 +94,13 @@ pub(crate) const TIME_LIMIT_REASON: &str = "time limit of";
 /// The [`crate::Outcome::reason`] of a search that [`Limits::stop_once_broken`] stopped.
 pub const EVERY_EXPECTED_FOUND: &str = "every expected counterexample was found";
 
+/// The [`crate::Outcome::reason`] of a search that the time limit `limit` stopped. A caller that
+/// gave the search only part of its own limit words the stop with the whole limit through this.
+#[must_use]
+pub fn time_limit_reason(limit: Duration) -> String {
+    format!("{TIME_LIMIT_REASON} {} s", limit.as_secs())
+}
+
 /// Whether `reason`, the [`crate::Outcome::reason`] of a search, says the time limit stopped it.
 ///
 /// A search that a state limit stopped is the same on every run, one that a time limit stopped

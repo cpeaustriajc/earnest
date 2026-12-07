@@ -18,6 +18,7 @@ use earnest_ir::{
 };
 use earnest_value::{Domain, Symbols, Value};
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 const INIT: &str = "q::init";
 const STEP: &str = "q::step";
@@ -641,6 +642,7 @@ pub(crate) struct ReadInPart {
     pub(crate) model: Model,
     pub(crate) not_judged: Vec<String>,
     pub(crate) refused: Vec<Refusal>,
+    pub(crate) out_of_time: bool,
 }
 
 fn not_judged(compiled: &Compiled, left: &Pieces) -> Vec<String> {
@@ -670,6 +672,7 @@ pub(crate) fn model(
     compiled: &Compiled,
     runs: &Chosen,
     (wanted, views): (Wanted, &Views),
+    deadline: Option<Instant>,
 ) -> Result<ReadInPart, Vec<Refusal>> {
     let mut left = Pieces::default();
     let mut refused: Vec<Refusal> = Vec::new();
@@ -681,7 +684,7 @@ pub(crate) fn model(
             compiled,
             (Symbols::default(), Domains::Declared),
             (runs, searched, views),
-            (&left, &mut unread),
+            (&left, &mut unread, deadline),
         ) {
             Ok((met, _)) => break met.symbols,
             Err(more) => more,
@@ -702,7 +705,7 @@ pub(crate) fn model(
         compiled,
         (symbols, Domains::Inferred),
         (runs, wanted, views),
-        (&left, &mut again),
+        (&left, &mut again, deadline),
     ) {
         Ok(read) => read,
         Err(more) => return Err(once_each(refused.into_iter().chain(more).collect())),
@@ -712,6 +715,7 @@ pub(crate) fn model(
         model: read,
         not_judged,
         refused,
+        out_of_time: again.out_of_time,
     })
 }
 
@@ -973,7 +977,7 @@ fn built(
     compiled: &Compiled,
     (symbols, domains): (Symbols, Domains),
     (runs, wanted, views): (&Chosen, Wanted, &Views),
-    (left, unread): (&Pieces, &mut Pieces),
+    (left, unread, deadline): (&Pieces, &mut Pieces, Option<Instant>),
 ) -> Result<(Model, Vec<String>), Vec<Refusal>> {
     let module = main_module(compiled)?;
     let definitions = definitions_of(&module.declarations);
@@ -987,6 +991,7 @@ fn built(
         .collect();
     let search = search_of(&definitions, (runs, wanted))?;
     let mut reader = Reader::new(compiled, definitions.clone(), positions, symbols);
+    reader.deadline = deadline;
     left.clone_into(&mut reader.left);
     assumed(&mut reader, &module.declarations).map_err(|refusal| vec![refusal])?;
     let labelled = view_definitions(&definitions, views)?;

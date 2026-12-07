@@ -5,6 +5,14 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.4.1
+
+- **A check with no start state fails:** a check whose search has actions and no start state, as a Quint `init` whose condition is never true, passed with `0 states`, since every rule holds in no state. It is now `fail` with a `no start` finding (`"kind": "no-start"` in the JSON). A Quint check of runs only is judged as before. See [Findings](/reference/output/).
+- **`--time-limit` covers reading a Quint check's runs:** in `earnest verify`, the limit counted only the search, so a check still reading its runs never stopped. It now counts from when earnest starts to read the check: a check still reading at the limit stops, leaves the rest of its runs unplayed and is `unfinished`, with `(time limit of N s)` on its line. A test module of 78 runs with `--time-limit 10` still ran after 60 s; with `--time-limit 2` it now stops after 2.7 s.
+- **Runs that repeat one step are read once:** a run such as `init.then(20.reps(_ => apply.expect(checks)))` lowered `apply` and `checks` again in every round and in every run, and compiled the condition again for each step. Earnest now lowers a call to a definition with the same arguments once while it reads runs, plays a step that reads no `reps` index or parameter with the actions made for it the first time, and compiles an `expect` written in one place once. A test module of 78 such runs, which ran past 6 minutes and 17 GB, now passes in 8 s at 1.9 GB (macOS, Apple silicon).
+- **A counterexample in a named state:** the Quint reference shows how to require a counterexample in a bug state, with `/// @check broken` on `BugState implies Rule`. See [A counterexample in a named state](/reference/quint/#a-counterexample-in-a-named-state).
+- **For programs that use earnest's crates:** `Plan::start`, `Stage::asserts` and `Stage::expect` in `earnest_ir` hold an `Arc<Code>`, so steps that check one condition share it. `earnest_quint::read_runs_until` and `read_viewed_until` read with a deadline, and `ReadInPart::out_of_time` says whether it passed. `earnest_check::time_limit_reason` words a stop by the time limit, and `FindingKind::NoStart` is new.
+
 ## December 2026: 0.4.0
 
 :::caution[Breaking changes]

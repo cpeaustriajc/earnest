@@ -19,6 +19,7 @@ pub use flat::{BagLayout, Bags, Flat, Machine, Placed, Wanted};
 pub use layout::Layout;
 
 use earnest_value::{Domain, IntType, Symbol, Symbols, Value};
+use std::sync::Arc;
 
 /// A comparison of two numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -497,9 +498,9 @@ pub struct Stage {
     pub choices: Vec<usize>,
     /// A condition on the state before the step, checked before any alternative. False is a
     /// failed assertion, not a step that can't happen. It must give a boolean.
-    pub asserts: Option<Code>,
+    pub asserts: Option<Arc<Code>>,
     /// A condition on the state after the step. It must give a boolean.
-    pub expect: Option<Code>,
+    pub expect: Option<Arc<Code>>,
     /// Whether the step must not be able to happen. Only the last step of a plan is refused:
     /// the plan holds where no alternative can happen and breaks where one can.
     pub refused: bool,
@@ -512,7 +513,7 @@ pub struct Plan {
     /// broken plan. Empty when the run chooses nothing.
     pub chosen: Vec<(String, Value)>,
     /// A condition on the start state, before the first step. It must give a boolean.
-    pub start: Option<Code>,
+    pub start: Option<Arc<Code>>,
     /// The states the plan starts from, each one value per field of [`Script::fields`] (or of
     /// [`Model::fields`] when the script has none of its own). `None` starts from the start
     /// states of whichever setup the model starts in.

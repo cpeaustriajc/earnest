@@ -339,6 +339,12 @@ fn substitute(expression: &mut Expression, slot: usize, value: &Expression) {
     }
 }
 
+pub(crate) fn reads_no_outer_slot(expression: &Expression) -> bool {
+    let mut free = Vec::new();
+    free_slots(expression, &mut Vec::new(), &mut free);
+    free.is_empty()
+}
+
 fn free_slots(expression: &Expression, open: &mut Vec<usize>, free: &mut Vec<usize>) {
     match expression {
         Expression::Local(slot) => {

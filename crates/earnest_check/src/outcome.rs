@@ -144,6 +144,9 @@ pub enum FindingKind {
     OutOfRange,
     /// A rule, an action or an end can't be evaluated in the state.
     Fault,
+    /// The model has actions and no start state, so the search judged no state. Its path is
+    /// empty.
+    NoStart,
 }
 
 /// Something wrong with a model that is not a broken rule.

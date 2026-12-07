@@ -9,10 +9,12 @@ use crate::reader::{
 };
 use crate::starts::{Asserts, start_states};
 use earnest_ir::{
-    Action, Call, Expression, Falls, Field, Pick, Plan, RETRIED_BELOW, Script, Stage, eval, truth,
+    Action, Call, Code, Expression, Falls, Field, Pick, Plan, RETRIED_BELOW, Script, Stage, eval,
+    truth,
 };
 use earnest_value::{Domain, Value};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 const TESTS_END_WITH: &str = "Test";
 const DECLARED_ON: u32 = 1;
@@ -51,10 +53,32 @@ struct Alternative<'a> {
 }
 
 #[derive(Clone)]
+enum Expected {
+    Lowered(Expression),
+    Compiled(Arc<Code>),
+}
+
+impl Expected {
+    fn into_expression(self) -> Expression {
+        match self {
+            Self::Lowered(expression) => expression,
+            Self::Compiled(compiled) => compiled.expression().clone(),
+        }
+    }
+
+    fn into_code(self) -> Arc<Code> {
+        match self {
+            Self::Lowered(expression) => Arc::new(code(expression)),
+            Self::Compiled(compiled) => compiled,
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Step {
     choices: Vec<usize>,
     asserts: Option<Expression>,
-    expect: Option<Expression>,
+    expect: Option<Expected>,
     refused: bool,
 }
 
@@ -126,6 +150,7 @@ struct Run<'r, 'a> {
     pending: Pending,
     called: Option<&'a str>,
     members: bool,
+    stepped: Vec<(&'a Quint, Vec<usize>)>,
 }
 
 fn chain_in<'q>(
@@ -156,6 +181,23 @@ fn member_name(parameter: &str) -> &str {
         return UNNAMED_MEMBER;
     }
     base_name(parameter)
+}
+
+fn expect_compiled(compiled: &Arc<Code>, drawn: &mut [Drawn]) {
+    for each in live(drawn) {
+        if let Some(step) = each.steps.last_mut() {
+            step.expect = Some(match step.expect.take() {
+                None => Expected::Compiled(Arc::clone(compiled)),
+                Some(earlier) => Expected::Lowered(both(
+                    Some(earlier.into_expression()),
+                    compiled.expression().clone(),
+                )),
+            });
+        } else {
+            each.start = Some(both(each.start.take(), compiled.expression().clone()));
+        }
+        each.last_can_fail = false;
+    }
 }
 
 fn unset_read(drawn: &mut [Drawn]) {
@@ -613,15 +655,15 @@ impl<'a> Run<'_, 'a> {
             };
             self.push(Plan {
                 chosen: chosen.iter().cloned().chain(drawn.chosen).collect(),
-                start: drawn.start.map(code),
+                start: drawn.start.map(|expression| Arc::new(code(expression))),
                 starts,
                 steps: drawn
                     .steps
                     .into_iter()
                     .map(|step| Stage {
                         choices: step.choices,
-                        asserts: step.asserts.map(code),
-                        expect: step.expect.map(code),
+                        asserts: step.asserts.map(|expression| Arc::new(code(expression))),
+                        expect: step.expect.map(Expected::into_code),
                         refused: step.refused,
                     })
                     .collect(),
@@ -659,6 +701,11 @@ impl<'a> Run<'_, 'a> {
             ("reps", [count, repeated]) => self.reps(count, repeated, drawn),
             ("expect", [first, condition]) => {
                 self.walk(first, Place::Inside, drawn)?;
+                if !self.pending.unset && !self.reader.reads_bound_name(condition) {
+                    let compiled = self.reader.compiled_condition(condition)?;
+                    expect_compiled(&compiled, drawn);
+                    return Ok(());
+                }
                 let holds = self.reader.pure(condition)?;
                 if self.pending.unset && constant(&holds, self.reader.slots)?.is_none() {
                     self.pending.unset = false;
@@ -667,7 +714,8 @@ impl<'a> Run<'_, 'a> {
                 }
                 for each in live(drawn) {
                     if let Some(step) = each.steps.last_mut() {
-                        step.expect = Some(both(step.expect.take(), holds.clone()));
+                        let earlier = step.expect.take().map(Expected::into_expression);
+                        step.expect = Some(Expected::Lowered(both(earlier, holds.clone())));
                     } else {
                         each.start = Some(both(each.start.take(), holds.clone()));
                     }
@@ -1041,6 +1089,10 @@ impl<'a> Run<'_, 'a> {
             );
         }
         for round in 0..times {
+            if self.reader.past_deadline() {
+                self.reader.unread.out_of_time = true;
+                return self.refuse("a run", "the time limit passed while it was read");
+            }
             let was = self
                 .reader
                 .hold(index.id, Expression::Const(Value::Int(round)));
@@ -1310,6 +1362,20 @@ impl<'a> Run<'_, 'a> {
                  step's `all { ... }`",
             );
         }
+        let reusable = asserted.is_empty() && !self.reader.reads_bound_name(expression);
+        if reusable
+            && let Some((_, choices)) = self
+                .stepped
+                .iter()
+                .find(|(stepped, _)| std::ptr::eq(*stepped, expression))
+        {
+            return Ok(Step {
+                choices: choices.clone(),
+                asserts: None,
+                expect: None,
+                refused: false,
+            });
+        }
         let mut asserts = Vec::with_capacity(asserted.len());
         for each in asserted {
             let Quint::App { arguments, .. } = each else {
@@ -1336,8 +1402,12 @@ impl<'a> Run<'_, 'a> {
                 .extend(picks(Some(self.number), self.actions.len(), path));
             self.actions.push(taken);
         }
+        let choices: Vec<usize> = (first..self.actions.len()).collect();
+        if reusable {
+            self.stepped.push((expression, choices.clone()));
+        }
         Ok(Step {
-            choices: (first..self.actions.len()).collect(),
+            choices,
             asserts: (!asserts.is_empty()).then(|| all_of(asserts)),
             expect: None,
             refused: false,
@@ -1510,6 +1580,7 @@ fn script<'a>(
         pending: Pending::default(),
         called: None,
         members: false,
+        stepped: Vec::new(),
     };
     let played = run.plans(&definition.expression, &mut Vec::new());
     if let Some(outer) = outer {
@@ -1595,6 +1666,7 @@ pub(crate) fn scripts<'a>(
     variables: &Variables<'_>,
 ) -> Result<(Vec<Script>, Vec<Pick>), Vec<Refusal>> {
     let played_runs = chosen(declarations, runs).inspect_err(|_| reader.unread.whole = true)?;
+    reader.remembers_calls = true;
     let mut played = Vec::with_capacity(played_runs.len());
     let mut picked = Vec::new();
     let mut refused = Vec::new();
@@ -1602,17 +1674,23 @@ pub(crate) fn scripts<'a>(
         if reader.left.runs.contains(&definition.name) {
             continue;
         }
+        if reader.past_deadline() {
+            reader.unread.out_of_time = true;
+            break;
+        }
         match script(reader, (definition, played.len()), init, variables) {
             Ok((script, picks)) => {
                 played.push(script);
                 picked.extend(picks);
             }
+            Err(_) if reader.unread.out_of_time => break,
             Err(refusal) => {
                 refused.push(refusal);
                 reader.unread.runs.push(definition.name.clone());
             }
         }
     }
+    reader.remembers_calls = false;
     if refused.is_empty() {
         Ok((played, picked))
     } else {
