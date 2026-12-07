@@ -141,7 +141,7 @@ impl<'a> Course<'a> {
                 &script.fields
             },
             starts: plan.starts.as_deref(),
-            start: plan.start.as_ref(),
+            start: plan.start.as_deref(),
             legs: plan
                 .steps
                 .iter()
@@ -160,8 +160,8 @@ impl<'a> Course<'a> {
                             }
                         })
                         .collect(),
-                    asserts: stage.asserts.as_ref(),
-                    expect: stage.expect.as_ref(),
+                    asserts: stage.asserts.as_deref(),
+                    expect: stage.expect.as_deref(),
                     refused: stage.refused,
                 })
                 .collect(),

@@ -24,6 +24,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 mod labels;
 
@@ -788,6 +789,7 @@ struct Compiled {
     reachable: Vec<String>,
     not_judged: Vec<String>,
     unread: Vec<Located>,
+    ran_out_of_time: bool,
 }
 
 fn compiled_once(
@@ -845,7 +847,7 @@ fn read_compiled(
         checks
             .iter()
             .zip(compiled)
-            .map(|(job, compiled)| read_one(job, compiled, places.get(&job.real)))
+            .map(|(job, compiled)| read_one(job, compiled, places.get(&job.real), None))
             .collect()
     };
     on_large_stack(stack_of_this_worker().unwrap_or(0), read).unwrap_or_else(|problem| {
@@ -863,6 +865,7 @@ fn read_one(
     job: &Job,
     compiled: Result<(String, Built), Problem>,
     found: Option<&Places>,
+    deadline: Option<Instant>,
 ) -> ReadCheck {
     let mut unplayed = match (&compiled, found) {
         (Ok((json, Built::ByQuint)), Some(found))
@@ -877,7 +880,12 @@ fn read_one(
         (Ok((_, Built::FromTypecheck(Some(runs)))), _) => runs.clone(),
         _ => job.check.runs.clone(),
     };
-    let read = read_check(job, compiled.map(|(json, _)| json), (&runs, &unplayed));
+    let read = read_check(
+        job,
+        compiled.map(|(json, _)| json),
+        (&runs, &unplayed),
+        deadline,
+    );
     (read, unplayed)
 }
 
@@ -885,13 +893,14 @@ fn read_check(
     job: &Job,
     compiled: Result<String, Problem>,
     (runs, unplayed): (&Runs, &[String]),
+    deadline: Option<Instant>,
 ) -> Result<Compiled, Vec<Located>> {
     let json = compiled.map_err(|problem| vec![Located::new(problem, None, None)])?;
     let (json, views) = without_labels(job, &json)?;
     let read = if runs_only(&job.check) {
-        earnest_quint::read_runs_in_part(&job.shown, &json, runs)
+        earnest_quint::read_runs_until(&job.shown, &json, runs, deadline)
     } else {
-        earnest_quint::read_viewed_in_part(&job.shown, &json, runs, &views)
+        earnest_quint::read_viewed_until(&job.shown, &json, runs, (&views, deadline))
     };
     let read = read.map_err(|found| at_marks(job, &views, found))?;
     let mut model = read.model;
@@ -907,6 +916,7 @@ fn read_check(
         reachable,
         not_judged: read.not_judged,
         unread: at_marks(job, &views, read.unread),
+        ran_out_of_time: read.out_of_time,
     })
 }
 
@@ -1181,7 +1191,7 @@ fn source_text_of(
 
 fn build_model_file(
     job: &Job,
-    read: Result<Compiled, Vec<Located>>,
+    (read, read_until): (Result<Compiled, Vec<Located>>, Option<Instant>),
     runs_not_played: Vec<String>,
     typechecked: Option<&Typechecked>,
     places: Option<&Places>,
@@ -1195,6 +1205,7 @@ fn build_model_file(
             reachable,
             not_judged,
             unread,
+            ran_out_of_time,
         }) => {
             let unread = placed_all(unread, places, job);
             let quint_names = places.map_or_else(Vec::new, |found| {
@@ -1229,6 +1240,8 @@ fn build_model_file(
                     not_judged,
                     unread,
                     quint: Some(as_asked(job)),
+                    read_until,
+                    ran_out_of_time,
                 }]),
             }
         }
@@ -1272,17 +1285,24 @@ fn prepare_single(
     job: &Job,
     typechecked: Option<&Typechecked>,
     places: Option<&Places>,
-    source_text: SourceText,
+    (source_text, read_until): (SourceText, Option<Instant>),
 ) -> ModelFile {
     let compiled = compile_single(job, typechecked, places);
     let (read, runs_not_played) = on_large_stack(stack_of_this_worker().unwrap_or(0), || {
-        read_one(job, compiled, places)
+        read_one(job, compiled, places, read_until)
     })
     .unwrap_or_else(|problem| {
         let refused = Problem::new(&job.shown, TOP_OF_FILE, READER, &problem.message);
         (Err(vec![Located::new(refused, None, None)]), Vec::new())
     });
-    build_model_file(job, read, runs_not_played, typechecked, places, source_text)
+    build_model_file(
+        job,
+        (read, read_until),
+        runs_not_played,
+        typechecked,
+        places,
+        source_text,
+    )
 }
 
 enum TypecheckState {
@@ -1436,7 +1456,7 @@ impl QuintPlan {
         for ((job, read), runs_not_played) in self.checks.iter().zip(read).zip(not_played) {
             files.push(build_model_file(
                 job,
-                read,
+                (read, None),
                 runs_not_played,
                 typechecked.get(&job.real),
                 self.places.get(&job.real),
@@ -1446,7 +1466,11 @@ impl QuintPlan {
         one_per_file(files)
     }
 
-    pub(crate) fn run_streaming<R, F>(self, jobs: usize, work: F) -> (Vec<ModelFile>, Vec<R>)
+    pub(crate) fn run_streaming<R, F>(
+        self,
+        (jobs, time_limit): (usize, Option<Duration>),
+        work: F,
+    ) -> (Vec<ModelFile>, Vec<R>)
     where
         R: Send,
         F: Fn(ModelFile, &Helpers) -> R + Sync,
@@ -1483,16 +1507,21 @@ impl QuintPlan {
         let results = run_each(&self.checks, jobs, |job, helpers| {
             let places = self.places.get(&job.real);
             let needs_typecheck = places.is_some_and(|found| builds(found, job));
+            let read_until = time_limit.and_then(|limit| Instant::now().checked_add(limit));
             let prepare = || {
                 if needs_typecheck && let Some(cache) = typechecks.get(&job.real) {
                     let loaded = cache.acquire();
-                    let built =
-                        prepare_single(job, loaded.as_ref().as_ref(), places, SourceText::Compact);
+                    let built = prepare_single(
+                        job,
+                        loaded.as_ref().as_ref(),
+                        places,
+                        (SourceText::Compact, read_until),
+                    );
                     drop(loaded);
                     cache.release();
                     built
                 } else {
-                    prepare_single(job, None, places, SourceText::Compact)
+                    prepare_single(job, None, places, (SourceText::Compact, read_until))
                 }
             };
             let file = match self.later.get(&job.real) {
@@ -1915,7 +1944,7 @@ mod tests {
                 let plan = QuintPlan::plan(&listed, 1, selection);
                 let planned = plan.checks.len();
                 let prepared = AtomicUsize::new(0);
-                let (problems, built) = plan.run_streaming(1, |file, _| {
+                let (problems, built) = plan.run_streaming((1, None), |file, _| {
                     prepared.fetch_add(1, Ordering::Relaxed);
                     file.models()
                         .iter()
@@ -2048,7 +2077,7 @@ mod tests {
             .listed;
         let mut plan = QuintPlan::plan_keeping(&listed, 1, selection, Some(unchanged));
         let (kept, fresh) = plan.take_kept();
-        let (_, built) = plan.run_streaming(1, |file, _| file.declared);
+        let (_, built) = plan.run_streaming((1, None), |file, _| file.declared);
         let fresh_files = fresh.len();
         for each in fresh {
             let outcomes = each

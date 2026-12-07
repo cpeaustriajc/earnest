@@ -9,7 +9,8 @@ use crate::print::{
 use crate::quint::{QuintPlan, Selection, SourceText};
 use crate::reading::{Content, Declared, ModelFile, load};
 use crate::run::{
-    Bounds, Checked, Expecting, Graphs, Search, Stops, checked, explore_expecting, explore_one,
+    Bounds, Checked, Expecting, Graphs, Search, Stops, bounds_left, checked, explore_expecting,
+    explore_one, stopped_within,
 };
 use crate::select::{Target, select_with_removed};
 use crate::unchanged::{Fresh, Outcome, Serving, Unchanged};
@@ -296,7 +297,9 @@ fn check_streamed_one(
             reachable: &readable.reachable,
             stops: Stops::Early,
         };
-        let ran = explore_one(&expecting, bounds, Graphs::Dropped, helpers);
+        let searched = bounds_left(bounds, readable.read_until);
+        let mut ran = explore_one(&expecting, searched, Graphs::Dropped, helpers);
+        stopped_within(&mut ran.outcome, bounds.time_limit, readable);
         match checked(readable, &ran) {
             Ok(fresh) => {
                 keep_one(cache, cache_lock, &key, &file.path, &fresh);
@@ -379,16 +382,17 @@ fn streamed_quint(
     let (kept, fresh) = quint_plan.take_kept();
     let cache = Cache::under(Path::new(HERE));
     let cache_lock = Mutex::new(());
-    let (quint_problems, mut streamed) = quint_plan.run_streaming(bounds.jobs, |file, helpers| {
-        check_streamed_one(
-            file,
-            arguments,
-            bounds,
-            domains,
-            (&cache, &cache_lock),
-            helpers,
-        )
-    });
+    let (quint_problems, mut streamed) =
+        quint_plan.run_streaming((bounds.jobs, bounds.time_limit), |file, helpers| {
+            check_streamed_one(
+                file,
+                arguments,
+                bounds,
+                domains,
+                (&cache, &cache_lock),
+                helpers,
+            )
+        });
     for each in fresh {
         keep_fresh(&unchanged, each, &streamed);
     }

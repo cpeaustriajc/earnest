@@ -38,7 +38,7 @@ earnest confirm --quint specs/
 | `--rule <id>` | all | `verify`, `chart`, `report` | Check only this rule, rule about runs, or witness, in each result that lists it (requires `--model` when two models share the id; the setups of one model do not count as other models) |
 | `--json` | off | `verify` | Print results as JSON instead of text |
 | `--max-states <n>` | `5000000` | `verify`, `chart`, `report`, `confirm` | Stop a model after this many distinct states; every counted state has its rules judged |
-| `--time-limit <seconds>` | none | `verify`, `chart`, `report`, `confirm` | Stop a model after this long, including inside a single state if an action or rule runs too long |
+| `--time-limit <seconds>` | none | `verify`, `chart`, `report`, `confirm` | Stop a model after this long, including inside a single state if an action or rule runs too long. In `verify`, a Quint check counts from when earnest starts to read it: a check still reading its runs at the limit stops there, leaves the rest of its runs unplayed and is `unfinished` |
 | `--jobs <n>` | all cores | `verify`, `chart`, `report`, `confirm` | Total worker threads for the run |
 | `--no-cache` | off | `verify` | Recheck every matched model even when unchanged; cached results for unchecked models stay stored |
 | `--allow-empty` | off | `verify` | Exit `0` when no model is checked |

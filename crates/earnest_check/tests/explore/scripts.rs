@@ -4,6 +4,7 @@ use earnest_ir::{
     Code, Expression, Field, Math, Model, Operator, Order, Plan, Script, Stage, Witness,
 };
 use earnest_value::{Domain, Value};
+use std::sync::Arc;
 
 const UP: usize = 0;
 const JUMP: usize = 1;
@@ -40,7 +41,7 @@ fn stage(choices: &[usize]) -> Stage {
 
 fn expecting(choices: &[usize], expect: Expression) -> Stage {
     Stage {
-        expect: Some(Code::new(expect)),
+        expect: Some(Arc::new(Code::new(expect))),
         ..stage(choices)
     }
 }
@@ -272,9 +273,9 @@ fn every_plan_must_hold() {
 fn an_assertion_a_start_condition_and_a_run_that_must_not_finish_each_say_so() {
     let (sketch, number) = ladder(&[0]);
     let mut asserted = stage(&[UP]);
-    asserted.asserts = Some(Code::new(is(&number, 1)));
+    asserted.asserts = Some(Arc::new(Code::new(is(&number, 1))));
     let mut started = plan(vec![stage(&[UP])]);
-    started.start = Some(Code::new(is(&number, 1)));
+    started.start = Some(Arc::new(Code::new(is(&number, 1))));
     let mut through = plan(vec![stage(&[UP])]);
     through.must_not_finish = true;
     let mut false_run = plan(Vec::new());

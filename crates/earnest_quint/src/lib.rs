@@ -36,6 +36,7 @@ use earnest_diagnostics::{Place, Problem};
 use earnest_ir::{Code, Expression, Frame, Model};
 use earnest_value::{Notation, Quint, Value};
 use serde::Deserialize;
+use std::time::Instant;
 
 pub use setup::{Setup, TypecheckParts, Typechecked};
 pub use view::{Labelled, Views, split_views};
@@ -214,6 +215,10 @@ pub struct ReadInPart {
     /// Each construct refused, once, as [`read_located`] gives it. Empty when everything was
     /// read; then `not_judged` is empty too.
     pub unread: Vec<Located>,
+    /// Whether the deadline of [`read_runs_until`] or [`read_viewed_until`] passed before every
+    /// run was read. The runs not read are left out of the model and named nowhere, so the
+    /// caller must not report the model as passing.
+    pub out_of_time: bool,
 }
 
 /// Reads the compiled Quint module in `source` as [`read_viewed`] does, but keeps what it can
@@ -232,12 +237,27 @@ pub fn read_viewed_in_part(
     runs: &Runs,
     views: &Views,
 ) -> Result<ReadInPart, Vec<Located>> {
+    read_viewed_until(path, source, runs, (views, None))
+}
+
+/// Reads as [`read_viewed_in_part`] does, and stops reading runs at `deadline`: the runs it did
+/// not read by then are left out, and [`ReadInPart::out_of_time`] says so.
+///
+/// # Errors
+///
+/// The problems of [`read_viewed_in_part`].
+pub fn read_viewed_until(
+    path: &str,
+    source: &str,
+    runs: &Runs,
+    (views, deadline): (&Views, Option<Instant>),
+) -> Result<ReadInPart, Vec<Located>> {
     read_in_part(
         path,
         source,
         runs,
         (model::Wanted::Search, views),
-        Written::ByFrontEnd,
+        (Written::ByFrontEnd, deadline),
     )
 }
 
@@ -252,12 +272,27 @@ pub fn read_runs_in_part(
     source: &str,
     runs: &Runs,
 ) -> Result<ReadInPart, Vec<Located>> {
+    read_runs_until(path, source, runs, None)
+}
+
+/// Reads as [`read_runs_in_part`] does, and stops reading runs at `deadline`: the runs it did
+/// not read by then are left out, and [`ReadInPart::out_of_time`] says so.
+///
+/// # Errors
+///
+/// The problems of [`read_runs_in_part`].
+pub fn read_runs_until(
+    path: &str,
+    source: &str,
+    runs: &Runs,
+    deadline: Option<Instant>,
+) -> Result<ReadInPart, Vec<Located>> {
     read_in_part(
         path,
         source,
         runs,
         (model::Wanted::Runs, &Views::default()),
-        Written::ByFrontEnd,
+        (Written::ByFrontEnd, deadline),
     )
 }
 
@@ -318,7 +353,7 @@ fn read_wanted(
     wanted: (model::Wanted, &Views),
     written: Written,
 ) -> Result<Model, Vec<Located>> {
-    let read = read_in_part(path, source, runs, wanted, written)?;
+    let read = read_in_part(path, source, runs, wanted, (written, None))?;
     if read.unread.is_empty() {
         Ok(read.model)
     } else {
@@ -344,7 +379,7 @@ fn read_in_part(
     source: &str,
     runs: &Runs,
     wanted: (model::Wanted, &Views),
-    written: Written,
+    (written, deadline): (Written, Option<Instant>),
 ) -> Result<ReadInPart, Vec<Located>> {
     let exact = json::exact(source);
     if written == Written::ByHand
@@ -383,12 +418,13 @@ fn read_in_part(
             None,
         )]
     })?;
-    let read =
-        model::model(path, &compiled, runs, wanted).map_err(|refused| located(path, refused))?;
+    let read = model::model(path, &compiled, runs, wanted, deadline)
+        .map_err(|refused| located(path, refused))?;
     Ok(ReadInPart {
         model: read.model,
         not_judged: read.not_judged,
         unread: located(path, read.refused),
+        out_of_time: read.out_of_time,
     })
 }
 

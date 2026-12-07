@@ -273,6 +273,34 @@ A temporal property that earnest checks in parts, `P`, `P#2`, …, is met when a
 
 A met expectation prints one line, `broken  nonNegative  (expected)`, with no path under it. The path is in the JSON and in `earnest report`. One that is not met prints `holds  nonNegative  a counterexample was expected`. In the JSON both keep their verdict and add `"expected": "broken"`; see [the JSON output](/reference/output/#json-output).
 
+### A counterexample in a named state
+
+`/// @check broken` is met by any counterexample. When a rule can break in more than one way, mark `BugState implies Rule` instead of `Rule`: it breaks only in a state where `BugState` is true and `Rule` is false. In this tank, `drain` and `leak` can each take the level below zero, and `drained` is true just after a drain:
+
+```quint title="specs/tank.qnt"
+/// @check
+module tank {
+  var level: int
+  var drained: bool
+
+  action init = all { level' = 1, drained' = false }
+  action drain = all { level > 0, level' = level - 2, drained' = true }
+  action leak = all { level > -1, level' = level - 1, drained' = false }
+  action step = any { drain, leak }
+
+  /// @check broken
+  /// A drain takes the level below zero.
+  val drainKeepsLevel = drained implies level >= 0
+}
+```
+
+```text
+pass        tank  4 states  0 ms  1 rule, 0 runs  (every expected counterexample was found)
+  broken  drainKeepsLevel  (expected)
+```
+
+When a fix makes `drain` set the level to 0, `drainKeepsLevel` holds and the check fails with `holds  drainKeepsLevel  a counterexample was expected`. A plain `/// @check broken` on `level >= 0` would still pass, because `leak` still breaks it. To start from the state before the bug, name another start in the mark, as in `/// @check broken init = bugStart, drainKeepsLevel` (see [Another start or step](#another-start-or-step)).
+
 ### Stopping once every counterexample is found
 
 When every property the check judges is marked `broken` or `reachable` and is an invariant, or a temporal property that earnest reads as one (`always(P)`, or such parts of an `and`), the search stops at the end of the level in which it finds the last of them broken or reached. A state marked `reachable` counts as a counterexample here: it is the counterexample of "no state makes it true". A property in parts stops the search only once every part is broken. The model is `pass`, its count is the states found so far, and the result line ends with `(every expected counterexample was found)`. The search goes breadth first and stops only at the end of a level, so each counterexample is a shortest one, as in a full search. Runs need no search and are played as usual.
