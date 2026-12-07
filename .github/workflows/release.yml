@@ -26,7 +26,7 @@ env:
 jobs:
   versions:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
@@ -62,27 +62,48 @@ jobs:
       - name: Check that every crate and package is on its registry already
         if: steps.version.outputs.publish == 'true'
         run: |
+          set -o pipefail
           missing=""
-          crates=$(cargo metadata --format-version 1 --no-deps --locked |
-            jq -r '.packages[] | select(.publish != []) | .name')
+          unanswered=""
+          status_of() {
+            curl -s -o /dev/null -w '%{http_code}' --retry 2 --retry-all-errors --connect-timeout 5 --max-time 10 \
+              -A "earnest-release-check" "$1"
+          }
+          judge() {
+            case "$2" in
+              200) ;;
+              404) missing="$missing $1" ;;
+              *) unanswered="$unanswered $1 (HTTP $2)" ;;
+            esac
+          }
+          metadata=$(cargo metadata --format-version 1 --no-deps --locked)
+          crates=$(jq -r '.packages[] | select(.publish != []) | .name' <<< "$metadata")
+          if [ -z "$crates" ]; then
+            echo "cargo metadata listed no crate to publish"
+            exit 1
+          fi
           for crate in $crates; do
-            status=$(curl -s -o /dev/null -w '%{http_code}' -A "earnest-release-check" \
-              "https://crates.io/api/v1/crates/$crate")
-            [ "$status" = 200 ] || missing="$missing crate:$crate"
+            judge "crate:$crate" "$(status_of "https://crates.io/api/v1/crates/$crate")"
           done
           packages=$(jq -r .name packages/cli/package.json packages/model/package.json \
             packages/xstate/package.json packages/cli/platforms/*/package.json)
           for package in $packages; do
-            status=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$package")
-            [ "$status" = 200 ] || missing="$missing npm:$package"
+            judge "npm:$package" "$(status_of "https://registry.npmjs.org/$package")"
           done
+          if [ -n "$unanswered" ]; then
+            echo "the registry did not answer for:$unanswered"
+            echo "Re-run this workflow run once the registry answers."
+            exit 1
+          fi
           if [ -n "$missing" ]; then
             echo "not on its registry yet:$missing"
             echo "Trusted publishing can't create a crate or package. Publish its first version by hand"
             echo "and set its trusted publisher, as CONTRIBUTING.md says under"
-            echo "'The first release of a crate or package', then push the tag again."
+            echo "'The first release of a crate or package', then re-run this workflow run."
             exit 1
           fi
+          echo "Every crate and package exists on its registry. This step can't see trusted publishers:"
+          echo "a crate published by hand needs step 4 of 'The first release of a crate or package'."
 
   build:
     needs: versions
