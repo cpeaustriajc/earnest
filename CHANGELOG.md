@@ -2,6 +2,15 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.4.0-nightly - 2026-12-07
+
+### Changed
+- Fail a check with no start state, read repeated runs once, and stop reading runs at the time limit ([#192](https://github.com/cpeaustriajc/earnest/issues/192)) ([#193](https://github.com/cpeaustriajc/earnest/issues/193))
+- Keep SUBSET, [S -> T], records, \X, Seq and STRING lazy as TLC does (#178, slice 4c part 2) ([#191](https://github.com/cpeaustriajc/earnest/issues/191))
+- Wrap long values as TLC's Values.ppr does (#178, slice 4b) ([#190](https://github.com/cpeaustriajc/earnest/issues/190))
+- Evaluate a TLA+ spec's assumptions as TLC does (#178, slice 4c part 1) ([#189](https://github.com/cpeaustriajc/earnest/issues/189))
+- Announce the breaking renames of 0.4.0 in the docs and the release notes ([#188](https://github.com/cpeaustriajc/earnest/issues/188))
+
 ## v0.4.0-nightly - 2026-12-06
 
 ### Changed
