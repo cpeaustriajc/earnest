@@ -59,6 +59,30 @@ jobs:
           if [ "$EVENT" = push ] || [ "$PUBLISH_INPUT" = true ]; then publish=true; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - name: Check that every crate and package is on its registry already
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          missing=""
+          crates=$(cargo metadata --format-version 1 --no-deps --locked |
+            jq -r '.packages[] | select(.publish != []) | .name')
+          for crate in $crates; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A "earnest-release-check" \
+              "https://crates.io/api/v1/crates/$crate")
+            [ "$status" = 200 ] || missing="$missing crate:$crate"
+          done
+          packages=$(jq -r .name packages/cli/package.json packages/model/package.json \
+            packages/xstate/package.json packages/cli/platforms/*/package.json)
+          for package in $packages; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$package")
+            [ "$status" = 200 ] || missing="$missing npm:$package"
+          done
+          if [ -n "$missing" ]; then
+            echo "not on its registry yet:$missing"
+            echo "Trusted publishing can't create a crate or package. Publish its first version by hand"
+            echo "and set its trusted publisher, as CONTRIBUTING.md says under"
+            echo "'The first release of a crate or package', then push the tag again."
+            exit 1
+          fi
 
   build:
     needs: versions
