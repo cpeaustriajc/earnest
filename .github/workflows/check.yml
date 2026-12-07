@@ -223,7 +223,7 @@ jobs:
         id: tree
         run: |
           set -euo pipefail
-          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).claude')
+          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).agents')
           test -n "$tree"
           echo "hash=$(printf '%s' "$tree" | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
@@ -309,7 +309,7 @@ jobs:
         id: tree
         run: |
           set -euo pipefail
-          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).claude')
+          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).agents')
           test -n "$tree"
           echo "hash=$(printf '%s' "$tree" | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
@@ -412,7 +412,7 @@ jobs:
         id: tree
         run: |
           set -euo pipefail
-          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).claude')
+          tree=$(git ls-files -s -- . ':(exclude).github' ':(exclude).agents')
           test -n "$tree"
           echo "hash=$(printf '%s' "$tree" | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6

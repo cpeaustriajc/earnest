@@ -369,7 +369,7 @@ What does not fit today:
      needs a `MapOperator::Must` or `Operator::Unwrap` around it.
 
    These are new `Expression`/`Operator` variants on the general evaluator path only. The rules in
-   `.claude/rules/speed/evaluator.md` say new forms start on the general path, so the packed
+   `.agents/rules/speed/evaluator.md` say new forms start on the general path, so the packed
    paths and the instruction budgets do not move.
 5. Unfolding a monolithic `step` can multiply: `all { any{a,b}, any{c,d} }` gives 4 actions.
    Quint models are almost always `any { nondet ... A(x), B(y) }`, so this is small. Put a limit
@@ -386,7 +386,7 @@ the search.**
 
 Earnest's search is built around `Action`/`Move`/`Code` and packed rows. Putting a trait such
 as `fn successors(&self, state) -> Vec<(label, state)>` under `explore.rs`/`expand.rs` touches
-the hottest code in the repository, where `.claude/rules/speed/search.md` puts a budget on
+the hottest code in the repository, where `.agents/rules/speed/search.md` puts a budget on
 every change. `eventually.rs` and `witness.rs` read `Model.runs` and `Code` directly, so they
 would need the same abstraction. A faithful evaluator (dynamic `oneOf`, any shape) fits more
 models, but it is a second evaluator to keep in step with `earnest_ir::eval`, and the TLA+
@@ -844,7 +844,7 @@ and names the construct and the definition it is in.
 
 ### After merging slices 2 and 5 (the orchestrator's review)
 
-- Merged `claude/lucid-brown-f5xvr8` at `7773aea` (a merge, no rebase). Conflicts: `scan.rs`
+- Merged `lucid-brown-f5xvr8` at `7773aea` (a merge, no rebase). Conflicts: `scan.rs`
   (the head's meaning kept: its read types and message for `var`, its `data_builtin`/`not_read`
   test, `Typedef` no longer refused; with `.within(name)` and `.at(*id)` added), `main.rs` of the
   behavior tests, this README and the changelog (both sides kept).
@@ -1802,7 +1802,7 @@ definition that `--temporal` does not list is ignored, as an unused `val` is.
     `an_operator_the_reader_does_not_take_is_refused_with_the_definition_it_is_in` and
     `a_powerset_of_a_set_from_the_state_is_refused`.
 
-  `tests_kept.py --base origin/claude/lucid-brown-f5xvr8` reports the changed lines of the
+  `tests_kept.py --base origin/lucid-brown-f5xvr8` reports the changed lines of the
   first one; the owner overrides that at the merge.
 
 ### The operator table's source
@@ -2298,7 +2298,7 @@ On the tree merged with the integration head `ae5da5f` (slices 2, 5 and 7):
 - `just same-answers origin/main`: the three sweeps `0 differences`; `every model file: 392 runs,
   64 differences`, all in `tasks/conformance/runs/` (`cart`, `cart_broken`, `clock` and the
   others the integration branch brought), which is not on `origin/main`. `just same-answers
-  origin/claude/lucid-brown-f5xvr8` (the head merged): every sweep and `every model file: 392
+  origin/lucid-brown-f5xvr8` (the head merged): every sweep and `every model file: 392
   runs, 0 differences`.
 - `tests_kept.py --base origin/main`: `tests kept: 1563 tests, 4567 assertions (base: 1304, 3798)`.
 
@@ -3769,7 +3769,7 @@ On the tree merged with the integration head `641c099`:
 - `just benchmark`: every budget `met` (grid_10m 4 workers 0.624 s, 1 worker 2.029 s, 192.2 MiB).
 - `just same-answers origin/main`: the three sweeps `0 differences`; `every model file: 392
   runs, 64 differences`, all in `tasks/conformance/runs/`, which `origin/main` does not have, as
-  in the earlier slices. Against `origin/claude/lucid-brown-f5xvr8`: `392 runs, 0 differences`.
+  in the earlier slices. Against `origin/lucid-brown-f5xvr8`: `392 runs, 0 differences`.
 - `tests_kept.py --base origin/main`: `tests kept: 1653 tests, 4795 assertions (base: 1304,
   3798)`.
 - `earnest confirm --tlc` (Apalache 0.62.4's jar): `same` for `TwoInstances` (4 states) and
@@ -4479,7 +4479,7 @@ Proof, on the tree merged with the integration head `6362d76` (#71):
   warnings. `just lint-library`: no warnings.
 - `cargo test --locked` (after `bun install --frozen-lockfile`): 2149 passed, 0 failed.
 - `just docs`: `[build] 18 page(s) built`, `[build] Complete!`.
-- `just same-answers origin/claude/lucid-brown-f5xvr8`: the three sweeps `0 differences`, `every
+- `just same-answers origin/lucid-brown-f5xvr8`: the three sweeps `0 differences`, `every
   model file: 392 runs, 0 differences`.
 - `just same-answers origin/main`: the three sweeps `0 differences`; `every model file: 392
   runs, 64 differences`, all in `tasks/conformance/runs/cart.model.ts`, `cart_broken.model.ts`
@@ -4574,14 +4574,14 @@ put in as Quint 0.33.1 gives it, and appends a `// marked:` line to the `.qnt` s
 the change; `quint_marks`, `quint_setups`, `quint_imports`, `quint_first` and `quint_confirm` read
 fixtures recorded from the marked files themselves.
 
-Proof, on the tree merged with `claude/lucid-brown-f5xvr8` (`6362d76`) and
-`claude/feedback-confirm-quint` (`6a4d280`):
+Proof, on the tree merged with `lucid-brown-f5xvr8` (`6362d76`) and
+`feedback-confirm-quint` (`6a4d280`):
 
 - `cargo fmt --check`: exit 0. `cargo clippy --all-targets --locked -- -D warnings`: no
   warnings. `just lint-library`: no warnings.
 - `cargo test --locked` (after `bun install --frozen-lockfile`): 2169 passed, 0 failed.
 - `just docs`: `[build] 18 page(s) built`, `[build] Complete!`.
-- `just same-answers origin/claude/lucid-brown-f5xvr8`: the three sweeps `0 differences`,
+- `just same-answers origin/lucid-brown-f5xvr8`: the three sweeps `0 differences`,
   `every model file: 392 runs, 0 differences`.
 
 ## Names in a module's doc, any doc line, and what a check sees (#72, after the review): report
@@ -4632,7 +4632,7 @@ taken from Quint's output). No shape was made `unreadable` by the checker itself
 
 ### Following the migration message [ran]
 
-Each folder as on `claude/lucid-brown-f5xvr8` (`7080544`) with its checks file, checked by that
+Each folder as on `lucid-brown-f5xvr8` (`7080544`) with its checks file, checked by that
 build, against the folder with the message followed, checked by this one, both with Quint 0.33.1
 (`compare.py`: status, states, each rule's verdict and path):
 
@@ -4670,13 +4670,13 @@ from Quint 0.33.1 for the very text it is given, or fails: the `with_marks` and 
 helpers that added modules and ids with no source-map entry are gone. The marked samples are in
 `tasks/quint/checks/` with their recorded parses.
 
-### Proof, on the tree merged with `claude/lucid-brown-f5xvr8` (`7080544`) [ran]
+### Proof, on the tree merged with `lucid-brown-f5xvr8` (`7080544`) [ran]
 
 - `cargo fmt --check`: exit 0. `cargo clippy --all-targets --locked -- -D warnings`: no warnings.
   `just lint-library`: no warnings.
 - `cargo test --locked`: 2187 passed, 0 failed.
 - `just docs`: `Complete!`.
-- `just same-answers origin/claude/lucid-brown-f5xvr8`: the three sweeps `0 differences`, `every
+- `just same-answers origin/lucid-brown-f5xvr8`: the three sweeps `0 differences`, `every
   model file: 392 runs, 0 differences`.
 
 ### One walk over the imports (after merging `1757e8f`) [ran]
@@ -4691,7 +4691,7 @@ plays, for the note and for what a compiled module plays, keep each way the modu
 (`export Spec.specTest`) among them, whose marked sample plays `specTest` alone and passes with
 Quint 0.33.1.
 
-Proof on the tree merged with `claude/lucid-brown-f5xvr8` (`1757e8f`): `cargo fmt --check` exit 0;
+Proof on the tree merged with `lucid-brown-f5xvr8` (`1757e8f`): `cargo fmt --check` exit 0;
 clippy `-D warnings` and `just lint-library` clean; `cargo test --locked` 2189 passed, 0 failed;
 `just docs` `Complete!`; `just same-answers` the three sweeps and `every model file: 392 runs`, 0
 differences. The comparison of every folder with `1757e8f`'s build on its checks file gives the
@@ -4699,7 +4699,7 @@ same differences as above and nothing else; `confirm --quint` gives the same lin
 
 ## The second review (#72): report [ran]
 
-The six tests of `quint_review.rs` from `claude/feedback-marked-checks-review-2` (`b3f42cc`) pass,
+The six tests of `quint_review.rs` from `feedback-marked-checks-review-2` (`b3f42cc`) pass,
 by the decisions given:
 
 1. A name list goes on over the next doc line when its line ends with a comma (`Comma` judges
@@ -4731,14 +4731,14 @@ samples, `quint_second/runs_not_played` `Plays` (now built, plays `S::upTest` an
 `confirm --quint`: `importedtests` `Plain` `same` (fail), `importedrun` `Plain` `same` (pass),
 `Plays` `same` (pass).
 
-Proof on the tree merged with `claude/lucid-brown-f5xvr8` (`844238e`): `cargo fmt --check` exit 0;
+Proof on the tree merged with `lucid-brown-f5xvr8` (`844238e`): `cargo fmt --check` exit 0;
 clippy `-D warnings` and `just lint-library` clean; `cargo test --locked` 2196 passed, 0 failed;
 `just docs` `Complete!`; `just same-answers` the three sweeps and `every model file: 392 runs`, 0
 differences.
 
 ## The third review (#72): report [ran]
 
-The seven tests of `quint_review.rs` from `claude/feedback-marked-checks-review-3` (`35bb1cf`)
+The seven tests of `quint_review.rs` from `feedback-marked-checks-review-3` (`35bb1cf`)
 pass, and so do four built-against-compiled tests, which run each set with the typecheck (built)
 and without it (compiled, from fixtures of `quint compile` 0.33.1) and compare states, every
 property's verdict and path:
@@ -4774,12 +4774,12 @@ compile); `marked/blank` is reported at line 7. Still `unfinished`: 2, `OneName`
 each with its cause. `confirm --quint`: `same` on `sumtype`, `typesmodule`, `specassume`,
 `spechelper`, `falseassume`, `barecomma`, `twosetups` `Named`; `cannot` on `Whole`.
 
-Proof on the tree merged with `claude/lucid-brown-f5xvr8` (`8fe5534`): `cargo fmt --check` exit 0;
+Proof on the tree merged with `lucid-brown-f5xvr8` (`8fe5534`): `cargo fmt --check` exit 0;
 clippy `-D warnings` and `just lint-library` clean; `cargo test --locked` 2216 passed, 0 failed;
 `just docs` `Complete!`; `just same-answers` the three sweeps and `every model file: 392 runs`, 0
 differences.
 
-After merging `claude/lucid-brown-f5xvr8` at `4b9d3a0` (the fifth pass's first fix, in
+After merging `lucid-brown-f5xvr8` at `4b9d3a0` (the fifth pass's first fix, in
 `eventually.rs`; its test reads compiled JSON, so nothing to move): `cargo fmt --check`, clippy,
 `just lint-library` clean; `cargo test --locked` 2217 passed, 0 failed; `just docs` `Complete!`;
 `just same-answers` 0 differences. The real-Quint runs above were made at `17b1c8a`, before it.
@@ -5617,7 +5617,7 @@ type-application resolver leaves them: it reads the table (`id`, `importedFrom`,
 and, for a `const`, whether its annotation is an operator type.
 
 `Parsed::typecheck` (`src/inference.rs`, one entry after merging the two wirings built on
-`claude/qnt-effects` and `claude/qnt-types`) is the whole of what `quint typecheck --out` writes:
+`qnt-effects` and `qnt-types`) is the whole of what `quint typecheck --out` writes:
 `stage`, `warnings`, `modules`, `table`, `types`, `effects`, `errors`. It runs the type pass of #87
 (`types_of`): the table's type applications resolved once, then
 each module's declarations, then type inference; then the effect passes on the resolved modules,
@@ -5763,7 +5763,7 @@ Quint's printing.
 gives the whole of what `quint compile --target json --main M --init i --step s [--invariant p]
 [--temporal t]` writes to stdout, ids and key order included, `types` and `effects` with them,
 or Quint's first error. It starts from `Parsed::typecheck()` (slice 3, merged from
-`claude/qnt-effects` at `acb383b`): a file the type, effect or mode passes refuse is refused with
+`qnt-effects` at `acb383b`): a file the type, effect or mode passes refuse is refused with
 that error, and the modules flattened are those the one resolver of type applications
 (`src/inference/application.rs`) rewrote. Until that merge the crate had a resolver of its own
 (`src/applications.rs`); it is gone, and the wired analyzer's is the one that stayed.
@@ -5865,7 +5865,7 @@ tasks/quint/syntax/record_compile.sh crates/earnest_quint_syntax/tests/quint cra
 
 | Corpus | Checks | Equal | Notes |
 | --- | --- | --- | --- |
-| Every check earnest compiles under `tasks/` (`checks.txt`), on the tree merged with `claude/lucid-brown-f5xvr8` at `29b9446` | 256 | 246 | 10 refused by both with Quint's code and message: 4 `init` not found, 2 `Internal error while flattening`, 2 `QNT203` (`quintrefuses/refused.qnt`), 2 `QNT000` type errors (`typed/illtyped.qnt`) |
+| Every check earnest compiles under `tasks/` (`checks.txt`), on the tree merged with `lucid-brown-f5xvr8` at `29b9446` | 256 | 246 | 10 refused by both with Quint's code and message: 4 `init` not found, 2 `Internal error while flattening`, 2 `QNT203` (`quintrefuses/refused.qnt`), 2 `QNT000` type errors (`typed/illtyped.qnt`) |
 | The 17 shapes, every name tried; every module of `tasks/quint/imports/` and of the samples; what a check adds (`extra_checks.txt`) | 283 | 69 | 214 refused by both, each with Quint's code and message: names a shape does not see (`QNT404`), modules with no `init`, the two flattener crashes, `QNT202` (`two_routes.qnt`) |
 | The reader, on each of the 315 equal | 315 | 315 | 263 searched, 52 unreadable; at `b95c0e7`, given Quint's recording too, the same outcome on all 315 |
 | Quint's repository at `v0.33.1`, in the container only: each module with `action init` and `action step` (`corpus_checks.py`), `--main M` | 108 modules in 93 of the 196 files | 106, `types` and `effects` included | 2 refused by both with Quint's message: `adr006before.qnt` (a syntax error, `QNT000`) and `two_phase_commit_modules.qnt` (`Internal error while flattening`) |

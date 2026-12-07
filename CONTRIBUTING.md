@@ -129,7 +129,7 @@ GitHub turns off a scheduled workflow after 60 days with no activity in its repo
 
 ## Benchmarks and speed changes
 
-Read [`tasks/benchmark/TRIED.md`](tasks/benchmark/TRIED.md) before changing search or evaluator performance. Speed budgets live in [`tasks/benchmark/README.md`](tasks/benchmark/README.md) and instruction budgets in `tasks/benchmark/instructions.txt`.
+Read [`tasks/benchmark/TRIED.md`](tasks/benchmark/TRIED.md) and the scoped rules under `.agents/rules/speed/` before changing search or evaluator performance. Speed budgets live in [`tasks/benchmark/README.md`](tasks/benchmark/README.md) and instruction budgets in `tasks/benchmark/instructions.txt`.
 
 ```sh
 just benchmark           # time release earnest verify on benchmark models
@@ -141,4 +141,4 @@ Only keep a performance change when `just same-answers` agrees and budgets pass.
 
 ## Writing documentation
 
-See [`contributing/docs-writing.md`](contributing/docs-writing.md) for where each kind of documentation lives, prose rules, and agent-readable Markdown conventions. When editing docs with a coding agent, use the [`write-docs`](.claude/skills/write-docs/SKILL.md) skill.
+See [`contributing/docs-writing.md`](contributing/docs-writing.md) for where each kind of documentation lives, prose rules, and agent-readable Markdown conventions. When editing docs with a coding agent, use the [`write-docs`](.agents/skills/write-docs/SKILL.md) skill.

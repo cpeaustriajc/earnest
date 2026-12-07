@@ -126,10 +126,9 @@ const LEFT_OUT_IN_ANY_FOLDER: [&str; 5] = [
     "__pycache__",
     "_apalache-out",
 ];
-const LEFT_OUT_AT_ROOT: [&str; 6] = [
+const LEFT_OUT_AT_ROOT: [&str; 5] = [
     "target",
     "mutants.out",
-    ".claude/worktrees",
     "apps/docs/dist",
     "apps/docs/.astro",
     "apps/docs/.cloudflare",

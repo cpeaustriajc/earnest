@@ -55,7 +55,6 @@ check:
     done
 
     [ "$failed" -eq 0 ] || exit 1
-    [ ! -f .claude/hooks/stop_check.sh ] || bash .claude/hooks/stop_check.sh --record
 
 format:
     cargo fmt --check
@@ -131,6 +130,9 @@ _docs-build:
 docs:
     bun install --frozen-lockfile
     just _docs-build
+
+docs-dev:
+    ASTRO_TELEMETRY_DISABLED=1 bun run --cwd apps/docs dev --port 4321
 
 test:
     cargo test --locked

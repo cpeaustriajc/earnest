@@ -2154,7 +2154,7 @@ over tuples disagrees with `quint run`, and was not followed further.
 
 ### Settled after the pass
 
-Fixed on `claude/quint-fixes-2` (#70), merged with the integration branch and the pass's final
+Fixed on `quint-fixes-2` (#70), merged with the integration branch and the pass's final
 write-up. The eight tests pass with no assertion changed. TLC is the `v1.8.0` release's
 `tla2tools.jar` (`TLC2 Version 2026.11.26.020825`); every test of `cargo test --locked -p
 earnest_break_it --features tlc --test tlc` passes with it, the three `runs` and `stutters` tests
@@ -2451,7 +2451,7 @@ above.
 
 ### Settled after the pass
 
-Fixed on `claude/quint-fixes-3` (#78), on the integration branch at 6362d76 (#69's invariants as
+Fixed on `quint-fixes-3` (#78), on the integration branch at 6362d76 (#69's invariants as
 expressions, #71). The two tests of the findings pass with no assertion changed. Quint 0.33.1
 from npm, `quint verify --backend tlc` (Apalache 0.62.4) and, for `confirm --tlc`, the `v1.8.0`
 release's `tla2tools.jar` at `target/tools/`.
@@ -2816,7 +2816,7 @@ with it. Only part of the 200 seeds asked for: see the seeded comparison.
 
 ### Settled after the pass
 
-Fixed on `claude/quint-fixes-3` (#79), with the pass branch merged up to a7fbeeb and the
+Fixed on `quint-fixes-3` (#79), with the pass branch merged up to a7fbeeb and the
 integration head 844238e. Both tests of the findings pass with no assertion changed, and so
 does the pass's seeded test of setups over types and helpers. Quint 0.33.1 from npm, `quint
 verify --backend tlc`, and the `v1.8.0` release's `tla2tools.jar`; every `confirm --tlc` below
