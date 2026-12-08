@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 2, col 8 to line 2, col 22 of module UnboundedChoose failed.
+TLC attempted to evaluate an unbounded CHOOSE.
+Make sure that the expression is of form CHOOSE x \in S: P(x).
+line 2, col 8 to line 2, col 22 of module UnboundedChoose

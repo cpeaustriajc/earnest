@@ -81,7 +81,21 @@ impl Program {
 }
 
 fn is_side_effect(built_in: BuiltIn) -> bool {
-    matches!(built_in, BuiltIn::Print | BuiltIn::PrintT | BuiltIn::Assert)
+    matches!(
+        built_in,
+        BuiltIn::Print
+            | BuiltIn::PrintT
+            | BuiltIn::Assert
+            | BuiltIn::TlcGet
+            | BuiltIn::TlcSet
+            | BuiltIn::TlcGetOrDefault
+            | BuiltIn::RandomElement
+            | BuiltIn::JavaTime
+            | BuiltIn::AssertError
+            | BuiltIn::TlcEvalDefinition
+            | BuiltIn::RandomSubset
+            | BuiltIn::RandomSetOfSubsets
+    )
 }
 
 fn resolve_override(
@@ -196,6 +210,8 @@ fn node_is_constant(
         | NodeKind::LeadsTo(..)
         | NodeKind::Fairness { .. }
         | NodeKind::ActionComposition(..)
+        | NodeKind::UnboundedQuantified { .. }
+        | NodeKind::UnboundedChoose
         | NodeKind::Unsupported(_) => false,
         NodeKind::And(left, right)
         | NodeKind::Or(left, right)
@@ -304,6 +320,8 @@ fn compound_node_is_constant(
 
 #[derive(Debug)]
 pub(crate) struct DefinitionNode {
+    pub(crate) name: String,
+    pub(crate) signature: String,
     pub(crate) parameters: Vec<usize>,
     pub(crate) body: DefinitionBody,
     pub(crate) constant: bool,
@@ -399,6 +417,10 @@ pub(crate) enum NodeKind {
         bound: Box<BoundNode>,
         body: Box<Node>,
     },
+    UnboundedQuantified {
+        junction: Junction,
+    },
+    UnboundedChoose,
     SetOf(Vec<Node>),
     Filter {
         bound: Box<BoundNode>,

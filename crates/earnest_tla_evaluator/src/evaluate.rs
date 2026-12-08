@@ -3,14 +3,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use earnest_tla_values::{
-    FunctionDomain, FunctionValue, InternTable, LazySet, RecordValue, SetValue, Text, Value,
+    FunctionDomain, FunctionValue, InternTable, LazySet, ModelValue, RecordValue, SetValue, Text,
+    Value,
 };
 
 use crate::built_in::{self, BuiltIn, Surroundings};
-use crate::error::EvaluationError;
+use crate::error::{ErrorKind, EvaluationError};
 use crate::program::{
     Argument, BoundNode, Callee, ChangeNode, DefinitionBody, Junction, LetBody, Node, NodeKind,
-    OperatorReference, Program, SelectorNode,
+    OperatorReference, Program, RootSymbol, SelectorNode,
 };
 use crate::sets;
 
@@ -166,12 +167,54 @@ impl<'state> States<'state> {
     }
 }
 
+/// Runtime registers and PRNG state shared across an evaluation session.
+#[derive(Debug)]
+pub(crate) struct RuntimeState {
+    integer_registers: HashMap<i32, Value>,
+    named_registers: HashMap<String, Value>,
+    random_state: u64,
+}
+
+impl RuntimeState {
+    pub(crate) fn new() -> Self {
+        Self {
+            integer_registers: HashMap::new(),
+            named_registers: HashMap::new(),
+            random_state: 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+
+    fn next_random_u64(&mut self) -> u64 {
+        self.random_state = self.random_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut mixed = self.random_state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^ (mixed >> 31)
+    }
+
+    fn random_index(&mut self, bound: usize) -> usize {
+        if bound == 0 {
+            return 0;
+        }
+        let sample = self.next_random_u64();
+        usize::try_from(sample % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+    }
+
+    fn random_unit_float(&mut self) -> f64 {
+        let bits = self.next_random_u64() >> 11;
+        let upper = u32::try_from(bits >> 21).unwrap_or(0);
+        let lower = u32::try_from(bits & 0x1F_FFFF).unwrap_or(0);
+        (f64::from(upper) * 2_097_152.0 + f64::from(lower)) / 9_007_199_254_740_992.0
+    }
+}
+
 /// Evaluates the nodes of a program as TLC evaluates the expressions they come from.
 pub(crate) struct Evaluator<'program, 'cache> {
     program: &'program Program,
     table: &'cache mut InternTable,
     printed: &'cache mut Vec<String>,
     definition_values: &'cache mut HashMap<usize, Value>,
+    runtime: &'cache mut RuntimeState,
 }
 
 impl Surroundings for Evaluator<'_, '_> {
@@ -181,6 +224,34 @@ impl Surroundings for Evaluator<'_, '_> {
 
     fn intern(&mut self, content: &str) -> Value {
         Value::String(self.table.intern(content))
+    }
+
+    fn model_value(&mut self, name: &str) -> Value {
+        Value::Model(ModelValue::new(self.table.intern(name)))
+    }
+
+    fn register_get_integer(&self, key: i32) -> Option<Value> {
+        self.runtime.integer_registers.get(&key).cloned()
+    }
+
+    fn register_set_integer(&mut self, key: i32, value: Value) {
+        self.runtime.integer_registers.insert(key, value);
+    }
+
+    fn register_get_named(&self, key: &str) -> Option<Value> {
+        self.runtime.named_registers.get(key).cloned()
+    }
+
+    fn register_set_named(&mut self, key: &str, value: Value) {
+        self.runtime.named_registers.insert(key.to_owned(), value);
+    }
+
+    fn random_index(&mut self, bound: usize) -> usize {
+        self.runtime.random_index(bound)
+    }
+
+    fn random_unit_float(&mut self) -> f64 {
+        self.runtime.random_unit_float()
     }
 }
 
@@ -221,12 +292,14 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         table: &'cache mut InternTable,
         printed: &'cache mut Vec<String>,
         definition_values: &'cache mut HashMap<usize, Value>,
+        runtime: &'cache mut RuntimeState,
     ) -> Self {
         Self {
             program,
             table,
             printed,
             definition_values,
+            runtime,
         }
     }
 
@@ -339,6 +412,22 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 body,
             } => self.quantified(*junction, bounds, body, environment, states),
             NodeKind::Choose { bound, body } => self.choose(bound, body, environment, node, states),
+            NodeKind::UnboundedQuantified { junction } => {
+                let symbol = match junction {
+                    Junction::Conjunction => "\\A",
+                    Junction::Disjunction => "\\E",
+                };
+                Err(self.located(
+                    &format!(
+                        "TLC attempted to evaluate an unbounded {symbol}.\nMake sure that the expression is of form {symbol} x \\in S: P(x)."
+                    ),
+                    node,
+                ))
+            }
+            NodeKind::UnboundedChoose => Err(self.located(
+                "TLC attempted to evaluate an unbounded CHOOSE.\nMake sure that the expression is of form CHOOSE x \\in S: P(x).",
+                node,
+            )),
             _ => self.evaluate_structure(node, environment, states),
         }
     }
@@ -639,8 +728,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let definition = &program.definitions[index];
         match &definition.body {
             DefinitionBody::BuiltIn(built_in) => {
-                let values = self.argument_values(arguments, environment, states)?;
-                built_in::apply(*built_in, &values, self)
+                self.call_built_in_arguments(*built_in, arguments, environment, states)
             }
             DefinitionBody::Expression(body) => {
                 if arguments.is_empty() {
@@ -662,6 +750,403 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 Err(EvaluationError::unsupported(message.clone()))
             }
         }
+    }
+
+    fn call_built_in_arguments(
+        &mut self,
+        built_in: BuiltIn,
+        arguments: &'program [Argument],
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        match (built_in, arguments) {
+            (BuiltIn::SelectSeq, [sequence_argument, predicate_argument]) => {
+                self.select_sequence(sequence_argument, predicate_argument, environment, states)
+            }
+            (BuiltIn::SortSeq, [sequence_argument, comparator_argument]) => {
+                self.sort_sequence(sequence_argument, comparator_argument, environment, states)
+            }
+            (BuiltIn::BagOfAll, [operator_argument, bag_argument]) => {
+                self.bag_of_all(operator_argument, bag_argument, environment, states)
+            }
+            (BuiltIn::AssertError, [expected_argument, expression_argument]) => {
+                self.assert_error(expected_argument, expression_argument, environment, states)
+            }
+            (BuiltIn::TlcEvalDefinition, [name_argument]) => built_in::wrap_java_method(
+                BuiltIn::TlcEvalDefinition,
+                self.tlc_eval_definition(name_argument, environment, states),
+            ),
+            (BuiltIn::TlcEval, [value_argument]) => {
+                let value = self.evaluate_value_argument(value_argument, environment, states)?;
+                built_in::evaluate_tlc_value(&value)
+            }
+            _ => {
+                let values = self.argument_values(arguments, environment, states)?;
+                built_in::apply(built_in, &values, self)
+            }
+        }
+    }
+
+    fn evaluate_value_argument(
+        &mut self,
+        argument: &'program Argument,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        match argument {
+            Argument::Value(node) => self.evaluate(node, environment, states),
+            Argument::Operator(_) => Err(EvaluationError::evaluation(
+                "An operator was given where TLC computes a value.".to_owned(),
+            )),
+        }
+    }
+
+    fn operator_argument(
+        argument: &'program Argument,
+    ) -> Result<&'program OperatorReference, EvaluationError> {
+        match argument {
+            Argument::Operator(reference) => Ok(reference),
+            Argument::Value(_) => Err(EvaluationError::evaluation(
+                "A value was given where TLC expects an operator.".to_owned(),
+            )),
+        }
+    }
+
+    fn select_sequence(
+        &mut self,
+        sequence_argument: &'program Argument,
+        predicate_argument: &'program Argument,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let sequence = self.evaluate_value_argument(sequence_argument, environment, states)?;
+        let Some(elements) = sequence.as_tuple() else {
+            return Err(EvaluationError::evaluation(format!(
+                "The first argument of SelectSeq should be a sequence, but instead it is:\n{}",
+                shown(&sequence)?
+            )));
+        };
+        if elements.is_empty() {
+            return Ok(Value::Tuple(Rc::from([])));
+        }
+        let predicate = Self::operator_argument(predicate_argument)?;
+        let mut selected = Vec::new();
+        for element in elements.iter() {
+            let outcome = self.apply_operator_reference(
+                predicate,
+                std::slice::from_ref(element),
+                environment,
+                states,
+            )?;
+            match outcome {
+                Value::Boolean(true) => selected.push(element.clone()),
+                Value::Boolean(false) => {}
+                _ => {
+                    let representation = self.operator_display(predicate, environment)?;
+                    return Err(EvaluationError::evaluation(format!(
+                        "The second argument of SelectSeq should be a boolean-valued operator, but instead it is:\n{representation}"
+                    )));
+                }
+            }
+        }
+        Ok(Value::Tuple(Rc::from(selected)))
+    }
+
+    fn sort_sequence(
+        &mut self,
+        sequence_argument: &'program Argument,
+        comparator_argument: &'program Argument,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let sequence = self.evaluate_value_argument(sequence_argument, environment, states)?;
+        let Some(elements) = sequence.as_tuple() else {
+            return Err(EvaluationError::evaluation(format!(
+                "The first argument of SortSeq should be a natural number, but instead it is:\n{}",
+                shown(&sequence)?
+            )));
+        };
+        let comparator = Self::operator_argument(comparator_argument)?;
+        if elements.is_empty() {
+            return Ok(Value::Tuple(Rc::from([])));
+        }
+        let mut sorted = elements.to_vec();
+        for i in 1..sorted.len() {
+            let candidate = sorted[i].clone();
+            let mut j = i;
+            while j > 0 {
+                let ordered = self.apply_operator_reference(
+                    comparator,
+                    &[candidate.clone(), sorted[j - 1].clone()],
+                    environment,
+                    states,
+                )?;
+                let Value::Boolean(precedes) = ordered else {
+                    return Err(EvaluationError::evaluation(format!(
+                        "The second argument of SortSeq should be a boolean function, but instead it is:\n{}",
+                        shown(&ordered)?
+                    )));
+                };
+                if precedes {
+                    sorted[j] = sorted[j - 1].clone();
+                    j -= 1;
+                } else {
+                    break;
+                }
+            }
+            sorted[j] = candidate;
+        }
+        Ok(Value::Tuple(Rc::from(sorted)))
+    }
+
+    fn bag_of_all(
+        &mut self,
+        operator_argument: &'program Argument,
+        bag_argument: &'program Argument,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let operator = Self::operator_argument(operator_argument)?;
+        let bag = self.evaluate_value_argument(bag_argument, environment, states)?;
+        let Some(function) = bag.as_function()? else {
+            return Err(EvaluationError::evaluation(format!(
+                "The second argument of BagOfAll should be a function with a finite domain, but instead it is:\n{}",
+                shown(&bag)?
+            )));
+        };
+        let mut domain: Vec<Value> = Vec::new();
+        let mut counts: Vec<Value> = Vec::new();
+        for (element, count_value) in built_in::function_domain_values(&function)
+            .iter()
+            .zip(function.values())
+        {
+            let mapped = self.apply_operator_reference(
+                operator,
+                std::slice::from_ref(element),
+                environment,
+                states,
+            )?;
+            let mut matched = false;
+            for (existing, existing_count) in domain.iter().zip(counts.iter_mut()) {
+                if mapped.equals(existing)? {
+                    let current = crate::bags::integer_count(existing_count)?;
+                    let added = crate::bags::integer_count(count_value)?;
+                    *existing_count = Value::Integer(crate::bags::add_counts(current, added)?);
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                domain.push(mapped);
+                counts.push(count_value.clone());
+            }
+        }
+        Ok(Value::Function(Rc::new(FunctionValue::over_listed(
+            domain, counts,
+        ))))
+    }
+
+    fn assert_error(
+        &mut self,
+        expected_argument: &'program Argument,
+        expression_argument: &'program Argument,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let Argument::Value(expression_node) = expression_argument else {
+            return Err(EvaluationError::evaluation(
+                "An operator was given where TLC computes a value.".to_owned(),
+            ));
+        };
+        let Err(error) = self.evaluate(expression_node, environment, states) else {
+            return Ok(Value::Boolean(false));
+        };
+        if error.kind == ErrorKind::Unsupported {
+            return Err(error);
+        }
+        let expected = self.evaluate_value_argument(expected_argument, environment, states)?;
+        let Value::String(text) = expected else {
+            return Err(EvaluationError::assertion(format!(
+                "The first argument of AssertError should be a string, but instead it is:\n{}",
+                shown(&expected)?
+            )));
+        };
+        Ok(Value::Boolean(text.content() == error.message()))
+    }
+
+    fn tlc_eval_definition(
+        &mut self,
+        name_argument: &'program Argument,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let name_value = self.evaluate_value_argument(name_argument, environment, states)?;
+        let Value::String(text) = &name_value else {
+            return Err(EvaluationError::assertion(format!(
+                "The argument of TLCEvalDefinition should be a string, but instead it is:\n{}",
+                shown(&name_value)?
+            )));
+        };
+        match self.program.root_symbols.get(text.content()).copied() {
+            Some(RootSymbol::Definition(index)) => {
+                let resolved = self.program.resolve_definition_index(index);
+                let definition = &self.program.definitions[resolved];
+                if !definition.parameters.is_empty() {
+                    return Err(EvaluationError::assertion(format!(
+                        "The argument of TLCEvalDefinition should be a a zero-arity definition, but instead it is:\n{}",
+                        definition.signature
+                    )));
+                }
+                self.call_definition(resolved, &[], &None, states)
+            }
+            Some(RootSymbol::Function(index)) => {
+                let resolved = self.program.resolve_definition_index(index);
+                self.call_definition(resolved, &[], &None, states)
+            }
+            _ => Err(EvaluationError::assertion(format!(
+                "The argument of TLCEvalDefinition should be a name of a definition reachable from the root module, but instead it is:\n{}",
+                shown(&name_value)?
+            ))),
+        }
+    }
+
+    fn apply_operator_reference(
+        &mut self,
+        reference: &'program OperatorReference,
+        values: &[Value],
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        match reference {
+            OperatorReference::Callee(Callee::Definition(index)) => {
+                self.apply_definition_values(*index, values, states)
+            }
+            OperatorReference::Callee(Callee::Constant(index)) => {
+                self.apply_constant_values(*index, values, states)
+            }
+            OperatorReference::Callee(Callee::BuiltIn(built_in)) => {
+                built_in::apply(*built_in, values, self)
+            }
+            OperatorReference::Callee(Callee::Local(depth)) => {
+                let found = Rc::clone(frame(environment, *depth)?);
+                match &found.binding {
+                    Binding::Operator(closure) => {
+                        let mut bound = closure.environment.clone();
+                        for value in values {
+                            bound = Some(bind(&bound, Binding::Value(value.clone())));
+                        }
+                        self.evaluate(closure.body, &bound, states)
+                    }
+                    Binding::Definition(index) => {
+                        self.apply_definition_values(*index, values, states)
+                    }
+                    Binding::Constant(index) => self.apply_constant_values(*index, values, states),
+                    Binding::BuiltIn(built_in) => built_in::apply(*built_in, values, self),
+                    _ => Err(EvaluationError::evaluation(
+                        "Attempted to apply a value as an operator.".to_owned(),
+                    )),
+                }
+            }
+            OperatorReference::Lambda(body) => {
+                let mut bound = environment.clone();
+                for value in values {
+                    bound = Some(bind(&bound, Binding::Value(value.clone())));
+                }
+                self.evaluate(body, &bound, states)
+            }
+        }
+    }
+
+    fn apply_definition_values(
+        &mut self,
+        index: usize,
+        values: &[Value],
+        states: States<'_>,
+    ) -> Evaluated {
+        let resolved = self.program.resolve_definition_index(index);
+        let definition = &self.program.definitions[resolved];
+        match &definition.body {
+            DefinitionBody::BuiltIn(built_in) => built_in::apply(*built_in, values, self),
+            DefinitionBody::Expression(body) => {
+                if values.is_empty() && definition.constant {
+                    if let Some(value) = self.definition_values.get(&resolved) {
+                        return Ok(value.clone());
+                    }
+                    let value = self.evaluate(body, &None, states)?;
+                    self.definition_values.insert(resolved, value.clone());
+                    return Ok(value);
+                }
+                let mut bound = None;
+                for value in values {
+                    bound = Some(bind(&bound, Binding::Value(value.clone())));
+                }
+                self.evaluate(body, &bound, states)
+            }
+            DefinitionBody::Function { .. } => self.defined_function(resolved, states),
+            DefinitionBody::Unsupported(message) => {
+                Err(EvaluationError::unsupported(message.clone()))
+            }
+        }
+    }
+
+    fn apply_constant_values(
+        &mut self,
+        index: usize,
+        values: &[Value],
+        states: States<'_>,
+    ) -> Evaluated {
+        let constant = &self.program.constants[index];
+        if let Some(target) = constant.override_definition {
+            return self.apply_definition_values(target, values, states);
+        }
+        if values.is_empty() {
+            return self.constant(index, states);
+        }
+        if constant.value.is_some() {
+            return Err(EvaluationError::evaluation(
+                "Attempted to apply a value as an operator.".to_owned(),
+            ));
+        }
+        Err(EvaluationError::evaluation(format!(
+            "The constant parameter {} is not assigned a value by the configuration file.",
+            constant.name
+        )))
+    }
+
+    fn operator_display(
+        &self,
+        reference: &'program OperatorReference,
+        environment: &Environment<'program>,
+    ) -> Result<String, EvaluationError> {
+        let name = match reference {
+            OperatorReference::Callee(Callee::Definition(index)) => {
+                let resolved = self.program.resolve_definition_index(*index);
+                self.program.definitions[resolved].name.as_str()
+            }
+            OperatorReference::Callee(Callee::Constant(index)) => {
+                let constant = &self.program.constants[*index];
+                if let Some(target) = constant.override_definition {
+                    let resolved = self.program.resolve_definition_index(target);
+                    self.program.definitions[resolved].name.as_str()
+                } else {
+                    constant.name.as_str()
+                }
+            }
+            OperatorReference::Callee(Callee::BuiltIn(built_in)) => built_in.symbol(),
+            OperatorReference::Callee(Callee::Local(depth)) => {
+                match &frame(environment, *depth)?.binding {
+                    Binding::Definition(index) => {
+                        let resolved = self.program.resolve_definition_index(*index);
+                        self.program.definitions[resolved].name.as_str()
+                    }
+                    Binding::Constant(index) => self.program.constants[*index].name.as_str(),
+                    Binding::BuiltIn(built_in) => built_in.symbol(),
+                    _ => "LAMBDA",
+                }
+            }
+            OperatorReference::Lambda(_) => "LAMBDA",
+        };
+        Ok(format!("<Operator {name}>"))
     }
 
     fn argument_values(
@@ -731,6 +1216,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
+        if !matches!(
+            built_in,
+            BuiltIn::Not | BuiltIn::Equivalent | BuiltIn::Domain
+        ) {
+            return self.call_built_in_arguments(built_in, arguments, environment, states);
+        }
         let values = self.argument_values(arguments, environment, states)?;
         match (built_in, values.as_slice()) {
             (BuiltIn::Not, [operand]) if !matches!(operand, Value::Boolean(_)) => {

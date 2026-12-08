@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 26 of module BagToSetNonFunction failed.
+Applying BagToSet to the following value,
+which is not a function with a finite domain:
+1
