@@ -32,11 +32,11 @@ earnest_value = { path = "crates/earnest_value", version = "=0.4.1" }
 clap = { version = "4.6.7", features = ["derive"] }
 hashbrown = { version = "0.17.1", default-features = false, features = ["inline-more"] }
 num-bigint = "0.5.1"
-oxc_allocator = "0.160.0"
-oxc_ast = "0.160.0"
-oxc_parser = "0.160.0"
-oxc_span = "0.160.0"
-oxc_syntax = "0.160.0"
+oxc_allocator = "0.161.0"
+oxc_ast = "0.161.0"
+oxc_parser = "0.161.0"
+oxc_span = "0.161.0"
+oxc_syntax = "0.161.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
 rustc-hash = "2.1.3"
