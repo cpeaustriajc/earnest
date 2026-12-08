@@ -617,6 +617,7 @@ fn tuples(sets: &[Value]) -> Answer<Vec<Value>> {
 /// The subsets of a set by size, then in TLC's order of their elements: the normalized order of
 /// a set of sets.
 fn power_set(base: &Value) -> Answer<Vec<Value>> {
+    let _ = base.size()?;
     let Some(listed) = base.enumerated()? else {
         return Err(error(format!(
             "Attempted to compute the value of an expression of form\nSUBSET S, but S is a non-enumerable value:\n{}",

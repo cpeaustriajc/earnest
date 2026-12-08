@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 22 of module CfgParamUndefinedMulti failed.
+Attempted to apply operator:
+{ <1, 2, 10>, <3, 4, 20>}
+to arguments (9, 8), which is undefined.

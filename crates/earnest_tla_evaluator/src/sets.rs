@@ -22,10 +22,10 @@ pub(crate) fn member(element: &Value, set: &Value) -> Result<bool, EvaluationErr
 /// `left \subseteq right`, which TLC decides only for a set it can go through.
 pub(crate) fn subset_of(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
     if !left.is_enumerable() {
-        return Err(EvaluationError::unsupported(format!(
-            "earnest can't report TLC's error for S \\subseteq T when S is\n{} yet",
-            shown(left)?
-        )));
+        return Err(EvaluationError::evaluation(
+            "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable."
+                .to_owned(),
+        ));
     }
     Ok(Value::Boolean(left.is_subset_of(right)?))
 }

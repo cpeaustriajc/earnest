@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 21 of module DomainFiniteString failed.
+Attempted to apply function:
+[a |-> "a", b |-> "b"]
+to argument "c", which is not in the domain of the function.

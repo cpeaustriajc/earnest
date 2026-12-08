@@ -10,7 +10,7 @@ of earnest's own TLC: issue #178 keeps the rest.
 gives the lines TLC prints before computing any state: what `Print` and `PrintT` print, then
 TLC's error when an assumption is false or fails.
 
-`tests/assumptions` holds 101 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
+`tests/assumptions` holds 167 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
 records it again. The test compares every line, with each place written `<place>`: TLC names
 where an expression ends, and earnest's syntax tree keeps only where it starts.
 
@@ -25,16 +25,17 @@ operators, and transition operators:
   matching `State::values`, `State::print`, and `State::fingerprint` (64-bit `FP64` state
   fingerprints).
 - Initial and next-state relations: `=`, `\in`, `\subseteq`, primes (`'`), `UNCHANGED`,
-  `ENABLED`, `[A]_v`, `<<A>>_v`, operator variable parameters, aliases, quantifiers (`\E` and `\A`),
-  `IF`, `CASE`, and `LET`.
-- Overrides, registers, and output: global `<-` configuration overrides, `TLCSet`/`TLCGet`
-  registers and `Randomization`/`RandomElement` PRNG state persisting across `Init` and `Next`,
-  and `Print`/`PrintT` lines collected across evaluations without memoizing side-effecting
-  zero-argument definitions.
+  `ENABLED`, `[A]_v`, `<<A>>_v`, operator variable parameters, aliases, instanced actions and
+  formulas, quantifiers (`\E` and `\A`), `IF`, `CASE`, and `LET`.
+- Overrides, constants, registers, and output: global and `[Module]` configuration `<-` overrides
+  and `=` assignments (including qualified `A!Op` overrides and parameterized constant
+  `F(a, b) = ...` operator tables), `TLCSet`/`TLCGet` registers, `Randomization`/`RandomElement`
+  PRNG state persisting across `Init` and `Next`, and `Print`/`PrintT` lines collected across
+  evaluations without memoizing side-effecting zero-argument definitions.
 - Failure reporting: `EvaluationFailure` separates TLC faults (`Tlc`) from unimplemented TLA+
   features (`Unsupported`).
 
-`tests/states` holds 48 state probe modules with TLC's output beside each; `tasks/tla/states.py`
+`tests/states` holds 58 state probe modules with TLC's output beside each; `tasks/tla/states.py`
 records their counts, depth, printed states, `FP64` fingerprints, and errors from TLC 1.8.0.
 
 ## Evaluation rules
@@ -46,8 +47,8 @@ It evaluates expressions as TLC does:
 - An argument of a defined operator is evaluated when the body first uses it, so
   `F(x) == TRUE` accepts `F(1 \div 0)`.
 - `f[x]` for a function written `[x \in S |-> e]` or defined `f[x \in S] == e` evaluates `e` for
-  that `x` only, which recursive functions need. Elsewhere a function is computed for its whole
-  domain.
+  that `x` only, which recursive functions need, and prints `[... |-> <expression ...>]` when
+  applied outside its domain. Elsewhere a function is computed for its whole domain.
 - The operators TLC implements in Java across `Naturals`, `Integers`, `FiniteSets` (`Cardinality`,
   `IsFiniteSet`), `Sequences` (including `SelectSeq`), `Bags` (`EmptyBag`, `IsABag`,
   `BagCardinality`, `BagIn`, `CopiesIn`, `(+)`, `(-)`, `BagUnion`, `\sqsubseteq`, `BagOfAll`,
@@ -59,28 +60,26 @@ It evaluates expressions as TLC does:
   method header; TLC always loads its `Integers` class, which serves `Naturals` too.
 - Unbounded quantifiers (`\A x : P`, `\E x : P`) and unbounded `CHOOSE` (`CHOOSE x : P`) lower
   so standard modules such as `Reals` and `TLCExt` load cleanly, and report TLC's located fault
-  when evaluated.
+  when evaluated. Decimal literals report TLC's real-number refusal.
 - Strings are interned in TLC's order: the configuration first, then each module's names in the
   order SANY parses the modules, then string literals as each definition is reached.
-- `INSTANCE M` and `LOCAL INSTANCE M` work for a module `M` with no constants or variables.
+- `INSTANCE M WITH ...`, `LOCAL INSTANCE M WITH ...`, parameterized instances, `LET` instances,
+  nested submodules, chained qualified names (`M!N!F`), and module-qualified operators (`M!Op`)
+  work across expressions, states, and `SPECIFICATION` formulas.
 - `SUBSET S`, `[S -> T]`, `[a : S]`, and `S \X T` stay unlisted until they must be listed, as
   TLC keeps them; `\cup`, `\cap`, and `\` are listed at once only when a set given by its
   elements or an interval allows it, and `UNION` only when every set in it is given by its
-  elements. `Nat`, `Int`, `STRING`, `Any`, and `Seq(S)` answer only membership; `Any` contains
-  every value and refuses comparison and equality. Each prints, compares, and fails as in TLC,
-  including the lists TLC prints for small lazy sets.
+  elements. `S \subseteq T` reports TLC's located fault when `S` cannot be listed. `Nat`, `Int`,
+  `STRING`, `Any`, and `Seq(S)` answer only membership; `Any` contains every value and refuses
+  comparison and equality. Each prints, compares, and fails as in TLC, including the lists TLC
+  prints for small lazy sets.
 
 ## Not yet here
 
 - Invariants, state and action constraints, `VIEW`, `SYMMETRY`, `ALIAS`, deadlock checking, and
   state-graph exploration,
 - fairness (`WF` and `SF`), temporal properties (`[]`, `<>`, `~>`), and action composition (`\cdot`),
-- module-specific `<-` and `=` overrides (`[Module]`), parameterized constant assignments
-  (`F(a, b) = ...`), and `INSTANCE` with substitutions or names reached through an instance
-  (`M!F`),
 - `{x \in S : P}` and `[x \in S |-> e]` over a set that cannot be listed, such as `Nat`, which
-  TLC keeps lazy, and the message for `S \subseteq T` when `S` cannot be listed,
-- `TLCGet("config")`, `TLCExt!Trace` and `TLCExt!PickSuccessor`, decimals, and community-module
-  Java overrides outside the standard modules listed above (such as `IOUtils`, `CSV`, and `SVG`),
-- the exact message when a recursive function is applied outside its domain, which prints the
-  function.
+  TLC keeps lazy,
+- `TLCGet("config")`, `TLCExt!Trace` and `TLCExt!PickSuccessor`, and community-module Java
+  overrides outside the standard modules listed above (such as `IOUtils`, `CSV`, and `SVG`).

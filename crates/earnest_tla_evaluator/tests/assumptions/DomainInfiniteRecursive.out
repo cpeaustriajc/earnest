@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 20 of module DomainInfiniteRecursive failed.
+In applying the function
+[n \in Nat |-> <expression line 3, col 17 to line 3, col 45 of module DomainInfiniteRecursive>],
+the first argument is:
+-1
+which is not in its domain.

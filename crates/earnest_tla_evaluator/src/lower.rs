@@ -3,15 +3,17 @@ use std::rc::Rc;
 
 use earnest_tla_syntax::{
     Bound, Change, Config, ConfigValue, Declared, Defined, Definition, Expression, ExpressionKind,
-    Instance, Module, Name, Place, Quantifier, Selector, Specification, Unit,
+    Instance, Module, Name, Place, Quantifier, Segment, Selector, Specification, Unit,
 };
 use earnest_tla_values::{InternTable, ModelValue, SetValue, Value};
 
 use crate::built_in::BuiltIn;
 use crate::program::{
-    Argument, AssumptionNode, BoundNode, Callee, ChangeNode, ConstantNode, DefinitionBody,
-    DefinitionNode, FairnessKind, Junction, LetBody, LetDefinition, Node, NodeKind,
-    OperatorReference, Program, RootSymbol, SelectorNode,
+    Argument, AssumptionNode, BoundNode, Callee, ChangeNode, ConstantAssignment, ConstantNode,
+    DefinitionBody, DefinitionNode, FairnessKind, FunctionKind, InstanceSource, InstanceStep,
+    InstanceTarget, InstanceTemplate, Junction, LetBody, LetDefinition, ModuleParameter, Node,
+    NodeKind, OperatorReference, OperatorTable, Program, RootFallback, RootSymbol, SelectorNode,
+    references_definition,
 };
 
 /// Why a spec can't be lowered: TLC refuses it, or earnest can't evaluate it yet.
@@ -23,25 +25,83 @@ pub(crate) enum Refusal {
 
 type Lowered<T> = Result<T, Refusal>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModuleMode {
+    RootOrExtended,
+    Instanced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RootFlag {
+    Root,
+    NonRoot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParameterKind {
+    Constant,
+    Variable,
+}
+
+#[derive(Clone, Debug)]
+struct TemplateParameter {
+    name: String,
+    arity: usize,
+    kind: ParameterKind,
+    identities: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+struct ModuleTemplate {
+    exported: Context,
+    parameters: Vec<TemplateParameter>,
+    extends: Vec<String>,
+    assumptions: Vec<AssumptionNode>,
+}
+
+#[derive(Clone, Debug)]
+struct InstanceSymbol {
+    parameters: Vec<usize>,
+    source: InstanceSource,
+    prefix_steps: Vec<InstanceStep>,
+    exports: Rc<Context>,
+    root_wrappers: HashMap<String, usize>,
+}
+
 #[derive(Clone, Debug)]
 enum Symbol {
     Definition {
         index: usize,
         parameters: Vec<usize>,
+        prefix_steps: Vec<InstanceStep>,
     },
-    Function(usize),
+    Function {
+        index: usize,
+        prefix_steps: Vec<InstanceStep>,
+    },
     Constant {
         index: usize,
         parameters: Vec<usize>,
     },
     Variable(usize),
+    Parameter {
+        identity: usize,
+        arity: usize,
+    },
+    Instance(Rc<InstanceSymbol>),
 }
 
 type Context = HashMap<String, Symbol>;
 
+#[derive(Clone)]
+enum LocalKind {
+    Operator { parameters: Vec<usize> },
+    Instance(Rc<InstanceSymbol>),
+}
+
 struct Local {
     name: String,
-    parameters: Vec<usize>,
+    kind: LocalKind,
 }
 
 struct Scope<'context> {
@@ -54,7 +114,14 @@ impl Scope<'_> {
     fn push(&mut self, name: &str, parameters: Vec<usize>) {
         self.locals.push(Local {
             name: name.to_owned(),
-            parameters,
+            kind: LocalKind::Operator { parameters },
+        });
+    }
+
+    fn push_instance(&mut self, name: &str, instance: Rc<InstanceSymbol>) {
+        self.locals.push(Local {
+            name: name.to_owned(),
+            kind: LocalKind::Instance(instance),
         });
     }
 
@@ -63,21 +130,85 @@ impl Scope<'_> {
         self.locals.truncate(kept);
     }
 
-    fn local(&self, name: &str) -> Option<(usize, Vec<usize>)> {
+    fn local(&self, name: &str) -> Option<(usize, LocalKind)> {
         self.locals
             .iter()
             .rev()
             .position(|local| local.name == name)
             .map(|depth| {
                 let local = &self.locals[self.locals.len() - 1 - depth];
-                (depth, local.parameters.clone())
+                (depth, local.kind.clone())
             })
+    }
+
+    fn local_operator(&self, name: &str) -> Option<(usize, Vec<usize>)> {
+        let (depth, kind) = self.local(name)?;
+        match kind {
+            LocalKind::Operator { parameters } => Some((depth, parameters)),
+            LocalKind::Instance(_) => None,
+        }
+    }
+}
+
+struct ModuleBuilder {
+    mode: ModuleMode,
+    root_flag: RootFlag,
+    module_index: usize,
+    context: Context,
+    exported: Context,
+    parameters: Vec<TemplateParameter>,
+    parameter_indices: HashMap<String, usize>,
+    assumptions: Vec<AssumptionNode>,
+}
+
+impl ModuleBuilder {
+    fn new(mode: ModuleMode, root_flag: RootFlag, module_index: usize, context: Context) -> Self {
+        Self {
+            mode,
+            root_flag,
+            module_index,
+            context,
+            exported: Context::new(),
+            parameters: Vec::new(),
+            parameter_indices: HashMap::new(),
+            assumptions: Vec::new(),
+        }
+    }
+
+    fn record_parameter(
+        &mut self,
+        name: &str,
+        arity: usize,
+        kind: ParameterKind,
+        identities: &[usize],
+    ) {
+        if let Some(&position) = self.parameter_indices.get(name) {
+            let entry = &mut self.parameters[position];
+            for &identity in identities {
+                if !entry.identities.contains(&identity) {
+                    entry.identities.push(identity);
+                }
+            }
+            return;
+        }
+        let position = self.parameters.len();
+        self.parameter_indices.insert(name.to_owned(), position);
+        self.parameters.push(TemplateParameter {
+            name: name.to_owned(),
+            arity,
+            kind,
+            identities: identities.to_vec(),
+        });
     }
 }
 
 struct Lowerer<'specification> {
     modules: HashMap<&'specification str, &'specification Module>,
-    exports: HashMap<String, Rc<Context>>,
+    module_templates: HashMap<String, Rc<ModuleTemplate>>,
+    module_symbols: HashMap<String, Context>,
+    nested_templates: Vec<HashMap<String, Rc<ModuleTemplate>>>,
+    extended_modules: HashSet<String>,
+    root_constants_by_name: HashMap<String, usize>,
     root_name: &'specification str,
     root_context: Option<Context>,
     program: Program,
@@ -138,7 +269,11 @@ pub(crate) fn lower(
     let root_name = specification.root.name.text.as_str();
     let mut lowerer = Lowerer {
         modules,
-        exports: HashMap::new(),
+        module_templates: HashMap::new(),
+        module_symbols: HashMap::new(),
+        nested_templates: Vec::new(),
+        extended_modules: HashSet::new(),
+        root_constants_by_name: HashMap::new(),
         root_name,
         root_context: None,
         program: Program {
@@ -146,6 +281,8 @@ pub(crate) fn lower(
             variables,
             definitions: Vec::new(),
             constants: Vec::new(),
+            parameters: Vec::new(),
+            instance_templates: Vec::new(),
             assumptions: Vec::new(),
             root_symbols: HashMap::new(),
             definition_overrides: HashMap::new(),
@@ -153,9 +290,9 @@ pub(crate) fn lower(
         table,
         config,
     };
-    lowerer.module(root_name)?;
+    lowerer.module_template(root_name, ModuleMode::RootOrExtended)?;
     lowerer.populate_root_symbols();
-    lowerer.apply_overrides()?;
+    lowerer.apply_config_and_overrides()?;
     lowerer.program.compute_constancy();
     Ok(lowerer.program)
 }
@@ -214,16 +351,131 @@ fn dependencies(module: &Module) -> Vec<String> {
         .map(|name| name.text.clone())
         .collect();
     for unit in &module.units {
-        match unit {
-            Unit::Instance(instance)
-            | Unit::Definition(Definition {
-                body: Defined::Instance { instance, .. },
-                ..
-            }) => names.push(instance.module.text.clone()),
-            _ => {}
-        }
+        unit_dependencies(unit, &mut names);
     }
     names
+}
+
+fn unit_dependencies(unit: &Unit, names: &mut Vec<String>) {
+    match unit {
+        Unit::Instance(instance) => names.push(instance.module.text.clone()),
+        Unit::Definition(definition) => match &definition.body {
+            Defined::Operator { body, .. } | Defined::Function { body, .. } => {
+                expression_dependencies(body, names);
+            }
+            Defined::Instance { instance, .. } => {
+                names.push(instance.module.text.clone());
+                for (_, expression) in &instance.substitutions {
+                    expression_dependencies(expression, names);
+                }
+            }
+            _ => {}
+        },
+        Unit::Assume(assumption) => expression_dependencies(&assumption.body, names),
+        Unit::Module(inner) => names.extend(dependencies(inner)),
+        _ => {}
+    }
+}
+
+fn expression_dependencies(expression: &Expression, names: &mut Vec<String>) {
+    match &expression.kind {
+        ExpressionKind::Name(segments) => {
+            for segment in segments {
+                for argument in &segment.arguments {
+                    expression_dependencies(argument, names);
+                }
+            }
+        }
+        ExpressionKind::Parens(inner)
+        | ExpressionKind::Prefix(_, inner)
+        | ExpressionKind::Postfix(_, inner)
+        | ExpressionKind::Lambda(_, inner)
+        | ExpressionKind::Label(_, _, inner) => expression_dependencies(inner, names),
+        ExpressionKind::Infix(_, left, right)
+        | ExpressionKind::Functions(left, right)
+        | ExpressionKind::Square(left, right)
+        | ExpressionKind::Angle(left, right)
+        | ExpressionKind::Fair(_, left, right) => {
+            expression_dependencies(left, names);
+            expression_dependencies(right, names);
+        }
+        ExpressionKind::Product(items)
+        | ExpressionKind::Bullets(_, items)
+        | ExpressionKind::SetOf(items)
+        | ExpressionKind::Tuple(items) => {
+            for item in items {
+                expression_dependencies(item, names);
+            }
+        }
+        ExpressionKind::If(condition, then, otherwise) => {
+            expression_dependencies(condition, names);
+            expression_dependencies(then, names);
+            expression_dependencies(otherwise, names);
+        }
+        ExpressionKind::Case(arms, other) => {
+            for (condition, value) in arms {
+                expression_dependencies(condition, names);
+                expression_dependencies(value, names);
+            }
+            if let Some(other) = other {
+                expression_dependencies(other, names);
+            }
+        }
+        ExpressionKind::Let(units, body) => {
+            for unit in units {
+                unit_dependencies(unit, names);
+            }
+            expression_dependencies(body, names);
+        }
+        ExpressionKind::Quantified(_, bounds, body) | ExpressionKind::Function(bounds, body) => {
+            for bound in bounds {
+                if let Some(set) = &bound.set {
+                    expression_dependencies(set, names);
+                }
+            }
+            expression_dependencies(body, names);
+        }
+        ExpressionKind::Choose(bound, body) | ExpressionKind::Filter(bound, body) => {
+            if let Some(set) = &bound.set {
+                expression_dependencies(set, names);
+            }
+            expression_dependencies(body, names);
+        }
+        ExpressionKind::Image(body, bounds) => {
+            expression_dependencies(body, names);
+            for bound in bounds {
+                if let Some(set) = &bound.set {
+                    expression_dependencies(set, names);
+                }
+            }
+        }
+        ExpressionKind::Record(fields) | ExpressionKind::Records(fields) => {
+            for (_, value) in fields {
+                expression_dependencies(value, names);
+            }
+        }
+        ExpressionKind::Except(function, changes) => {
+            expression_dependencies(function, names);
+            for change in changes {
+                for selector in &change.path {
+                    if let Selector::Index(indices) = selector {
+                        for index in indices {
+                            expression_dependencies(index, names);
+                        }
+                    }
+                }
+                expression_dependencies(&change.value, names);
+            }
+        }
+        ExpressionKind::Apply(function, arguments) => {
+            expression_dependencies(function, names);
+            for argument in arguments {
+                expression_dependencies(argument, names);
+            }
+        }
+        ExpressionKind::Field(record, _) => expression_dependencies(record, names),
+        _ => {}
+    }
 }
 
 fn intern_names(module: &Module, table: &mut InternTable) {
@@ -241,7 +493,14 @@ fn intern_names(module: &Module, table: &mut InternTable) {
                 }
             }
             Unit::Definition(definition) => intern_definition(definition, table),
+            Unit::Instance(instance) => {
+                for (name, expression) in &instance.substitutions {
+                    table.intern(&name.text);
+                    intern_expression(expression, table);
+                }
+            }
             Unit::Assume(assumption) => intern_expression(&assumption.body, table),
+            Unit::Module(inner) => intern_names(inner, table),
             _ => {}
         }
     }
@@ -259,6 +518,18 @@ fn intern_definition(definition: &Definition, table: &mut InternTable) {
         Defined::Function { bounds, body } => {
             intern_bounds(bounds, table);
             intern_expression(body, table);
+        }
+        Defined::Instance {
+            parameters,
+            instance,
+        } => {
+            for parameter in parameters {
+                table.intern(&parameter.name.text);
+            }
+            for (name, expression) in &instance.substitutions {
+                table.intern(&name.text);
+                intern_expression(expression, table);
+            }
         }
         _ => {}
     }
@@ -339,8 +610,15 @@ fn intern_expression(expression: &Expression, table: &mut InternTable) {
         }
         ExpressionKind::Let(units, body) => {
             for unit in units {
-                if let Unit::Definition(definition) = unit {
-                    intern_definition(definition, table);
+                match unit {
+                    Unit::Definition(definition) => intern_definition(definition, table),
+                    Unit::Instance(instance) => {
+                        for (name, item) in &instance.substitutions {
+                            table.intern(&name.text);
+                            intern_expression(item, table);
+                        }
+                    }
+                    _ => {}
                 }
             }
             intern_expression(body, table);
@@ -394,59 +672,578 @@ fn unsupported<T>(what: &str, place: Place) -> Lowered<T> {
     )))
 }
 
+enum ConfigValueKind {
+    Value(Value),
+    Table(OperatorTable),
+}
+
+struct CollectedConfigValues {
+    global: HashMap<String, ConfigValueKind>,
+    module: HashMap<(String, String), ConfigValueKind>,
+}
+
 impl Lowerer<'_> {
-    fn module(&mut self, name: &str) -> Lowered<Rc<Context>> {
-        if let Some(exports) = self.exports.get(name) {
-            return Ok(Rc::clone(exports));
+    fn lookup_template(&mut self, name: &str, mode: ModuleMode) -> Lowered<Rc<ModuleTemplate>> {
+        if mode == ModuleMode::Instanced {
+            for scope in self.nested_templates.iter().rev() {
+                if let Some(template) = scope.get(name) {
+                    return Ok(Rc::clone(template));
+                }
+            }
+        }
+        self.module_template(name, mode)
+    }
+
+    fn module_template(&mut self, name: &str, mode: ModuleMode) -> Lowered<Rc<ModuleTemplate>> {
+        if let Some(template) = self.module_templates.get(name).cloned() {
+            if mode == ModuleMode::RootOrExtended {
+                self.promote_template_to_root(name, &template)?;
+            }
+            return Ok(template);
         }
         let Some(module) = self.modules.get(name).copied() else {
             return Err(Refusal::Unsupported(format!(
                 "earnest can't find the module {name}"
             )));
         };
-        let mut context = Context::new();
-        let mut exported = Context::new();
-        for extended in &module.extends {
-            let extended_exports = self.module(&extended.text)?;
-            for (symbol_name, symbol) in extended_exports.iter() {
-                context.insert(symbol_name.clone(), symbol.clone());
-                exported.insert(symbol_name.clone(), symbol.clone());
-            }
+        let root_flag = if name == self.root_name {
+            RootFlag::Root
+        } else {
+            RootFlag::NonRoot
+        };
+        let saved_nested = std::mem::take(&mut self.nested_templates);
+        let result = self.lower_module_body(module, mode, root_flag, Context::new());
+        self.nested_templates = saved_nested;
+        let (template, full_context) = result?;
+        self.module_symbols.insert(name.to_owned(), full_context);
+        let template = Rc::new(template);
+        self.module_templates
+            .insert(name.to_owned(), Rc::clone(&template));
+        Ok(template)
+    }
+
+    fn lower_submodule(
+        &mut self,
+        module: &Module,
+        enclosing_context: &Context,
+    ) -> Lowered<Rc<ModuleTemplate>> {
+        let (template, full_context) = self.lower_module_body(
+            module,
+            ModuleMode::Instanced,
+            RootFlag::NonRoot,
+            enclosing_context.clone(),
+        )?;
+        self.module_symbols
+            .insert(module.name.text.clone(), full_context);
+        Ok(Rc::new(template))
+    }
+
+    fn lower_module_body(
+        &mut self,
+        module: &Module,
+        mode: ModuleMode,
+        root_flag: RootFlag,
+        initial_context: Context,
+    ) -> Lowered<(ModuleTemplate, Context)> {
+        if mode == ModuleMode::RootOrExtended {
+            self.extended_modules.insert(module.name.text.clone());
         }
         let module_index = self.program.module_names.len();
         self.program.module_names.push(module.name.text.clone());
-        for unit in &module.units {
-            self.unit(unit, module, module_index, &mut context, &mut exported)?;
+        let mut builder = ModuleBuilder::new(mode, root_flag, module_index, initial_context);
+        let mut extends_names = Vec::with_capacity(module.extends.len());
+        for extended in &module.extends {
+            extends_names.push(extended.text.clone());
+            let extended_template = self.module_template(&extended.text, mode)?;
+            for (symbol_name, symbol) in &extended_template.exported {
+                let mut imported = symbol.clone();
+                if root_flag == RootFlag::Root
+                    && let Symbol::Instance(instance_symbol) = &mut imported
+                    && instance_symbol.parameters.is_empty()
+                    && instance_symbol.root_wrappers.is_empty()
+                {
+                    let mut wrapped = (**instance_symbol).clone();
+                    let base_steps = wrapped.all_steps();
+                    let mut wrappers = HashMap::new();
+                    self.create_root_wrappers(
+                        symbol_name,
+                        &base_steps,
+                        &wrapped.exports,
+                        module_index,
+                        Place::default(),
+                        &mut wrappers,
+                    );
+                    wrapped.root_wrappers = wrappers;
+                    imported = Symbol::Instance(Rc::new(wrapped));
+                }
+                builder
+                    .context
+                    .insert(symbol_name.clone(), imported.clone());
+                builder.exported.insert(symbol_name.clone(), imported);
+            }
+            for parameter in &extended_template.parameters {
+                builder.record_parameter(
+                    &parameter.name,
+                    parameter.arity,
+                    parameter.kind,
+                    &parameter.identities,
+                );
+            }
         }
-        if name == self.root_name {
-            self.root_context = Some(context);
+        self.nested_templates.push(HashMap::new());
+        let unit_result = (|| {
+            for unit in &module.units {
+                self.unit(unit, module, &mut builder)?;
+            }
+            Ok(())
+        })();
+        self.nested_templates.pop();
+        unit_result?;
+        if root_flag == RootFlag::Root {
+            self.root_context = Some(builder.context.clone());
         }
-        let exported = Rc::new(exported);
-        self.exports.insert(name.to_owned(), Rc::clone(&exported));
-        Ok(exported)
+        let template = ModuleTemplate {
+            exported: builder.exported,
+            parameters: builder.parameters,
+            extends: extends_names,
+            assumptions: builder.assumptions,
+        };
+        Ok((template, builder.context))
+    }
+
+    fn promote_template_to_root(&mut self, name: &str, template: &ModuleTemplate) -> Lowered<()> {
+        if !self.extended_modules.insert(name.to_owned()) {
+            return Ok(());
+        }
+        for extended_name in &template.extends {
+            if let Some(extended_template) = self.module_templates.get(extended_name).cloned() {
+                self.promote_template_to_root(extended_name, &extended_template)?;
+            }
+        }
+        for parameter in &template.parameters {
+            let fallback = match parameter.kind {
+                ParameterKind::Constant => RootFallback::Constant(
+                    self.ensure_root_constant(&parameter.name, parameter.arity),
+                ),
+                ParameterKind::Variable => {
+                    RootFallback::Variable(self.ensure_root_variable(&parameter.name)?)
+                }
+            };
+            for &identity in &parameter.identities {
+                self.program.parameters[identity].root_fallback = Some(fallback);
+            }
+        }
+        self.program
+            .assumptions
+            .extend(template.assumptions.iter().cloned());
+        Ok(())
+    }
+
+    fn allocate_parameter(&mut self, name: &str, root_fallback: Option<RootFallback>) -> usize {
+        self.program.parameters.push(ModuleParameter {
+            name: name.to_owned(),
+            root_fallback,
+        });
+        self.program.parameters.len() - 1
+    }
+
+    fn ensure_root_constant(&mut self, name: &str, arity: usize) -> usize {
+        if let Some(&index) = self.root_constants_by_name.get(name) {
+            return index;
+        }
+        self.program.constants.push(ConstantNode {
+            name: name.to_owned(),
+            arity,
+            assignment: None,
+            override_definition: None,
+        });
+        let index = self.program.constants.len() - 1;
+        self.root_constants_by_name.insert(name.to_owned(), index);
+        index
+    }
+
+    fn ensure_root_variable(&self, name: &str) -> Lowered<usize> {
+        self.program
+            .variables
+            .binary_search_by(|candidate| candidate.as_str().cmp(name))
+            .ok()
+            .ok_or_else(|| {
+                Refusal::Unsupported(format!("earnest could not place the variable {name}"))
+            })
+    }
+
+    fn wrap_root_definition(
+        &mut self,
+        wrapper_name: String,
+        index: usize,
+        parameters: &[usize],
+        steps: Vec<InstanceStep>,
+        module_index: usize,
+        place: Place,
+    ) -> usize {
+        let signature = if let Some(open) = self.program.definitions[index].signature.find('(') {
+            format!(
+                "{wrapper_name}{}",
+                &self.program.definitions[index].signature[open..]
+            )
+        } else {
+            wrapper_name.clone()
+        };
+        let forwarded_arguments = parameters
+            .iter()
+            .enumerate()
+            .map(|(position, arity)| {
+                let depth = parameters.len() - 1 - position;
+                if *arity == 0 {
+                    Argument::Value(Node {
+                        kind: NodeKind::Local(depth),
+                        place,
+                        module: module_index,
+                    })
+                } else {
+                    Argument::Operator(OperatorReference::Callee(Callee::Local(depth)))
+                }
+            })
+            .collect();
+        let node = Node {
+            kind: NodeKind::Instance {
+                steps,
+                target: InstanceTarget::Call {
+                    callee: Callee::Definition(index),
+                    arguments: forwarded_arguments,
+                },
+            },
+            place,
+            module: module_index,
+        };
+        self.program.definitions.push(DefinitionNode {
+            name: wrapper_name,
+            signature,
+            parameters: parameters.to_vec(),
+            body: DefinitionBody::Expression(node),
+            constant: true,
+        });
+        self.program.definitions.len() - 1
+    }
+
+    fn wrap_root_function(
+        &mut self,
+        wrapper_name: String,
+        index: usize,
+        steps: Vec<InstanceStep>,
+        module_index: usize,
+        place: Place,
+    ) -> usize {
+        let node = Node {
+            kind: NodeKind::Instance {
+                steps,
+                target: InstanceTarget::DefinedFunction(index),
+            },
+            place,
+            module: module_index,
+        };
+        self.program.definitions.push(DefinitionNode {
+            name: wrapper_name.clone(),
+            signature: wrapper_name,
+            parameters: Vec::new(),
+            body: DefinitionBody::Expression(node),
+            constant: true,
+        });
+        self.program.definitions.len() - 1
+    }
+}
+
+struct RootWrapperContext<'prefix> {
+    full_prefix: &'prefix str,
+    relative_prefix: &'prefix str,
+    module_index: usize,
+    place: Place,
+}
+
+impl Lowerer<'_> {
+    fn create_root_wrappers(
+        &mut self,
+        prefix: &str,
+        base_steps: &[InstanceStep],
+        exports: &Context,
+        module_index: usize,
+        place: Place,
+        root_wrappers: &mut HashMap<String, usize>,
+    ) {
+        let wrapper_context = RootWrapperContext {
+            full_prefix: prefix,
+            relative_prefix: "",
+            module_index,
+            place,
+        };
+        self.create_root_wrappers_inner(&wrapper_context, base_steps, exports, root_wrappers);
+    }
+
+    fn create_root_wrappers_inner(
+        &mut self,
+        wrapper_context: &RootWrapperContext<'_>,
+        base_steps: &[InstanceStep],
+        exports: &Context,
+        root_wrappers: &mut HashMap<String, usize>,
+    ) {
+        let mut sorted: Vec<(&String, &Symbol)> = exports.iter().collect();
+        sorted.sort_by(|left, right| left.0.cmp(right.0));
+        for (name, symbol) in sorted {
+            let full_name = format!("{}!{name}", wrapper_context.full_prefix);
+            let relative_name = if wrapper_context.relative_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{}!{name}", wrapper_context.relative_prefix)
+            };
+            match symbol {
+                Symbol::Definition {
+                    index,
+                    parameters,
+                    prefix_steps,
+                } => {
+                    let mut steps = base_steps.to_vec();
+                    steps.extend(prefix_steps.iter().cloned());
+                    let wrapper_index = self.wrap_root_definition(
+                        full_name.clone(),
+                        *index,
+                        parameters,
+                        steps,
+                        wrapper_context.module_index,
+                        wrapper_context.place,
+                    );
+                    root_wrappers.insert(relative_name, wrapper_index);
+                    self.program
+                        .root_symbols
+                        .insert(full_name, RootSymbol::Definition(wrapper_index));
+                }
+                Symbol::Function {
+                    index,
+                    prefix_steps,
+                } => {
+                    let mut steps = base_steps.to_vec();
+                    steps.extend(prefix_steps.iter().cloned());
+                    let wrapper_index = self.wrap_root_function(
+                        full_name.clone(),
+                        *index,
+                        steps,
+                        wrapper_context.module_index,
+                        wrapper_context.place,
+                    );
+                    root_wrappers.insert(relative_name, wrapper_index);
+                    self.program
+                        .root_symbols
+                        .insert(full_name, RootSymbol::Definition(wrapper_index));
+                }
+                Symbol::Instance(nested) if nested.parameters.is_empty() => {
+                    let mut steps = base_steps.to_vec();
+                    steps.extend(nested.all_steps());
+                    let nested_context = RootWrapperContext {
+                        full_prefix: &full_name,
+                        relative_prefix: &relative_name,
+                        module_index: wrapper_context.module_index,
+                        place: wrapper_context.place,
+                    };
+                    self.create_root_wrappers_inner(
+                        &nested_context,
+                        &steps,
+                        &nested.exports,
+                        root_wrappers,
+                    );
+                }
+                _ => {}
+            }
+        }
     }
 
     fn populate_root_symbols(&mut self) {
         let Some(context) = self.root_context.take() else {
             return;
         };
-        for (name, symbol) in context {
-            let root_symbol = match symbol {
-                Symbol::Definition { index, .. } => RootSymbol::Definition(index),
-                Symbol::Function(index) => RootSymbol::Function(index),
-                Symbol::Constant { index, .. } => RootSymbol::Constant(index),
-                Symbol::Variable(index) => RootSymbol::Variable(index),
-            };
-            self.program.root_symbols.insert(name, root_symbol);
+        let mut entries: Vec<(String, Symbol)> = context.into_iter().collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        for (name, symbol) in entries {
+            match symbol {
+                Symbol::Definition {
+                    index,
+                    parameters,
+                    prefix_steps,
+                } => {
+                    let resolved = if prefix_steps.is_empty() {
+                        index
+                    } else {
+                        self.wrap_root_definition(
+                            name.clone(),
+                            index,
+                            &parameters,
+                            prefix_steps,
+                            0,
+                            Place::default(),
+                        )
+                    };
+                    self.program
+                        .root_symbols
+                        .insert(name, RootSymbol::Definition(resolved));
+                }
+                Symbol::Function {
+                    index,
+                    prefix_steps,
+                } => {
+                    let root_symbol = if prefix_steps.is_empty() {
+                        RootSymbol::Function(index)
+                    } else {
+                        let wrapper_index = self.wrap_root_function(
+                            name.clone(),
+                            index,
+                            prefix_steps,
+                            0,
+                            Place::default(),
+                        );
+                        RootSymbol::Definition(wrapper_index)
+                    };
+                    self.program.root_symbols.insert(name, root_symbol);
+                }
+                Symbol::Constant { index, .. } => {
+                    self.program
+                        .root_symbols
+                        .insert(name, RootSymbol::Constant(index));
+                }
+                Symbol::Variable(index) => {
+                    self.program
+                        .root_symbols
+                        .insert(name, RootSymbol::Variable(index));
+                }
+                Symbol::Parameter { identity, .. } => {
+                    if let Some(fallback) = self.program.parameters[identity].root_fallback {
+                        let root_symbol = match fallback {
+                            RootFallback::Constant(index) => RootSymbol::Constant(index),
+                            RootFallback::Variable(index) => RootSymbol::Variable(index),
+                        };
+                        self.program.root_symbols.insert(name, root_symbol);
+                    }
+                }
+                Symbol::Instance(_) => {}
+            }
         }
     }
 
-    fn apply_overrides(&mut self) -> Lowered<()> {
+    fn apply_config_and_overrides(&mut self) -> Lowered<()> {
+        let collected = self.collect_config_values()?;
+        for ((module_name, symbol_name), assigned) in collected.module {
+            let Some(symbol) = self
+                .module_symbols
+                .get(&module_name)
+                .and_then(|context| context.get(&symbol_name))
+                .cloned()
+            else {
+                continue;
+            };
+            self.apply_config_value_to_symbol(&symbol, &symbol_name, assigned);
+        }
+        self.apply_module_overrides()?;
+        self.apply_global_values(collected.global);
+        self.apply_global_overrides()
+    }
+
+    fn collect_config_values(&mut self) -> Lowered<CollectedConfigValues> {
+        let mut global_values: HashMap<String, ConfigValueKind> = HashMap::new();
+        let mut module_values: HashMap<(String, String), ConfigValueKind> = HashMap::new();
+        for constant in &self.config.constants {
+            let value = self.config_value(&constant.value)?;
+            let mut arguments = Vec::with_capacity(constant.arguments.len());
+            for argument in &constant.arguments {
+                arguments.push(self.config_value(argument)?);
+            }
+            if let Some(module_name) = &constant.module {
+                Self::insert_config_value(
+                    &mut module_values,
+                    (module_name.clone(), constant.name.clone()),
+                    &constant.name,
+                    arguments,
+                    value,
+                )?;
+            } else {
+                Self::insert_config_value(
+                    &mut global_values,
+                    constant.name.clone(),
+                    &constant.name,
+                    arguments,
+                    value,
+                )?;
+            }
+        }
+        Ok(CollectedConfigValues {
+            global: global_values,
+            module: module_values,
+        })
+    }
+
+    fn apply_module_overrides(&mut self) -> Lowered<()> {
+        for override_entry in &self.config.overrides {
+            let Some(module_name) = &override_entry.module else {
+                continue;
+            };
+            let Some(module_context) = self.module_symbols.get(module_name) else {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: In the configuration file, the module name {module_name} is not a module in the specification."
+                )]));
+            };
+            let Some(source_symbol) = module_context.get(&override_entry.name).cloned() else {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: In the configuration file, the identifier {} does not appear in the specification.",
+                    override_entry.name
+                )]));
+            };
+            let Some((source_index, source_shape)) = self.module_override_source(&source_symbol)
+            else {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: In the configuration file, the identifier {} does not appear in the specification.",
+                    override_entry.name
+                )]));
+            };
+            let Some((target_index, target_shape)) =
+                self.override_target(override_entry, None, source_shape)?
+            else {
+                continue;
+            };
+            if source_shape.incompatible_with(target_shape) {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: The configuration file substitutes for {} with {} of different number of arguments.",
+                    override_entry.name, override_entry.with
+                )]));
+            }
+            self.program
+                .definition_overrides
+                .insert(source_index, target_index);
+        }
+        Ok(())
+    }
+
+    fn apply_global_values(&mut self, global_values: HashMap<String, ConfigValueKind>) {
+        for (symbol_name, assigned) in global_values {
+            let Some(root_symbol) = self.program.root_symbols.get(&symbol_name).copied() else {
+                continue;
+            };
+            match root_symbol {
+                RootSymbol::Constant(index) => {
+                    self.program.constants[index].assignment = Some(match assigned {
+                        ConfigValueKind::Value(value) => ConstantAssignment::Value(value),
+                        ConfigValueKind::Table(table) => ConstantAssignment::OperatorTable(table),
+                    });
+                }
+                RootSymbol::Definition(index) | RootSymbol::Function(index) => {
+                    let synthetic =
+                        self.synthesize_config_definition(&symbol_name, index, assigned);
+                    self.program.definition_overrides.insert(index, synthetic);
+                }
+                RootSymbol::Variable(_) => {}
+            }
+        }
+    }
+
+    fn apply_global_overrides(&mut self) -> Lowered<()> {
         for override_entry in &self.config.overrides {
             if override_entry.module.is_some() {
-                return Err(Refusal::Unsupported(
-                    "earnest can't apply module-specific overrides yet".to_owned(),
-                ));
+                continue;
             }
             let Some(source) = self.program.root_symbols.get(&override_entry.name).copied() else {
                 return Err(Refusal::Tlc(vec![format!(
@@ -461,7 +1258,7 @@ impl Lowerer<'_> {
                 )]));
             };
             let Some((target, target_shape)) =
-                self.override_target(override_entry, source, source_shape)?
+                self.override_target(override_entry, Some(source), source_shape)?
             else {
                 continue;
             };
@@ -482,6 +1279,105 @@ impl Lowerer<'_> {
             }
         }
         Ok(())
+    }
+
+    fn insert_config_value<Key: Eq + std::hash::Hash>(
+        map: &mut HashMap<Key, ConfigValueKind>,
+        key: Key,
+        name: &str,
+        arguments: Vec<Value>,
+        value: Value,
+    ) -> Lowered<()> {
+        if arguments.is_empty() {
+            if let Some(ConfigValueKind::Table(_)) = map.get(&key) {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: The arity of the operator {name} is inconsistent in the configuration file."
+                )]));
+            }
+            map.insert(key, ConfigValueKind::Value(value));
+            return Ok(());
+        }
+        match map.get_mut(&key) {
+            None => {
+                map.insert(
+                    key,
+                    ConfigValueKind::Table(OperatorTable {
+                        arity: arguments.len(),
+                        entries: vec![(arguments, value)],
+                    }),
+                );
+            }
+            Some(ConfigValueKind::Value(_)) => {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: The arity of the operator {name} is inconsistent in the configuration file."
+                )]));
+            }
+            Some(ConfigValueKind::Table(table)) => {
+                if table.arity != arguments.len() {
+                    return Err(Refusal::Tlc(vec![format!(
+                        "Error: The arity of the operator {name} is inconsistent in the configuration file."
+                    )]));
+                }
+                table.entries.push((arguments, value));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_config_value_to_symbol(
+        &mut self,
+        symbol: &Symbol,
+        name: &str,
+        assigned: ConfigValueKind,
+    ) {
+        let index = match symbol {
+            Symbol::Definition { index, .. } | Symbol::Function { index, .. } => *index,
+            _ => return,
+        };
+        let synthetic = self.synthesize_config_definition(name, index, assigned);
+        self.program.definition_overrides.insert(index, synthetic);
+    }
+
+    fn synthesize_config_definition(
+        &mut self,
+        name: &str,
+        original_index: usize,
+        assigned: ConfigValueKind,
+    ) -> usize {
+        let parameters = self.program.definitions[original_index].parameters.clone();
+        let body = match assigned {
+            ConfigValueKind::Value(value) => DefinitionBody::ConstantValue(value),
+            ConfigValueKind::Table(table) => DefinitionBody::OperatorTable(table),
+        };
+        self.program.definitions.push(DefinitionNode {
+            name: name.to_owned(),
+            signature: format_arity_signature(name, parameters.len()),
+            parameters,
+            body,
+            constant: true,
+        });
+        self.program.definitions.len() - 1
+    }
+
+    fn module_override_source(&self, symbol: &Symbol) -> Option<(usize, SymbolShape)> {
+        match symbol {
+            Symbol::Definition { index, .. } => {
+                let definition = &self.program.definitions[*index];
+                let shape = if matches!(definition.body, DefinitionBody::Function { .. }) {
+                    SymbolShape::Function
+                } else {
+                    SymbolShape::Operator {
+                        arity: definition.parameters.len(),
+                    }
+                };
+                Some((*index, shape))
+            }
+            Symbol::Function { index, .. } => Some((*index, SymbolShape::Function)),
+            Symbol::Constant { .. }
+            | Symbol::Variable(_)
+            | Symbol::Parameter { .. }
+            | Symbol::Instance(_) => None,
+        }
     }
 
     fn symbol_shape(&self, symbol: RootSymbol) -> Option<SymbolShape> {
@@ -507,7 +1403,7 @@ impl Lowerer<'_> {
     fn override_target(
         &mut self,
         override_entry: &earnest_tla_syntax::Override,
-        source: RootSymbol,
+        source: Option<RootSymbol>,
         source_shape: SymbolShape,
     ) -> Lowered<Option<(usize, SymbolShape)>> {
         match self.program.root_symbols.get(&override_entry.with).copied() {
@@ -534,7 +1430,7 @@ impl Lowerer<'_> {
                 }
                 if matches!(
                     source,
-                    RootSymbol::Constant(source_constant) if source_constant == target_constant
+                    Some(RootSymbol::Constant(source_constant)) if source_constant == target_constant
                 ) {
                     return Ok(None);
                 }
@@ -576,75 +1472,54 @@ impl Lowerer<'_> {
         }
     }
 
-    fn unit(
-        &mut self,
-        unit: &Unit,
-        module: &Module,
-        module_index: usize,
-        context: &mut Context,
-        exported: &mut Context,
-    ) -> Lowered<()> {
+    fn unit(&mut self, unit: &Unit, module: &Module, builder: &mut ModuleBuilder) -> Lowered<()> {
         match unit {
-            Unit::Constants(declared) => {
-                for constant in declared {
-                    let index = self.constant(&constant.name.text, constant.arity)?;
-                    let symbol = Symbol::Constant {
-                        index,
-                        parameters: vec![0; constant.arity],
-                    };
-                    context.insert(constant.name.text.clone(), symbol.clone());
-                    exported.insert(constant.name.text.clone(), symbol);
-                }
-            }
-            Unit::Variables(names) => {
-                for name in names {
-                    let index = self
-                        .program
-                        .variables
-                        .binary_search(&name.text)
-                        .ok()
-                        .ok_or_else(|| {
-                            Refusal::Unsupported(format!(
-                                "earnest could not place the variable {}",
-                                name.text
-                            ))
-                        })?;
-                    context.insert(name.text.clone(), Symbol::Variable(index));
-                    exported.insert(name.text.clone(), Symbol::Variable(index));
-                }
-            }
+            Unit::Constants(declared) => self.unit_constants(declared, builder),
+            Unit::Variables(names) => self.unit_variables(names, builder)?,
             Unit::Recursive(declared) => {
                 for operator in declared {
                     let index = self.reserve();
                     let symbol = Symbol::Definition {
                         index,
                         parameters: vec![0; operator.arity],
+                        prefix_steps: Vec::new(),
                     };
-                    context.insert(operator.name.text.clone(), symbol);
+                    builder.context.insert(operator.name.text.clone(), symbol);
                 }
             }
             Unit::Definition(definition) => {
-                let symbol = self.definition(definition, module, module_index, context)?;
+                let symbol = self.definition(
+                    definition,
+                    module,
+                    builder.module_index,
+                    builder.root_flag,
+                    &builder.context,
+                )?;
                 if let Some(symbol) = symbol {
-                    context.insert(definition.name.text.clone(), symbol.clone());
+                    builder
+                        .context
+                        .insert(definition.name.text.clone(), symbol.clone());
                     if !definition.local {
-                        exported.insert(definition.name.text.clone(), symbol);
+                        builder
+                            .exported
+                            .insert(definition.name.text.clone(), symbol);
                     }
                 }
             }
             Unit::Instance(instance) => {
-                let imported = self.instance(instance)?;
-                for (symbol_name, symbol) in imported.iter() {
-                    context.insert(symbol_name.clone(), symbol.clone());
+                let imported =
+                    self.unnamed_instance(instance, builder.module_index, &builder.context)?;
+                for (symbol_name, symbol) in imported {
+                    builder.context.insert(symbol_name.clone(), symbol.clone());
                     if !instance.local {
-                        exported.insert(symbol_name.clone(), symbol.clone());
+                        builder.exported.insert(symbol_name, symbol);
                     }
                 }
             }
             Unit::Assume(assumption) => {
                 let mut scope = Scope {
-                    context,
-                    module: module_index,
+                    context: &builder.context,
+                    module: builder.module_index,
                     locals: Vec::new(),
                 };
                 let body = match self.expression(&mut scope, &assumption.body) {
@@ -652,30 +1527,211 @@ impl Lowerer<'_> {
                     Err(Refusal::Unsupported(message)) => Node {
                         kind: NodeKind::Unsupported(message),
                         place: assumption.body.place,
-                        module: module_index,
+                        module: builder.module_index,
                     },
                     Err(refusal) => return Err(refusal),
                 };
-                self.program.assumptions.push(AssumptionNode { body });
+                let node = AssumptionNode { body };
+                builder.assumptions.push(node.clone());
+                if builder.mode == ModuleMode::RootOrExtended {
+                    self.program.assumptions.push(node);
+                }
+            }
+            Unit::Module(inner) => {
+                let submodule_template = self.lower_submodule(inner, &builder.context)?;
+                if let Some(scope) = self.nested_templates.last_mut() {
+                    scope.insert(inner.name.text.clone(), submodule_template);
+                }
             }
             _ => {}
         }
         Ok(())
     }
 
-    /// The definitions `INSTANCE M` brings in; `M` must declare no constants or variables.
-    fn instance(&mut self, instance: &Instance) -> Lowered<Rc<Context>> {
-        let name = &instance.module.text;
-        let declares = self.modules.get(name.as_str()).is_some_and(|module| {
-            module
-                .units
-                .iter()
-                .any(|unit| matches!(unit, Unit::Constants(_) | Unit::Variables(_)))
-        });
-        if declares || !instance.substitutions.is_empty() {
-            return unsupported("INSTANCE with substitutions", instance.module.place);
+    fn unit_constants(&mut self, declared: &[Declared], builder: &mut ModuleBuilder) {
+        for constant in declared {
+            let constant_index = match builder.mode {
+                ModuleMode::RootOrExtended => {
+                    Some(self.ensure_root_constant(&constant.name.text, constant.arity))
+                }
+                ModuleMode::Instanced => None,
+            };
+            let fallback = constant_index.map(RootFallback::Constant);
+            let identity = self.allocate_parameter(&constant.name.text, fallback);
+            builder.record_parameter(
+                &constant.name.text,
+                constant.arity,
+                ParameterKind::Constant,
+                &[identity],
+            );
+            let symbol = match (builder.root_flag, constant_index) {
+                (RootFlag::Root, Some(index)) => Symbol::Constant {
+                    index,
+                    parameters: vec![0; constant.arity],
+                },
+                _ => Symbol::Parameter {
+                    identity,
+                    arity: constant.arity,
+                },
+            };
+            builder
+                .context
+                .insert(constant.name.text.clone(), symbol.clone());
+            builder.exported.insert(constant.name.text.clone(), symbol);
         }
-        self.module(name)
+    }
+
+    fn unit_variables(&mut self, names: &[Name], builder: &mut ModuleBuilder) -> Lowered<()> {
+        for name in names {
+            let variable_index = match builder.mode {
+                ModuleMode::RootOrExtended => Some(self.ensure_root_variable(&name.text)?),
+                ModuleMode::Instanced => None,
+            };
+            let fallback = variable_index.map(RootFallback::Variable);
+            let identity = self.allocate_parameter(&name.text, fallback);
+            builder.record_parameter(&name.text, 0, ParameterKind::Variable, &[identity]);
+            let symbol = match (builder.root_flag, variable_index) {
+                (RootFlag::Root, Some(index)) => Symbol::Variable(index),
+                _ => Symbol::Parameter { identity, arity: 0 },
+            };
+            builder.context.insert(name.text.clone(), symbol.clone());
+            builder.exported.insert(name.text.clone(), symbol);
+        }
+        Ok(())
+    }
+
+    fn instance_substitutions(
+        &mut self,
+        scope: &mut Scope<'_>,
+        instance: &Instance,
+        template: &ModuleTemplate,
+    ) -> Lowered<Vec<(usize, Argument)>> {
+        let mut explicit = HashMap::with_capacity(instance.substitutions.len());
+        for (name, expression) in &instance.substitutions {
+            let Some(parameter) = template
+                .parameters
+                .iter()
+                .find(|candidate| candidate.name == name.text)
+            else {
+                return unsupported(
+                    &format!("INSTANCE substitution for {}", name.text),
+                    name.place,
+                );
+            };
+            let argument = if parameter.arity == 0 {
+                Argument::Value(self.expression(scope, expression)?)
+            } else {
+                Argument::Operator(self.operator_reference(scope, expression)?)
+            };
+            explicit.insert(name.text.as_str(), argument);
+        }
+        let mut substitutions = Vec::new();
+        for parameter in &template.parameters {
+            let argument = match explicit.get(parameter.name.as_str()) {
+                Some(argument) => argument.clone(),
+                None => self.implicit_substitution(
+                    scope,
+                    &parameter.name,
+                    parameter.arity,
+                    instance.module.place,
+                )?,
+            };
+            for &identity in &parameter.identities {
+                substitutions.push((identity, argument.clone()));
+            }
+        }
+        Ok(substitutions)
+    }
+
+    fn implicit_substitution(
+        &mut self,
+        scope: &mut Scope<'_>,
+        name: &str,
+        arity: usize,
+        place: Place,
+    ) -> Lowered<Argument> {
+        if arity == 0 {
+            let synthetic_name = Name {
+                text: name.to_owned(),
+                place,
+            };
+            return Ok(Argument::Value(self.name(
+                scope,
+                &synthetic_name,
+                &[],
+                place,
+            )?));
+        }
+        let reference = Self::single_segment_operator_reference(scope, name, place)?;
+        Ok(Argument::Operator(reference))
+    }
+
+    fn unnamed_instance(
+        &mut self,
+        instance: &Instance,
+        module_index: usize,
+        context: &Context,
+    ) -> Lowered<Vec<(String, Symbol)>> {
+        let template = self.lookup_template(&instance.module.text, ModuleMode::Instanced)?;
+        let mut scope = Scope {
+            context,
+            module: module_index,
+            locals: Vec::new(),
+        };
+        let substitutions = self.instance_substitutions(&mut scope, instance, &template)?;
+        let template_index = self.program.instance_templates.len();
+        self.program
+            .instance_templates
+            .push(InstanceTemplate { substitutions });
+        let step = InstanceStep {
+            source: InstanceSource::Static(template_index),
+            arguments: Vec::new(),
+        };
+        let mut imported = Vec::with_capacity(template.exported.len());
+        for (name, symbol) in &template.exported {
+            let wrapped = match symbol {
+                Symbol::Definition {
+                    index,
+                    parameters,
+                    prefix_steps,
+                } => {
+                    let mut steps = Vec::with_capacity(1 + prefix_steps.len());
+                    steps.push(step.clone());
+                    steps.extend(prefix_steps.iter().cloned());
+                    Symbol::Definition {
+                        index: *index,
+                        parameters: parameters.clone(),
+                        prefix_steps: steps,
+                    }
+                }
+                Symbol::Function {
+                    index,
+                    prefix_steps,
+                } => {
+                    let mut steps = Vec::with_capacity(1 + prefix_steps.len());
+                    steps.push(step.clone());
+                    steps.extend(prefix_steps.iter().cloned());
+                    Symbol::Function {
+                        index: *index,
+                        prefix_steps: steps,
+                    }
+                }
+                Symbol::Instance(nested) => {
+                    let mut updated = (**nested).clone();
+                    let mut steps = Vec::with_capacity(1 + updated.prefix_steps.len());
+                    steps.push(step.clone());
+                    steps.extend(updated.prefix_steps);
+                    updated.prefix_steps = steps;
+                    updated.root_wrappers.clear();
+                    Symbol::Instance(Rc::new(updated))
+                }
+                Symbol::Constant { .. } | Symbol::Variable(_) | Symbol::Parameter { .. } => {
+                    continue;
+                }
+            };
+            imported.push((name.clone(), wrapped));
+        }
+        Ok(imported)
     }
 
     fn reserve(&mut self) -> usize {
@@ -687,25 +1743,6 @@ impl Lowerer<'_> {
             constant: true,
         });
         self.program.definitions.len() - 1
-    }
-
-    fn constant(&mut self, name: &str, arity: usize) -> Lowered<usize> {
-        let assigned = self
-            .config
-            .constants
-            .iter()
-            .find(|constant| constant.name == name && constant.arguments.is_empty());
-        let value = match assigned {
-            Some(constant) => Some(self.config_value(&constant.value)?),
-            None => None,
-        };
-        self.program.constants.push(ConstantNode {
-            name: name.to_owned(),
-            arity,
-            value,
-            override_definition: None,
-        });
-        Ok(self.program.constants.len() - 1)
     }
 
     fn config_value(&mut self, value: &ConfigValue) -> Lowered<Value> {
@@ -735,84 +1772,180 @@ impl Lowerer<'_> {
         definition: &Definition,
         module: &Module,
         module_index: usize,
+        root_flag: RootFlag,
         context: &Context,
     ) -> Lowered<Option<Symbol>> {
         let name = &definition.name.text;
         match &definition.body {
             Defined::Operator { parameters, body } => {
-                let arities: Vec<usize> =
-                    parameters.iter().map(|parameter| parameter.arity).collect();
-                let reserved = match context.get(name) {
-                    Some(Symbol::Definition { index, .. }) if self.is_reserved(*index) => {
-                        Some(*index)
-                    }
-                    _ => None,
-                };
-                let lowered_body = if let Some(built_in) =
-                    BuiltIn::of_module(&module.name.text, name)
-                {
-                    DefinitionBody::BuiltIn(built_in)
-                } else {
-                    let mut scope = Scope {
-                        context,
-                        module: module_index,
-                        locals: Vec::new(),
-                    };
-                    for parameter in parameters {
-                        scope.push(&parameter.name.text, vec![0; parameter.arity]);
-                    }
-                    match self.expression(&mut scope, body) {
-                        Ok(lowered) => DefinitionBody::Expression(lowered),
-                        Err(Refusal::Unsupported(message)) => DefinitionBody::Unsupported(message),
-                        Err(refusal) => return Err(refusal),
-                    }
-                };
-                let lowered = DefinitionNode {
-                    name: name.clone(),
-                    signature: definition_signature(name, parameters),
-                    parameters: arities.clone(),
-                    body: lowered_body,
-                    constant: true,
-                };
-                let index = if let Some(index) = reserved {
-                    self.program.definitions[index] = lowered;
-                    index
-                } else {
-                    self.program.definitions.push(lowered);
-                    self.program.definitions.len() - 1
-                };
-                Ok(Some(Symbol::Definition {
-                    index,
-                    parameters: arities,
-                }))
+                self.operator_definition(name, parameters, body, module, module_index, context)
             }
             Defined::Function { bounds, body } => {
-                let index = self.reserve();
-                let mut own_context = context.clone();
-                own_context.insert(name.clone(), Symbol::Function(index));
-                let mut scope = Scope {
-                    context: &own_context,
-                    module: module_index,
-                    locals: Vec::new(),
-                };
-                let lowered = self.function_definition(&mut scope, bounds, body);
-                let lowered_body = match lowered {
-                    Ok((bounds, body)) => DefinitionBody::Function { bounds, body },
-                    Err(Refusal::Unsupported(message)) => DefinitionBody::Unsupported(message),
-                    Err(refusal) => return Err(refusal),
-                };
-                self.program.definitions[index] = DefinitionNode {
-                    name: name.clone(),
-                    signature: name.clone(),
-                    parameters: Vec::new(),
-                    body: lowered_body,
-                    constant: true,
-                };
-                Ok(Some(Symbol::Function(index)))
+                self.function_definition_symbol(name, bounds, body, module_index, context)
             }
-            Defined::Instance { instance, .. } => unsupported("INSTANCE", instance.module.place),
-            _ => Ok(None),
+            Defined::Instance {
+                parameters,
+                instance,
+            } => self.instance_definition(
+                name,
+                parameters,
+                instance,
+                module_index,
+                root_flag,
+                context,
+            ),
+            _ => unsupported("this definition", definition.name.place),
         }
+    }
+
+    fn operator_definition(
+        &mut self,
+        name: &str,
+        parameters: &[Declared],
+        body: &Expression,
+        module: &Module,
+        module_index: usize,
+        context: &Context,
+    ) -> Lowered<Option<Symbol>> {
+        let arities: Vec<usize> = parameters.iter().map(|parameter| parameter.arity).collect();
+        let reserved = match context.get(name) {
+            Some(Symbol::Definition { index, .. }) if self.is_reserved(*index) => Some(*index),
+            _ => None,
+        };
+        let lowered_body = if let Some(built_in) = BuiltIn::of_module(&module.name.text, name) {
+            DefinitionBody::BuiltIn(built_in)
+        } else {
+            let mut scope = Scope {
+                context,
+                module: module_index,
+                locals: Vec::new(),
+            };
+            for parameter in parameters {
+                scope.push(&parameter.name.text, vec![0; parameter.arity]);
+            }
+            match self.expression(&mut scope, body) {
+                Ok(lowered) => DefinitionBody::Expression(lowered),
+                Err(Refusal::Unsupported(message)) => DefinitionBody::Unsupported(message),
+                Err(refusal) => return Err(refusal),
+            }
+        };
+        let lowered = DefinitionNode {
+            name: name.to_owned(),
+            signature: definition_signature(name, parameters),
+            parameters: arities.clone(),
+            body: lowered_body,
+            constant: true,
+        };
+        let index = if let Some(index) = reserved {
+            self.program.definitions[index] = lowered;
+            index
+        } else {
+            self.program.definitions.push(lowered);
+            self.program.definitions.len() - 1
+        };
+        Ok(Some(Symbol::Definition {
+            index,
+            parameters: arities,
+            prefix_steps: Vec::new(),
+        }))
+    }
+
+    fn function_definition_symbol(
+        &mut self,
+        name: &str,
+        bounds: &[Bound],
+        body: &Expression,
+        module_index: usize,
+        context: &Context,
+    ) -> Lowered<Option<Symbol>> {
+        let index = self.reserve();
+        let mut own_context = context.clone();
+        own_context.insert(
+            name.to_owned(),
+            Symbol::Function {
+                index,
+                prefix_steps: Vec::new(),
+            },
+        );
+        let mut scope = Scope {
+            context: &own_context,
+            module: module_index,
+            locals: Vec::new(),
+        };
+        let lowered = self.function_definition(&mut scope, bounds, body);
+        let lowered_body = match lowered {
+            Ok((bounds, body)) => {
+                let kind = if references_definition(&body, index) {
+                    FunctionKind::Recursive
+                } else {
+                    FunctionKind::Plain
+                };
+                DefinitionBody::Function { kind, bounds, body }
+            }
+            Err(Refusal::Unsupported(message)) => DefinitionBody::Unsupported(message),
+            Err(refusal) => return Err(refusal),
+        };
+        self.program.definitions[index] = DefinitionNode {
+            name: name.to_owned(),
+            signature: name.to_owned(),
+            parameters: Vec::new(),
+            body: lowered_body,
+            constant: true,
+        };
+        Ok(Some(Symbol::Function {
+            index,
+            prefix_steps: Vec::new(),
+        }))
+    }
+
+    fn instance_definition(
+        &mut self,
+        name: &str,
+        parameters: &[Declared],
+        instance: &earnest_tla_syntax::Instance,
+        module_index: usize,
+        root_flag: RootFlag,
+        context: &Context,
+    ) -> Lowered<Option<Symbol>> {
+        let template = self.lookup_template(&instance.module.text, ModuleMode::Instanced)?;
+        let mut scope = Scope {
+            context,
+            module: module_index,
+            locals: Vec::new(),
+        };
+        for parameter in parameters {
+            scope.push(&parameter.name.text, vec![0; parameter.arity]);
+        }
+        let substitutions = self.instance_substitutions(&mut scope, instance, &template)?;
+        let template_index = self.program.instance_templates.len();
+        self.program
+            .instance_templates
+            .push(InstanceTemplate { substitutions });
+        let arities: Vec<usize> = parameters.iter().map(|parameter| parameter.arity).collect();
+        let source = InstanceSource::Static(template_index);
+        let exports = Rc::new(template.exported.clone());
+        let mut root_wrappers = HashMap::new();
+        if root_flag == RootFlag::Root && arities.is_empty() {
+            let base_steps = [InstanceStep {
+                source,
+                arguments: Vec::new(),
+            }];
+            self.create_root_wrappers(
+                name,
+                &base_steps,
+                &exports,
+                module_index,
+                instance.module.place,
+                &mut root_wrappers,
+            );
+        }
+        Ok(Some(Symbol::Instance(Rc::new(InstanceSymbol {
+            parameters: arities,
+            source,
+            prefix_steps: Vec::new(),
+            exports,
+            root_wrappers,
+        }))))
     }
 
     fn function_definition(
@@ -845,18 +1978,13 @@ impl Lowerer<'_> {
     fn expression(&mut self, scope: &mut Scope<'_>, expression: &Expression) -> Lowered<Node> {
         let place = expression.place;
         let kind = match &expression.kind {
-            ExpressionKind::Name(segments) => {
-                let [segment] = segments.as_slice() else {
-                    return unsupported("a name through an instance", place);
-                };
-                return self.name(scope, &segment.name, &segment.arguments, place);
-            }
+            ExpressionKind::Name(segments) => return self.qualified_name(scope, segments, place),
             ExpressionKind::Number(text) => NodeKind::Number {
                 value: number(text)?,
                 written: text.clone(),
             },
             ExpressionKind::Text(text) => NodeKind::Literal(Value::String(self.table.intern(text))),
-            ExpressionKind::Old => match scope.local("@") {
+            ExpressionKind::Old => match scope.local_operator("@") {
                 Some((depth, _)) => NodeKind::Local(depth),
                 None => return unsupported("@ outside EXCEPT", place),
             },
@@ -1083,7 +2211,7 @@ impl Lowerer<'_> {
                 return unsupported("an unbounded quantifier", place);
             };
             lowered.push(BoundNode {
-                names: bound.names.len(),
+                names: bound.names.iter().map(|name| name.text.clone()).collect(),
                 tuple: bound.tuple,
                 set: self.expression(scope, set)?,
             });
@@ -1134,7 +2262,35 @@ impl Lowerer<'_> {
                         },
                     });
                 }
-                _ => return unsupported("INSTANCE inside LET", definition.name.place),
+                Defined::Instance {
+                    parameters,
+                    instance,
+                } => {
+                    let template =
+                        self.lookup_template(&instance.module.text, ModuleMode::Instanced)?;
+                    for parameter in parameters {
+                        scope.push(&parameter.name.text, vec![0; parameter.arity]);
+                    }
+                    let substitutions = self.instance_substitutions(scope, instance, &template);
+                    scope.pop(parameters.len());
+                    definitions.push(LetDefinition {
+                        body: LetBody::Instance {
+                            substitutions: substitutions?,
+                        },
+                    });
+                    let arities = parameters.iter().map(|parameter| parameter.arity).collect();
+                    scope.push_instance(
+                        &definition.name.text,
+                        Rc::new(InstanceSymbol {
+                            parameters: arities,
+                            source: InstanceSource::Local(0),
+                            prefix_steps: Vec::new(),
+                            exports: Rc::new(template.exported.clone()),
+                            root_wrappers: HashMap::new(),
+                        }),
+                    );
+                }
+                _ => return unsupported("this definition inside LET", body.place),
             }
         }
         let lowered_body = self.boxed(scope, body);
@@ -1145,6 +2301,181 @@ impl Lowerer<'_> {
         })
     }
 
+    fn qualified_name(
+        &mut self,
+        scope: &mut Scope<'_>,
+        segments: &[Segment],
+        place: Place,
+    ) -> Lowered<Node> {
+        let Some((first, rest)) = segments.split_first() else {
+            return unsupported("an empty name", place);
+        };
+        if rest.is_empty() {
+            return self.name(scope, &first.name, &first.arguments, place);
+        }
+        let (first_source, first_instance) = Self::qualified_first_instance(scope, first, place)?;
+        if let Some(node) =
+            self.qualified_root_wrapper(scope, &first_instance, first, rest, place)?
+        {
+            return Ok(node);
+        }
+        let mut steps = Vec::new();
+        steps.extend(first_instance.prefix_steps.iter().cloned());
+        let first_arguments =
+            self.arguments(scope, &first_instance.parameters, &first.arguments)?;
+        steps.push(InstanceStep {
+            source: first_source,
+            arguments: first_arguments,
+        });
+        let mut current_exports = Rc::clone(&first_instance.exports);
+        for (position, segment) in rest.iter().enumerate() {
+            let symbol = Self::lookup_export(&current_exports, &segment.name.text);
+            if position + 1 == rest.len() {
+                return self.qualified_target(scope, steps, symbol, segment, place);
+            }
+            let Some(Symbol::Instance(next_instance)) = symbol else {
+                return unsupported("a name through an instance", segment.name.place);
+            };
+            steps.extend(next_instance.prefix_steps.iter().cloned());
+            let step_arguments =
+                self.arguments(scope, &next_instance.parameters, &segment.arguments)?;
+            steps.push(InstanceStep {
+                source: next_instance.source,
+                arguments: step_arguments,
+            });
+            current_exports = Rc::clone(&next_instance.exports);
+        }
+        unsupported("a name through an instance", place)
+    }
+
+    fn qualified_first_instance(
+        scope: &Scope<'_>,
+        first: &Segment,
+        place: Place,
+    ) -> Lowered<(InstanceSource, Rc<InstanceSymbol>)> {
+        match scope.local(&first.name.text) {
+            Some((depth, LocalKind::Instance(instance))) => {
+                Ok((InstanceSource::Local(depth), instance))
+            }
+            Some((_, LocalKind::Operator { .. })) => {
+                unsupported("a name through an instance", place)
+            }
+            None => match scope.context.get(&first.name.text) {
+                Some(Symbol::Instance(instance)) => Ok((instance.source, Rc::clone(instance))),
+                _ => unsupported("a name through an instance", place),
+            },
+        }
+    }
+
+    fn qualified_root_wrapper(
+        &mut self,
+        scope: &mut Scope<'_>,
+        first_instance: &InstanceSymbol,
+        first: &Segment,
+        rest: &[Segment],
+        place: Place,
+    ) -> Lowered<Option<Node>> {
+        if first_instance.root_wrappers.is_empty()
+            || !first.arguments.is_empty()
+            || !rest[..rest.len() - 1]
+                .iter()
+                .all(|segment| segment.arguments.is_empty())
+        {
+            return Ok(None);
+        }
+        let relative_key = rest
+            .iter()
+            .map(|segment| segment.name.text.as_str())
+            .collect::<Vec<_>>()
+            .join("!");
+        let Some(&wrapper_index) = first_instance.root_wrappers.get(&relative_key) else {
+            return Ok(None);
+        };
+        let Some(target_symbol) = Self::walk_instance_exports(&first_instance.exports, rest) else {
+            return Ok(None);
+        };
+        let arguments = match target_symbol {
+            Symbol::Definition { parameters, .. } => {
+                let last_arguments = &rest[rest.len() - 1].arguments;
+                self.arguments(scope, &parameters, last_arguments)?
+            }
+            _ => Vec::new(),
+        };
+        Ok(Some(Self::node(
+            scope,
+            NodeKind::Call {
+                callee: Callee::Definition(wrapper_index),
+                arguments,
+            },
+            place,
+        )))
+    }
+
+    fn qualified_target(
+        &mut self,
+        scope: &mut Scope<'_>,
+        mut steps: Vec<InstanceStep>,
+        symbol: Option<Symbol>,
+        segment: &Segment,
+        place: Place,
+    ) -> Lowered<Node> {
+        match symbol {
+            Some(Symbol::Definition {
+                index,
+                parameters,
+                prefix_steps,
+            }) => {
+                steps.extend(prefix_steps);
+                let arguments = self.arguments(scope, &parameters, &segment.arguments)?;
+                Ok(Self::node(
+                    scope,
+                    NodeKind::Instance {
+                        steps,
+                        target: InstanceTarget::Call {
+                            callee: Callee::Definition(index),
+                            arguments,
+                        },
+                    },
+                    place,
+                ))
+            }
+            Some(Symbol::Function {
+                index,
+                prefix_steps,
+            }) => {
+                steps.extend(prefix_steps);
+                Ok(Self::node(
+                    scope,
+                    NodeKind::Instance {
+                        steps,
+                        target: InstanceTarget::DefinedFunction(index),
+                    },
+                    place,
+                ))
+            }
+            _ => unsupported("a name through an instance", segment.name.place),
+        }
+    }
+
+    fn lookup_export(exports: &Context, name: &str) -> Option<Symbol> {
+        exports
+            .get(name)
+            .or_else(|| exports.get(synonym(name)))
+            .cloned()
+    }
+
+    fn walk_instance_exports(exports: &Context, segments: &[Segment]) -> Option<Symbol> {
+        let (first, rest) = segments.split_first()?;
+        let symbol = Self::lookup_export(exports, &first.name.text)?;
+        if rest.is_empty() {
+            return Some(symbol);
+        }
+        let Symbol::Instance(next_instance) = symbol else {
+            return None;
+        };
+        Self::walk_instance_exports(&next_instance.exports, rest)
+    }
+
     fn name(
         &mut self,
         scope: &mut Scope<'_>,
@@ -1152,7 +2483,7 @@ impl Lowerer<'_> {
         arguments: &[Expression],
         place: Place,
     ) -> Lowered<Node> {
-        if let Some((depth, parameters)) = scope.local(&name.text) {
+        if let Some((depth, parameters)) = scope.local_operator(&name.text) {
             if parameters.is_empty() && arguments.is_empty() {
                 return Ok(Self::node(scope, NodeKind::Local(depth), place));
             }
@@ -1165,16 +2496,41 @@ impl Lowerer<'_> {
         }
         let symbol = scope.context.get(&name.text).cloned();
         match symbol {
-            Some(Symbol::Definition { index, parameters }) => {
+            Some(Symbol::Definition {
+                index,
+                parameters,
+                prefix_steps,
+            }) => {
                 let arguments = self.arguments(scope, &parameters, arguments)?;
-                let kind = NodeKind::Call {
-                    callee: Callee::Definition(index),
-                    arguments,
+                let kind = if prefix_steps.is_empty() {
+                    NodeKind::Call {
+                        callee: Callee::Definition(index),
+                        arguments,
+                    }
+                } else {
+                    NodeKind::Instance {
+                        steps: prefix_steps,
+                        target: InstanceTarget::Call {
+                            callee: Callee::Definition(index),
+                            arguments,
+                        },
+                    }
                 };
                 Ok(Self::node(scope, kind, place))
             }
-            Some(Symbol::Function(index)) => {
-                Ok(Self::node(scope, NodeKind::DefinedFunction(index), place))
+            Some(Symbol::Function {
+                index,
+                prefix_steps,
+            }) => {
+                let kind = if prefix_steps.is_empty() {
+                    NodeKind::DefinedFunction(index)
+                } else {
+                    NodeKind::Instance {
+                        steps: prefix_steps,
+                        target: InstanceTarget::DefinedFunction(index),
+                    }
+                };
+                Ok(Self::node(scope, kind, place))
             }
             Some(Symbol::Constant { index, parameters }) => {
                 if arguments.is_empty() && parameters.is_empty() {
@@ -1187,9 +2543,22 @@ impl Lowerer<'_> {
                 };
                 Ok(Self::node(scope, kind, place))
             }
+            Some(Symbol::Parameter { identity, arity }) => {
+                if arguments.is_empty() && arity == 0 {
+                    return Ok(Self::node(scope, NodeKind::Parameter(identity), place));
+                }
+                let parameter_arities = vec![0; arity];
+                let arguments = self.arguments(scope, &parameter_arities, arguments)?;
+                let kind = NodeKind::Call {
+                    callee: Callee::Parameter(identity),
+                    arguments,
+                };
+                Ok(Self::node(scope, kind, place))
+            }
             Some(Symbol::Variable(index)) => {
                 Ok(Self::node(scope, NodeKind::Variable(index), place))
             }
+            Some(Symbol::Instance(_)) => unsupported("an instance without a name after !", place),
             None => self.built_in_call(scope, &name.text, arguments, place),
         }
     }
@@ -1234,6 +2603,44 @@ impl Lowerer<'_> {
         Ok(lowered)
     }
 
+    fn single_segment_operator_reference(
+        scope: &Scope<'_>,
+        text: &str,
+        place: Place,
+    ) -> Lowered<OperatorReference> {
+        let text = synonym(text);
+        if let Some((depth, _)) = scope.local_operator(text) {
+            return Ok(OperatorReference::Callee(Callee::Local(depth)));
+        }
+        match scope.context.get(text) {
+            Some(Symbol::Definition {
+                index,
+                prefix_steps,
+                ..
+            }) => {
+                if prefix_steps.is_empty() {
+                    Ok(OperatorReference::Callee(Callee::Definition(*index)))
+                } else {
+                    Ok(OperatorReference::Substituted {
+                        steps: prefix_steps.clone(),
+                        inner: Box::new(OperatorReference::Callee(Callee::Definition(*index))),
+                        display_name: text.to_owned(),
+                    })
+                }
+            }
+            Some(Symbol::Constant { index, .. }) => {
+                Ok(OperatorReference::Callee(Callee::Constant(*index)))
+            }
+            Some(Symbol::Parameter { identity, .. }) => {
+                Ok(OperatorReference::Callee(Callee::Parameter(*identity)))
+            }
+            _ => match BuiltIn::of_language(text) {
+                Some(built_in) => Ok(OperatorReference::Callee(Callee::BuiltIn(built_in))),
+                None => unsupported("this operator argument", place),
+            },
+        }
+    }
+
     fn operator_reference(
         &mut self,
         scope: &mut Scope<'_>,
@@ -1249,25 +2656,83 @@ impl Lowerer<'_> {
                 Ok(OperatorReference::Lambda(lowered?))
             }
             ExpressionKind::Name(segments) => {
-                let [segment] = segments.as_slice() else {
-                    return unsupported("an operator through an instance", argument.place);
+                let Some((first, rest)) = segments.split_first() else {
+                    return unsupported("this operator argument", argument.place);
                 };
-                let text = synonym(&segment.name.text);
-                if let Some((depth, _)) = scope.local(text) {
-                    return Ok(OperatorReference::Callee(Callee::Local(depth)));
+                if rest.is_empty() {
+                    return Self::single_segment_operator_reference(
+                        scope,
+                        &first.name.text,
+                        argument.place,
+                    );
                 }
-                match scope.context.get(text) {
-                    Some(Symbol::Definition { index, .. }) => {
-                        Ok(OperatorReference::Callee(Callee::Definition(*index)))
+                let (first_source, first_instance) = match scope.local(&first.name.text) {
+                    Some((depth, LocalKind::Instance(instance))) => {
+                        (InstanceSource::Local(depth), instance)
                     }
-                    Some(Symbol::Constant { index, .. }) => {
-                        Ok(OperatorReference::Callee(Callee::Constant(*index)))
-                    }
-                    _ => match BuiltIn::of_language(text) {
-                        Some(built_in) => Ok(OperatorReference::Callee(Callee::BuiltIn(built_in))),
-                        None => unsupported("this operator argument", argument.place),
+                    _ => match scope.context.get(&first.name.text) {
+                        Some(Symbol::Instance(instance)) => (instance.source, Rc::clone(instance)),
+                        _ => return unsupported("an operator through an instance", argument.place),
                     },
+                };
+                if !first_instance.root_wrappers.is_empty()
+                    && segments.iter().all(|segment| segment.arguments.is_empty())
+                {
+                    let relative_key = rest
+                        .iter()
+                        .map(|segment| segment.name.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("!");
+                    if let Some(&wrapper_index) = first_instance.root_wrappers.get(&relative_key) {
+                        return Ok(OperatorReference::Callee(Callee::Definition(wrapper_index)));
+                    }
                 }
+                let mut steps = Vec::new();
+                steps.extend(first_instance.prefix_steps.iter().cloned());
+                let first_arguments =
+                    self.arguments(scope, &first_instance.parameters, &first.arguments)?;
+                steps.push(InstanceStep {
+                    source: first_source,
+                    arguments: first_arguments,
+                });
+                let mut current_exports = Rc::clone(&first_instance.exports);
+                for (position, segment) in rest.iter().enumerate() {
+                    let is_last = position + 1 == rest.len();
+                    let symbol = Self::lookup_export(&current_exports, &segment.name.text);
+                    if is_last {
+                        let Some(Symbol::Definition {
+                            index,
+                            prefix_steps,
+                            ..
+                        }) = symbol
+                        else {
+                            return unsupported("an operator through an instance", argument.place);
+                        };
+                        steps.extend(prefix_steps);
+                        let display_name = segments
+                            .iter()
+                            .map(|part| part.name.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("!");
+                        return Ok(OperatorReference::Substituted {
+                            steps,
+                            inner: Box::new(OperatorReference::Callee(Callee::Definition(index))),
+                            display_name,
+                        });
+                    }
+                    let Some(Symbol::Instance(next_instance)) = symbol else {
+                        return unsupported("an operator through an instance", argument.place);
+                    };
+                    steps.extend(next_instance.prefix_steps.iter().cloned());
+                    let step_arguments =
+                        self.arguments(scope, &next_instance.parameters, &segment.arguments)?;
+                    steps.push(InstanceStep {
+                        source: next_instance.source,
+                        arguments: step_arguments,
+                    });
+                    current_exports = Rc::clone(&next_instance.exports);
+                }
+                unsupported("an operator through an instance", argument.place)
             }
             _ => unsupported("this operator argument", argument.place),
         }
@@ -1280,28 +2745,12 @@ impl Lowerer<'_> {
         operands: &[&Expression],
         place: Place,
     ) -> Lowered<Node> {
-        if let Some(Symbol::Definition { index, parameters }) = scope.context.get(symbol).cloned() {
-            let owned: Vec<Expression> =
-                operands.iter().map(|operand| (*operand).clone()).collect();
-            let arguments = self.arguments(scope, &parameters, &owned)?;
-            let kind = NodeKind::Call {
-                callee: Callee::Definition(index),
-                arguments,
-            };
-            return Ok(Self::node(scope, kind, place));
-        }
-        let Some(built_in) = BuiltIn::of_language(symbol) else {
-            return unsupported(&format!("the operator {symbol}"), place);
+        let owned: Vec<Expression> = operands.iter().map(|operand| (*operand).clone()).collect();
+        let name = Name {
+            text: symbol.to_owned(),
+            place,
         };
-        let mut arguments = Vec::with_capacity(operands.len());
-        for operand in operands {
-            arguments.push(Argument::Value(self.expression(scope, operand)?));
-        }
-        let kind = NodeKind::Call {
-            callee: Callee::BuiltIn(built_in),
-            arguments,
-        };
-        Ok(Self::node(scope, kind, place))
+        self.name(scope, &name, &owned, place)
     }
 
     fn prefix(
@@ -1346,6 +2795,18 @@ impl Lowerer<'_> {
     }
 }
 
+impl InstanceSymbol {
+    fn all_steps(&self) -> Vec<InstanceStep> {
+        let mut steps = Vec::with_capacity(self.prefix_steps.len() + 1);
+        steps.extend(self.prefix_steps.iter().cloned());
+        steps.push(InstanceStep {
+            source: self.source,
+            arguments: Vec::new(),
+        });
+        steps
+    }
+}
+
 /// The one spelling of an operator SANY gives several, as the standard modules define it.
 fn synonym(symbol: &str) -> &str {
     match symbol {
@@ -1382,9 +2843,10 @@ fn number(text: &str) -> Lowered<i32> {
         (text, 10)
     };
     if digits.contains('.') {
-        return Err(Refusal::Unsupported(format!(
-            "earnest can't evaluate the decimal {text} yet"
-        )));
+        return Err(Refusal::Tlc(vec![
+            "Error: TLC can't handle real numbers.".to_owned(),
+            text.to_owned(),
+        ]));
     }
     i32::from_str_radix(digits, radix).map_err(|_| {
         let shown = u128::from_str_radix(digits, radix)
@@ -1413,9 +2875,12 @@ enum SymbolShape {
 impl SymbolShape {
     fn incompatible_with(self, target: SymbolShape) -> bool {
         match (self, target) {
-            (SymbolShape::Operator { arity: source }, SymbolShape::Operator { arity: dest }) => {
-                source != dest
-            }
+            (
+                SymbolShape::Operator { arity: source },
+                SymbolShape::Operator {
+                    arity: target_arity,
+                },
+            ) => source != target_arity,
             (SymbolShape::Operator { arity }, SymbolShape::Function)
             | (SymbolShape::Function, SymbolShape::Operator { arity }) => arity != 0,
             (SymbolShape::Function, SymbolShape::Function) => false,

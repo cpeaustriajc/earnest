@@ -10,19 +10,60 @@ use earnest_tla_values::{
 use crate::built_in::{self, BuiltIn, Surroundings};
 use crate::error::{ErrorKind, EvaluationError};
 use crate::program::{
-    Argument, BoundNode, Callee, ChangeNode, DefinitionBody, Junction, LetBody, Node, NodeKind,
-    OperatorReference, Program, RootSymbol, SelectorNode,
+    Argument, BoundNode, Callee, ChangeNode, ConstantAssignment, DefinitionBody, FunctionKind,
+    InstanceSource, InstanceStep, InstanceTarget, Junction, LetBody, Node, NodeKind,
+    OperatorReference, OverrideStatus, Program, RootFallback, RootSymbol, SelectorNode,
 };
 use crate::sets;
 
 pub(crate) type Evaluated = Result<Value, EvaluationError>;
 
-/// The names bound around an expression, innermost first.
-pub(crate) type Environment<'program> = Option<Rc<Frame<'program>>>;
+/// The names and instance substitutions bound around an expression.
+#[derive(Clone, Default)]
+pub(crate) struct Environment<'program> {
+    pub(crate) locals: Option<Rc<Frame<'program>>>,
+    pub(crate) substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+}
+
+impl<'program> Environment<'program> {
+    pub(crate) fn empty() -> Self {
+        Self {
+            locals: None,
+            substitutions: None,
+        }
+    }
+
+    pub(crate) fn with_substitutions(
+        substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+    ) -> Self {
+        Self {
+            locals: None,
+            substitutions,
+        }
+    }
+
+    pub(crate) fn substitution(&self, identity: usize) -> Option<&Binding<'program>> {
+        let mut cursor = self.substitutions.as_deref();
+        while let Some(current) = cursor {
+            for (parameter_identity, binding) in &current.entries {
+                if *parameter_identity == identity {
+                    return Some(binding);
+                }
+            }
+            cursor = current.parent.as_deref();
+        }
+        None
+    }
+}
 
 pub(crate) struct Frame<'program> {
     pub(crate) binding: Binding<'program>,
-    pub(crate) parent: Environment<'program>,
+    pub(crate) parent: Option<Rc<Frame<'program>>>,
+}
+
+pub(crate) struct SubstitutionFrame<'program> {
+    pub(crate) entries: Vec<(usize, Binding<'program>)>,
+    pub(crate) parent: Option<Rc<SubstitutionFrame<'program>>>,
 }
 
 #[derive(Clone)]
@@ -30,13 +71,32 @@ pub(crate) enum Binding<'program> {
     Value(Value),
     Lazy(Rc<Lazy<'program>>),
     Operator(Rc<Closure<'program>>),
-    Definition(usize),
+    Definition {
+        index: usize,
+        substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+    },
     Constant(usize),
+    Parameter {
+        identity: usize,
+        substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+    },
     BuiltIn(BuiltIn),
     Function {
         bounds: &'program [BoundNode],
         body: &'program Node,
     },
+    Instance {
+        substitutions: &'program [(usize, Argument)],
+        environment: Environment<'program>,
+    },
+    SubstitutedOperator(Rc<SubstitutedClosure<'program>>),
+}
+
+pub(crate) struct SubstitutedClosure<'program> {
+    pub(crate) steps: &'program [InstanceStep],
+    pub(crate) inner: &'program OperatorReference,
+    pub(crate) environment: Environment<'program>,
+    pub(crate) display_name: &'program str,
 }
 
 /// An argument of a defined operator, evaluated the first time the operator's body uses it, as
@@ -56,18 +116,21 @@ pub(crate) struct Closure<'program> {
 pub(crate) fn bind<'program>(
     environment: &Environment<'program>,
     binding: Binding<'program>,
-) -> Rc<Frame<'program>> {
-    Rc::new(Frame {
-        binding,
-        parent: environment.clone(),
-    })
+) -> Environment<'program> {
+    Environment {
+        locals: Some(Rc::new(Frame {
+            binding,
+            parent: environment.locals.as_ref().map(Rc::clone),
+        })),
+        substitutions: environment.substitutions.as_ref().map(Rc::clone),
+    }
 }
 
 pub(crate) fn frame<'environment, 'program>(
     environment: &'environment Environment<'program>,
     depth: usize,
 ) -> Result<&'environment Rc<Frame<'program>>, EvaluationError> {
-    let mut current = environment;
+    let mut current = &environment.locals;
     for _ in 0..depth {
         match current {
             Some(found) => current = &found.parent,
@@ -208,6 +271,12 @@ impl RuntimeState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MaterializeGuard {
+    Idle,
+    Active,
+}
+
 /// Evaluates the nodes of a program as TLC evaluates the expressions they come from.
 pub(crate) struct Evaluator<'program, 'cache> {
     program: &'program Program,
@@ -215,6 +284,7 @@ pub(crate) struct Evaluator<'program, 'cache> {
     printed: &'cache mut Vec<String>,
     definition_values: &'cache mut HashMap<usize, Value>,
     runtime: &'cache mut RuntimeState,
+    materialize_guard: MaterializeGuard,
 }
 
 impl Surroundings for Evaluator<'_, '_> {
@@ -300,6 +370,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             printed,
             definition_values,
             runtime,
+            materialize_guard: MaterializeGuard::Idle,
         }
     }
 
@@ -318,6 +389,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         if let NodeKind::Number { written, .. } = &node.kind {
             return written.clone();
         }
+        self.source_location(node)
+    }
+
+    pub(crate) fn source_location(&self, node: &Node) -> String {
         let module = self
             .program
             .module_names
@@ -343,10 +418,71 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
 
     /// Evaluates an assumption, which TLC requires to be `TRUE` or `FALSE`.
     pub(crate) fn assumption(&mut self, node: &'program Node) -> Result<bool, EvaluationError> {
-        match self.evaluate(node, &None, States::empty())? {
+        match self.evaluate(node, &Environment::empty(), States::empty())? {
             Value::Boolean(holds) => Ok(holds),
             _ => Err(self.expected_boolean(node)),
         }
+    }
+
+    pub(crate) fn enter_instance_steps(
+        program: &'program Program,
+        steps: &'program [InstanceStep],
+        caller: &Environment<'program>,
+    ) -> Result<Environment<'program>, EvaluationError> {
+        let mut current_substitutions = caller.substitutions.as_ref().map(Rc::clone);
+        for step in steps {
+            let (template_substitutions, step_environment, parent_substitutions) = match step.source
+            {
+                InstanceSource::Static(template_index) => {
+                    let base = Environment::with_substitutions(
+                        current_substitutions.as_ref().map(Rc::clone),
+                    );
+                    let bound = Self::bind_arguments(&step.arguments, caller, &base)?;
+                    (
+                        program.instance_templates[template_index]
+                            .substitutions
+                            .as_slice(),
+                        bound,
+                        current_substitutions,
+                    )
+                }
+                InstanceSource::Local(depth) => {
+                    let found = Rc::clone(frame(caller, depth)?);
+                    let Binding::Instance {
+                        substitutions,
+                        environment: captured_environment,
+                    } = &found.binding
+                    else {
+                        return Err(EvaluationError::evaluation(
+                            "Attempted to access a non-instance through !.".to_owned(),
+                        ));
+                    };
+                    let bound =
+                        Self::bind_arguments(&step.arguments, caller, captured_environment)?;
+                    let parent = captured_environment.substitutions.as_ref().map(Rc::clone);
+                    (*substitutions, bound, parent)
+                }
+            };
+            let mut entries = Vec::with_capacity(template_substitutions.len());
+            for (identity, argument) in template_substitutions {
+                let binding = match argument {
+                    Argument::Value(node) => Binding::Lazy(Rc::new(Lazy {
+                        node,
+                        environment: step_environment.clone(),
+                        value: OnceCell::new(),
+                    })),
+                    Argument::Operator(reference) => {
+                        Self::operator_binding(reference, &step_environment)?
+                    }
+                };
+                entries.push((*identity, binding));
+            }
+            current_substitutions = Some(Rc::new(SubstitutionFrame {
+                entries,
+                parent: parent_substitutions,
+            }));
+        }
+        Ok(Environment::with_substitutions(current_substitutions))
     }
 
     pub(crate) fn evaluate(
@@ -358,8 +494,9 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         match &node.kind {
             NodeKind::Literal(value) => Ok(value.clone()),
             NodeKind::Number { value, .. } => Ok(Value::Integer(*value)),
-            NodeKind::Local(depth) => self.local(*depth, environment, states),
+            NodeKind::Local(depth) => self.local(*depth, environment, node, states),
             NodeKind::Constant(index) => self.constant(*index, states),
+            NodeKind::Parameter(identity) => self.parameter(*identity, environment, node, states),
             NodeKind::Variable(index) => match states.current.lookup(*index) {
                 Some(value) => Ok(value.clone()),
                 None => Err(self.located(
@@ -371,9 +508,24 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 )),
             },
             NodeKind::Call { callee, arguments } => {
-                self.call(callee, arguments, environment, node, states)
+                self.call(callee, arguments, environment, environment, node, states)
             }
-            NodeKind::DefinedFunction(index) => self.defined_function(*index, states),
+            NodeKind::Instance { steps, target } => {
+                let step_environment = Self::enter_instance_steps(self.program, steps, environment)?;
+                match target {
+                    InstanceTarget::Call { callee, arguments } => {
+                        self.call(callee, arguments, environment, &step_environment, node, states)
+                    }
+                    InstanceTarget::DefinedFunction(index) => {
+                        self.defined_function(*index, step_environment.substitutions, states)
+                    }
+                }
+            }
+            NodeKind::DefinedFunction(index) => self.defined_function(
+                *index,
+                environment.substitutions.as_ref().map(Rc::clone),
+                states,
+            ),
             NodeKind::Prime(inner) => self.evaluate(inner, environment, states.primed()),
             NodeKind::Unchanged(_)
             | NodeKind::Angle { .. }
@@ -585,20 +737,98 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         &mut self,
         depth: usize,
         environment: &Environment<'program>,
+        node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
         let found = Rc::clone(frame(environment, depth)?);
-        match &found.binding {
+        let substitutions = environment.substitutions.as_ref().map(Rc::clone);
+        self.evaluate_binding(&found.binding, Some(&found), substitutions, node, states)
+    }
+
+    fn evaluate_binding(
+        &mut self,
+        binding: &Binding<'program>,
+        source_frame: Option<&Rc<Frame<'program>>>,
+        fallback_substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Evaluated {
+        match binding {
             Binding::Value(value) => Ok(value.clone()),
             Binding::Lazy(lazy) => self.force(lazy, states),
             Binding::Operator(closure) => self.evaluate(closure.body, &closure.environment, states),
-            Binding::Definition(index) => self.call_definition(*index, &[], environment, states),
+            Binding::Definition {
+                index,
+                substitutions,
+            } => self.call_definition(
+                *index,
+                &[],
+                &Environment::empty(),
+                substitutions.as_ref().map(Rc::clone),
+                states,
+            ),
             Binding::Constant(index) => self.constant(*index, states),
+            Binding::Parameter {
+                identity,
+                substitutions,
+            } => {
+                let target_environment =
+                    Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+                self.parameter(*identity, &target_environment, node, states)
+            }
             Binding::BuiltIn(built_in) => built_in::apply(*built_in, &[], self),
             Binding::Function { bounds, body } => {
-                let own = Some(Rc::clone(&found));
+                let own = Environment {
+                    locals: source_frame.map(Rc::clone),
+                    substitutions: fallback_substitutions,
+                };
                 self.function(bounds, body, &own, states)
             }
+            Binding::Instance { .. } => Err(self.located(
+                "Attempted to evaluate an instance where TLC expects a value.",
+                node,
+            )),
+            Binding::SubstitutedOperator(closure) => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, closure.steps, &closure.environment)?;
+                self.apply_operator_reference(closure.inner, &[], &step_environment, states)
+            }
+        }
+    }
+
+    fn parameter(
+        &mut self,
+        identity: usize,
+        environment: &Environment<'program>,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Evaluated {
+        if let Some(binding) = environment.substitution(identity).cloned() {
+            return self.evaluate_binding(
+                &binding,
+                None,
+                environment.substitutions.as_ref().map(Rc::clone),
+                node,
+                states,
+            );
+        }
+        let parameter = &self.program.parameters[identity];
+        match parameter.root_fallback {
+            Some(RootFallback::Constant(index)) => self.constant(index, states),
+            Some(RootFallback::Variable(index)) => match states.current.lookup(index) {
+                Some(value) => Ok(value.clone()),
+                None => Err(self.located(
+                    &format!(
+                        "In evaluation, the identifier {} is either undefined or not an operator.",
+                        self.program.variables[index]
+                    ),
+                    node,
+                )),
+            },
+            None => Err(EvaluationError::evaluation(format!(
+                "The constant parameter {} is not assigned a value by the configuration file.",
+                parameter.name
+            ))),
         }
     }
 
@@ -617,35 +847,54 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     pub(crate) fn constant(&mut self, index: usize, states: States<'_>) -> Evaluated {
         let constant = &self.program.constants[index];
         if let Some(target) = constant.override_definition {
-            return self.call_definition(target, &[], &None, states);
+            return self.call_definition(target, &[], &Environment::empty(), None, states);
         }
-        constant.value.clone().ok_or_else(|| {
-            EvaluationError::evaluation(format!(
+        match &constant.assignment {
+            Some(ConstantAssignment::Value(value)) => Ok(value.clone()),
+            Some(ConstantAssignment::OperatorTable(table)) => table.apply(&[]),
+            None => Err(EvaluationError::evaluation(format!(
                 "The constant parameter {} is not assigned a value by the configuration file.",
                 constant.name
-            ))
-        })
+            ))),
+        }
     }
 
-    pub(crate) fn defined_function(&mut self, index: usize, states: States<'_>) -> Evaluated {
-        let index = self.program.resolve_definition_index(index);
+    pub(crate) fn defined_function(
+        &mut self,
+        index: usize,
+        substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let (index, resolution) = self.program.resolve_definition_index(index);
+        let body_substitutions = match resolution {
+            OverrideStatus::Original => substitutions,
+            OverrideStatus::Overridden => None,
+        };
         let program = self.program;
         let definition = &program.definitions[index];
         if !matches!(definition.body, DefinitionBody::Function { .. }) {
-            return self.call_definition(index, &[], &None, states);
+            return self.call_definition(
+                index,
+                &[],
+                &Environment::empty(),
+                body_substitutions,
+                states,
+            );
         }
         if definition.constant
+            && body_substitutions.is_none()
             && let Some(value) = self.definition_values.get(&index)
         {
             return Ok(value.clone());
         }
-        let DefinitionBody::Function { bounds, body } = &definition.body else {
+        let DefinitionBody::Function { bounds, body, .. } = &definition.body else {
             return Err(EvaluationError::evaluation(
                 "A function definition has no function.".to_owned(),
             ));
         };
-        let value = self.function(bounds, body, &None, states)?;
-        if definition.constant {
+        let environment = Environment::with_substitutions(body_substitutions);
+        let value = self.function(bounds, body, &environment, states)?;
+        if definition.constant && environment.substitutions.is_none() {
             self.definition_values.insert(index, value.clone());
         }
         Ok(value)
@@ -655,39 +904,159 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         &mut self,
         callee: &Callee,
         arguments: &'program [Argument],
-        environment: &Environment<'program>,
+        caller_environment: &Environment<'program>,
+        target: &Environment<'program>,
         node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
         match callee {
             Callee::BuiltIn(built_in) => {
-                self.call_built_in(*built_in, arguments, environment, node, states)
+                self.call_built_in(*built_in, arguments, caller_environment, node, states)
             }
-            Callee::Definition(index) => {
-                self.call_definition(*index, arguments, environment, states)
-            }
+            Callee::Definition(index) => self.call_definition(
+                *index,
+                arguments,
+                caller_environment,
+                target.substitutions.as_ref().map(Rc::clone),
+                states,
+            ),
             Callee::Constant(index) => {
-                self.call_constant(*index, arguments, environment, node, states)
+                self.call_constant(*index, arguments, caller_environment, states)
+            }
+            Callee::Parameter(identity) => {
+                if let Some(binding) = target.substitution(*identity).cloned() {
+                    return self.call_binding(
+                        &binding,
+                        arguments,
+                        caller_environment,
+                        node,
+                        states,
+                    );
+                }
+                let parameter = &self.program.parameters[*identity];
+                match parameter.root_fallback {
+                    Some(RootFallback::Constant(index)) => {
+                        self.call_constant(index, arguments, caller_environment, states)
+                    }
+                    Some(RootFallback::Variable(_)) => {
+                        Err(self.located("Attempted to apply a value as an operator.", node))
+                    }
+                    None => Err(EvaluationError::evaluation(format!(
+                        "The constant parameter {} is not assigned a value by the configuration file.",
+                        parameter.name
+                    ))),
+                }
             }
             Callee::Local(depth) => {
-                let found = Rc::clone(frame(environment, *depth)?);
-                match &found.binding {
-                    Binding::Operator(closure) => {
-                        let bound =
-                            Self::bind_arguments(arguments, environment, &closure.environment)?;
-                        self.evaluate(closure.body, &bound, states)
-                    }
-                    Binding::Definition(index) => {
-                        self.call_definition(*index, arguments, environment, states)
-                    }
-                    Binding::Constant(index) => {
-                        self.call_constant(*index, arguments, environment, node, states)
-                    }
-                    Binding::BuiltIn(built_in) => {
-                        self.call_built_in(*built_in, arguments, environment, node, states)
-                    }
-                    _ => Err(self.located("Attempted to apply a value as an operator.", node)),
+                let found = Rc::clone(frame(target, *depth)?);
+                self.call_binding(&found.binding, arguments, caller_environment, node, states)
+            }
+        }
+    }
+
+    fn call_binding(
+        &mut self,
+        binding: &Binding<'program>,
+        arguments: &'program [Argument],
+        caller_environment: &Environment<'program>,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Evaluated {
+        match binding {
+            Binding::Operator(closure) => {
+                let bound =
+                    Self::bind_arguments(arguments, caller_environment, &closure.environment)?;
+                self.evaluate(closure.body, &bound, states)
+            }
+            Binding::Definition {
+                index,
+                substitutions,
+            } => self.call_definition(
+                *index,
+                arguments,
+                caller_environment,
+                substitutions.as_ref().map(Rc::clone),
+                states,
+            ),
+            Binding::Constant(index) => {
+                self.call_constant(*index, arguments, caller_environment, states)
+            }
+            Binding::Parameter {
+                identity,
+                substitutions,
+            } => {
+                let target_environment =
+                    Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+                if let Some(inner) = target_environment.substitution(*identity).cloned() {
+                    return self.call_binding(&inner, arguments, caller_environment, node, states);
                 }
+                let parameter = &self.program.parameters[*identity];
+                match parameter.root_fallback {
+                    Some(RootFallback::Constant(index)) => {
+                        self.call_constant(index, arguments, caller_environment, states)
+                    }
+                    Some(RootFallback::Variable(_)) => {
+                        Err(self.located("Attempted to apply a value as an operator.", node))
+                    }
+                    None => Err(EvaluationError::evaluation(format!(
+                        "The constant parameter {} is not assigned a value by the configuration file.",
+                        parameter.name
+                    ))),
+                }
+            }
+            Binding::BuiltIn(built_in) => {
+                self.call_built_in(*built_in, arguments, caller_environment, node, states)
+            }
+            Binding::SubstitutedOperator(closure) => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, closure.steps, &closure.environment)?;
+                self.call_operator_reference(
+                    closure.inner,
+                    arguments,
+                    caller_environment,
+                    &step_environment,
+                    node,
+                    states,
+                )
+            }
+            _ => Err(self.located("Attempted to apply a value as an operator.", node)),
+        }
+    }
+
+    fn call_operator_reference(
+        &mut self,
+        reference: &'program OperatorReference,
+        arguments: &'program [Argument],
+        caller_environment: &Environment<'program>,
+        target_environment: &Environment<'program>,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Evaluated {
+        match reference {
+            OperatorReference::Callee(callee) => self.call(
+                callee,
+                arguments,
+                caller_environment,
+                target_environment,
+                node,
+                states,
+            ),
+            OperatorReference::Lambda(body) => {
+                let bound =
+                    Self::bind_arguments(arguments, caller_environment, target_environment)?;
+                self.evaluate(body, &bound, states)
+            }
+            OperatorReference::Substituted { steps, inner, .. } => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, steps, target_environment)?;
+                self.call_operator_reference(
+                    inner,
+                    arguments,
+                    caller_environment,
+                    &step_environment,
+                    node,
+                    states,
+                )
             }
         }
     }
@@ -697,55 +1066,72 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         index: usize,
         arguments: &'program [Argument],
         environment: &Environment<'program>,
-        node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
         let constant = &self.program.constants[index];
         if let Some(target) = constant.override_definition {
-            return self.call_definition(target, arguments, environment, states);
+            return self.call_definition(target, arguments, environment, None, states);
         }
         if arguments.is_empty() {
             return self.constant(index, states);
         }
-        if constant.value.is_some() {
-            return Err(self.located("Attempted to apply a value as an operator.", node));
+        match &constant.assignment {
+            Some(ConstantAssignment::Value(value)) => Ok(value.clone()),
+            Some(ConstantAssignment::OperatorTable(table)) => {
+                let values = self.argument_values(arguments, environment, states)?;
+                table.apply(&values)
+            }
+            None => Err(EvaluationError::evaluation(format!(
+                "The constant parameter {} is not assigned a value by the configuration file.",
+                constant.name
+            ))),
         }
-        Err(EvaluationError::evaluation(format!(
-            "The constant parameter {} is not assigned a value by the configuration file.",
-            constant.name
-        )))
     }
 
     pub(crate) fn call_definition(
         &mut self,
         index: usize,
         arguments: &'program [Argument],
-        environment: &Environment<'program>,
+        caller_environment: &Environment<'program>,
+        callee_substitutions: Option<Rc<SubstitutionFrame<'program>>>,
         states: States<'_>,
     ) -> Evaluated {
-        let index = self.program.resolve_definition_index(index);
+        let (index, resolution) = self.program.resolve_definition_index(index);
+        let body_substitutions = match resolution {
+            OverrideStatus::Original => callee_substitutions,
+            OverrideStatus::Overridden => None,
+        };
         let program = self.program;
         let definition = &program.definitions[index];
         match &definition.body {
             DefinitionBody::BuiltIn(built_in) => {
-                self.call_built_in_arguments(*built_in, arguments, environment, states)
+                self.call_built_in_arguments(*built_in, arguments, caller_environment, states)
+            }
+            DefinitionBody::ConstantValue(value) => Ok(value.clone()),
+            DefinitionBody::OperatorTable(table) => {
+                let values = self.argument_values(arguments, caller_environment, states)?;
+                table.apply(&values)
             }
             DefinitionBody::Expression(body) => {
+                let target_environment = Environment::with_substitutions(body_substitutions);
                 if arguments.is_empty() {
-                    if definition.constant {
+                    if definition.constant && target_environment.substitutions.is_none() {
                         if let Some(value) = self.definition_values.get(&index) {
                             return Ok(value.clone());
                         }
-                        let value = self.evaluate(body, &None, states)?;
+                        let value = self.evaluate(body, &target_environment, states)?;
                         self.definition_values.insert(index, value.clone());
                         return Ok(value);
                     }
-                    return self.evaluate(body, &None, states);
+                    return self.evaluate(body, &target_environment, states);
                 }
-                let bound = Self::bind_arguments(arguments, environment, &None)?;
+                let bound =
+                    Self::bind_arguments(arguments, caller_environment, &target_environment)?;
                 self.evaluate(body, &bound, states)
             }
-            DefinitionBody::Function { .. } => self.defined_function(index, states),
+            DefinitionBody::Function { .. } => {
+                self.defined_function(index, body_substitutions, states)
+            }
             DefinitionBody::Unsupported(message) => {
                 Err(EvaluationError::unsupported(message.clone()))
             }
@@ -989,7 +1375,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         };
         match self.program.root_symbols.get(text.content()).copied() {
             Some(RootSymbol::Definition(index)) => {
-                let resolved = self.program.resolve_definition_index(index);
+                let (resolved, _) = self.program.resolve_definition_index(index);
                 let definition = &self.program.definitions[resolved];
                 if !definition.parameters.is_empty() {
                     return Err(EvaluationError::assertion(format!(
@@ -997,11 +1383,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                         definition.signature
                     )));
                 }
-                self.call_definition(resolved, &[], &None, states)
+                self.call_definition(resolved, &[], &Environment::empty(), None, states)
             }
             Some(RootSymbol::Function(index)) => {
-                let resolved = self.program.resolve_definition_index(index);
-                self.call_definition(resolved, &[], &None, states)
+                let (resolved, _) = self.program.resolve_definition_index(index);
+                self.call_definition(resolved, &[], &Environment::empty(), None, states)
             }
             _ => Err(EvaluationError::assertion(format!(
                 "The argument of TLCEvalDefinition should be a name of a definition reachable from the root module, but instead it is:\n{}",
@@ -1018,42 +1404,111 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         match reference {
-            OperatorReference::Callee(Callee::Definition(index)) => {
-                self.apply_definition_values(*index, values, states)
-            }
+            OperatorReference::Callee(Callee::Definition(index)) => self.apply_definition_values(
+                *index,
+                values,
+                environment.substitutions.as_ref().map(Rc::clone),
+                states,
+            ),
             OperatorReference::Callee(Callee::Constant(index)) => {
                 self.apply_constant_values(*index, values, states)
             }
             OperatorReference::Callee(Callee::BuiltIn(built_in)) => {
                 built_in::apply(*built_in, values, self)
             }
-            OperatorReference::Callee(Callee::Local(depth)) => {
-                let found = Rc::clone(frame(environment, *depth)?);
-                match &found.binding {
-                    Binding::Operator(closure) => {
-                        let mut bound = closure.environment.clone();
-                        for value in values {
-                            bound = Some(bind(&bound, Binding::Value(value.clone())));
-                        }
-                        self.evaluate(closure.body, &bound, states)
+            OperatorReference::Callee(Callee::Parameter(identity)) => {
+                if let Some(binding) = environment.substitution(*identity).cloned() {
+                    return self.apply_binding_values(&binding, values, states);
+                }
+                let parameter = &self.program.parameters[*identity];
+                match parameter.root_fallback {
+                    Some(RootFallback::Constant(index)) => {
+                        self.apply_constant_values(index, values, states)
                     }
-                    Binding::Definition(index) => {
-                        self.apply_definition_values(*index, values, states)
-                    }
-                    Binding::Constant(index) => self.apply_constant_values(*index, values, states),
-                    Binding::BuiltIn(built_in) => built_in::apply(*built_in, values, self),
-                    _ => Err(EvaluationError::evaluation(
+                    Some(RootFallback::Variable(_)) => Err(EvaluationError::evaluation(
                         "Attempted to apply a value as an operator.".to_owned(),
                     )),
+                    None => Err(EvaluationError::evaluation(format!(
+                        "The constant parameter {} is not assigned a value by the configuration file.",
+                        parameter.name
+                    ))),
                 }
+            }
+            OperatorReference::Callee(Callee::Local(depth)) => {
+                let found = Rc::clone(frame(environment, *depth)?);
+                self.apply_binding_values(&found.binding, values, states)
             }
             OperatorReference::Lambda(body) => {
                 let mut bound = environment.clone();
                 for value in values {
-                    bound = Some(bind(&bound, Binding::Value(value.clone())));
+                    bound = bind(&bound, Binding::Value(value.clone()));
                 }
                 self.evaluate(body, &bound, states)
             }
+            OperatorReference::Substituted { steps, inner, .. } => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, steps, environment)?;
+                self.apply_operator_reference(inner, values, &step_environment, states)
+            }
+        }
+    }
+
+    fn apply_binding_values(
+        &mut self,
+        binding: &Binding<'program>,
+        values: &[Value],
+        states: States<'_>,
+    ) -> Evaluated {
+        match binding {
+            Binding::Operator(closure) => {
+                let mut bound = closure.environment.clone();
+                for value in values {
+                    bound = bind(&bound, Binding::Value(value.clone()));
+                }
+                self.evaluate(closure.body, &bound, states)
+            }
+            Binding::Definition {
+                index,
+                substitutions,
+            } => self.apply_definition_values(
+                *index,
+                values,
+                substitutions.as_ref().map(Rc::clone),
+                states,
+            ),
+            Binding::Constant(index) => self.apply_constant_values(*index, values, states),
+            Binding::Parameter {
+                identity,
+                substitutions,
+            } => {
+                let target_environment =
+                    Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+                if let Some(inner) = target_environment.substitution(*identity).cloned() {
+                    return self.apply_binding_values(&inner, values, states);
+                }
+                let parameter = &self.program.parameters[*identity];
+                match parameter.root_fallback {
+                    Some(RootFallback::Constant(index)) => {
+                        self.apply_constant_values(index, values, states)
+                    }
+                    Some(RootFallback::Variable(_)) => Err(EvaluationError::evaluation(
+                        "Attempted to apply a value as an operator.".to_owned(),
+                    )),
+                    None => Err(EvaluationError::evaluation(format!(
+                        "The constant parameter {} is not assigned a value by the configuration file.",
+                        parameter.name
+                    ))),
+                }
+            }
+            Binding::BuiltIn(built_in) => built_in::apply(*built_in, values, self),
+            Binding::SubstitutedOperator(closure) => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, closure.steps, &closure.environment)?;
+                self.apply_operator_reference(closure.inner, values, &step_environment, states)
+            }
+            _ => Err(EvaluationError::evaluation(
+                "Attempted to apply a value as an operator.".to_owned(),
+            )),
         }
     }
 
@@ -1061,28 +1516,38 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         &mut self,
         index: usize,
         values: &[Value],
+        substitutions: Option<Rc<SubstitutionFrame<'program>>>,
         states: States<'_>,
     ) -> Evaluated {
-        let resolved = self.program.resolve_definition_index(index);
+        let (resolved, resolution) = self.program.resolve_definition_index(index);
+        let body_substitutions = match resolution {
+            OverrideStatus::Original => substitutions,
+            OverrideStatus::Overridden => None,
+        };
         let definition = &self.program.definitions[resolved];
         match &definition.body {
             DefinitionBody::BuiltIn(built_in) => built_in::apply(*built_in, values, self),
+            DefinitionBody::ConstantValue(value) => Ok(value.clone()),
+            DefinitionBody::OperatorTable(table) => table.apply(values),
             DefinitionBody::Expression(body) => {
-                if values.is_empty() && definition.constant {
+                let base = Environment::with_substitutions(body_substitutions);
+                if values.is_empty() && definition.constant && base.substitutions.is_none() {
                     if let Some(value) = self.definition_values.get(&resolved) {
                         return Ok(value.clone());
                     }
-                    let value = self.evaluate(body, &None, states)?;
+                    let value = self.evaluate(body, &base, states)?;
                     self.definition_values.insert(resolved, value.clone());
                     return Ok(value);
                 }
-                let mut bound = None;
+                let mut bound = base;
                 for value in values {
-                    bound = Some(bind(&bound, Binding::Value(value.clone())));
+                    bound = bind(&bound, Binding::Value(value.clone()));
                 }
                 self.evaluate(body, &bound, states)
             }
-            DefinitionBody::Function { .. } => self.defined_function(resolved, states),
+            DefinitionBody::Function { .. } => {
+                self.defined_function(resolved, body_substitutions, states)
+            }
             DefinitionBody::Unsupported(message) => {
                 Err(EvaluationError::unsupported(message.clone()))
             }
@@ -1097,20 +1562,19 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     ) -> Evaluated {
         let constant = &self.program.constants[index];
         if let Some(target) = constant.override_definition {
-            return self.apply_definition_values(target, values, states);
+            return self.apply_definition_values(target, values, None, states);
         }
         if values.is_empty() {
             return self.constant(index, states);
         }
-        if constant.value.is_some() {
-            return Err(EvaluationError::evaluation(
-                "Attempted to apply a value as an operator.".to_owned(),
-            ));
+        match &constant.assignment {
+            Some(ConstantAssignment::Value(value)) => Ok(value.clone()),
+            Some(ConstantAssignment::OperatorTable(table)) => table.apply(values),
+            None => Err(EvaluationError::evaluation(format!(
+                "The constant parameter {} is not assigned a value by the configuration file.",
+                constant.name
+            ))),
         }
-        Err(EvaluationError::evaluation(format!(
-            "The constant parameter {} is not assigned a value by the configuration file.",
-            constant.name
-        )))
     }
 
     fn operator_display(
@@ -1118,35 +1582,133 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         reference: &'program OperatorReference,
         environment: &Environment<'program>,
     ) -> Result<String, EvaluationError> {
-        let name = match reference {
+        match reference {
             OperatorReference::Callee(Callee::Definition(index)) => {
-                let resolved = self.program.resolve_definition_index(*index);
-                self.program.definitions[resolved].name.as_str()
+                self.definition_display(*index, None)
             }
-            OperatorReference::Callee(Callee::Constant(index)) => {
-                let constant = &self.program.constants[*index];
-                if let Some(target) = constant.override_definition {
-                    let resolved = self.program.resolve_definition_index(target);
-                    self.program.definitions[resolved].name.as_str()
-                } else {
-                    constant.name.as_str()
+            OperatorReference::Callee(Callee::Constant(index)) => self.constant_display(*index),
+            OperatorReference::Callee(Callee::BuiltIn(built_in)) => {
+                Ok(format!("<Operator {}>", built_in.symbol()))
+            }
+            OperatorReference::Callee(Callee::Parameter(identity)) => {
+                if let Some(binding) = environment.substitution(*identity) {
+                    return self.binding_display(binding, None);
+                }
+                let parameter = &self.program.parameters[*identity];
+                match parameter.root_fallback {
+                    Some(RootFallback::Constant(index)) => self.constant_display(index),
+                    _ => Ok(format!("<Operator {}>", parameter.name)),
                 }
             }
-            OperatorReference::Callee(Callee::BuiltIn(built_in)) => built_in.symbol(),
             OperatorReference::Callee(Callee::Local(depth)) => {
-                match &frame(environment, *depth)?.binding {
-                    Binding::Definition(index) => {
-                        let resolved = self.program.resolve_definition_index(*index);
-                        self.program.definitions[resolved].name.as_str()
-                    }
-                    Binding::Constant(index) => self.program.constants[*index].name.as_str(),
-                    Binding::BuiltIn(built_in) => built_in.symbol(),
-                    _ => "LAMBDA",
-                }
+                self.binding_display(&frame(environment, *depth)?.binding, None)
             }
-            OperatorReference::Lambda(_) => "LAMBDA",
+            OperatorReference::Lambda(_) => Ok("<Operator LAMBDA>".to_owned()),
+            OperatorReference::Substituted {
+                steps,
+                inner,
+                display_name,
+            } => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, steps, environment)?;
+                self.substituted_operator_display(inner, &step_environment, display_name)
+            }
+        }
+    }
+
+    fn substituted_operator_display(
+        &self,
+        reference: &'program OperatorReference,
+        environment: &Environment<'program>,
+        fallback_name: &str,
+    ) -> Result<String, EvaluationError> {
+        match reference {
+            OperatorReference::Callee(Callee::Definition(index)) => {
+                self.definition_display(*index, Some(fallback_name))
+            }
+            OperatorReference::Callee(Callee::Constant(index)) => self.constant_display(*index),
+            OperatorReference::Callee(Callee::Parameter(identity)) => {
+                if let Some(binding) = environment.substitution(*identity) {
+                    return self.binding_display(binding, Some(fallback_name));
+                }
+                Ok(format!("<Operator {fallback_name}>"))
+            }
+            OperatorReference::Substituted {
+                steps,
+                inner,
+                display_name,
+            } => {
+                let next_environment =
+                    Self::enter_instance_steps(self.program, steps, environment)?;
+                self.substituted_operator_display(inner, &next_environment, display_name)
+            }
+            _ => Ok(format!("<Operator {fallback_name}>")),
+        }
+    }
+
+    fn definition_display(
+        &self,
+        index: usize,
+        preferred_name: Option<&str>,
+    ) -> Result<String, EvaluationError> {
+        let (resolved, status) = self.program.resolve_definition_index(index);
+        let definition = &self.program.definitions[resolved];
+        if let DefinitionBody::OperatorTable(table) = &definition.body {
+            return Ok(table.format()?);
+        }
+        let name = match status {
+            OverrideStatus::Original => preferred_name.unwrap_or(definition.name.as_str()),
+            OverrideStatus::Overridden => definition.name.as_str(),
         };
         Ok(format!("<Operator {name}>"))
+    }
+
+    fn constant_display(&self, index: usize) -> Result<String, EvaluationError> {
+        let constant = &self.program.constants[index];
+        if let Some(target) = constant.override_definition {
+            return self.definition_display(target, None);
+        }
+        if let Some(ConstantAssignment::OperatorTable(table)) = &constant.assignment {
+            return Ok(table.format()?);
+        }
+        Ok(format!("<Operator {}>", constant.name))
+    }
+
+    fn binding_display(
+        &self,
+        binding: &Binding<'program>,
+        preferred_name: Option<&str>,
+    ) -> Result<String, EvaluationError> {
+        match binding {
+            Binding::Definition { index, .. } => self.definition_display(*index, preferred_name),
+            Binding::Constant(index) => self.constant_display(*index),
+            Binding::BuiltIn(built_in) => Ok(format!("<Operator {}>", built_in.symbol())),
+            Binding::Parameter {
+                identity,
+                substitutions,
+            } => {
+                let target_environment =
+                    Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+                if let Some(inner) = target_environment.substitution(*identity) {
+                    return self.binding_display(inner, preferred_name);
+                }
+                let parameter = &self.program.parameters[*identity];
+                match parameter.root_fallback {
+                    Some(RootFallback::Constant(index)) => self.constant_display(index),
+                    _ => Ok(format!("<Operator {}>", parameter.name)),
+                }
+            }
+            Binding::SubstitutedOperator(closure) => {
+                let step_environment =
+                    Self::enter_instance_steps(self.program, closure.steps, &closure.environment)?;
+                self.substituted_operator_display(
+                    closure.inner,
+                    &step_environment,
+                    closure.display_name,
+                )
+            }
+            _ => Ok(format!("<Operator {}>", preferred_name.unwrap_or("LAMBDA"))),
+        }
     }
 
     fn argument_values(
@@ -1184,7 +1746,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 })),
                 Argument::Operator(reference) => Self::operator_binding(reference, caller)?,
             };
-            bound = Some(bind(&bound, binding));
+            bound = bind(&bound, binding);
         }
         Ok(bound)
     }
@@ -1194,8 +1756,15 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         caller: &Environment<'program>,
     ) -> Result<Binding<'program>, EvaluationError> {
         let binding = match reference {
-            OperatorReference::Callee(Callee::Definition(index)) => Binding::Definition(*index),
+            OperatorReference::Callee(Callee::Definition(index)) => Binding::Definition {
+                index: *index,
+                substitutions: caller.substitutions.as_ref().map(Rc::clone),
+            },
             OperatorReference::Callee(Callee::Constant(index)) => Binding::Constant(*index),
+            OperatorReference::Callee(Callee::Parameter(identity)) => Binding::Parameter {
+                identity: *identity,
+                substitutions: caller.substitutions.as_ref().map(Rc::clone),
+            },
             OperatorReference::Callee(Callee::BuiltIn(built_in)) => Binding::BuiltIn(*built_in),
             OperatorReference::Callee(Callee::Local(depth)) => {
                 frame(caller, *depth)?.binding.clone()
@@ -1203,6 +1772,16 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             OperatorReference::Lambda(body) => Binding::Operator(Rc::new(Closure {
                 body,
                 environment: caller.clone(),
+            })),
+            OperatorReference::Substituted {
+                steps,
+                inner,
+                display_name,
+            } => Binding::SubstitutedOperator(Rc::new(SubstitutedClosure {
+                steps,
+                inner,
+                environment: caller.clone(),
+                display_name,
             })),
         };
         Ok(binding)
@@ -1218,7 +1797,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     ) -> Evaluated {
         if !matches!(
             built_in,
-            BuiltIn::Not | BuiltIn::Equivalent | BuiltIn::Domain
+            BuiltIn::Not | BuiltIn::Equivalent | BuiltIn::Domain | BuiltIn::SubsetOf
         ) {
             return self.call_built_in_arguments(built_in, arguments, environment, states);
         }
@@ -1246,6 +1825,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     "Attempted to apply the operator DOMAIN to a non-function\n({})",
                     kind_string(function)
                 ),
+                node,
+            )),
+            (BuiltIn::SubsetOf, [left, _right]) if !left.is_enumerable() => Err(self.located(
+                "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable.",
                 node,
             )),
             _ => built_in::apply(built_in, &values, self),
@@ -1431,8 +2014,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     environment: inner.clone(),
                 })),
                 LetBody::Function { bounds, body } => Binding::Function { bounds, body },
+                LetBody::Instance { substitutions } => Binding::Instance {
+                    substitutions,
+                    environment: inner.clone(),
+                },
             };
-            inner = Some(bind(&inner, binding));
+            inner = bind(&inner, binding);
         }
         inner
     }
@@ -1462,11 +2049,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             if bound.tuple {
                 slots.push(Slot {
                     elements,
-                    parts: Some(bound.names),
+                    parts: Some(bound.names.len()),
                 });
                 continue;
             }
-            for _ in 0..bound.names {
+            for _ in 0..bound.names.len() {
                 slots.push(Slot {
                     elements: elements.clone(),
                     parts: None,
@@ -1485,7 +2072,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut bound = environment.clone();
         for (slot, element) in slots.iter().zip(choice) {
             match slot.parts {
-                None => bound = Some(bind(&bound, Binding::Value(element.clone()))),
+                None => bound = bind(&bound, Binding::Value(element.clone())),
                 Some(count) => {
                     let parts = element.as_tuple().filter(|parts| parts.len() == count);
                     let Some(parts) = parts else {
@@ -1495,7 +2082,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                         )));
                     };
                     for part in parts.iter() {
-                        bound = Some(bind(&bound, Binding::Value(part.clone())));
+                        bound = bind(&bound, Binding::Value(part.clone()));
                     }
                 }
             }
@@ -1560,7 +2147,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         };
         let slot = Slot {
             elements: listed.elements().to_vec(),
-            parts: bound.tuple.then_some(bound.names),
+            parts: bound.tuple.then_some(bound.names.len()),
         };
         let slots = [slot];
         for element in &slots[0].elements {
@@ -1588,7 +2175,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let set = self.evaluate(&bound.set, environment, states)?;
         let slots = [Slot {
             elements: sets::elements(&set)?,
-            parts: bound.tuple.then_some(bound.names),
+            parts: bound.tuple.then_some(bound.names.len()),
         }];
         let mut kept = Vec::new();
         for element in &slots[0].elements {
@@ -1664,6 +2251,42 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         Ok(Value::Function(Rc::new(function)))
     }
 
+    fn describe_function_definition(
+        &mut self,
+        bounds: &'program [BoundNode],
+        body: &'program Node,
+        environment: &Environment<'program>,
+        raw_sets: &[Value],
+        states: States<'_>,
+    ) -> Result<String, EvaluationError> {
+        if self.materialize_guard == MaterializeGuard::Idle
+            && raw_sets.iter().all(Value::is_enumerable)
+        {
+            self.materialize_guard = MaterializeGuard::Active;
+            let outcome = self.function(bounds, body, environment, states);
+            self.materialize_guard = MaterializeGuard::Idle;
+            match outcome {
+                Ok(value) => return shown(&value),
+                Err(error) if error.kind == ErrorKind::Unsupported => return Err(error),
+                Err(_) => {}
+            }
+        }
+        let mut formatted_bounds = Vec::with_capacity(bounds.len());
+        for (bound, set) in bounds.iter().zip(raw_sets) {
+            let names_text = if bound.tuple {
+                format!("<<{}>>", bound.names.join(", "))
+            } else {
+                bound.names.join(", ")
+            };
+            formatted_bounds.push(format!("{names_text} \\in {}", set.describe_plain()?));
+        }
+        Ok(format!(
+            "[{} |-> <expression {}>]",
+            formatted_bounds.join(", "),
+            self.source_location(body)
+        ))
+    }
+
     /// Applies `[x \in S |-> e]` to one argument without computing the rest; recursion needs
     /// this.
     fn apply_definition(
@@ -1674,12 +2297,14 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         argument: &Value,
         states: States<'_>,
     ) -> Evaluated {
+        let mut raw_sets = Vec::with_capacity(bounds.len());
         let mut domain_sets = Vec::new();
         for bound in bounds {
             let set = self.evaluate(&bound.set, environment, states)?;
-            let names = if bound.tuple { 1 } else { bound.names };
-            for _ in 0..names {
-                domain_sets.push((set.clone(), bound.tuple.then_some(bound.names)));
+            raw_sets.push(set.clone());
+            let count = if bound.tuple { 1 } else { bound.names.len() };
+            for _ in 0..count {
+                domain_sets.push((set.clone(), bound.tuple.then_some(bound.names.len())));
             }
         }
         let parts: Vec<Value> = if domain_sets.len() == 1 {
@@ -1688,19 +2313,46 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             match argument.as_tuple() {
                 Some(parts) if parts.len() == domain_sets.len() => parts.to_vec(),
                 _ => {
+                    let function_shown = self.describe_function_definition(
+                        bounds,
+                        body,
+                        environment,
+                        &raw_sets,
+                        states,
+                    )?;
                     return Err(EvaluationError::evaluation(format!(
-                        "In applying a function, the argument list is:\n{}\nwhich does not match its formal parameter.",
+                        "In applying the function\n{function_shown},\nthe argument list is:\n{}\nwhich does not match its formal parameter.",
                         shown(argument)?
                     )));
                 }
             }
         };
         let mut slots = Vec::with_capacity(parts.len());
-        for ((set, tuple), part) in domain_sets.iter().zip(&parts) {
+        for (position, ((set, tuple), part)) in domain_sets.iter().zip(&parts).enumerate() {
             if !sets::member(part, set)? {
+                let function_shown = self.describe_function_definition(
+                    bounds,
+                    body,
+                    environment,
+                    &raw_sets,
+                    states,
+                )?;
+                if domain_sets.len() == 1 {
+                    return Err(EvaluationError::evaluation(format!(
+                        "In applying the function\n{function_shown},\nthe first argument is:\n{}\nwhich is not in its domain.",
+                        shown(part)?
+                    )));
+                }
+                let product_sets: Vec<Value> = domain_sets
+                    .iter()
+                    .map(|(domain_set, _)| domain_set.clone())
+                    .collect();
+                let domain_value = Value::Lazy(Rc::new(LazySet::Product(product_sets)));
                 return Err(EvaluationError::evaluation(format!(
-                    "In applying a function, the argument is:\n{}\nwhich is not in its domain.",
-                    shown(part)?
+                    "In applying the function\n{function_shown},\nthe argument number {} is:\n{}\nwhich is not in the function's domain {}.",
+                    position + 1,
+                    shown(part)?,
+                    shown(&domain_value)?
                 )));
             }
             slots.push(Slot {
@@ -1710,6 +2362,186 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
         let bound = Self::bind_choice(&slots, &parts, environment)?;
         self.evaluate(body, &bound, states)
+    }
+
+    fn apply_defined_function(
+        &mut self,
+        index: usize,
+        substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+        values: &[Value],
+        argument: &Value,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Evaluated {
+        let (resolved, resolution) = self.program.resolve_definition_index(index);
+        let body_substitutions = match resolution {
+            OverrideStatus::Original => substitutions,
+            OverrideStatus::Overridden => None,
+        };
+        let definition = &self.program.definitions[resolved];
+        if let DefinitionBody::Function { kind, bounds, body } = &definition.body {
+            let function_environment = Environment::with_substitutions(body_substitutions);
+            if *kind == FunctionKind::Plain
+                && definition.constant
+                && function_environment.substitutions.is_none()
+            {
+                let bound_sets = bounds
+                    .iter()
+                    .map(|bound| self.evaluate(&bound.set, &function_environment, states))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if bound_sets.iter().all(Value::is_enumerable) {
+                    let function_value = self.defined_function(resolved, None, states)?;
+                    return self.apply_value(&function_value, values, argument, node);
+                }
+            }
+            return self.apply_definition(bounds, body, &function_environment, argument, states);
+        }
+        let function_value = self.call_definition(
+            resolved,
+            &[],
+            &Environment::empty(),
+            body_substitutions,
+            states,
+        )?;
+        self.apply_value(&function_value, values, argument, node)
+    }
+
+    fn apply_direct(
+        &mut self,
+        function: &'program Node,
+        values: &[Value],
+        argument: &Value,
+        environment: &Environment<'program>,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Option<Evaluated> {
+        let program = self.program;
+        match &function.kind {
+            NodeKind::DefinedFunction(index) => Some(self.apply_defined_function(
+                *index,
+                environment.substitutions.as_ref().map(Rc::clone),
+                values,
+                argument,
+                node,
+                states,
+            )),
+            NodeKind::Instance {
+                steps,
+                target: InstanceTarget::DefinedFunction(index),
+            } => {
+                let step_environment = match Self::enter_instance_steps(program, steps, environment)
+                {
+                    Ok(environment) => environment,
+                    Err(error) => return Some(Err(error)),
+                };
+                Some(self.apply_defined_function(
+                    *index,
+                    step_environment.substitutions,
+                    values,
+                    argument,
+                    node,
+                    states,
+                ))
+            }
+            NodeKind::Call {
+                callee: Callee::Definition(index),
+                arguments: call_arguments,
+            } if call_arguments.is_empty() => self.apply_zero_argument_definition(
+                *index,
+                values,
+                argument,
+                environment,
+                node,
+                states,
+            ),
+            NodeKind::Constant(index) => {
+                program.constants[*index].override_definition.map(|target| {
+                    self.apply_defined_function(target, None, values, argument, node, states)
+                })
+            }
+            NodeKind::Function { bounds, body } => {
+                Some(self.apply_definition(bounds, body, environment, argument, states))
+            }
+            NodeKind::Local(depth) => {
+                let found = match frame(environment, *depth) {
+                    Ok(found) => Rc::clone(found),
+                    Err(error) => return Some(Err(error)),
+                };
+                match &found.binding {
+                    Binding::Function { bounds, body } => {
+                        let own = Environment {
+                            locals: Some(Rc::clone(&found)),
+                            substitutions: environment.substitutions.as_ref().map(Rc::clone),
+                        };
+                        Some(self.apply_definition(bounds, body, &own, argument, states))
+                    }
+                    Binding::Definition {
+                        index,
+                        substitutions,
+                    } => Some(self.apply_defined_function(
+                        *index,
+                        substitutions.as_ref().map(Rc::clone),
+                        values,
+                        argument,
+                        node,
+                        states,
+                    )),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn apply_zero_argument_definition(
+        &mut self,
+        index: usize,
+        values: &[Value],
+        argument: &Value,
+        environment: &Environment<'program>,
+        node: &'program Node,
+        states: States<'_>,
+    ) -> Option<Evaluated> {
+        let (resolved, resolution) = self.program.resolve_definition_index(index);
+        let body_substitutions = match resolution {
+            OverrideStatus::Original => environment.substitutions.as_ref().map(Rc::clone),
+            OverrideStatus::Overridden => None,
+        };
+        match &self.program.definitions[resolved].body {
+            DefinitionBody::Function { .. } => Some(self.apply_defined_function(
+                resolved,
+                body_substitutions,
+                values,
+                argument,
+                node,
+                states,
+            )),
+            DefinitionBody::Expression(body) => {
+                if let NodeKind::Instance {
+                    steps,
+                    target: InstanceTarget::DefinedFunction(inner_index),
+                } = &body.kind
+                {
+                    let wrapper_environment = Environment::with_substitutions(body_substitutions);
+                    let step_environment =
+                        match Self::enter_instance_steps(self.program, steps, &wrapper_environment)
+                        {
+                            Ok(environment) => environment,
+                            Err(error) => return Some(Err(error)),
+                        };
+                    return Some(self.apply_defined_function(
+                        *inner_index,
+                        step_environment.substitutions,
+                        values,
+                        argument,
+                        node,
+                        states,
+                    ));
+                }
+                None
+            }
+            _ => None,
+        }
     }
 
     fn apply(
@@ -1726,45 +2558,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         } else {
             Value::Tuple(values.clone().into())
         };
-        let program = self.program;
-        match &function.kind {
-            NodeKind::DefinedFunction(index) => {
-                let resolved = program.resolve_definition_index(*index);
-                if let DefinitionBody::Function { bounds, body } =
-                    &program.definitions[resolved].body
-                {
-                    return self.apply_definition(bounds, body, &None, &argument, states);
-                }
-            }
-            NodeKind::Constant(index) => {
-                if let Some(target) = program.constants[*index].override_definition {
-                    let resolved = program.resolve_definition_index(target);
-                    if let DefinitionBody::Function { bounds, body } =
-                        &program.definitions[resolved].body
-                    {
-                        return self.apply_definition(bounds, body, &None, &argument, states);
-                    }
-                }
-            }
-            NodeKind::Function { bounds, body } => {
-                return self.apply_definition(bounds, body, environment, &argument, states);
-            }
-            NodeKind::Local(depth) => {
-                let found = Rc::clone(frame(environment, *depth)?);
-                if let Binding::Function { bounds, body } = &found.binding {
-                    let own = Some(Rc::clone(&found));
-                    return self.apply_definition(bounds, body, &own, &argument, states);
-                }
-                if let Binding::Definition(index) = &found.binding {
-                    let resolved = program.resolve_definition_index(*index);
-                    if let DefinitionBody::Function { bounds, body } =
-                        &program.definitions[resolved].body
-                    {
-                        return self.apply_definition(bounds, body, &None, &argument, states);
-                    }
-                }
-            }
-            _ => {}
+        if let Some(outcome) =
+            self.apply_direct(function, &values, &argument, environment, node, states)
+        {
+            return outcome;
         }
         let function_value = self.evaluate(function, environment, states)?;
         self.apply_value(&function_value, &values, &argument, node)
@@ -1789,7 +2586,9 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                         shown(argument)?
                     )));
                 };
-                let position = usize::try_from(*index).ok().filter(|position| (1..=elements.len()).contains(position));
+                let position = usize::try_from(*index)
+                    .ok()
+                    .filter(|position| (1..=elements.len()).contains(position));
                 match position {
                     Some(position) => Ok(elements[position - 1].clone()),
                     None => Err(EvaluationError::evaluation(format!(
@@ -1914,7 +2713,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             let Some(old) = select_path(&result, &path)? else {
                 continue;
             };
-            let with_old = Some(bind(environment, Binding::Value(old)));
+            let with_old = bind(environment, Binding::Value(old));
             let replacement = self.evaluate(&change.value, &with_old, states)?;
             result = replace_path(&result, &path, replacement)?;
         }

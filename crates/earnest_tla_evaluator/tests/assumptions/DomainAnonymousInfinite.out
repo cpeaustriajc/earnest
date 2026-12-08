@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 38 of module DomainAnonymousInfinite failed.
+In applying the function
+[n \in Nat |-> <expression line 3, col 31 to line 3, col 31 of module DomainAnonymousInfinite>],
+the first argument is:
+-1
+which is not in its domain.

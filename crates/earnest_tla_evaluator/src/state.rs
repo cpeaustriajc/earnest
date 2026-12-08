@@ -9,11 +9,13 @@ use crate::Unsupported;
 use crate::built_in::BuiltIn;
 use crate::error::{ErrorKind, EvaluationError};
 use crate::evaluate::{
-    Binding, Environment, Evaluator, RuntimeState, StateFrame, States, frame, kind_string, shown,
+    Binding, Environment, Evaluator, RuntimeState, StateFrame, States, SubstitutionFrame, frame,
+    kind_string, shown,
 };
 use crate::lower::{self, Refusal};
 use crate::program::{
-    Argument, BoundNode, Callee, DefinitionBody, Junction, Node, NodeKind, Program, RootSymbol,
+    Argument, BoundNode, Callee, DefinitionBody, InstanceTarget, Junction, Node, NodeKind,
+    OperatorReference, OverrideStatus, Program, RootFallback, RootSymbol,
 };
 use crate::sets;
 
@@ -206,43 +208,7 @@ impl SpecificationEvaluator {
                 initial_definition, ..
             } => {
                 let definition = *initial_definition;
-                let mut evaluator = Evaluator::new(
-                    &self.program,
-                    &mut self.table,
-                    &mut self.printed,
-                    &mut self.definition_values,
-                    &mut self.runtime,
-                );
-                let mut initial_state = InitialState {
-                    partial: &mut partial,
-                    output: &mut output,
-                };
-                match &self.program.definitions[definition].body {
-                    DefinitionBody::Expression(body) => {
-                        run_initial(&mut evaluator, body, None, None, &mut initial_state)
-                            .map_err(|error| failure_from_evaluation_error(&error))?;
-                    }
-                    DefinitionBody::BuiltIn(built_in) => {
-                        run_initial_built_in_root(
-                            &mut evaluator,
-                            *built_in,
-                            None,
-                            &mut initial_state,
-                        )
-                        .map_err(|error| failure_from_evaluation_error(&error))?;
-                    }
-                    DefinitionBody::Function { .. } => {
-                        return Err(EvaluationFailure::Tlc(vec![
-                            "Error: The init state relation is not a boolean expression."
-                                .to_owned(),
-                        ]));
-                    }
-                    DefinitionBody::Unsupported(message) => {
-                        return Err(EvaluationFailure::Unsupported(Unsupported {
-                            message: message.clone(),
-                        }));
-                    }
-                }
+                self.explicit_initial_states(definition, &mut partial, &mut output)?;
             }
             SpecificationSource::Formula {
                 specification_definition,
@@ -316,45 +282,7 @@ impl SpecificationEvaluator {
                 ..
             } => {
                 let definition = *next_definition;
-                let mut evaluator = Evaluator::new(
-                    &self.program,
-                    &mut self.table,
-                    &mut self.printed,
-                    &mut self.definition_values,
-                    &mut self.runtime,
-                );
-                let mut action_state = ActionState {
-                    current,
-                    next: &mut next,
-                    mode: ActionMode::Next,
-                    output: &mut output,
-                };
-                match &self.program.definitions[definition].body {
-                    DefinitionBody::Expression(body) => {
-                        run_action(&mut evaluator, body, None, None, &mut action_state)
-                            .map_err(|error| failure_from_evaluation_error(&error))?;
-                    }
-                    DefinitionBody::BuiltIn(built_in) => {
-                        run_action_built_in_root(
-                            &mut evaluator,
-                            *built_in,
-                            None,
-                            &mut action_state,
-                        )
-                        .map_err(|error| failure_from_evaluation_error(&error))?;
-                    }
-                    DefinitionBody::Function { .. } => {
-                        return Err(EvaluationFailure::Tlc(vec![
-                            "Error: The next state relation is not a boolean expression."
-                                .to_owned(),
-                        ]));
-                    }
-                    DefinitionBody::Unsupported(message) => {
-                        return Err(EvaluationFailure::Unsupported(Unsupported {
-                            message: message.clone(),
-                        }));
-                    }
-                }
+                self.explicit_next_states(definition, current, &mut next, &mut output)?;
             }
             SpecificationSource::Formula {
                 specification_definition,
@@ -447,13 +375,13 @@ impl SpecificationEvaluator {
         );
         let result = match symbol {
             Some(RootSymbol::Definition(index) | RootSymbol::Function(index)) => {
-                let resolved = self.program.resolve_definition_index(index);
+                let (resolved, _) = self.program.resolve_definition_index(index);
                 if !self.program.definitions[resolved].parameters.is_empty() {
                     return Err(EvaluationFailure::Tlc(vec![format!(
                         "Error: TLC requires operator {operator_name} not to take any argument."
                     )]));
                 }
-                evaluator.call_definition(resolved, &[], &None, states)
+                evaluator.call_definition(resolved, &[], &Environment::empty(), None, states)
             }
             Some(RootSymbol::Constant(index)) => {
                 if self.program.constants[index].arity != 0 {
@@ -477,6 +405,148 @@ impl SpecificationEvaluator {
             ))),
         };
         result.map_err(|error| failure_from_evaluation_error(&error))
+    }
+
+    fn explicit_initial_states(
+        &mut self,
+        definition: usize,
+        partial: &mut [Option<Value>],
+        output: &mut Vec<State>,
+    ) -> Result<(), EvaluationFailure> {
+        let mut evaluator = Evaluator::new(
+            &self.program,
+            &mut self.table,
+            &mut self.printed,
+            &mut self.definition_values,
+            &mut self.runtime,
+        );
+        let mut initial_state = InitialState { partial, output };
+        match &self.program.definitions[definition].body {
+            DefinitionBody::Expression(body) => {
+                run_initial(
+                    &mut evaluator,
+                    body,
+                    Environment::empty(),
+                    None,
+                    &mut initial_state,
+                )
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+            }
+            DefinitionBody::BuiltIn(built_in) => {
+                run_initial_built_in_root(&mut evaluator, *built_in, None, &mut initial_state)
+                    .map_err(|error| failure_from_evaluation_error(&error))?;
+            }
+            DefinitionBody::ConstantValue(Value::Boolean(holds)) => {
+                if *holds {
+                    step_initial(&mut evaluator, None, &mut initial_state)
+                        .map_err(|error| failure_from_evaluation_error(&error))?;
+                }
+            }
+            DefinitionBody::OperatorTable(table) => {
+                match table
+                    .apply(&[])
+                    .map_err(|error| failure_from_evaluation_error(&error))?
+                {
+                    Value::Boolean(holds) => {
+                        if holds {
+                            step_initial(&mut evaluator, None, &mut initial_state)
+                                .map_err(|error| failure_from_evaluation_error(&error))?;
+                        }
+                    }
+                    _ => {
+                        return Err(EvaluationFailure::Tlc(vec![
+                            "Error: The init state relation is not a boolean expression."
+                                .to_owned(),
+                        ]));
+                    }
+                }
+            }
+            DefinitionBody::ConstantValue(_) | DefinitionBody::Function { .. } => {
+                return Err(EvaluationFailure::Tlc(vec![
+                    "Error: The init state relation is not a boolean expression.".to_owned(),
+                ]));
+            }
+            DefinitionBody::Unsupported(message) => {
+                return Err(EvaluationFailure::Unsupported(Unsupported {
+                    message: message.clone(),
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    fn explicit_next_states(
+        &mut self,
+        definition: usize,
+        current: StateFrame<'_>,
+        next: &mut [Option<Value>],
+        output: &mut Vec<State>,
+    ) -> Result<(), EvaluationFailure> {
+        let mut evaluator = Evaluator::new(
+            &self.program,
+            &mut self.table,
+            &mut self.printed,
+            &mut self.definition_values,
+            &mut self.runtime,
+        );
+        let mut action_state = ActionState {
+            current,
+            next,
+            mode: ActionMode::Next,
+            output,
+        };
+        match &self.program.definitions[definition].body {
+            DefinitionBody::Expression(body) => {
+                run_action(
+                    &mut evaluator,
+                    body,
+                    Environment::empty(),
+                    None,
+                    &mut action_state,
+                )
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+            }
+            DefinitionBody::BuiltIn(built_in) => {
+                run_action_built_in_root(&mut evaluator, *built_in, None, &mut action_state)
+                    .map_err(|error| failure_from_evaluation_error(&error))?;
+            }
+            DefinitionBody::ConstantValue(Value::Boolean(holds)) => {
+                if *holds {
+                    step_action(&mut evaluator, None, &mut action_state)
+                        .map_err(|error| failure_from_evaluation_error(&error))?;
+                }
+            }
+            DefinitionBody::OperatorTable(table) => {
+                match table
+                    .apply(&[])
+                    .map_err(|error| failure_from_evaluation_error(&error))?
+                {
+                    Value::Boolean(holds) => {
+                        if holds {
+                            step_action(&mut evaluator, None, &mut action_state)
+                                .map_err(|error| failure_from_evaluation_error(&error))?;
+                        }
+                    }
+                    _ => {
+                        return Err(EvaluationFailure::Tlc(vec![
+                            "Error: The next state relation is not a boolean expression."
+                                .to_owned(),
+                        ]));
+                    }
+                }
+            }
+            DefinitionBody::ConstantValue(_) | DefinitionBody::Function { .. } => {
+                return Err(EvaluationFailure::Tlc(vec![
+                    "Error: The next state relation is not a boolean expression.".to_owned(),
+                ]));
+            }
+            DefinitionBody::Unsupported(message) => {
+                return Err(EvaluationFailure::Unsupported(Unsupported {
+                    message: message.clone(),
+                }));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -594,11 +664,11 @@ fn failure_from_evaluation_error(error: &EvaluationError) -> EvaluationFailure {
 fn resolve_configuration_definition(program: &Program, name: &str) -> Option<usize> {
     match program.root_symbols.get(name).copied() {
         Some(RootSymbol::Definition(index) | RootSymbol::Function(index)) => {
-            Some(program.resolve_definition_index(index))
+            Some(program.resolve_definition_index(index).0)
         }
         Some(RootSymbol::Constant(index)) => program.constants[index]
             .override_definition
-            .map(|target| program.resolve_definition_index(target)),
+            .map(|target| program.resolve_definition_index(target).0),
         Some(RootSymbol::Variable(_)) | None => None,
     }
 }
@@ -606,6 +676,29 @@ fn resolve_configuration_definition(program: &Program, name: &str) -> Option<usi
 struct SpecificationParts<'program> {
     initial_predicates: Vec<(&'program Node, Environment<'program>)>,
     next_action: Option<(&'program Node, Environment<'program>)>,
+}
+
+#[derive(Clone, Copy)]
+struct SpecificationContext<'program, 'environment> {
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    target: &'environment Environment<'program>,
+    node: &'program Node,
+}
+
+#[derive(Clone, Copy)]
+struct NodeCall<'program, 'environment> {
+    callee: &'program Callee,
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    target: &'environment Environment<'program>,
+}
+
+struct NodeDefinition<'program, 'environment> {
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    substitutions: Option<Rc<SubstitutionFrame<'program>>>,
 }
 
 fn extract_specification_parts(
@@ -616,10 +709,10 @@ fn extract_specification_parts(
         initial_predicates: Vec::new(),
         next_action: None,
     };
-    let resolved = program.resolve_definition_index(specification_definition);
+    let (resolved, _) = program.resolve_definition_index(specification_definition);
     match &program.definitions[resolved].body {
         DefinitionBody::Expression(body) => {
-            split_specification_node(program, body, None, &mut parts, 0)
+            split_specification_node(program, body, Environment::empty(), &mut parts, 0)
                 .map_err(|error| failure_from_evaluation_error(&error))?;
         }
         DefinitionBody::Unsupported(message) => {
@@ -627,7 +720,10 @@ fn extract_specification_parts(
                 message: message.clone(),
             }));
         }
-        DefinitionBody::BuiltIn(_) | DefinitionBody::Function { .. } => {}
+        DefinitionBody::BuiltIn(_)
+        | DefinitionBody::Function { .. }
+        | DefinitionBody::ConstantValue(_)
+        | DefinitionBody::OperatorTable(_) => {}
     }
     Ok(parts)
 }
@@ -685,101 +781,366 @@ fn expand_specification_node<'program>(
     match &node.kind {
         NodeKind::Local(local_depth) => {
             let found = Rc::clone(frame(&environment, *local_depth)?);
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    split_specification_node(
-                        program,
-                        closure.body,
-                        closure.environment.clone(),
-                        parts,
-                        depth + 1,
-                    )?;
-                }
-                Binding::Lazy(lazy) => {
-                    split_specification_node(
-                        program,
-                        lazy.node,
-                        lazy.environment.clone(),
-                        parts,
-                        depth + 1,
-                    )?;
-                }
-                Binding::Definition(index) => {
-                    expand_specification_definition(program, *index, parts, depth + 1)?;
-                }
-                Binding::Constant(index) => {
-                    if let Some(target) = program.constants[*index].override_definition {
-                        expand_specification_definition(program, target, parts, depth + 1)?;
-                    }
-                }
-                _ => parts.initial_predicates.push((node, environment)),
-            }
+            expand_specification_binding(
+                program,
+                &found.binding,
+                SpecificationContext {
+                    arguments: &[],
+                    caller: &environment,
+                    target: &environment,
+                    node,
+                },
+                parts,
+                depth,
+            )
         }
         NodeKind::Constant(index) => {
             if let Some(target) = program.constants[*index].override_definition {
-                expand_specification_definition(program, target, parts, depth + 1)?;
+                expand_specification_definition(
+                    program,
+                    NodeDefinition {
+                        index: target,
+                        arguments: &[],
+                        caller: &environment,
+                        substitutions: None,
+                    },
+                    parts,
+                    depth + 1,
+                )
             } else {
                 parts.initial_predicates.push((node, environment));
+                Ok(())
             }
         }
-        NodeKind::Call { callee, arguments } if arguments.is_empty() => match callee {
-            Callee::Definition(index) => {
-                expand_specification_definition(program, *index, parts, depth + 1)?;
+        NodeKind::Parameter(identity) => expand_specification_parameter(
+            program,
+            *identity,
+            SpecificationContext {
+                arguments: &[],
+                caller: &environment,
+                target: &environment,
+                node,
+            },
+            parts,
+            depth,
+        ),
+        NodeKind::Instance { steps, target } => {
+            let step_environment = Evaluator::enter_instance_steps(program, steps, &environment)?;
+            match target {
+                InstanceTarget::Call { callee, arguments } => expand_specification_call(
+                    program,
+                    callee,
+                    SpecificationContext {
+                        arguments,
+                        caller: &environment,
+                        target: &step_environment,
+                        node,
+                    },
+                    parts,
+                    depth,
+                ),
+                InstanceTarget::DefinedFunction(index) => expand_specification_definition(
+                    program,
+                    NodeDefinition {
+                        index: *index,
+                        arguments: &[],
+                        caller: &environment,
+                        substitutions: step_environment.substitutions,
+                    },
+                    parts,
+                    depth + 1,
+                ),
             }
-            Callee::Constant(index) => {
-                if let Some(target) = program.constants[*index].override_definition {
-                    expand_specification_definition(program, target, parts, depth + 1)?;
-                } else {
-                    parts.initial_predicates.push((node, environment));
-                }
-            }
-            Callee::Local(local_depth) => {
-                let found = Rc::clone(frame(&environment, *local_depth)?);
-                match &found.binding {
-                    Binding::Operator(closure) => {
-                        split_specification_node(
-                            program,
-                            closure.body,
-                            closure.environment.clone(),
-                            parts,
-                            depth + 1,
-                        )?;
-                    }
-                    Binding::Definition(index) => {
-                        expand_specification_definition(program, *index, parts, depth + 1)?;
-                    }
-                    Binding::Constant(index) => {
-                        if let Some(target) = program.constants[*index].override_definition {
-                            expand_specification_definition(program, target, parts, depth + 1)?;
-                        }
-                    }
-                    _ => parts.initial_predicates.push((node, environment)),
-                }
-            }
-            Callee::BuiltIn(_) => parts.initial_predicates.push((node, environment)),
-        },
-        _ => parts.initial_predicates.push((node, environment)),
+        }
+        NodeKind::Call { callee, arguments } => expand_specification_call(
+            program,
+            callee,
+            SpecificationContext {
+                arguments,
+                caller: &environment,
+                target: &environment,
+                node,
+            },
+            parts,
+            depth,
+        ),
+        _ => {
+            parts.initial_predicates.push((node, environment));
+            Ok(())
+        }
     }
-    Ok(())
+}
+
+fn expand_specification_call<'program>(
+    program: &'program Program,
+    callee: &'program Callee,
+    context: SpecificationContext<'program, '_>,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    match callee {
+        Callee::Definition(index) => expand_specification_definition(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: context.target.substitutions.as_ref().map(Rc::clone),
+            },
+            parts,
+            depth + 1,
+        ),
+        Callee::Constant(index) => {
+            if let Some(target) = program.constants[*index].override_definition {
+                expand_specification_definition(
+                    program,
+                    NodeDefinition {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                    },
+                    parts,
+                    depth + 1,
+                )
+            } else {
+                parts
+                    .initial_predicates
+                    .push((context.node, context.caller.clone()));
+                Ok(())
+            }
+        }
+        Callee::Parameter(identity) => {
+            expand_specification_parameter(program, *identity, context, parts, depth)
+        }
+        Callee::Local(local_depth) => {
+            let found = Rc::clone(frame(context.target, *local_depth)?);
+            expand_specification_binding(program, &found.binding, context, parts, depth)
+        }
+        Callee::BuiltIn(_) => {
+            parts
+                .initial_predicates
+                .push((context.node, context.caller.clone()));
+            Ok(())
+        }
+    }
+}
+
+fn expand_specification_parameter<'program>(
+    program: &'program Program,
+    identity: usize,
+    context: SpecificationContext<'program, '_>,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        parts
+            .initial_predicates
+            .push((context.node, context.caller.clone()));
+        return Ok(());
+    }
+    if let Some(binding) = context.target.substitution(identity).cloned() {
+        return expand_specification_binding(program, &binding, context, parts, depth + 1);
+    }
+    let parameter = &program.parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Constant(index)) => {
+            if let Some(target) = program.constants[index].override_definition {
+                expand_specification_definition(
+                    program,
+                    NodeDefinition {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                    },
+                    parts,
+                    depth + 1,
+                )
+            } else {
+                parts
+                    .initial_predicates
+                    .push((context.node, context.caller.clone()));
+                Ok(())
+            }
+        }
+        Some(RootFallback::Variable(_)) | None => {
+            parts
+                .initial_predicates
+                .push((context.node, context.caller.clone()));
+            Ok(())
+        }
+    }
+}
+
+fn expand_specification_binding<'program>(
+    program: &'program Program,
+    binding: &Binding<'program>,
+    context: SpecificationContext<'program, '_>,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    match binding {
+        Binding::Lazy(lazy) if context.arguments.is_empty() => split_specification_node(
+            program,
+            lazy.node,
+            lazy.environment.clone(),
+            parts,
+            depth + 1,
+        ),
+        Binding::Operator(closure) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+            split_specification_node(program, closure.body, bound, parts, depth + 1)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => expand_specification_definition(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+            },
+            parts,
+            depth + 1,
+        ),
+        Binding::Constant(index) => {
+            if let Some(target) = program.constants[*index].override_definition {
+                expand_specification_definition(
+                    program,
+                    NodeDefinition {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                    },
+                    parts,
+                    depth + 1,
+                )
+            } else {
+                parts
+                    .initial_predicates
+                    .push((context.node, context.caller.clone()));
+                Ok(())
+            }
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            expand_specification_parameter(
+                program,
+                *identity,
+                SpecificationContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &target_environment,
+                    node: context.node,
+                },
+                parts,
+                depth + 1,
+            )
+        }
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)?;
+            expand_specification_operator_reference(
+                program,
+                closure.inner,
+                SpecificationContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                parts,
+                depth + 1,
+            )
+        }
+        _ => {
+            parts
+                .initial_predicates
+                .push((context.node, context.caller.clone()));
+            Ok(())
+        }
+    }
+}
+
+fn expand_specification_operator_reference<'program>(
+    program: &'program Program,
+    reference: &'program OperatorReference,
+    context: SpecificationContext<'program, '_>,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        parts
+            .initial_predicates
+            .push((context.node, context.caller.clone()));
+        return Ok(());
+    }
+    match reference {
+        OperatorReference::Callee(callee) => {
+            expand_specification_call(program, callee, context, parts, depth)
+        }
+        OperatorReference::Lambda(body) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, context.target)?;
+            split_specification_node(program, body, bound, parts, depth + 1)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment = Evaluator::enter_instance_steps(program, steps, context.target)?;
+            expand_specification_operator_reference(
+                program,
+                inner,
+                SpecificationContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                parts,
+                depth + 1,
+            )
+        }
+    }
 }
 
 fn expand_specification_definition<'program>(
     program: &'program Program,
-    index: usize,
+    call: NodeDefinition<'program, '_>,
     parts: &mut SpecificationParts<'program>,
     depth: usize,
 ) -> Result<(), EvaluationError> {
-    let resolved = program.resolve_definition_index(index);
+    let (resolved, status) = program.resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     let definition = &program.definitions[resolved];
-    if !definition.parameters.is_empty() {
+    if definition.parameters.len() != call.arguments.len() {
         return Ok(());
     }
     match &definition.body {
         DefinitionBody::Expression(body) => {
-            split_specification_node(program, body, None, parts, depth)
+            let target_environment = Environment::with_substitutions(body_substitutions);
+            let bound = if call.arguments.is_empty() {
+                target_environment
+            } else {
+                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)?
+            };
+            split_specification_node(program, body, bound, parts, depth)
         }
         DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
-        DefinitionBody::BuiltIn(_) | DefinitionBody::Function { .. } => Ok(()),
+        DefinitionBody::BuiltIn(_)
+        | DefinitionBody::Function { .. }
+        | DefinitionBody::ConstantValue(_)
+        | DefinitionBody::OperatorTable(_) => Ok(()),
     }
 }
 
@@ -800,67 +1161,292 @@ fn unwrap_box_square<'program>(
         }
         NodeKind::Local(local_depth) => {
             let found = frame(&environment, *local_depth).ok()?;
-            match &found.binding {
-                Binding::Operator(closure) => unwrap_box_square(
+            unwrap_box_square_binding(program, &found.binding, &[], &environment, depth)
+        }
+        NodeKind::Constant(index) => {
+            program.constants[*index]
+                .override_definition
+                .and_then(|target| {
+                    unwrap_box_square_definition(
+                        program,
+                        NodeDefinition {
+                            index: target,
+                            arguments: &[],
+                            caller: &environment,
+                            substitutions: None,
+                        },
+                        depth,
+                    )
+                })
+        }
+        NodeKind::Parameter(identity) => {
+            unwrap_box_square_parameter(program, *identity, &[], &environment, &environment, depth)
+        }
+        NodeKind::Instance { steps, target } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, steps, &environment).ok()?;
+            match target {
+                InstanceTarget::Call { callee, arguments } => unwrap_box_square_call(
                     program,
-                    closure.body,
-                    closure.environment.clone(),
-                    depth + 1,
+                    NodeCall {
+                        callee,
+                        arguments,
+                        caller: &environment,
+                        target: &step_environment,
+                    },
+                    depth,
                 ),
-                Binding::Lazy(lazy) => {
-                    unwrap_box_square(program, lazy.node, lazy.environment.clone(), depth + 1)
-                }
-                Binding::Definition(index) => unwrap_box_square_definition(program, *index, depth),
-                Binding::Constant(index) => program.constants[*index]
-                    .override_definition
-                    .and_then(|target| unwrap_box_square_definition(program, target, depth)),
-                _ => None,
+                InstanceTarget::DefinedFunction(index) => unwrap_box_square_definition(
+                    program,
+                    NodeDefinition {
+                        index: *index,
+                        arguments: &[],
+                        caller: &environment,
+                        substitutions: step_environment.substitutions,
+                    },
+                    depth,
+                ),
             }
         }
-        NodeKind::Constant(index) => program.constants[*index]
-            .override_definition
-            .and_then(|target| unwrap_box_square_definition(program, target, depth)),
-        NodeKind::Call { callee, arguments } if arguments.is_empty() => match callee {
-            Callee::Definition(index) => unwrap_box_square_definition(program, *index, depth),
-            Callee::Constant(index) => program.constants[*index]
-                .override_definition
-                .and_then(|target| unwrap_box_square_definition(program, target, depth)),
-            Callee::Local(local_depth) => {
-                let found = frame(&environment, *local_depth).ok()?;
-                match &found.binding {
-                    Binding::Operator(closure) => unwrap_box_square(
-                        program,
-                        closure.body,
-                        closure.environment.clone(),
-                        depth + 1,
-                    ),
-                    Binding::Definition(index) => {
-                        unwrap_box_square_definition(program, *index, depth)
-                    }
-                    Binding::Constant(index) => program.constants[*index]
-                        .override_definition
-                        .and_then(|target| unwrap_box_square_definition(program, target, depth)),
-                    _ => None,
-                }
-            }
-            Callee::BuiltIn(_) => None,
-        },
+        NodeKind::Call { callee, arguments } => unwrap_box_square_call(
+            program,
+            NodeCall {
+                callee,
+                arguments,
+                caller: &environment,
+                target: &environment,
+            },
+            depth,
+        ),
         _ => None,
     }
 }
 
-fn unwrap_box_square_definition(
-    program: &Program,
-    index: usize,
+fn unwrap_box_square_call<'program>(
+    program: &'program Program,
+    call: NodeCall<'program, '_>,
     depth: usize,
-) -> Option<(&Node, Environment<'_>)> {
-    let resolved = program.resolve_definition_index(index);
+) -> Option<(&'program Node, Environment<'program>)> {
+    match call.callee {
+        Callee::Definition(index) => unwrap_box_square_definition(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments: call.arguments,
+                caller: call.caller,
+                substitutions: call.target.substitutions.as_ref().map(Rc::clone),
+            },
+            depth,
+        ),
+        Callee::Constant(index) => {
+            program.constants[*index]
+                .override_definition
+                .and_then(|target| {
+                    unwrap_box_square_definition(
+                        program,
+                        NodeDefinition {
+                            index: target,
+                            arguments: call.arguments,
+                            caller: call.caller,
+                            substitutions: None,
+                        },
+                        depth,
+                    )
+                })
+        }
+        Callee::Parameter(identity) => unwrap_box_square_parameter(
+            program,
+            *identity,
+            call.arguments,
+            call.caller,
+            call.target,
+            depth,
+        ),
+        Callee::Local(local_depth) => {
+            let found = frame(call.target, *local_depth).ok()?;
+            unwrap_box_square_binding(program, &found.binding, call.arguments, call.caller, depth)
+        }
+        Callee::BuiltIn(_) => None,
+    }
+}
+
+fn unwrap_box_square_parameter<'program>(
+    program: &'program Program,
+    identity: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    target: &Environment<'program>,
+    depth: usize,
+) -> Option<(&'program Node, Environment<'program>)> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    if let Some(binding) = target.substitution(identity).cloned() {
+        return unwrap_box_square_binding(program, &binding, arguments, caller, depth + 1);
+    }
+    let parameter = &program.parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Constant(index)) => program.constants[index]
+            .override_definition
+            .and_then(|override_index| {
+                unwrap_box_square_definition(
+                    program,
+                    NodeDefinition {
+                        index: override_index,
+                        arguments,
+                        caller,
+                        substitutions: None,
+                    },
+                    depth,
+                )
+            }),
+        Some(RootFallback::Variable(_)) | None => None,
+    }
+}
+
+fn unwrap_box_square_binding<'program>(
+    program: &'program Program,
+    binding: &Binding<'program>,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    depth: usize,
+) -> Option<(&'program Node, Environment<'program>)> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match binding {
+        Binding::Lazy(lazy) if arguments.is_empty() => {
+            unwrap_box_square(program, lazy.node, lazy.environment.clone(), depth + 1)
+        }
+        Binding::Operator(closure) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, &closure.environment).ok()?;
+            unwrap_box_square(program, closure.body, bound, depth + 1)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => unwrap_box_square_definition(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments,
+                caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+            },
+            depth,
+        ),
+        Binding::Constant(index) => {
+            program.constants[*index]
+                .override_definition
+                .and_then(|target| {
+                    unwrap_box_square_definition(
+                        program,
+                        NodeDefinition {
+                            index: target,
+                            arguments,
+                            caller,
+                            substitutions: None,
+                        },
+                        depth,
+                    )
+                })
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            unwrap_box_square_parameter(
+                program,
+                *identity,
+                arguments,
+                caller,
+                &target_environment,
+                depth + 1,
+            )
+        }
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)
+                    .ok()?;
+            unwrap_box_square_operator_reference(
+                program,
+                closure.inner,
+                arguments,
+                caller,
+                &step_environment,
+                depth + 1,
+            )
+        }
+        _ => None,
+    }
+}
+
+fn unwrap_box_square_operator_reference<'program>(
+    program: &'program Program,
+    reference: &'program OperatorReference,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    target: &Environment<'program>,
+    depth: usize,
+) -> Option<(&'program Node, Environment<'program>)> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match reference {
+        OperatorReference::Callee(target_callee) => unwrap_box_square_call(
+            program,
+            NodeCall {
+                callee: target_callee,
+                arguments,
+                caller,
+                target,
+            },
+            depth,
+        ),
+        OperatorReference::Lambda(body) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, target).ok()?;
+            unwrap_box_square(program, body, bound, depth + 1)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment = Evaluator::enter_instance_steps(program, steps, target).ok()?;
+            unwrap_box_square_operator_reference(
+                program,
+                inner,
+                arguments,
+                caller,
+                &step_environment,
+                depth + 1,
+            )
+        }
+    }
+}
+
+fn unwrap_box_square_definition<'program>(
+    program: &'program Program,
+    call: NodeDefinition<'program, '_>,
+    depth: usize,
+) -> Option<(&'program Node, Environment<'program>)> {
+    let (resolved, status) = program.resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     let definition = &program.definitions[resolved];
-    if !definition.parameters.is_empty() {
+    if definition.parameters.len() != call.arguments.len() {
         return None;
     }
     match &definition.body {
-        DefinitionBody::Expression(body) => unwrap_box_square(program, body, None, depth + 1),
+        DefinitionBody::Expression(body) => {
+            let target_environment = Environment::with_substitutions(body_substitutions);
+            let bound = if call.arguments.is_empty() {
+                target_environment
+            } else {
+                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment).ok()?
+            };
+            unwrap_box_square(program, body, bound, depth + 1)
+        }
         _ => None,
     }
 }
@@ -895,66 +1481,308 @@ fn contains_temporal_split<'program>(
             let Ok(found) = frame(environment, *local_depth) else {
                 return false;
             };
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    contains_temporal_split(program, closure.body, &closure.environment, depth + 1)
-                }
-                Binding::Lazy(lazy) => {
-                    contains_temporal_split(program, lazy.node, &lazy.environment, depth + 1)
-                }
-                Binding::Definition(index) => {
-                    definition_contains_temporal(program, *index, depth + 1)
-                }
-                Binding::Constant(index) => program.constants[*index]
-                    .override_definition
-                    .is_some_and(|target| definition_contains_temporal(program, target, depth + 1)),
-                _ => false,
+            binding_contains_temporal(program, &found.binding, &[], environment, depth)
+        }
+        NodeKind::Constant(index) => {
+            program.constants[*index]
+                .override_definition
+                .is_some_and(|target| {
+                    definition_contains_temporal(
+                        program,
+                        NodeDefinition {
+                            index: target,
+                            arguments: &[],
+                            caller: environment,
+                            substitutions: None,
+                        },
+                        depth + 1,
+                    )
+                })
+        }
+        NodeKind::Parameter(identity) => {
+            parameter_contains_temporal(program, *identity, &[], environment, environment, depth)
+        }
+        NodeKind::Instance { steps, target } => {
+            let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, environment)
+            else {
+                return false;
+            };
+            match target {
+                InstanceTarget::Call { callee, arguments } => call_contains_temporal(
+                    program,
+                    NodeCall {
+                        callee,
+                        arguments,
+                        caller: environment,
+                        target: &step_environment,
+                    },
+                    depth,
+                ),
+                InstanceTarget::DefinedFunction(index) => definition_contains_temporal(
+                    program,
+                    NodeDefinition {
+                        index: *index,
+                        arguments: &[],
+                        caller: environment,
+                        substitutions: step_environment.substitutions,
+                    },
+                    depth + 1,
+                ),
             }
         }
-        NodeKind::Constant(index) => program.constants[*index]
-            .override_definition
-            .is_some_and(|target| definition_contains_temporal(program, target, depth + 1)),
-        NodeKind::Call { callee, arguments } if arguments.is_empty() => match callee {
-            Callee::Definition(index) => definition_contains_temporal(program, *index, depth + 1),
-            Callee::Constant(index) => program.constants[*index]
-                .override_definition
-                .is_some_and(|target| definition_contains_temporal(program, target, depth + 1)),
-            Callee::Local(local_depth) => {
-                let Ok(found) = frame(environment, *local_depth) else {
-                    return false;
-                };
-                match &found.binding {
-                    Binding::Operator(closure) => contains_temporal_split(
-                        program,
-                        closure.body,
-                        &closure.environment,
-                        depth + 1,
-                    ),
-                    Binding::Definition(index) => {
-                        definition_contains_temporal(program, *index, depth + 1)
-                    }
-                    Binding::Constant(index) => program.constants[*index]
-                        .override_definition
-                        .is_some_and(|target| {
-                            definition_contains_temporal(program, target, depth + 1)
-                        }),
-                    _ => false,
-                }
-            }
-            Callee::BuiltIn(_) => false,
-        },
+        NodeKind::Call { callee, arguments } => call_contains_temporal(
+            program,
+            NodeCall {
+                callee,
+                arguments,
+                caller: environment,
+                target: environment,
+            },
+            depth,
+        ),
         _ => false,
     }
 }
 
-fn definition_contains_temporal(program: &Program, index: usize, depth: usize) -> bool {
-    let resolved = program.resolve_definition_index(index);
+fn call_contains_temporal<'program>(
+    program: &'program Program,
+    call: NodeCall<'program, '_>,
+    depth: usize,
+) -> bool {
+    match call.callee {
+        Callee::Definition(index) => definition_contains_temporal(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments: call.arguments,
+                caller: call.caller,
+                substitutions: call.target.substitutions.as_ref().map(Rc::clone),
+            },
+            depth + 1,
+        ),
+        Callee::Constant(index) => {
+            program.constants[*index]
+                .override_definition
+                .is_some_and(|target| {
+                    definition_contains_temporal(
+                        program,
+                        NodeDefinition {
+                            index: target,
+                            arguments: call.arguments,
+                            caller: call.caller,
+                            substitutions: None,
+                        },
+                        depth + 1,
+                    )
+                })
+        }
+        Callee::Parameter(identity) => parameter_contains_temporal(
+            program,
+            *identity,
+            call.arguments,
+            call.caller,
+            call.target,
+            depth,
+        ),
+        Callee::Local(local_depth) => {
+            let Ok(found) = frame(call.target, *local_depth) else {
+                return false;
+            };
+            binding_contains_temporal(program, &found.binding, call.arguments, call.caller, depth)
+        }
+        Callee::BuiltIn(_) => false,
+    }
+}
+
+fn parameter_contains_temporal<'program>(
+    program: &'program Program,
+    identity: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    target: &Environment<'program>,
+    depth: usize,
+) -> bool {
+    if depth >= EXPANSION_LIMIT {
+        return false;
+    }
+    if let Some(binding) = target.substitution(identity).cloned() {
+        return binding_contains_temporal(program, &binding, arguments, caller, depth + 1);
+    }
+    let parameter = &program.parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Constant(index)) => program.constants[index]
+            .override_definition
+            .is_some_and(|override_index| {
+                definition_contains_temporal(
+                    program,
+                    NodeDefinition {
+                        index: override_index,
+                        arguments,
+                        caller,
+                        substitutions: None,
+                    },
+                    depth + 1,
+                )
+            }),
+        Some(RootFallback::Variable(_)) | None => false,
+    }
+}
+
+fn binding_contains_temporal<'program>(
+    program: &'program Program,
+    binding: &Binding<'program>,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    depth: usize,
+) -> bool {
+    if depth >= EXPANSION_LIMIT {
+        return false;
+    }
+    match binding {
+        Binding::Lazy(lazy) if arguments.is_empty() => {
+            contains_temporal_split(program, lazy.node, &lazy.environment, depth + 1)
+        }
+        Binding::Operator(closure) => {
+            let Ok(bound) = Evaluator::bind_arguments(arguments, caller, &closure.environment)
+            else {
+                return false;
+            };
+            contains_temporal_split(program, closure.body, &bound, depth + 1)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => definition_contains_temporal(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments,
+                caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+            },
+            depth + 1,
+        ),
+        Binding::Constant(index) => {
+            program.constants[*index]
+                .override_definition
+                .is_some_and(|target| {
+                    definition_contains_temporal(
+                        program,
+                        NodeDefinition {
+                            index: target,
+                            arguments,
+                            caller,
+                            substitutions: None,
+                        },
+                        depth + 1,
+                    )
+                })
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            parameter_contains_temporal(
+                program,
+                *identity,
+                arguments,
+                caller,
+                &target_environment,
+                depth + 1,
+            )
+        }
+        Binding::SubstitutedOperator(closure) => {
+            let Ok(step_environment) =
+                Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)
+            else {
+                return false;
+            };
+            operator_reference_contains_temporal(
+                program,
+                closure.inner,
+                arguments,
+                caller,
+                &step_environment,
+                depth + 1,
+            )
+        }
+        _ => false,
+    }
+}
+
+fn operator_reference_contains_temporal<'program>(
+    program: &'program Program,
+    reference: &'program OperatorReference,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    target: &Environment<'program>,
+    depth: usize,
+) -> bool {
+    if depth >= EXPANSION_LIMIT {
+        return false;
+    }
+    match reference {
+        OperatorReference::Callee(target_callee) => call_contains_temporal(
+            program,
+            NodeCall {
+                callee: target_callee,
+                arguments,
+                caller,
+                target,
+            },
+            depth,
+        ),
+        OperatorReference::Lambda(body) => {
+            let Ok(bound) = Evaluator::bind_arguments(arguments, caller, target) else {
+                return false;
+            };
+            contains_temporal_split(program, body, &bound, depth + 1)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, target)
+            else {
+                return false;
+            };
+            operator_reference_contains_temporal(
+                program,
+                inner,
+                arguments,
+                caller,
+                &step_environment,
+                depth + 1,
+            )
+        }
+    }
+}
+
+fn definition_contains_temporal<'program>(
+    program: &'program Program,
+    call: NodeDefinition<'program, '_>,
+    depth: usize,
+) -> bool {
+    let (resolved, status) = program.resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     let definition = &program.definitions[resolved];
-    if !definition.parameters.is_empty() {
+    if definition.parameters.len() != call.arguments.len() {
         return false;
     }
     match &definition.body {
-        DefinitionBody::Expression(body) => contains_temporal_split(program, body, &None, depth),
+        DefinitionBody::Expression(body) => {
+            let target_environment = Environment::with_substitutions(body_substitutions);
+            let Ok(bound) = (if call.arguments.is_empty() {
+                Ok(target_environment)
+            } else {
+                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)
+            }) else {
+                return false;
+            };
+            contains_temporal_split(program, body, &bound, depth)
+        }
         _ => false,
     }
 }
@@ -1040,6 +1868,21 @@ struct ActionState<'state, 'output> {
     output: &'output mut Vec<State>,
 }
 
+#[derive(Clone, Copy)]
+struct ResolveCall<'program, 'environment> {
+    callee: &'program Callee,
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    target: &'environment Environment<'program>,
+}
+
+struct ResolveDefinition<'program, 'environment> {
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+}
+
 fn resolve_initial_variable<'program>(
     program: &'program Program,
     node: &'program Node,
@@ -1053,95 +1896,285 @@ fn resolve_initial_variable<'program>(
         NodeKind::Variable(index) => Some(*index),
         NodeKind::Local(local_depth) => {
             let found = frame(environment, *local_depth).ok()?;
-            match &found.binding {
-                Binding::Lazy(lazy) => {
-                    resolve_initial_variable(program, lazy.node, &lazy.environment, depth + 1)
-                }
-                Binding::Operator(closure) => {
-                    resolve_initial_variable(program, closure.body, &closure.environment, depth + 1)
-                }
-                Binding::Definition(index) => {
-                    resolve_initial_definition(program, *index, &[], environment, depth + 1)
-                }
-                Binding::Constant(index) => {
-                    let target = program.constants[*index].override_definition?;
-                    resolve_initial_definition(program, target, &[], environment, depth + 1)
-                }
-                _ => None,
-            }
+            resolve_initial_binding(program, &found.binding, &[], environment, depth)
         }
         NodeKind::Constant(index) => {
             let target = program.constants[*index].override_definition?;
-            resolve_initial_definition(program, target, &[], environment, depth + 1)
+            resolve_initial_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments: &[],
+                    caller: environment,
+                    substitutions: None,
+                },
+                depth + 1,
+            )
+        }
+        NodeKind::Parameter(identity) => {
+            resolve_initial_parameter(program, *identity, &[], environment, environment, depth)
         }
         NodeKind::Let { definitions, body } => {
             let inner = Evaluator::let_environment(definitions, environment);
             resolve_initial_variable(program, body, &inner, depth + 1)
         }
-        NodeKind::Call { callee, arguments } => {
-            resolve_initial_call(program, callee, arguments, environment, depth)
+        NodeKind::Instance { steps, target } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, steps, environment).ok()?;
+            match target {
+                InstanceTarget::Call { callee, arguments } => resolve_initial_call(
+                    program,
+                    ResolveCall {
+                        callee,
+                        arguments,
+                        caller: environment,
+                        target: &step_environment,
+                    },
+                    depth,
+                ),
+                InstanceTarget::DefinedFunction(index) => resolve_initial_definition(
+                    program,
+                    ResolveDefinition {
+                        index: *index,
+                        arguments: &[],
+                        caller: environment,
+                        substitutions: step_environment.substitutions,
+                    },
+                    depth + 1,
+                ),
+            }
         }
+        NodeKind::Call { callee, arguments } => resolve_initial_call(
+            program,
+            ResolveCall {
+                callee,
+                arguments,
+                caller: environment,
+                target: environment,
+            },
+            depth,
+        ),
         _ => None,
     }
 }
 
 fn resolve_initial_call<'program>(
     program: &'program Program,
-    callee: &Callee,
-    arguments: &'program [Argument],
-    environment: &Environment<'program>,
+    call: ResolveCall<'program, '_>,
     depth: usize,
 ) -> Option<usize> {
-    match callee {
-        Callee::Definition(index) => {
-            resolve_initial_definition(program, *index, arguments, environment, depth + 1)
-        }
+    match call.callee {
+        Callee::Definition(index) => resolve_initial_definition(
+            program,
+            ResolveDefinition {
+                index: *index,
+                arguments: call.arguments,
+                caller: call.caller,
+                substitutions: call.target.substitutions.as_ref().map(Rc::clone),
+            },
+            depth + 1,
+        ),
         Callee::Constant(index) => {
             let target = program.constants[*index].override_definition?;
-            resolve_initial_definition(program, target, arguments, environment, depth + 1)
+            resolve_initial_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments: call.arguments,
+                    caller: call.caller,
+                    substitutions: None,
+                },
+                depth + 1,
+            )
         }
+        Callee::Parameter(identity) => resolve_initial_parameter(
+            program,
+            *identity,
+            call.arguments,
+            call.caller,
+            call.target,
+            depth,
+        ),
         Callee::Local(local_depth) => {
-            let found = frame(environment, *local_depth).ok()?;
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    let bound =
-                        Evaluator::bind_arguments(arguments, environment, &closure.environment)
-                            .ok()?;
-                    resolve_initial_variable(program, closure.body, &bound, depth + 1)
-                }
-                Binding::Definition(index) => {
-                    resolve_initial_definition(program, *index, arguments, environment, depth + 1)
-                }
-                Binding::Constant(index) => {
-                    let target = program.constants[*index].override_definition?;
-                    resolve_initial_definition(program, target, arguments, environment, depth + 1)
-                }
-                _ => None,
-            }
+            let found = frame(call.target, *local_depth).ok()?;
+            resolve_initial_binding(program, &found.binding, call.arguments, call.caller, depth)
         }
         Callee::BuiltIn(_) => None,
     }
 }
 
-fn resolve_initial_definition<'program>(
+fn resolve_initial_parameter<'program>(
     program: &'program Program,
-    index: usize,
+    identity: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    target: &Environment<'program>,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    if let Some(binding) = target.substitution(identity).cloned() {
+        return resolve_initial_binding(program, &binding, arguments, caller, depth + 1);
+    }
+    let parameter = &program.parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Variable(index)) if arguments.is_empty() => Some(index),
+        Some(RootFallback::Constant(index)) => {
+            let target = program.constants[index].override_definition?;
+            resolve_initial_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments,
+                    caller,
+                    substitutions: None,
+                },
+                depth + 1,
+            )
+        }
+        Some(RootFallback::Variable(_)) | None => None,
+    }
+}
+
+fn resolve_initial_binding<'program>(
+    program: &'program Program,
+    binding: &Binding<'program>,
     arguments: &'program [Argument],
     caller: &Environment<'program>,
     depth: usize,
 ) -> Option<usize> {
-    let resolved = program.resolve_definition_index(index);
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match binding {
+        Binding::Lazy(lazy) if arguments.is_empty() => {
+            resolve_initial_variable(program, lazy.node, &lazy.environment, depth + 1)
+        }
+        Binding::Operator(closure) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, &closure.environment).ok()?;
+            resolve_initial_variable(program, closure.body, &bound, depth + 1)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => resolve_initial_definition(
+            program,
+            ResolveDefinition {
+                index: *index,
+                arguments,
+                caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+            },
+            depth + 1,
+        ),
+        Binding::Constant(index) => {
+            let target = program.constants[*index].override_definition?;
+            resolve_initial_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments,
+                    caller,
+                    substitutions: None,
+                },
+                depth + 1,
+            )
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            resolve_initial_parameter(
+                program,
+                *identity,
+                arguments,
+                caller,
+                &target_environment,
+                depth + 1,
+            )
+        }
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)
+                    .ok()?;
+            resolve_initial_operator_reference(
+                program,
+                closure.inner,
+                arguments,
+                caller,
+                &step_environment,
+                depth + 1,
+            )
+        }
+        _ => None,
+    }
+}
+
+fn resolve_initial_operator_reference<'program>(
+    program: &'program Program,
+    reference: &'program OperatorReference,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    target: &Environment<'program>,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match reference {
+        OperatorReference::Callee(target_callee) => resolve_initial_call(
+            program,
+            ResolveCall {
+                callee: target_callee,
+                arguments,
+                caller,
+                target,
+            },
+            depth,
+        ),
+        OperatorReference::Lambda(body) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, target).ok()?;
+            resolve_initial_variable(program, body, &bound, depth + 1)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment = Evaluator::enter_instance_steps(program, steps, target).ok()?;
+            resolve_initial_operator_reference(
+                program,
+                inner,
+                arguments,
+                caller,
+                &step_environment,
+                depth + 1,
+            )
+        }
+    }
+}
+
+fn resolve_initial_definition<'program>(
+    program: &'program Program,
+    call: ResolveDefinition<'program, '_>,
+    depth: usize,
+) -> Option<usize> {
+    let (resolved, status) = program.resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     let definition = &program.definitions[resolved];
-    if definition.parameters.len() != arguments.len() {
+    if definition.parameters.len() != call.arguments.len() {
         return None;
     }
     let DefinitionBody::Expression(body) = &definition.body else {
         return None;
     };
-    let bound = if arguments.is_empty() {
-        None
+    let target_environment = Environment::with_substitutions(body_substitutions);
+    let bound = if call.arguments.is_empty() {
+        target_environment
     } else {
-        Evaluator::bind_arguments(arguments, caller, &None).ok()?
+        Evaluator::bind_arguments(call.arguments, call.caller, &target_environment).ok()?
     };
     resolve_initial_variable(program, body, &bound, depth)
 }
@@ -1173,56 +2206,81 @@ fn resolve_primed_variable<'program>(
         },
         NodeKind::Local(local_depth) => {
             let found = frame(environment, *local_depth).ok()?;
-            match &found.binding {
-                Binding::Lazy(lazy) => resolve_primed_variable(
-                    program,
-                    lazy.node,
-                    &lazy.environment,
-                    prime_context,
-                    depth + 1,
-                ),
-                Binding::Operator(closure) => resolve_primed_variable(
-                    program,
-                    closure.body,
-                    &closure.environment,
-                    prime_context,
-                    depth + 1,
-                ),
-                Binding::Definition(index) => resolve_primed_definition(
-                    program,
-                    *index,
-                    &[],
-                    environment,
-                    prime_context,
-                    depth + 1,
-                ),
-                Binding::Constant(index) => {
-                    let target = program.constants[*index].override_definition?;
-                    resolve_primed_definition(
-                        program,
-                        target,
-                        &[],
-                        environment,
-                        prime_context,
-                        depth + 1,
-                    )
-                }
-                _ => None,
-            }
+            resolve_primed_binding(
+                program,
+                &found.binding,
+                &[],
+                environment,
+                prime_context,
+                depth,
+            )
         }
         NodeKind::Constant(index) => {
             let target = program.constants[*index].override_definition?;
-            resolve_primed_definition(program, target, &[], environment, prime_context, depth + 1)
+            resolve_primed_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments: &[],
+                    caller: environment,
+                    substitutions: None,
+                },
+                prime_context,
+                depth + 1,
+            )
         }
+        NodeKind::Parameter(identity) => resolve_primed_parameter(
+            program,
+            *identity,
+            ResolveCall {
+                callee: &Callee::Parameter(*identity),
+                arguments: &[],
+                caller: environment,
+                target: environment,
+            },
+            prime_context,
+            depth,
+        ),
         NodeKind::Let { definitions, body } => {
             let inner = Evaluator::let_environment(definitions, environment);
             resolve_primed_variable(program, body, &inner, prime_context, depth + 1)
         }
+        NodeKind::Instance { steps, target } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, steps, environment).ok()?;
+            match target {
+                InstanceTarget::Call { callee, arguments } => resolve_primed_call(
+                    program,
+                    ResolveCall {
+                        callee,
+                        arguments,
+                        caller: environment,
+                        target: &step_environment,
+                    },
+                    prime_context,
+                    depth,
+                ),
+                InstanceTarget::DefinedFunction(index) => resolve_primed_definition(
+                    program,
+                    ResolveDefinition {
+                        index: *index,
+                        arguments: &[],
+                        caller: environment,
+                        substitutions: step_environment.substitutions,
+                    },
+                    prime_context,
+                    depth + 1,
+                ),
+            }
+        }
         NodeKind::Call { callee, arguments } => resolve_primed_call(
             program,
-            callee,
-            arguments,
-            environment,
+            ResolveCall {
+                callee,
+                arguments,
+                caller: environment,
+                target: environment,
+            },
             prime_context,
             depth,
         ),
@@ -1232,18 +2290,19 @@ fn resolve_primed_variable<'program>(
 
 fn resolve_primed_call<'program>(
     program: &'program Program,
-    callee: &Callee,
-    arguments: &'program [Argument],
-    environment: &Environment<'program>,
+    call: ResolveCall<'program, '_>,
     prime_context: PrimeContext,
     depth: usize,
 ) -> Option<usize> {
-    match callee {
+    match call.callee {
         Callee::Definition(index) => resolve_primed_definition(
             program,
-            *index,
-            arguments,
-            environment,
+            ResolveDefinition {
+                index: *index,
+                arguments: call.arguments,
+                caller: call.caller,
+                substitutions: call.target.substitutions.as_ref().map(Rc::clone),
+            },
             prime_context,
             depth + 1,
         ),
@@ -1251,68 +2310,237 @@ fn resolve_primed_call<'program>(
             let target = program.constants[*index].override_definition?;
             resolve_primed_definition(
                 program,
-                target,
-                arguments,
-                environment,
+                ResolveDefinition {
+                    index: target,
+                    arguments: call.arguments,
+                    caller: call.caller,
+                    substitutions: None,
+                },
                 prime_context,
                 depth + 1,
             )
         }
+        Callee::Parameter(identity) => {
+            resolve_primed_parameter(program, *identity, call, prime_context, depth)
+        }
         Callee::Local(local_depth) => {
-            let found = frame(environment, *local_depth).ok()?;
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    let bound =
-                        Evaluator::bind_arguments(arguments, environment, &closure.environment)
-                            .ok()?;
-                    resolve_primed_variable(program, closure.body, &bound, prime_context, depth + 1)
-                }
-                Binding::Definition(index) => resolve_primed_definition(
-                    program,
-                    *index,
-                    arguments,
-                    environment,
-                    prime_context,
-                    depth + 1,
-                ),
-                Binding::Constant(index) => {
-                    let target = program.constants[*index].override_definition?;
-                    resolve_primed_definition(
-                        program,
-                        target,
-                        arguments,
-                        environment,
-                        prime_context,
-                        depth + 1,
-                    )
-                }
-                _ => None,
-            }
+            let found = frame(call.target, *local_depth).ok()?;
+            resolve_primed_binding(
+                program,
+                &found.binding,
+                call.arguments,
+                call.caller,
+                prime_context,
+                depth,
+            )
         }
         Callee::BuiltIn(_) => None,
     }
 }
 
-fn resolve_primed_definition<'program>(
+fn resolve_primed_parameter<'program>(
     program: &'program Program,
-    index: usize,
+    identity: usize,
+    call: ResolveCall<'program, '_>,
+    prime_context: PrimeContext,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    if let Some(binding) = call.target.substitution(identity).cloned() {
+        return resolve_primed_binding(
+            program,
+            &binding,
+            call.arguments,
+            call.caller,
+            prime_context,
+            depth + 1,
+        );
+    }
+    let parameter = &program.parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Variable(index)) if call.arguments.is_empty() => match prime_context {
+            PrimeContext::Primed => Some(index),
+            PrimeContext::Unprimed => None,
+        },
+        Some(RootFallback::Constant(index)) => {
+            let target = program.constants[index].override_definition?;
+            resolve_primed_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments: call.arguments,
+                    caller: call.caller,
+                    substitutions: None,
+                },
+                prime_context,
+                depth + 1,
+            )
+        }
+        Some(RootFallback::Variable(_)) | None => None,
+    }
+}
+
+fn resolve_primed_binding<'program>(
+    program: &'program Program,
+    binding: &Binding<'program>,
     arguments: &'program [Argument],
     caller: &Environment<'program>,
     prime_context: PrimeContext,
     depth: usize,
 ) -> Option<usize> {
-    let resolved = program.resolve_definition_index(index);
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match binding {
+        Binding::Lazy(lazy) if arguments.is_empty() => resolve_primed_variable(
+            program,
+            lazy.node,
+            &lazy.environment,
+            prime_context,
+            depth + 1,
+        ),
+        Binding::Operator(closure) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, &closure.environment).ok()?;
+            resolve_primed_variable(program, closure.body, &bound, prime_context, depth + 1)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => resolve_primed_definition(
+            program,
+            ResolveDefinition {
+                index: *index,
+                arguments,
+                caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+            },
+            prime_context,
+            depth + 1,
+        ),
+        Binding::Constant(index) => {
+            let target = program.constants[*index].override_definition?;
+            resolve_primed_definition(
+                program,
+                ResolveDefinition {
+                    index: target,
+                    arguments,
+                    caller,
+                    substitutions: None,
+                },
+                prime_context,
+                depth + 1,
+            )
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            resolve_primed_parameter(
+                program,
+                *identity,
+                ResolveCall {
+                    callee: &Callee::Parameter(*identity),
+                    arguments,
+                    caller,
+                    target: &target_environment,
+                },
+                prime_context,
+                depth + 1,
+            )
+        }
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)
+                    .ok()?;
+            resolve_primed_operator_reference(
+                program,
+                closure.inner,
+                ResolveCall {
+                    callee: &Callee::Local(0),
+                    arguments,
+                    caller,
+                    target: &step_environment,
+                },
+                prime_context,
+                depth + 1,
+            )
+        }
+        _ => None,
+    }
+}
+
+fn resolve_primed_operator_reference<'program>(
+    program: &'program Program,
+    reference: &'program OperatorReference,
+    call: ResolveCall<'program, '_>,
+    prime_context: PrimeContext,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match reference {
+        OperatorReference::Callee(callee) => resolve_primed_call(
+            program,
+            ResolveCall {
+                callee,
+                arguments: call.arguments,
+                caller: call.caller,
+                target: call.target,
+            },
+            prime_context,
+            depth,
+        ),
+        OperatorReference::Lambda(body) => {
+            let bound = Evaluator::bind_arguments(call.arguments, call.caller, call.target).ok()?;
+            resolve_primed_variable(program, body, &bound, prime_context, depth + 1)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(program, steps, call.target).ok()?;
+            resolve_primed_operator_reference(
+                program,
+                inner,
+                ResolveCall {
+                    callee: call.callee,
+                    arguments: call.arguments,
+                    caller: call.caller,
+                    target: &step_environment,
+                },
+                prime_context,
+                depth + 1,
+            )
+        }
+    }
+}
+
+fn resolve_primed_definition<'program>(
+    program: &'program Program,
+    call: ResolveDefinition<'program, '_>,
+    prime_context: PrimeContext,
+    depth: usize,
+) -> Option<usize> {
+    let (resolved, status) = program.resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     let definition = &program.definitions[resolved];
-    if definition.parameters.len() != arguments.len() {
+    if definition.parameters.len() != call.arguments.len() {
         return None;
     }
     let DefinitionBody::Expression(body) = &definition.body else {
         return None;
     };
-    let bound = if arguments.is_empty() {
-        None
+    let target_environment = Environment::with_substitutions(body_substitutions);
+    let bound = if call.arguments.is_empty() {
+        target_environment
     } else {
-        Evaluator::bind_arguments(arguments, caller, &None).ok()?
+        Evaluator::bind_arguments(call.arguments, call.caller, &target_environment).ok()?
     };
     resolve_primed_variable(program, body, &bound, prime_context, depth)
 }
@@ -1503,25 +2731,77 @@ fn run_initial<'program>(
             rest,
             state,
         ),
+        _ => run_initial_leaf(evaluator, node, &environment, rest, state),
+    }
+}
+
+fn run_initial_leaf<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    match &node.kind {
         NodeKind::Call { callee, arguments } => run_initial_call(
             evaluator,
             callee,
-            arguments,
-            &environment,
-            node,
+            InitialContext {
+                arguments,
+                caller: environment,
+                target: environment,
+                node,
+            },
+            rest,
+            state,
+        ),
+        NodeKind::Instance { steps, target } => run_initial_instance(
+            evaluator,
+            steps,
+            target,
+            InitialContext {
+                arguments: &[],
+                caller: environment,
+                target: environment,
+                node,
+            },
             rest,
             state,
         ),
         NodeKind::Local(depth) => {
-            run_initial_local(evaluator, *depth, &environment, node, rest, state)
+            run_initial_local(evaluator, *depth, environment, node, rest, state)
         }
         NodeKind::Constant(index) => {
             if let Some(target) = evaluator.program().constants[*index].override_definition {
-                run_initial_definition(evaluator, target, &[], &environment, node, rest, state)
+                run_initial_definition(
+                    evaluator,
+                    InitialDefinitionCall {
+                        index: target,
+                        arguments: &[],
+                        caller: environment,
+                        substitutions: None,
+                        node,
+                    },
+                    rest,
+                    state,
+                )
             } else {
-                evaluate_initial_boolean(evaluator, node, &environment, rest, state)
+                evaluate_initial_boolean(evaluator, node, environment, rest, state)
             }
         }
+        NodeKind::Parameter(identity) => run_initial_parameter(
+            evaluator,
+            *identity,
+            InitialContext {
+                arguments: &[],
+                caller: environment,
+                target: environment,
+                node,
+            },
+            rest,
+            state,
+            0,
+        ),
         NodeKind::Literal(Value::Boolean(holds)) => {
             if *holds {
                 step_initial(evaluator, rest, state)
@@ -1543,7 +2823,59 @@ fn run_initial<'program>(
         | NodeKind::Except { .. } => {
             Err(evaluator.located(RelationKind::Initial.not_boolean_message(), node))
         }
-        _ => evaluate_initial_boolean(evaluator, node, &environment, rest, state),
+        _ => evaluate_initial_boolean(evaluator, node, environment, rest, state),
+    }
+}
+
+fn run_initial_instance<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    steps: &'program [crate::program::InstanceStep],
+    target: &'program InstanceTarget,
+    context: InitialContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let step_environment =
+        Evaluator::enter_instance_steps(evaluator.program(), steps, context.caller)?;
+    match target {
+        InstanceTarget::Call { callee, arguments } => run_initial_call(
+            evaluator,
+            callee,
+            InitialContext {
+                arguments,
+                caller: context.caller,
+                target: &step_environment,
+                node: context.node,
+            },
+            rest,
+            state,
+        ),
+        InstanceTarget::DefinedFunction(index) => {
+            let (resolved, resolution) = evaluator.program().resolve_definition_index(*index);
+            if matches!(
+                evaluator.program().definitions[resolved].body,
+                DefinitionBody::Function { .. }
+            ) {
+                evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
+            } else {
+                let body_substitutions = match resolution {
+                    OverrideStatus::Original => step_environment.substitutions,
+                    OverrideStatus::Overridden => None,
+                };
+                run_initial_definition(
+                    evaluator,
+                    InitialDefinitionCall {
+                        index: resolved,
+                        arguments: &[],
+                        caller: context.caller,
+                        substitutions: body_substitutions,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                )
+            }
+        }
     }
 }
 
@@ -1655,12 +2987,26 @@ fn run_initial_quantified<'program>(
     }
 }
 
+#[derive(Clone, Copy)]
+struct InitialContext<'program, 'environment> {
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    target: &'environment Environment<'program>,
+    node: &'program Node,
+}
+
+struct InitialDefinitionCall<'program, 'environment> {
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+    node: &'program Node,
+}
+
 fn run_initial_call<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    callee: &Callee,
-    arguments: &'program [Argument],
-    environment: &Environment<'program>,
-    node: &'program Node,
+    callee: &'program Callee,
+    context: InitialContext<'program, '_>,
     rest: ActionList<'program>,
     state: &mut InitialState<'_, '_>,
 ) -> Result<(), EvaluationError> {
@@ -1668,90 +3014,313 @@ fn run_initial_call<'program>(
         Callee::BuiltIn(built_in) => run_initial_built_in(
             evaluator,
             *built_in,
-            arguments,
-            environment,
-            node,
+            context.arguments,
+            context.caller,
+            context.node,
             rest,
             state,
         ),
-        Callee::Definition(index) => {
-            run_initial_definition(evaluator, *index, arguments, environment, node, rest, state)
-        }
+        Callee::Definition(index) => run_initial_definition(
+            evaluator,
+            InitialDefinitionCall {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: context.target.substitutions.as_ref().map(Rc::clone),
+                node: context.node,
+            },
+            rest,
+            state,
+        ),
         Callee::Constant(index) => {
             if let Some(target) = evaluator.program().constants[*index].override_definition {
-                run_initial_definition(evaluator, target, arguments, environment, node, rest, state)
+                run_initial_definition(
+                    evaluator,
+                    InitialDefinitionCall {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                )
             } else {
-                evaluate_initial_boolean(evaluator, node, environment, rest, state)
+                evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
             }
         }
+        Callee::Parameter(identity) => {
+            run_initial_parameter(evaluator, *identity, context, rest, state, 0)
+        }
         Callee::Local(depth) => {
-            let found = Rc::clone(frame(environment, *depth)?);
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    let bound =
-                        Evaluator::bind_arguments(arguments, environment, &closure.environment)?;
-                    run_initial(evaluator, closure.body, bound, rest, state)
-                }
-                Binding::Definition(index) => run_initial_definition(
+            let found = Rc::clone(frame(context.target, *depth)?);
+            run_initial_binding(evaluator, &found.binding, context, rest, state, 0)
+        }
+    }
+}
+
+fn run_initial_parameter<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    identity: usize,
+    context: InitialContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state);
+    }
+    if let Some(binding) = context.target.substitution(identity).cloned() {
+        return run_initial_binding(evaluator, &binding, context, rest, state, depth + 1);
+    }
+    let parameter = &evaluator.program().parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Constant(index)) => {
+            if let Some(target) = evaluator.program().constants[index].override_definition {
+                run_initial_definition(
                     evaluator,
-                    *index,
-                    arguments,
-                    environment,
-                    node,
+                    InitialDefinitionCall {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
                     rest,
                     state,
-                ),
-                Binding::Constant(index) => {
-                    if let Some(target) = evaluator.program().constants[*index].override_definition
-                    {
-                        run_initial_definition(
-                            evaluator,
-                            target,
-                            arguments,
-                            environment,
-                            node,
-                            rest,
-                            state,
-                        )
-                    } else {
-                        evaluate_initial_boolean(evaluator, node, environment, rest, state)
-                    }
-                }
-                Binding::BuiltIn(built_in) => run_initial_built_in(
+                )
+            } else {
+                evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
+            }
+        }
+        Some(RootFallback::Variable(_)) | None => {
+            evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
+        }
+    }
+}
+
+fn run_initial_binding<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    binding: &Binding<'program>,
+    context: InitialContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    match binding {
+        Binding::Lazy(lazy) if context.arguments.is_empty() => {
+            run_initial(evaluator, lazy.node, lazy.environment.clone(), rest, state)
+        }
+        Binding::Operator(closure) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+            run_initial(evaluator, closure.body, bound, rest, state)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => run_initial_definition(
+            evaluator,
+            InitialDefinitionCall {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+                node: context.node,
+            },
+            rest,
+            state,
+        ),
+        Binding::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_initial_definition(
+                    evaluator,
+                    InitialDefinitionCall {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                )
+            } else {
+                evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
+            }
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            run_initial_parameter(
+                evaluator,
+                *identity,
+                InitialContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &target_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
+        }
+        Binding::BuiltIn(built_in) => {
+            if context.arguments.is_empty() {
+                run_initial_built_in_root(evaluator, *built_in, rest, state)
+            } else {
+                run_initial_built_in(
                     evaluator,
                     *built_in,
-                    arguments,
-                    environment,
-                    node,
+                    context.arguments,
+                    context.caller,
+                    context.node,
                     rest,
                     state,
-                ),
-                _ => Err(evaluator.located("Attempted to apply a value as an operator.", node)),
+                )
             }
+        }
+        Binding::SubstitutedOperator(_)
+        | Binding::Value(_)
+        | Binding::Function { .. }
+        | Binding::Lazy(_)
+        | Binding::Instance { .. } => {
+            run_initial_other_binding(evaluator, binding, context, rest, state, depth)
+        }
+    }
+}
+
+fn run_initial_other_binding<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    binding: &Binding<'program>,
+    context: InitialContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    match binding {
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment = Evaluator::enter_instance_steps(
+                evaluator.program(),
+                closure.steps,
+                &closure.environment,
+            )?;
+            run_initial_operator_reference(
+                evaluator,
+                closure.inner,
+                InitialContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
+        }
+        Binding::Value(Value::Boolean(holds)) if context.arguments.is_empty() => {
+            if *holds {
+                step_initial(evaluator, rest, state)
+            } else {
+                Ok(())
+            }
+        }
+        Binding::Value(other) if context.arguments.is_empty() => Err(expected_boolean_error(
+            evaluator,
+            RelationKind::Initial,
+            other,
+            context.node,
+        )?),
+        Binding::Function { .. } => {
+            evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
+        }
+        _ => {
+            if context.arguments.is_empty() {
+                evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state)
+            } else {
+                Err(evaluator.located("Attempted to apply a value as an operator.", context.node))
+            }
+        }
+    }
+}
+
+fn run_initial_operator_reference<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    reference: &'program OperatorReference,
+    context: InitialContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_initial_boolean(evaluator, context.node, context.caller, rest, state);
+    }
+    match reference {
+        OperatorReference::Callee(callee) => {
+            run_initial_call(evaluator, callee, context, rest, state)
+        }
+        OperatorReference::Lambda(body) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, context.target)?;
+            run_initial(evaluator, body, bound, rest, state)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(evaluator.program(), steps, context.target)?;
+            run_initial_operator_reference(
+                evaluator,
+                inner,
+                InitialContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
         }
     }
 }
 
 fn run_initial_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    index: usize,
-    arguments: &'program [Argument],
-    caller: &Environment<'program>,
-    node: &'program Node,
+    call: InitialDefinitionCall<'program, '_>,
     rest: ActionList<'program>,
     state: &mut InitialState<'_, '_>,
 ) -> Result<(), EvaluationError> {
-    let resolved = evaluator.program().resolve_definition_index(index);
+    let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     match &evaluator.program().definitions[resolved].body {
         DefinitionBody::Expression(body) => {
-            let bound = Evaluator::bind_arguments(arguments, caller, &None)?;
+            let target_environment = Environment::with_substitutions(body_substitutions);
+            let bound =
+                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)?;
             run_initial(evaluator, body, bound, rest, state)
         }
-        DefinitionBody::BuiltIn(built_in) => {
-            run_initial_built_in(evaluator, *built_in, arguments, caller, node, rest, state)
-        }
-        DefinitionBody::Function { .. } => {
-            evaluate_initial_boolean(evaluator, node, caller, rest, state)
+        DefinitionBody::BuiltIn(built_in) => run_initial_built_in(
+            evaluator,
+            *built_in,
+            call.arguments,
+            call.caller,
+            call.node,
+            rest,
+            state,
+        ),
+        DefinitionBody::Function { .. }
+        | DefinitionBody::ConstantValue(_)
+        | DefinitionBody::OperatorTable(_) => {
+            evaluate_initial_boolean(evaluator, call.node, call.caller, rest, state)
         }
         DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
     }
@@ -1766,45 +3335,19 @@ fn run_initial_local<'program>(
     state: &mut InitialState<'_, '_>,
 ) -> Result<(), EvaluationError> {
     let found = Rc::clone(frame(environment, depth)?);
-    match &found.binding {
-        Binding::Lazy(lazy) => {
-            run_initial(evaluator, lazy.node, lazy.environment.clone(), rest, state)
-        }
-        Binding::Operator(closure) => run_initial(
-            evaluator,
-            closure.body,
-            closure.environment.clone(),
-            rest,
-            state,
-        ),
-        Binding::Definition(index) => {
-            run_initial_definition(evaluator, *index, &[], environment, node, rest, state)
-        }
-        Binding::Constant(index) => {
-            if let Some(target) = evaluator.program().constants[*index].override_definition {
-                run_initial_definition(evaluator, target, &[], environment, node, rest, state)
-            } else {
-                evaluate_initial_boolean(evaluator, node, environment, rest, state)
-            }
-        }
-        Binding::BuiltIn(built_in) => run_initial_built_in_root(evaluator, *built_in, rest, state),
-        Binding::Value(Value::Boolean(holds)) => {
-            if *holds {
-                step_initial(evaluator, rest, state)
-            } else {
-                Ok(())
-            }
-        }
-        Binding::Value(other) => Err(expected_boolean_error(
-            evaluator,
-            RelationKind::Initial,
-            other,
+    run_initial_binding(
+        evaluator,
+        &found.binding,
+        InitialContext {
+            arguments: &[],
+            caller: environment,
+            target: environment,
             node,
-        )?),
-        Binding::Function { .. } => {
-            evaluate_initial_boolean(evaluator, node, environment, rest, state)
-        }
-    }
+        },
+        rest,
+        state,
+        0,
+    )
 }
 
 fn run_initial_built_in_root<'program>(
@@ -1975,11 +3518,64 @@ fn step_action<'program>(
     }
 }
 
-#[derive(Clone, Copy)]
-struct UnchangedCall<'program> {
+struct UnchangedCall<'program, 'environment> {
     index: usize,
     arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    substitutions: Option<Rc<SubstitutionFrame<'program>>>,
     node: &'program Node,
+}
+
+fn process_unchanged_variable<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    index: usize,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let expected = state.current.lookup(index).cloned().ok_or_else(|| {
+        evaluator.located(
+            &format!(
+                "In evaluation, the identifier {} is either undefined or not an operator.",
+                evaluator.program().variables[index]
+            ),
+            node,
+        )
+    })?;
+    if let Some(existing) = &state.next[index] {
+        if !existing.equals(&expected)? {
+            return Ok(ActionControl::Continue);
+        }
+        return step_action(evaluator, rest, state);
+    }
+    state.next[index] = Some(expected);
+    let control = step_action(evaluator, rest, state);
+    state.next[index] = None;
+    control
+}
+
+fn process_unchanged_tuple<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    items: &'program [Node],
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    let Some((first, tail)) = items.split_first() else {
+        return step_action(evaluator, rest, state);
+    };
+    let mut extended = rest;
+    for item in tail.iter().rev() {
+        push_item(
+            &mut extended,
+            ActionItem::Unchanged {
+                node: item,
+                environment: environment.clone(),
+            },
+        );
+    }
+    process_unchanged(evaluator, first, environment, extended, state, depth + 1)
 }
 
 fn process_unchanged<'program>(
@@ -1995,56 +3591,31 @@ fn process_unchanged<'program>(
     }
     match &node.kind {
         NodeKind::Variable(index) => {
-            let index = *index;
-            let expected = state.current.lookup(index).cloned().ok_or_else(|| {
-                evaluator.located(
-                    &format!(
-                        "In evaluation, the identifier {} is either undefined or not an operator.",
-                        evaluator.program().variables[index]
-                    ),
-                    node,
-                )
-            })?;
-            if let Some(existing) = &state.next[index] {
-                if !existing.equals(&expected)? {
-                    return Ok(ActionControl::Continue);
-                }
-                return step_action(evaluator, rest, state);
-            }
-            state.next[index] = Some(expected);
-            let control = step_action(evaluator, rest, state);
-            state.next[index] = None;
-            control
+            process_unchanged_variable(evaluator, *index, node, rest, state)
         }
         NodeKind::Tuple(items) => {
-            let Some((first, tail)) = items.split_first() else {
-                return step_action(evaluator, rest, state);
-            };
-            let mut extended = rest;
-            for item in tail.iter().rev() {
-                push_item(
-                    &mut extended,
-                    ActionItem::Unchanged {
-                        node: item,
-                        environment: environment.clone(),
-                    },
-                );
-            }
-            process_unchanged(evaluator, first, environment, extended, state, depth + 1)
+            process_unchanged_tuple(evaluator, items, environment, rest, state, depth)
         }
         NodeKind::Let { definitions, body } => {
             let inner = Evaluator::let_environment(definitions, environment);
             process_unchanged(evaluator, body, &inner, rest, state, depth + 1)
         }
-        NodeKind::Local(local_depth) => process_unchanged_local(
-            evaluator,
-            *local_depth,
-            environment,
-            node,
-            rest,
-            state,
-            depth,
-        ),
+        NodeKind::Local(local_depth) => {
+            let found = Rc::clone(frame(environment, *local_depth)?);
+            process_unchanged_binding(
+                evaluator,
+                &found.binding,
+                UnchangedContext {
+                    arguments: &[],
+                    caller: environment,
+                    target: environment,
+                    node,
+                },
+                rest,
+                state,
+                depth,
+            )
+        }
         NodeKind::Constant(index) => {
             if let Some(target) = evaluator.program().constants[*index].override_definition {
                 process_unchanged_definition(
@@ -2052,9 +3623,10 @@ fn process_unchanged<'program>(
                     UnchangedCall {
                         index: target,
                         arguments: &[],
+                        caller: environment,
+                        substitutions: None,
                         node,
                     },
-                    environment,
                     rest,
                     state,
                     depth + 1,
@@ -2063,14 +3635,42 @@ fn process_unchanged<'program>(
                 evaluate_unchanged_expression(evaluator, node, environment, rest, state)
             }
         }
-        NodeKind::Call { callee, arguments } => process_unchanged_call(
+        NodeKind::Parameter(identity) => process_unchanged_parameter(
             evaluator,
-            UnchangedCallTarget {
-                callee,
-                arguments,
+            *identity,
+            UnchangedContext {
+                arguments: &[],
+                caller: environment,
+                target: environment,
                 node,
             },
-            environment,
+            rest,
+            state,
+            depth,
+        ),
+        NodeKind::Instance { steps, target } => process_unchanged_instance(
+            evaluator,
+            steps,
+            target,
+            UnchangedContext {
+                arguments: &[],
+                caller: environment,
+                target: environment,
+                node,
+            },
+            rest,
+            state,
+            depth,
+        ),
+        NodeKind::Call { callee, arguments } => process_unchanged_call(
+            evaluator,
+            callee,
+            UnchangedContext {
+                arguments,
+                caller: environment,
+                target: environment,
+                node,
+            },
             rest,
             state,
             depth,
@@ -2079,93 +3679,87 @@ fn process_unchanged<'program>(
     }
 }
 
-fn process_unchanged_local<'program>(
+fn process_unchanged_instance<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    local_depth: usize,
-    environment: &Environment<'program>,
-    node: &'program Node,
+    steps: &'program [crate::program::InstanceStep],
+    target: &'program InstanceTarget,
+    context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
-    let found = Rc::clone(frame(environment, local_depth)?);
-    match &found.binding {
-        Binding::Operator(closure) => process_unchanged(
+    let step_environment =
+        Evaluator::enter_instance_steps(evaluator.program(), steps, context.caller)?;
+    match target {
+        InstanceTarget::Call { callee, arguments } => process_unchanged_call(
             evaluator,
-            closure.body,
-            &closure.environment,
-            rest,
-            state,
-            depth + 1,
-        ),
-        Binding::Lazy(lazy) => process_unchanged(
-            evaluator,
-            lazy.node,
-            &lazy.environment,
-            rest,
-            state,
-            depth + 1,
-        ),
-        Binding::Definition(index) => process_unchanged_definition(
-            evaluator,
-            UnchangedCall {
-                index: *index,
-                arguments: &[],
-                node,
+            callee,
+            UnchangedContext {
+                arguments,
+                caller: context.caller,
+                target: &step_environment,
+                node: context.node,
             },
-            environment,
             rest,
             state,
-            depth + 1,
+            depth,
         ),
-        Binding::Constant(index) => {
-            if let Some(target) = evaluator.program().constants[*index].override_definition {
+        InstanceTarget::DefinedFunction(index) => {
+            let (resolved, resolution) = evaluator.program().resolve_definition_index(*index);
+            if matches!(
+                evaluator.program().definitions[resolved].body,
+                DefinitionBody::Function { .. }
+            ) {
+                evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state)
+            } else {
+                let body_substitutions = match resolution {
+                    OverrideStatus::Original => step_environment.substitutions,
+                    OverrideStatus::Overridden => None,
+                };
                 process_unchanged_definition(
                     evaluator,
                     UnchangedCall {
-                        index: target,
+                        index: resolved,
                         arguments: &[],
-                        node,
+                        caller: context.caller,
+                        substitutions: body_substitutions,
+                        node: context.node,
                     },
-                    environment,
                     rest,
                     state,
                     depth + 1,
                 )
-            } else {
-                evaluate_unchanged_expression(evaluator, node, environment, rest, state)
             }
         }
-        _ => evaluate_unchanged_expression(evaluator, node, environment, rest, state),
     }
 }
 
 #[derive(Clone, Copy)]
-struct UnchangedCallTarget<'program> {
-    callee: &'program Callee,
+struct UnchangedContext<'program, 'environment> {
     arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    target: &'environment Environment<'program>,
     node: &'program Node,
 }
 
 fn process_unchanged_call<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    target: UnchangedCallTarget<'program>,
-    environment: &Environment<'program>,
+    callee: &'program Callee,
+    context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
-    let node = target.node;
-    let arguments = target.arguments;
-    match target.callee {
+    match callee {
         Callee::Definition(index) => process_unchanged_definition(
             evaluator,
             UnchangedCall {
                 index: *index,
-                arguments,
-                node,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: context.target.substitutions.as_ref().map(Rc::clone),
+                node: context.node,
             },
-            environment,
             rest,
             state,
             depth + 1,
@@ -2177,88 +3771,247 @@ fn process_unchanged_call<'program>(
                     evaluator,
                     UnchangedCall {
                         index: override_index,
-                        arguments,
-                        node,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
                     },
-                    environment,
                     rest,
                     state,
                     depth + 1,
                 )
             } else {
-                evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+                evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state)
             }
         }
+        Callee::Parameter(identity) => {
+            process_unchanged_parameter(evaluator, *identity, context, rest, state, depth)
+        }
         Callee::Local(local_depth) => {
-            let found = Rc::clone(frame(environment, *local_depth)?);
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    let bound =
-                        Evaluator::bind_arguments(arguments, environment, &closure.environment)?;
-                    process_unchanged(evaluator, closure.body, &bound, rest, state, depth + 1)
-                }
-                Binding::Definition(index) => process_unchanged_definition(
+            let found = Rc::clone(frame(context.target, *local_depth)?);
+            process_unchanged_binding(evaluator, &found.binding, context, rest, state, depth)
+        }
+        Callee::BuiltIn(_) => {
+            evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state)
+        }
+    }
+}
+
+fn process_unchanged_parameter<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    identity: usize,
+    context: UnchangedContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state);
+    }
+    if let Some(binding) = context.target.substitution(identity).cloned() {
+        return process_unchanged_binding(evaluator, &binding, context, rest, state, depth + 1);
+    }
+    let parameter = &evaluator.program().parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Variable(index)) if context.arguments.is_empty() => {
+            process_unchanged_variable(evaluator, index, context.node, rest, state)
+        }
+        Some(RootFallback::Constant(index)) => {
+            if let Some(override_index) = evaluator.program().constants[index].override_definition {
+                process_unchanged_definition(
                     evaluator,
                     UnchangedCall {
-                        index: *index,
-                        arguments,
-                        node,
+                        index: override_index,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
                     },
-                    environment,
                     rest,
                     state,
                     depth + 1,
-                ),
-                Binding::Constant(index) => {
-                    if let Some(override_index) =
-                        evaluator.program().constants[*index].override_definition
-                    {
-                        process_unchanged_definition(
-                            evaluator,
-                            UnchangedCall {
-                                index: override_index,
-                                arguments,
-                                node,
-                            },
-                            environment,
-                            rest,
-                            state,
-                            depth + 1,
-                        )
-                    } else {
-                        evaluate_unchanged_expression(evaluator, node, environment, rest, state)
-                    }
-                }
-                _ => evaluate_unchanged_expression(evaluator, node, environment, rest, state),
+                )
+            } else {
+                evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state)
             }
         }
-        Callee::BuiltIn(_) => {
-            evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+        Some(RootFallback::Variable(_)) | None => {
+            evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state)
+        }
+    }
+}
+
+fn process_unchanged_binding<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    binding: &Binding<'program>,
+    context: UnchangedContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    match binding {
+        Binding::Lazy(lazy) if context.arguments.is_empty() => process_unchanged(
+            evaluator,
+            lazy.node,
+            &lazy.environment,
+            rest,
+            state,
+            depth + 1,
+        ),
+        Binding::Operator(closure) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+            process_unchanged(evaluator, closure.body, &bound, rest, state, depth + 1)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => process_unchanged_definition(
+            evaluator,
+            UnchangedCall {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+                node: context.node,
+            },
+            rest,
+            state,
+            depth + 1,
+        ),
+        Binding::Constant(index) => {
+            if let Some(override_index) = evaluator.program().constants[*index].override_definition
+            {
+                process_unchanged_definition(
+                    evaluator,
+                    UnchangedCall {
+                        index: override_index,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                    depth + 1,
+                )
+            } else {
+                evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state)
+            }
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            process_unchanged_parameter(
+                evaluator,
+                *identity,
+                UnchangedContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &target_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
+        }
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment = Evaluator::enter_instance_steps(
+                evaluator.program(),
+                closure.steps,
+                &closure.environment,
+            )?;
+            process_unchanged_operator_reference(
+                evaluator,
+                closure.inner,
+                UnchangedContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
+        }
+        _ => evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state),
+    }
+}
+
+fn process_unchanged_operator_reference<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    reference: &'program OperatorReference,
+    context: UnchangedContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state);
+    }
+    match reference {
+        OperatorReference::Callee(callee) => {
+            process_unchanged_call(evaluator, callee, context, rest, state, depth)
+        }
+        OperatorReference::Lambda(body) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, context.target)?;
+            process_unchanged(evaluator, body, &bound, rest, state, depth + 1)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(evaluator.program(), steps, context.target)?;
+            process_unchanged_operator_reference(
+                evaluator,
+                inner,
+                UnchangedContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
         }
     }
 }
 
 fn process_unchanged_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    call: UnchangedCall<'program>,
-    caller: &Environment<'program>,
+    call: UnchangedCall<'program, '_>,
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
-    let resolved = evaluator.program().resolve_definition_index(call.index);
+    let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     let definition = &evaluator.program().definitions[resolved];
     if definition.parameters.len() != call.arguments.len() {
-        return evaluate_unchanged_expression(evaluator, call.node, caller, rest, state);
+        return evaluate_unchanged_expression(evaluator, call.node, call.caller, rest, state);
     }
     match &definition.body {
         DefinitionBody::Expression(body) => {
-            let bound = Evaluator::bind_arguments(call.arguments, caller, &None)?;
+            let target_environment = Environment::with_substitutions(body_substitutions);
+            let bound =
+                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)?;
             process_unchanged(evaluator, body, &bound, rest, state, depth)
         }
         DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
-        DefinitionBody::BuiltIn(_) | DefinitionBody::Function { .. } => {
-            evaluate_unchanged_expression(evaluator, call.node, caller, rest, state)
+        DefinitionBody::BuiltIn(_)
+        | DefinitionBody::Function { .. }
+        | DefinitionBody::ConstantValue(_)
+        | DefinitionBody::OperatorTable(_) => {
+            evaluate_unchanged_expression(evaluator, call.node, call.caller, rest, state)
         }
     }
 }
@@ -2379,6 +4132,74 @@ fn run_action<'program>(
     }
 }
 
+#[derive(Clone, Copy)]
+struct ActionContext<'program, 'environment> {
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    target: &'environment Environment<'program>,
+    node: &'program Node,
+}
+
+struct ActionDefinitionCall<'program, 'environment> {
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &'environment Environment<'program>,
+    substitutions: Option<Rc<SubstitutionFrame<'program>>>,
+    node: &'program Node,
+}
+
+fn run_action_instance<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    steps: &'program [crate::program::InstanceStep],
+    target: &'program InstanceTarget,
+    context: ActionContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let step_environment =
+        Evaluator::enter_instance_steps(evaluator.program(), steps, context.caller)?;
+    match target {
+        InstanceTarget::Call { callee, arguments } => run_action_call(
+            evaluator,
+            callee,
+            ActionContext {
+                arguments,
+                caller: context.caller,
+                target: &step_environment,
+                node: context.node,
+            },
+            rest,
+            state,
+        ),
+        InstanceTarget::DefinedFunction(index) => {
+            let (resolved, resolution) = evaluator.program().resolve_definition_index(*index);
+            if matches!(
+                evaluator.program().definitions[resolved].body,
+                DefinitionBody::Function { .. }
+            ) {
+                evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
+            } else {
+                let body_substitutions = match resolution {
+                    OverrideStatus::Original => step_environment.substitutions,
+                    OverrideStatus::Overridden => None,
+                };
+                run_action_definition(
+                    evaluator,
+                    ActionDefinitionCall {
+                        index: resolved,
+                        arguments: &[],
+                        caller: context.caller,
+                        substitutions: body_substitutions,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                )
+            }
+        }
+    }
+}
+
 fn run_action_leaf<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
@@ -2387,19 +4208,65 @@ fn run_action_leaf<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match &node.kind {
-        NodeKind::Call { callee, arguments } => {
-            run_action_call(evaluator, callee, arguments, environment, node, rest, state)
-        }
+        NodeKind::Call { callee, arguments } => run_action_call(
+            evaluator,
+            callee,
+            ActionContext {
+                arguments,
+                caller: environment,
+                target: environment,
+                node,
+            },
+            rest,
+            state,
+        ),
+        NodeKind::Instance { steps, target } => run_action_instance(
+            evaluator,
+            steps,
+            target,
+            ActionContext {
+                arguments: &[],
+                caller: environment,
+                target: environment,
+                node,
+            },
+            rest,
+            state,
+        ),
         NodeKind::Local(depth) => {
             run_action_local(evaluator, *depth, environment, node, rest, state)
         }
         NodeKind::Constant(index) => {
             if let Some(target) = evaluator.program().constants[*index].override_definition {
-                run_action_definition(evaluator, target, &[], environment, node, rest, state)
+                run_action_definition(
+                    evaluator,
+                    ActionDefinitionCall {
+                        index: target,
+                        arguments: &[],
+                        caller: environment,
+                        substitutions: None,
+                        node,
+                    },
+                    rest,
+                    state,
+                )
             } else {
                 evaluate_action_boolean(evaluator, node, environment, rest, state)
             }
         }
+        NodeKind::Parameter(identity) => run_action_parameter(
+            evaluator,
+            *identity,
+            ActionContext {
+                arguments: &[],
+                caller: environment,
+                target: environment,
+                node,
+            },
+            rest,
+            state,
+            0,
+        ),
         NodeKind::Literal(Value::Boolean(holds)) => {
             if *holds {
                 step_action(evaluator, rest, state)
@@ -2540,10 +4407,8 @@ fn run_action_quantified<'program>(
 
 fn run_action_call<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    callee: &Callee,
-    arguments: &'program [Argument],
-    environment: &Environment<'program>,
-    node: &'program Node,
+    callee: &'program Callee,
+    context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
@@ -2551,90 +4416,313 @@ fn run_action_call<'program>(
         Callee::BuiltIn(built_in) => run_action_built_in(
             evaluator,
             *built_in,
-            arguments,
-            environment,
-            node,
+            context.arguments,
+            context.caller,
+            context.node,
             rest,
             state,
         ),
-        Callee::Definition(index) => {
-            run_action_definition(evaluator, *index, arguments, environment, node, rest, state)
-        }
+        Callee::Definition(index) => run_action_definition(
+            evaluator,
+            ActionDefinitionCall {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: context.target.substitutions.as_ref().map(Rc::clone),
+                node: context.node,
+            },
+            rest,
+            state,
+        ),
         Callee::Constant(index) => {
             if let Some(target) = evaluator.program().constants[*index].override_definition {
-                run_action_definition(evaluator, target, arguments, environment, node, rest, state)
+                run_action_definition(
+                    evaluator,
+                    ActionDefinitionCall {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                )
             } else {
-                evaluate_action_boolean(evaluator, node, environment, rest, state)
+                evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
             }
         }
+        Callee::Parameter(identity) => {
+            run_action_parameter(evaluator, *identity, context, rest, state, 0)
+        }
         Callee::Local(depth) => {
-            let found = Rc::clone(frame(environment, *depth)?);
-            match &found.binding {
-                Binding::Operator(closure) => {
-                    let bound =
-                        Evaluator::bind_arguments(arguments, environment, &closure.environment)?;
-                    run_action(evaluator, closure.body, bound, rest, state)
-                }
-                Binding::Definition(index) => run_action_definition(
+            let found = Rc::clone(frame(context.target, *depth)?);
+            run_action_binding(evaluator, &found.binding, context, rest, state, 0)
+        }
+    }
+}
+
+fn run_action_parameter<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    identity: usize,
+    context: ActionContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_action_boolean(evaluator, context.node, context.caller, rest, state);
+    }
+    if let Some(binding) = context.target.substitution(identity).cloned() {
+        return run_action_binding(evaluator, &binding, context, rest, state, depth + 1);
+    }
+    let parameter = &evaluator.program().parameters[identity];
+    match parameter.root_fallback {
+        Some(RootFallback::Constant(index)) => {
+            if let Some(target) = evaluator.program().constants[index].override_definition {
+                run_action_definition(
                     evaluator,
-                    *index,
-                    arguments,
-                    environment,
-                    node,
+                    ActionDefinitionCall {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
                     rest,
                     state,
-                ),
-                Binding::Constant(index) => {
-                    if let Some(target) = evaluator.program().constants[*index].override_definition
-                    {
-                        run_action_definition(
-                            evaluator,
-                            target,
-                            arguments,
-                            environment,
-                            node,
-                            rest,
-                            state,
-                        )
-                    } else {
-                        evaluate_action_boolean(evaluator, node, environment, rest, state)
-                    }
-                }
-                Binding::BuiltIn(built_in) => run_action_built_in(
+                )
+            } else {
+                evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
+            }
+        }
+        Some(RootFallback::Variable(_)) | None => {
+            evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
+        }
+    }
+}
+
+fn run_action_binding<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    binding: &Binding<'program>,
+    context: ActionContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    match binding {
+        Binding::Lazy(lazy) if context.arguments.is_empty() => {
+            run_action(evaluator, lazy.node, lazy.environment.clone(), rest, state)
+        }
+        Binding::Operator(closure) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+            run_action(evaluator, closure.body, bound, rest, state)
+        }
+        Binding::Definition {
+            index,
+            substitutions,
+        } => run_action_definition(
+            evaluator,
+            ActionDefinitionCall {
+                index: *index,
+                arguments: context.arguments,
+                caller: context.caller,
+                substitutions: substitutions.as_ref().map(Rc::clone),
+                node: context.node,
+            },
+            rest,
+            state,
+        ),
+        Binding::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_action_definition(
+                    evaluator,
+                    ActionDefinitionCall {
+                        index: target,
+                        arguments: context.arguments,
+                        caller: context.caller,
+                        substitutions: None,
+                        node: context.node,
+                    },
+                    rest,
+                    state,
+                )
+            } else {
+                evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
+            }
+        }
+        Binding::Parameter {
+            identity,
+            substitutions,
+        } => {
+            let target_environment =
+                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+            run_action_parameter(
+                evaluator,
+                *identity,
+                ActionContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &target_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
+        }
+        Binding::BuiltIn(built_in) => {
+            if context.arguments.is_empty() {
+                run_action_built_in_root(evaluator, *built_in, rest, state)
+            } else {
+                run_action_built_in(
                     evaluator,
                     *built_in,
-                    arguments,
-                    environment,
-                    node,
+                    context.arguments,
+                    context.caller,
+                    context.node,
                     rest,
                     state,
-                ),
-                _ => Err(evaluator.located("Attempted to apply a value as an operator.", node)),
+                )
             }
+        }
+        Binding::SubstitutedOperator(_)
+        | Binding::Value(_)
+        | Binding::Function { .. }
+        | Binding::Lazy(_)
+        | Binding::Instance { .. } => {
+            run_action_other_binding(evaluator, binding, context, rest, state, depth)
+        }
+    }
+}
+
+fn run_action_other_binding<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    binding: &Binding<'program>,
+    context: ActionContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    match binding {
+        Binding::SubstitutedOperator(closure) => {
+            let step_environment = Evaluator::enter_instance_steps(
+                evaluator.program(),
+                closure.steps,
+                &closure.environment,
+            )?;
+            run_action_operator_reference(
+                evaluator,
+                closure.inner,
+                ActionContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
+        }
+        Binding::Value(Value::Boolean(holds)) if context.arguments.is_empty() => {
+            if *holds {
+                step_action(evaluator, rest, state)
+            } else {
+                Ok(ActionControl::Continue)
+            }
+        }
+        Binding::Value(other) if context.arguments.is_empty() => Err(expected_boolean_error(
+            evaluator,
+            RelationKind::Next,
+            other,
+            context.node,
+        )?),
+        Binding::Function { .. } => {
+            evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
+        }
+        _ => {
+            if context.arguments.is_empty() {
+                evaluate_action_boolean(evaluator, context.node, context.caller, rest, state)
+            } else {
+                Err(evaluator.located("Attempted to apply a value as an operator.", context.node))
+            }
+        }
+    }
+}
+
+fn run_action_operator_reference<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    reference: &'program OperatorReference,
+    context: ActionContext<'program, '_>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_action_boolean(evaluator, context.node, context.caller, rest, state);
+    }
+    match reference {
+        OperatorReference::Callee(callee) => {
+            run_action_call(evaluator, callee, context, rest, state)
+        }
+        OperatorReference::Lambda(body) => {
+            let bound =
+                Evaluator::bind_arguments(context.arguments, context.caller, context.target)?;
+            run_action(evaluator, body, bound, rest, state)
+        }
+        OperatorReference::Substituted { steps, inner, .. } => {
+            let step_environment =
+                Evaluator::enter_instance_steps(evaluator.program(), steps, context.target)?;
+            run_action_operator_reference(
+                evaluator,
+                inner,
+                ActionContext {
+                    arguments: context.arguments,
+                    caller: context.caller,
+                    target: &step_environment,
+                    node: context.node,
+                },
+                rest,
+                state,
+                depth + 1,
+            )
         }
     }
 }
 
 fn run_action_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
-    index: usize,
-    arguments: &'program [Argument],
-    caller: &Environment<'program>,
-    node: &'program Node,
+    call: ActionDefinitionCall<'program, '_>,
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
-    let resolved = evaluator.program().resolve_definition_index(index);
+    let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
+    let body_substitutions = match status {
+        OverrideStatus::Original => call.substitutions,
+        OverrideStatus::Overridden => None,
+    };
     match &evaluator.program().definitions[resolved].body {
         DefinitionBody::Expression(body) => {
-            let bound = Evaluator::bind_arguments(arguments, caller, &None)?;
+            let target_environment = Environment::with_substitutions(body_substitutions);
+            let bound =
+                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)?;
             run_action(evaluator, body, bound, rest, state)
         }
-        DefinitionBody::BuiltIn(built_in) => {
-            run_action_built_in(evaluator, *built_in, arguments, caller, node, rest, state)
-        }
-        DefinitionBody::Function { .. } => {
-            evaluate_action_boolean(evaluator, node, caller, rest, state)
+        DefinitionBody::BuiltIn(built_in) => run_action_built_in(
+            evaluator,
+            *built_in,
+            call.arguments,
+            call.caller,
+            call.node,
+            rest,
+            state,
+        ),
+        DefinitionBody::Function { .. }
+        | DefinitionBody::ConstantValue(_)
+        | DefinitionBody::OperatorTable(_) => {
+            evaluate_action_boolean(evaluator, call.node, call.caller, rest, state)
         }
         DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
     }
@@ -2649,45 +4737,19 @@ fn run_action_local<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let found = Rc::clone(frame(environment, depth)?);
-    match &found.binding {
-        Binding::Lazy(lazy) => {
-            run_action(evaluator, lazy.node, lazy.environment.clone(), rest, state)
-        }
-        Binding::Operator(closure) => run_action(
-            evaluator,
-            closure.body,
-            closure.environment.clone(),
-            rest,
-            state,
-        ),
-        Binding::Definition(index) => {
-            run_action_definition(evaluator, *index, &[], environment, node, rest, state)
-        }
-        Binding::Constant(index) => {
-            if let Some(target) = evaluator.program().constants[*index].override_definition {
-                run_action_definition(evaluator, target, &[], environment, node, rest, state)
-            } else {
-                evaluate_action_boolean(evaluator, node, environment, rest, state)
-            }
-        }
-        Binding::BuiltIn(built_in) => run_action_built_in_root(evaluator, *built_in, rest, state),
-        Binding::Value(Value::Boolean(holds)) => {
-            if *holds {
-                step_action(evaluator, rest, state)
-            } else {
-                Ok(ActionControl::Continue)
-            }
-        }
-        Binding::Value(other) => Err(expected_boolean_error(
-            evaluator,
-            RelationKind::Next,
-            other,
+    run_action_binding(
+        evaluator,
+        &found.binding,
+        ActionContext {
+            arguments: &[],
+            caller: environment,
+            target: environment,
             node,
-        )?),
-        Binding::Function { .. } => {
-            evaluate_action_boolean(evaluator, node, environment, rest, state)
-        }
-    }
+        },
+        rest,
+        state,
+        0,
+    )
 }
 
 fn run_action_built_in_root<'program>(

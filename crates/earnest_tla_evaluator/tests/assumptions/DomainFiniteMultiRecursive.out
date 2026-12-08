@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 22 of module DomainFiniteMultiRecursive failed.
+In applying the function
+(<<1, 1>> :> 1 @@ <<1, 2>> :> 2 @@ <<2, 1>> :> 1 @@ <<2, 2>> :> 2),
+the argument number 2 is:
+5
+which is not in the function's domain {<<1, 1>>, <<1, 2>>, <<2, 1>>, <<2, 2>>}.
