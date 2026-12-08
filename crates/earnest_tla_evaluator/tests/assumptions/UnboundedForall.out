@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 2, col 8 to line 2, col 19 of module UnboundedForall failed.
+TLC attempted to evaluate an unbounded \A.
+Make sure that the expression is of form \A x \in S: P(x).
+line 2, col 8 to line 2, col 19 of module UnboundedForall

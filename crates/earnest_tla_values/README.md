@@ -5,9 +5,9 @@ part of earnest's own TLC evaluator: issue #178 keeps the rest.
 
 A `Value` is a boolean, a 32-bit integer, a string, a model value, a set, an interval, a tuple, a
 record, a function with a finite domain, a set TLC implements in Java (`Nat`, `Int`, `STRING`,
-`Seq(S)`), which only answers whether a value is in it, or a lazy set, which TLC keeps as the
-expression that made it (`SUBSET S`, `[S -> T]`, `[a : S]`, `S \X T`, and `\cup`, `\cap`, `\`
-and `UNION` that can't be listed yet). Each behaves as TLC's class of the same kind:
+`ANY`, `Seq(S)`), which only answers whether a value is in it, or a lazy set, which TLC keeps as
+the expression that made it (`SUBSET S`, `[S -> T]`, `[a : S]`, `S \X T`, and `\cup`, `\cap`,
+`\` and `UNION` that can't be listed yet). Each behaves as TLC's class of the same kind:
 
 - `compare` and `equals` follow TLC's `compareTo` and `equals` case for case. TLC asks the left
   value, so `{1, "a"}` fails as a string compared with an integer and `{"a", 1}` as an integer
@@ -26,11 +26,12 @@ and `UNION` that can't be listed yet). Each behaves as TLC's class of the same k
   function over `1..n` as a tuple, a function over names as a record, any other as
   `(d :> v @@ ...)`.
 
-- `contains`, `enumerate`, `size` and `is_empty_set` ask each kind of set as TLC asks it: a
-  record is in `[a : S]` by its fields, a function in `[S -> T]` by its domain and values, and a
-  lazy set is listed only when it must be, in TLC's order (the last set of a product changes
-  fastest; `SUBSET S` goes by size). `union`, `intersection`, `difference` and `big_union`
-  compute at once only where TLC does.
+- `contains`, `enumerate`, `size`, `is_empty_set` and `is_finite` ask each kind of set as TLC
+  asks it: a record is in `[a : S]` by its fields, a function in `[S -> T]` by its domain and
+  values, `ANY` accepts every value and refuses comparison even with itself, and a lazy set is
+  listed only when it must be, in TLC's order (the last set of a product changes fastest; `SUBSET S`
+  goes by size). `union`, `intersection`, `difference` and `big_union` compute at once only where
+  TLC does.
 - A lazy set compares as the set it lists, apart from two lazy sets of one kind, which compare
   by the sets that make them, so `SUBSET Nat = SUBSET Nat` holds.
 - `print` lists a small lazy set (`SUBSET S` for `S` under 7 elements, a set of functions,
