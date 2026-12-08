@@ -1,7 +1,7 @@
 ---
-paths:
-  - "crates/earnest_check/src/explore/**"
-  - "crates/earnest_check/src/explore.rs"
+trigger: glob
+globs: "**/crates/earnest_check/src/explore/**, **/crates/earnest_check/src/explore.rs"
+description: "Thread-spawning, level-partitioning, and per-part table invariants for state exploration."
 ---
 
 - Start a thread only with `earnest_threads::start`, whose handle joins it. `just lint-library`

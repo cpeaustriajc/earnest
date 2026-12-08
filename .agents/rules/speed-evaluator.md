@@ -1,7 +1,7 @@
 ---
-paths:
-  - "crates/earnest_ir/src/**"
-  - "crates/earnest_check/src/expand.rs"
+trigger: glob
+globs: "**/crates/earnest_ir/src/**, **/crates/earnest_check/src/expand/**, **/crates/earnest_check/src/expand.rs"
+description: "Fast-path equivalence, bit-layout, and instruction-count rules for expression evaluation and expansion."
 ---
 
 - A fast path (the packed path in `code/packed.rs`, the chain in `code/chain.rs`, the flat

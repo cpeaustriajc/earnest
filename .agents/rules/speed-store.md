@@ -1,7 +1,7 @@
 ---
-paths:
-  - "crates/earnest_check/src/store/**"
-  - "crates/earnest_check/src/store.rs"
+trigger: glob
+globs: "**/crates/earnest_check/src/store/**, **/crates/earnest_check/src/store.rs"
+description: "Cache-line isolation, row encoding, and sharded index invariants for the state store."
 ---
 
 - What two workers write for every row gets cache lines of its own, as `Shard` in

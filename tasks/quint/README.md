@@ -369,7 +369,7 @@ What does not fit today:
      needs a `MapOperator::Must` or `Operator::Unwrap` around it.
 
    These are new `Expression`/`Operator` variants on the general evaluator path only. The rules in
-   `.agents/rules/speed/evaluator.md` say new forms start on the general path, so the packed
+   `.agents/rules/speed-evaluator.md` say new forms start on the general path, so the packed
    paths and the instruction budgets do not move.
 5. Unfolding a monolithic `step` can multiply: `all { any{a,b}, any{c,d} }` gives 4 actions.
    Quint models are almost always `any { nondet ... A(x), B(y) }`, so this is small. Put a limit
@@ -386,7 +386,7 @@ the search.**
 
 Earnest's search is built around `Action`/`Move`/`Code` and packed rows. Putting a trait such
 as `fn successors(&self, state) -> Vec<(label, state)>` under `explore.rs`/`expand.rs` touches
-the hottest code in the repository, where `.agents/rules/speed/search.md` puts a budget on
+the hottest code in the repository, where `.agents/rules/speed-search.md` puts a budget on
 every change. `eventually.rs` and `witness.rs` read `Model.runs` and `Code` directly, so they
 would need the same abstraction. A faithful evaluator (dynamic `oneOf`, any shape) fits more
 models, but it is a second evaluator to keep in step with `earnest_ir::eval`, and the TLA+

@@ -1,7 +1,7 @@
 ---
-paths:
-  - "crates/earnest_check/src/**"
-  - "crates/earnest_ir/src/**"
+trigger: glob
+globs: "**/crates/earnest_check/src/**, **/crates/earnest_ir/src/**"
+description: "Speed budgets, callgrind count rules, and equivalence checks for search and IR code."
 ---
 
 - Much of this code runs for every state of a search, so a change can make the search slower

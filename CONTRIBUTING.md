@@ -129,7 +129,7 @@ GitHub turns off a scheduled workflow after 60 days with no activity in its repo
 
 ## Benchmarks and speed changes
 
-Read [`tasks/benchmark/TRIED.md`](tasks/benchmark/TRIED.md) and the scoped rules under `.agents/rules/speed/` before changing search or evaluator performance. Speed budgets live in [`tasks/benchmark/README.md`](tasks/benchmark/README.md) and instruction budgets in `tasks/benchmark/instructions.txt`.
+Read [`tasks/benchmark/TRIED.md`](tasks/benchmark/TRIED.md) and the scoped rules in `.agents/rules/speed-*.md` before changing search or evaluator performance. Speed budgets live in [`tasks/benchmark/README.md`](tasks/benchmark/README.md) and instruction budgets in `tasks/benchmark/instructions.txt`.
 
 ```sh
 just benchmark           # time release earnest verify on benchmark models
