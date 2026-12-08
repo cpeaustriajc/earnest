@@ -1,0 +1,3 @@
+error
+Error: In evaluation, the identifier x is either undefined or not an operator.
+line 4, col 13 to line 4, col 13 of module NextReversedEq

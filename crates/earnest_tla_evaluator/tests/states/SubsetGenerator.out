@@ -1,0 +1,9 @@
+generated=9 distinct=4 depth=1
+state b09105f67e5d496b
+s = {1, 2}
+state 5ccd008cfecaac69
+s = {1}
+state 378af74402618b39
+s = {2}
+state 09bfe0c41a365a4a
+s = {}

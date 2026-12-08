@@ -39,14 +39,15 @@ and `UNION` that can't be listed yet). Each behaves as TLC's class of the same k
 - `pretty` lays out a printed value longer than 80 columns as TLC's `Values.ppr` does for
   `PrintT` and its messages: one element per line, by reading the printed text back as TLC does,
   so text TLC can't read back, such as a model value `p_1`, stays on one line.
+- `Fingerprint` and `Value::fingerprint` hash values and state sequences using TLC's 64-bit
+  `FP64` polynomial table (`FP64.Polys[0]`), matching TLC 1.8.0's state fingerprints bit for bit.
 
-`tests/tlc_values.rs` holds each probe's output from TLC 1.8.0; `tasks/tla/values.py` runs the
-probes through TLC again.
+`tests/tlc_values.rs` and `tests/fingerprints.rs` hold TLC 1.8.0's outputs; `tasks/tla/values.py`
+runs the value probes through TLC again.
 
 Not yet here:
 
 - the sets TLC keeps as a predicate or a function of a lazy domain, `{x \in S : P}` and
   `[x \in S |-> e]`, which need the evaluator,
-- fingerprints,
 - a name with non-ASCII letters: `print` asks Rust's Unicode tables whether it is a record field,
   where TLC asks Java's.

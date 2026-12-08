@@ -1,6 +1,9 @@
-//! TLA+ expressions evaluated as TLC 1.8.0 evaluates them, with TLC's values and TLC's messages.
+//! TLA+ expressions and state relations evaluated as TLC 1.8.0 evaluates them, with TLC's
+//! values and TLC's messages.
 //!
-//! It evaluates a spec's constants and `ASSUME`s, as TLC does before it computes states.
+//! [`check_assumptions`] evaluates a specification's constants and `ASSUME`s at startup.
+//! [`SpecificationEvaluator`] generates initial and next states, evaluates state and transition
+//! operators, computes `FP64` state fingerprints, and collects `Print` and `PrintT` output.
 
 mod built_in;
 mod error;
@@ -8,11 +11,15 @@ mod evaluate;
 mod lower;
 mod program;
 mod sets;
+mod state;
 
+use std::collections::HashMap;
 use std::fmt;
 
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::InternTable;
+
+pub use state::{EvaluationFailure, SpecificationEvaluator, State};
 
 use crate::error::ErrorKind;
 use crate::evaluate::Evaluator;
@@ -57,7 +64,9 @@ pub fn check_assumptions(
         Err(Refusal::Tlc(lines)) => return Ok(lines),
         Err(Refusal::Unsupported(message)) => return Err(Unsupported { message }),
     };
-    let mut evaluator = Evaluator::new(&program, &mut table);
+    let mut printed = Vec::new();
+    let mut definition_values = HashMap::new();
+    let mut evaluator = Evaluator::new(&program, &mut table, &mut printed, &mut definition_values);
     let mut lines = Vec::new();
     for assumption in &program.assumptions {
         let outcome = evaluator.assumption(&assumption.body);
