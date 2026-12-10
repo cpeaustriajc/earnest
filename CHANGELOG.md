@@ -2,6 +2,12 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.4.1-nightly - 2026-12-10
+
+### Changed
+- Flatten speed rules into .agents/rules/ with Antigravity glob frontmatter ([100426b](https://github.com/cpeaustriajc/earnest/commit/100426bf9057c6e746daf2293f5a219ea8ed2178))
+- Standardize agent tooling under .agents/ and remove redundant guardrails ([ab9cd38](https://github.com/cpeaustriajc/earnest/commit/ab9cd386df10a5f8d4071a137251ebe5c4fa4690))
+
 ## v0.4.1-nightly - 2026-12-07
 
 ### Changed
