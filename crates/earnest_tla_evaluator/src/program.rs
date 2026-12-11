@@ -1,22 +1,312 @@
+use std::collections::HashMap;
+
 use earnest_tla_syntax::Place;
 use earnest_tla_values::{Text, Value};
 
 use crate::built_in::BuiltIn;
 
-/// A spec lowered for evaluation: each name resolved to the definition, constant or bound
-/// variable it means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RootSymbol {
+    Definition(usize),
+    Function(usize),
+    Constant(usize),
+    Variable(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FairnessKind {
+    Weak,
+    Strong,
+}
+
 #[derive(Debug)]
 pub(crate) struct Program {
     pub(crate) module_names: Vec<String>,
+    pub(crate) variables: Vec<String>,
     pub(crate) definitions: Vec<DefinitionNode>,
     pub(crate) constants: Vec<ConstantNode>,
     pub(crate) assumptions: Vec<AssumptionNode>,
+    pub(crate) root_symbols: HashMap<String, RootSymbol>,
+    pub(crate) definition_overrides: HashMap<usize, usize>,
+}
+
+impl Program {
+    pub(crate) fn resolve_definition_index(&self, index: usize) -> usize {
+        resolve_override(&self.definition_overrides, self.definitions.len(), index)
+    }
+
+    pub(crate) fn compute_constancy(&mut self) {
+        for definition in &mut self.definitions {
+            definition.constant = !matches!(definition.body, DefinitionBody::Unsupported(_));
+        }
+        loop {
+            let mut changed = false;
+            for i in 0..self.definitions.len() {
+                if !self.definitions[i].constant {
+                    continue;
+                }
+                let stays_constant = match &self.definitions[i].body {
+                    DefinitionBody::BuiltIn(built_in) => !is_side_effect(*built_in),
+                    DefinitionBody::Expression(node) => node_is_constant(
+                        node,
+                        &self.definitions,
+                        &self.constants,
+                        &self.definition_overrides,
+                    ),
+                    DefinitionBody::Function { bounds, body } => {
+                        bounds_are_constant(
+                            bounds,
+                            &self.definitions,
+                            &self.constants,
+                            &self.definition_overrides,
+                        ) && node_is_constant(
+                            body,
+                            &self.definitions,
+                            &self.constants,
+                            &self.definition_overrides,
+                        )
+                    }
+                    DefinitionBody::Unsupported(_) => false,
+                };
+                if !stays_constant {
+                    self.definitions[i].constant = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+}
+
+fn is_side_effect(built_in: BuiltIn) -> bool {
+    matches!(built_in, BuiltIn::Print | BuiltIn::PrintT | BuiltIn::Assert)
+}
+
+fn resolve_override(
+    definition_overrides: &HashMap<usize, usize>,
+    limit: usize,
+    mut index: usize,
+) -> usize {
+    for _ in 0..limit {
+        let Some(target) = definition_overrides.get(&index) else {
+            break;
+        };
+        index = *target;
+    }
+    index
+}
+
+fn bounds_are_constant(
+    bounds: &[BoundNode],
+    definitions: &[DefinitionNode],
+    constants: &[ConstantNode],
+    definition_overrides: &HashMap<usize, usize>,
+) -> bool {
+    bounds
+        .iter()
+        .all(|bound| node_is_constant(&bound.set, definitions, constants, definition_overrides))
+}
+
+fn argument_is_constant(
+    argument: &Argument,
+    definitions: &[DefinitionNode],
+    constants: &[ConstantNode],
+    definition_overrides: &HashMap<usize, usize>,
+) -> bool {
+    match argument {
+        Argument::Value(node) => {
+            node_is_constant(node, definitions, constants, definition_overrides)
+        }
+        Argument::Operator(reference) => match reference {
+            OperatorReference::Callee(Callee::Definition(index)) => {
+                let resolved = resolve_override(definition_overrides, definitions.len(), *index);
+                definitions[resolved].constant
+            }
+            OperatorReference::Callee(Callee::Constant(index)) => {
+                match constants[*index].override_definition {
+                    Some(target) => {
+                        let resolved =
+                            resolve_override(definition_overrides, definitions.len(), target);
+                        definitions[resolved].constant
+                    }
+                    None => true,
+                }
+            }
+            OperatorReference::Callee(Callee::Local(_)) => true,
+            OperatorReference::Callee(Callee::BuiltIn(built_in)) => !is_side_effect(*built_in),
+            OperatorReference::Lambda(body) => {
+                node_is_constant(body, definitions, constants, definition_overrides)
+            }
+        },
+    }
+}
+
+fn node_is_constant(
+    node: &Node,
+    definitions: &[DefinitionNode],
+    constants: &[ConstantNode],
+    definition_overrides: &HashMap<usize, usize>,
+) -> bool {
+    match &node.kind {
+        NodeKind::Literal(_) | NodeKind::Number { .. } | NodeKind::Local(_) => true,
+        NodeKind::Constant(index) => match constants[*index].override_definition {
+            Some(target) => {
+                let resolved = resolve_override(definition_overrides, definitions.len(), target);
+                definitions[resolved].constant
+            }
+            None => true,
+        },
+        NodeKind::DefinedFunction(index) => {
+            let resolved = resolve_override(definition_overrides, definitions.len(), *index);
+            definitions[resolved].constant
+        }
+        NodeKind::Call { callee, arguments } => {
+            let callee_constant = match callee {
+                Callee::Definition(index) => {
+                    let resolved =
+                        resolve_override(definition_overrides, definitions.len(), *index);
+                    definitions[resolved].constant
+                }
+                Callee::Constant(index) => match constants[*index].override_definition {
+                    Some(target) => {
+                        let resolved =
+                            resolve_override(definition_overrides, definitions.len(), target);
+                        definitions[resolved].constant
+                    }
+                    None => true,
+                },
+                Callee::Local(_) => true,
+                Callee::BuiltIn(built_in) => !is_side_effect(*built_in),
+            };
+            callee_constant
+                && arguments.iter().all(|argument| {
+                    argument_is_constant(argument, definitions, constants, definition_overrides)
+                })
+        }
+        NodeKind::Variable(_)
+        | NodeKind::Prime(_)
+        | NodeKind::Unchanged(_)
+        | NodeKind::Enabled(_)
+        | NodeKind::Square { .. }
+        | NodeKind::Angle { .. }
+        | NodeKind::Always(_)
+        | NodeKind::Eventually(_)
+        | NodeKind::LeadsTo(..)
+        | NodeKind::Fairness { .. }
+        | NodeKind::ActionComposition(..)
+        | NodeKind::Unsupported(_) => false,
+        NodeKind::And(left, right)
+        | NodeKind::Or(left, right)
+        | NodeKind::Implies(left, right)
+        | NodeKind::Functions(left, right) => {
+            node_is_constant(left, definitions, constants, definition_overrides)
+                && node_is_constant(right, definitions, constants, definition_overrides)
+        }
+        NodeKind::ConjunctionList(items)
+        | NodeKind::DisjunctionList(items)
+        | NodeKind::SetOf(items)
+        | NodeKind::Tuple(items)
+        | NodeKind::Product(items) => items
+            .iter()
+            .all(|item| node_is_constant(item, definitions, constants, definition_overrides)),
+        _ => compound_node_is_constant(node, definitions, constants, definition_overrides),
+    }
+}
+
+fn compound_node_is_constant(
+    node: &Node,
+    definitions: &[DefinitionNode],
+    constants: &[ConstantNode],
+    definition_overrides: &HashMap<usize, usize>,
+) -> bool {
+    match &node.kind {
+        NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } => {
+            node_is_constant(condition, definitions, constants, definition_overrides)
+                && node_is_constant(then, definitions, constants, definition_overrides)
+                && node_is_constant(otherwise, definitions, constants, definition_overrides)
+        }
+        NodeKind::Case { arms, other } => {
+            arms.iter().all(|(condition, value)| {
+                node_is_constant(condition, definitions, constants, definition_overrides)
+                    && node_is_constant(value, definitions, constants, definition_overrides)
+            }) && other.as_deref().is_none_or(|fallback| {
+                node_is_constant(fallback, definitions, constants, definition_overrides)
+            })
+        }
+        NodeKind::Let {
+            definitions: local_definitions,
+            body,
+        } => {
+            local_definitions
+                .iter()
+                .all(|definition| match &definition.body {
+                    LetBody::Expression(expression) => {
+                        node_is_constant(expression, definitions, constants, definition_overrides)
+                    }
+                    LetBody::Function { bounds, body } => {
+                        bounds_are_constant(bounds, definitions, constants, definition_overrides)
+                            && node_is_constant(body, definitions, constants, definition_overrides)
+                    }
+                })
+                && node_is_constant(body, definitions, constants, definition_overrides)
+        }
+        NodeKind::Quantified { bounds, body, .. }
+        | NodeKind::Image { bounds, body }
+        | NodeKind::Function { bounds, body } => {
+            bounds_are_constant(bounds, definitions, constants, definition_overrides)
+                && node_is_constant(body, definitions, constants, definition_overrides)
+        }
+        NodeKind::Choose { bound, body } | NodeKind::Filter { bound, body } => {
+            node_is_constant(&bound.set, definitions, constants, definition_overrides)
+                && node_is_constant(body, definitions, constants, definition_overrides)
+        }
+        NodeKind::Record(fields) | NodeKind::Records(fields) => fields.iter().all(|(_, value)| {
+            node_is_constant(value, definitions, constants, definition_overrides)
+        }),
+        NodeKind::Except { function, changes } => {
+            node_is_constant(function, definitions, constants, definition_overrides)
+                && changes.iter().all(|change| {
+                    node_is_constant(&change.value, definitions, constants, definition_overrides)
+                        && change.path.iter().all(|selector| match selector {
+                            SelectorNode::Field(_) => true,
+                            SelectorNode::Index(indices) => indices.iter().all(|index| {
+                                node_is_constant(
+                                    index,
+                                    definitions,
+                                    constants,
+                                    definition_overrides,
+                                )
+                            }),
+                        })
+                })
+        }
+        NodeKind::Apply {
+            function,
+            arguments,
+        } => {
+            node_is_constant(function, definitions, constants, definition_overrides)
+                && arguments.iter().all(|argument| {
+                    node_is_constant(argument, definitions, constants, definition_overrides)
+                })
+        }
+        NodeKind::Field(record, _) => {
+            node_is_constant(record, definitions, constants, definition_overrides)
+        }
+        _ => false,
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct DefinitionNode {
     pub(crate) parameters: Vec<usize>,
     pub(crate) body: DefinitionBody,
+    pub(crate) constant: bool,
 }
 
 #[derive(Debug)]
@@ -30,7 +320,9 @@ pub(crate) enum DefinitionBody {
 #[derive(Debug)]
 pub(crate) struct ConstantNode {
     pub(crate) name: String,
+    pub(crate) arity: usize,
     pub(crate) value: Option<Value>,
+    pub(crate) override_definition: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -38,9 +330,6 @@ pub(crate) struct AssumptionNode {
     pub(crate) body: Node,
 }
 
-/// One expression, with each name resolved.
-///
-/// A local name is counted from the innermost binding: `Local(0)` is the name bound last.
 #[derive(Debug)]
 pub(crate) struct Node {
     pub(crate) kind: NodeKind,
@@ -57,11 +346,32 @@ pub(crate) enum NodeKind {
     },
     Local(usize),
     Constant(usize),
+    Variable(usize),
     Call {
         callee: Callee,
         arguments: Vec<Argument>,
     },
     DefinedFunction(usize),
+    Prime(Box<Node>),
+    Unchanged(Box<Node>),
+    Enabled(Box<Node>),
+    Square {
+        action: Box<Node>,
+        subscript: Box<Node>,
+    },
+    Angle {
+        action: Box<Node>,
+        subscript: Box<Node>,
+    },
+    Always(Box<Node>),
+    Eventually(Box<Node>),
+    LeadsTo(Box<Node>, Box<Node>),
+    Fairness {
+        kind: FairnessKind,
+        subscript: Box<Node>,
+        action: Box<Node>,
+    },
+    ActionComposition(Box<Node>, Box<Node>),
     And(Box<Node>, Box<Node>),
     Or(Box<Node>, Box<Node>),
     Implies(Box<Node>, Box<Node>),
@@ -119,7 +429,6 @@ pub(crate) enum NodeKind {
     Unsupported(String),
 }
 
-/// Whether a list or a quantifier is a conjunction (`/\`, `\A`) or a disjunction (`\/`, `\E`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Junction {
     Conjunction,
@@ -127,7 +436,6 @@ pub(crate) enum Junction {
 }
 
 impl Junction {
-    /// The value of the empty list, which is also what a list keeps while no formula decides it.
     pub(crate) fn empty_value(self) -> bool {
         self == Junction::Conjunction
     }
@@ -136,6 +444,7 @@ impl Junction {
 #[derive(Debug)]
 pub(crate) enum Callee {
     Definition(usize),
+    Constant(usize),
     Local(usize),
     BuiltIn(BuiltIn),
 }
@@ -163,7 +472,6 @@ pub(crate) enum LetBody {
     Function { bounds: Vec<BoundNode>, body: Node },
 }
 
-/// `x, y \in S` binds each name to every element; `<<x, y>> \in S` binds each element's parts.
 #[derive(Debug)]
 pub(crate) struct BoundNode {
     pub(crate) names: usize,

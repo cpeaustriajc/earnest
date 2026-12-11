@@ -1,0 +1,2 @@
+error
+Error: TLC requires initial predicate not to take any argument, but one was given: Init

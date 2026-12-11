@@ -12,6 +12,7 @@
 mod compare;
 mod convert;
 mod error;
+mod fingerprint;
 mod normalize;
 mod operations;
 mod pretty;
@@ -21,6 +22,7 @@ mod text;
 mod value;
 
 pub use error::ValueError;
+pub use fingerprint::Fingerprint;
 pub use pretty::pretty;
 pub use text::{InternTable, Text};
 pub use value::{

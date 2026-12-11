@@ -1,0 +1,3 @@
+---- MODULE BaseVars ----
+VARIABLE z
+====

@@ -1,0 +1,13 @@
+generated=6 distinct=4 depth=2
+state <model>
+/\ owner = n1
+/\ state = M1
+state <model>
+/\ owner = n1
+/\ state = M2
+state <model>
+/\ owner = n2
+/\ state = M1
+state <model>
+/\ owner = n2
+/\ state = M2

@@ -1,0 +1,3 @@
+error
+Error: In computing initial states, the right side of \IN is not enumerable.
+line 3, col 9 to line 3, col 15 of module InitInNotSet

@@ -1,0 +1,49 @@
+generated=97 distinct=16 depth=8
+state 17e25f7c55c6ef92
+/\ big = 0
+/\ small = 0
+state 3120f23bfe5ff2a2
+/\ big = 0
+/\ small = 1
+state 5a6705f302f4d5f2
+/\ big = 0
+/\ small = 2
+state 7ca5a8b4a96dc8c2
+/\ big = 0
+/\ small = 3
+state 60e07fd6de574b3c
+/\ big = 1
+/\ small = 0
+state 0ba7881e22fc6c6c
+/\ big = 1
+/\ small = 3
+state f9e61e2942e5a6ce
+/\ big = 2
+/\ small = 0
+state 92a1e9e1be4e819e
+/\ big = 2
+/\ small = 3
+state 8ee43e83c9740260
+/\ big = 3
+/\ small = 0
+state e5a3c94b35df2530
+/\ big = 3
+/\ small = 3
+state e9c3ec8a674d0887
+/\ big = 4
+/\ small = 0
+state 82841b429be62fd7
+/\ big = 4
+/\ small = 3
+state 9ec1cc20ecdcac29
+/\ big = 5
+/\ small = 0
+state b80361674745b119
+/\ big = 5
+/\ small = 1
+state d34496afbbee9649
+/\ big = 5
+/\ small = 2
+state f5863be810778b79
+/\ big = 5
+/\ small = 3

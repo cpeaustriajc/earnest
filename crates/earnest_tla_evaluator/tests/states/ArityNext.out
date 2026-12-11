@@ -1,0 +1,2 @@
+error
+Error: TLC requires next state action not to take any argument, but one was given: Next
