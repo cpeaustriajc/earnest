@@ -896,10 +896,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         std::mem::swap(self.runtime, runtime);
     }
 
-    pub(crate) fn candidate_generated(
-        &mut self,
-        output: &mut Vec<crate::State>,
-    ) -> Result<(), EvaluationError> {
+    pub(crate) fn reserve_output<T>(&mut self, output: &mut Vec<T>) -> Result<(), EvaluationError> {
         self.runtime.memory.grow(output)
     }
 
@@ -2732,27 +2729,20 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         })
     }
 
-    pub(crate) fn sampled_choices(
-        slots: &[Slot],
-        choice: crate::randomization::ActionChoice,
-    ) -> Result<impl Iterator<Item = Vec<Value>>, EvaluationError> {
-        let count = slots
+    pub(crate) fn choice_count(slots: &[Slot]) -> Option<usize> {
+        slots
             .iter()
             .try_fold(1_usize, |size, slot| size.checked_mul(slot.elements.len()))
-            .ok_or_else(|| {
-                EvaluationError::unsupported(
-                    "Simulation action count exceeds platform index capacity".to_owned(),
-                )
-            })?;
-        Ok(choice.order(count).map(move |mut position| {
-            let mut values = Vec::with_capacity(slots.len());
-            for slot in slots {
-                let len = slot.elements.len();
-                values.push(slot.elements.at(position % len));
-                position /= len;
-            }
-            values
-        }))
+    }
+
+    pub(crate) fn choice_at(slots: &[Slot], mut position: usize) -> Vec<Value> {
+        let mut values = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let len = slot.elements.len();
+            values.push(slot.elements.at(position % len));
+            position /= len;
+        }
+        values
     }
 
     pub(crate) fn reversed_choices(slots: &[Slot]) -> impl Iterator<Item = Vec<Value>> {

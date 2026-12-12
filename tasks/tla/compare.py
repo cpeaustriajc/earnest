@@ -196,7 +196,7 @@ def regression_cases(directory):
             yield f"{name}{seed}", [
                 *flags, "-simulate", "num=1", "-depth", "6", "-seed", str(seed), name
             ], 12
-    for name, seed in [("SimRegister", "0"), ("SimLocal", "2")]:
+    for name, seed in [("SimRegister", "0"), ("SimLocal", "2"), ("SimNested", "6")]:
         (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
         yield name, [*flags, "-simulate", "num=1", "-depth", "1", "-seed", seed, name], 12
     for initial, invariant in [("Init", "MixedInv"), ("Rounded", "RoundedInv")]:

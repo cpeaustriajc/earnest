@@ -1,4 +1,5 @@
 pub(crate) mod search;
+mod simulation;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
@@ -4542,20 +4543,6 @@ fn evaluate_unchanged_expression<'program>(
     }
 }
 
-fn action_branches<'program>(node: &'program Node, branches: &mut Vec<&'program Node>) {
-    let mut pending = vec![node];
-    while let Some(current) = pending.pop() {
-        match &current.kind {
-            NodeKind::Or(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            NodeKind::DisjunctionList(items) => pending.extend(items.iter().rev()),
-            _ => branches.push(current),
-        }
-    }
-}
-
 fn run_action<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
@@ -4564,24 +4551,18 @@ fn run_action<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     if state.choice.is_some()
-        && matches!(node.kind, NodeKind::Or(..) | NodeKind::DisjunctionList(_))
+        && matches!(
+            node.kind,
+            NodeKind::Or(..)
+                | NodeKind::DisjunctionList(_)
+                | NodeKind::Quantified {
+                    junction: Junction::Disjunction,
+                    ..
+                }
+        )
         && let Some(choice) = state.choice.take()
     {
-        let mut branches = Vec::new();
-        action_branches(node, &mut branches);
-        for index in choice.order(branches.len()) {
-            run_action(
-                evaluator,
-                branches[index],
-                environment.clone(),
-                rest.clone(),
-                state,
-            )?;
-            if state.output.has_successor() {
-                break;
-            }
-        }
-        return Ok(ActionControl::Continue);
+        return simulation::sample(evaluator, node, &environment, &rest, state, choice);
     }
     if state.choice.is_some()
         && !matches!(
@@ -4976,37 +4957,9 @@ fn run_action_quantified<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
-    let mut selection = state.choice.take().filter(|_| {
-        matches!(junction, Junction::Disjunction)
-            && bounds
-                .iter()
-                .all(|bound| evaluator.program().is_constant(&bound.set))
-    });
-    let slots = if selection.is_some() {
-        match evaluator.slots(bounds, environment, States::empty()) {
-            Ok(slots) => slots,
-            Err(error) if error.kind == ErrorKind::MissingState => {
-                selection = None;
-                evaluator.slots(bounds, environment, states)?
-            }
-            Err(error) => return Err(error),
-        }
-    } else {
-        evaluator.slots(bounds, environment, states)?
-    };
+    let slots = evaluator.slots(bounds, environment, states)?;
     match junction {
         Junction::Disjunction => {
-            if let Some(selection) = selection {
-                for choice in Evaluator::sampled_choices(&slots, selection)? {
-                    evaluator.check_deadline()?;
-                    let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
-                    run_action(evaluator, body, bound, rest.clone(), state)?;
-                    if state.output.has_successor() {
-                        break;
-                    }
-                }
-                return Ok(ActionControl::Continue);
-            }
             for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 if run_action(evaluator, body, bound, rest.clone(), state)?
@@ -5345,7 +5298,7 @@ impl Candidates for Vec<State> {
         evaluator: &mut Evaluator<'_, '_>,
         state: State,
     ) -> Result<(), EvaluationError> {
-        evaluator.candidate_generated(self)?;
+        evaluator.reserve_output(self)?;
         self.push(state);
         Ok(())
     }

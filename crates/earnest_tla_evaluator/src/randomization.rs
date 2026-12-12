@@ -99,7 +99,16 @@ impl ActionChoice {
         } else {
             self.stride
         };
-        std::iter::successors(Some(start), move |index| Some((index + stride) % count)).take(count)
+        let stride = stride % count.max(1);
+        let wrap = count - stride;
+        std::iter::successors(Some(start), move |&index| {
+            Some(if index >= wrap {
+                index - wrap
+            } else {
+                index + stride
+            })
+        })
+        .take(count)
     }
 }
 
