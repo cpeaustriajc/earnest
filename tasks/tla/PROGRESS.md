@@ -99,6 +99,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `0e3702ee`, 6 seconds | 409 | 96 | 52 | 54 | 1 |
 | `ef5fdf7a`, 6 seconds | 415 | 87 | 57 | 52 | 1 |
 | `3b34414e`, 6 seconds | 424 | 84 | 50 | 53 | 1 |
+| `6c1e0319`, 6 seconds | 426 | 80 | 52 | 53 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -510,6 +511,11 @@ The native comparisons matched 87/87 selected cases, 94/94 local cases and
 expectations with 8,880 verified traces, four fingerprint collision checks
 and seven symmetry checks. All 175 focused Rust tests passed.
 
+The separate repository command `just same-answers 59e640eb` found no
+differences in 3,108 runs. The big4, c1 and l1 sweeps accounted for 1,200,
+792 and 656 runs. The remaining 460 compared model files. This checks
+Earnest's other search paths and does not add to the TLA+ coverage totals.
+
 ## Higher-order operators and imported theorems at `1e0bd903`
 
 The release binary matched ten isolated upstream configurations. These
@@ -527,6 +533,71 @@ At the initial state the level is one. Evaluating the invariant once at
 configuration time could discard it. The checker now reports the same
 initial violation with and without the alias. Java reports a configuration
 error on the alias and an initial violation on the inline expression.
+
+At the same revision 87/87 selected and 97/97 local comparisons matched.
+The two-state run matched 192/192. The independent runs verified 12,288
+three-state cases, 8,880 witnesses, four collision cases and seven symmetry
+cases. Four of five seeded comparisons matched. The other run hit the
+known Java trace exception.
+
+## Scheduled checks and module configuration
+
+At `9ea8b626` both engines evaluated a periodic operator at level one and
+stopped with exit 10 on FALSE. The model incremented a counter subject to
+a universal predicate over 500 integers per transition. The trigger was
+time-based. Java had generated 19,367 states with one pending and Earnest
+24,716 with none pending. Both skipped the operation on the short
+RuntimeHooks search. The focused run passed 180 tests. The selected
+comparisons matched 87/87, the two-state cases matched 192/192, and
+the 12,288 independent three-state expectations held with 8,880 verified
+traces. All collision and symmetry checks passed. The regression run
+matched 100/102. The harness did not classify the Java diagnostics for
+undefined periodic and reward operators.
+
+At `6c1e0319` the direct reference in LetOverride reads the original
+definition from a LET instance. A call through another definition in
+the same instance follows the configuration. Both `Read <- [OriginalBody]
+Always` and `Read = [OriginalBody] TRUE` produced Java's initial failure
+of Original. Before the fix, the checker reported Scope instead. The global
+override test QualifiedBody retained its two-state trace. The focused Rust
+run passed 181 tests including the three external fixtures.
+
+## Configuration sweep at `6c1e0319` and initial errors at `141a22cd`
+
+The three-job sweep overlapped repository and differential tests. Of 426
+CLI matches, 251 had two zero exits. The run retained 418 previous matches
+and added Github1487Infinite, Github715b, LetDef2Boxedb and suite tests
+27, 51, 206, 216 and 219. Six previous matches timed out. Separate retries
+with a 45-second limit matched for all six. Github1445 variants f, h, i, j
+and k generated 32,776 states each with 16,392 distinct. EnvironmentController
+in detector_chan96 generated 4,317 with 1,042 distinct. The raw table keeps
+the timeouts. Java timed out in 18 rows and Earnest in 34. The five native
+zero exits against completed nonzero Java exits were suite/test57 and the
+four symmetry cases. ValueSemanticsAssume differed in the opposite direction.
+`just check` passed at `6c1e0319`.
+
+At `141a22cd`, Github696 matched Java's exit 75, initial state and typed
+model-value diagnostic. The domain lookup now compares keys in the same
+direction as TLC. A failure on the second initial candidate retained two
+generated and one distinct state for a constraint, two distinct for an
+invariant. The focused Rust run passed 182 tests. Selected cases matched
+87/87, safety 192/192 and regressions 107/108. The extended comparison
+caught an extra error prefix in ActionEvaluation, corrected at `cf1be082`.
+The independent checks passed 4 collision cases, 12,288 temporal cases
+with 8,880 verified traces and both symmetry groups (5 and 2). Ten
+targeted upstream cases matched, including all 95 print lines of suite/test51.
+The seeded group matched 4/5 with Java failing internally on RandomElementXandY.
+Five-run release medians in seconds including startup were 0.8268 Java
+and 0.0029 native for Count, 0.7867 and 0.0024 for Fair, and 1.9412 and
+1.6128 for Ring. These measurements are separate from the controlled
+alternating storage experiment above.
+
+A review suggested polling after a final expansion without successors.
+In a direct test, Java finished a 12-second final transition without
+running the false periodic hook. ModelChecker.doPeriodicWork waits for
+the queue to suspend before running the check. Earnest now polls at
+breadth-first expansion boundaries. The same test with an unguarded
+universal quantifier exposed a separate stack overflow.
 
 ## Remaining work
 
