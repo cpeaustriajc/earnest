@@ -107,6 +107,18 @@ def outcome(process):
         "prints": r'^"(?:ARG-EVALUATED|TLCSet works\.)"',
     }.items():
         result[field] = re.findall(pattern, output, re.MULTILINE)
+    if process.returncode == 151:
+        initial = re.findall(
+            r"^Error: (In evaluation, the identifier [^\n]+ is either undefined or not an operator\.)\n"
+            r"(line [^\n]+)\nWhile working on the initial state:\n"
+            r"((?:(?:/\\ )?\w+ = [^\n]+\n)+)(?=\n|\d+ states generated)",
+            output, re.MULTILINE,
+        )
+        if initial:
+            result["evaluation"] = [
+                (reason, location, sorted(assignments.splitlines()))
+                for reason, location, assignments in initial
+            ]
     if process.returncode == 75:
         result["evaluation"] = sorted(set(re.findall(
             r"Attempted to check if the value:\n[^\n]+\nis in the integer interval [^\n]+", output

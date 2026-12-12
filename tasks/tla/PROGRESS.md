@@ -910,6 +910,12 @@ repeated their previous results. Five-run medians including startup were
 0.7549 seconds Java and 0.0021 native for Count, 0.7873 and 0.0022 for Fair,
 and 1.6175 and 1.0087 for Ring.
 
+Classifying the exit 151 diagnostic by identifier, exact source location and
+failing state gives 113/114 local matches on the same binary. Removing
+the initial state or changing the name, line or assignment made the
+comparison fail. The reference still refuses Restrict. The upstream
+InitialLivenessEvaluationError and its invariant-only control both match.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
