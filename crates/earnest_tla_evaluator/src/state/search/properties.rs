@@ -1,0 +1,211 @@
+use super::{
+    EvaluationFailure, Evaluator, SpecificationEvaluator, failure_from_evaluation_error, temporal,
+    unsupported,
+};
+use crate::evaluate::{Environment, States};
+use crate::program::{Callee, InstanceTarget, Node, NodeKind, Program};
+use crate::state::{EXPANSION_LIMIT, contains_temporal_split, resolve_configuration_definition};
+use earnest_tla_syntax::{Config, Specification};
+use earnest_tla_values::Value;
+
+#[derive(Default)]
+pub(super) struct Properties {
+    pub(super) invariants: Vec<Property>,
+    pub(super) initial: Vec<Property>,
+    pub(super) actions: Vec<Property>,
+    pub(super) temporal: Vec<Property>,
+}
+
+#[derive(Clone)]
+pub(super) struct Property {
+    pub(super) name: String,
+    root: usize,
+    steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Expand,
+    Conjunct(usize),
+    Unbox,
+    Conclusion,
+}
+
+impl Property {
+    fn descend(&self, step: Step) -> Self {
+        let mut child = self.clone();
+        child.steps.push(step);
+        child
+    }
+
+    fn named(mut self, program: &Program, node: &Node) -> Self {
+        if let NodeKind::Call {
+            callee: Callee::Definition(target),
+            ..
+        }
+        | NodeKind::Instance {
+            target:
+                InstanceTarget::Call {
+                    callee: Callee::Definition(target),
+                    ..
+                },
+            ..
+        } = &node.kind
+        {
+            self.name.clone_from(&program.definitions[*target].name);
+        }
+        self
+    }
+
+    fn invariant(&self, program: &Program, specification: &Specification, inner: &Node) -> Self {
+        let mut predicate = self.descend(Step::Unbox);
+        if let NodeKind::Call {
+            callee: Callee::Definition(target),
+            arguments,
+        } = &inner.kind
+            && arguments.is_empty()
+            && specification.operator_level(&program.definitions[*target].name) == Some(1)
+        {
+            predicate
+                .name
+                .clone_from(&program.definitions[*target].name);
+        }
+        predicate
+    }
+
+    pub(super) fn resolve<'program>(
+        &self,
+        program: &'program Program,
+    ) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
+        let mut node = program
+            .property_body(self.root)
+            .ok_or_else(|| unsupported(format!("Expected a formula for {}", self.name)))?;
+        let mut environment = Environment::empty();
+        for step in &self.steps {
+            match (step, &node.kind) {
+                (Step::Expand, NodeKind::Let { definitions, body }) => {
+                    environment = Evaluator::let_environment(definitions, &environment);
+                    node = body;
+                }
+                (Step::Expand, _) => {
+                    (node, environment) = temporal::definition(program, node, &environment)?;
+                }
+                (Step::Conjunct(index), NodeKind::And(left, right)) => {
+                    node = if *index == 0 { left } else { right }
+                }
+                (Step::Conjunct(index), NodeKind::ConjunctionList(items)) => node = &items[*index],
+                (Step::Conclusion, NodeKind::Implies(_, right)) => node = right,
+                (Step::Unbox, NodeKind::Always(inner)) => node = inner,
+                _ => unreachable!("property path follows the immutable program"),
+            }
+        }
+        Ok((node, environment))
+    }
+
+    pub(super) fn evaluate(
+        &self,
+        engine: &mut SpecificationEvaluator,
+        states: States<'_>,
+    ) -> Result<Value, EvaluationFailure> {
+        let (node, environment) = self.resolve(&engine.program)?;
+        Evaluator::new(
+            &engine.program,
+            &mut engine.table,
+            &mut engine.printed,
+            &mut engine.definition_values,
+            &mut engine.runtime,
+        )
+        .evaluate(node, &environment, states)
+        .map_err(|error| failure_from_evaluation_error(&error))
+    }
+}
+
+pub(super) fn extract(
+    engine: &SpecificationEvaluator,
+    specification: &Specification,
+    configuration: &mut Config,
+) -> Result<Properties, EvaluationFailure> {
+    let program = &engine.program;
+    let mut properties = Properties::default();
+    let mut remaining = 4096usize;
+    for name in std::mem::take(&mut configuration.properties) {
+        let root = resolve_configuration_definition(program, &name)
+            .ok_or_else(|| unsupported(format!("Undefined property {name}")))?;
+        let property = Property {
+            root,
+            name,
+            steps: Vec::new(),
+        };
+        if specification.operator_level(&program.definitions[root].name) == Some(1)
+            && !program.property_bodies.contains_key(&root)
+        {
+            properties.initial.push(property);
+            continue;
+        }
+        let previous = properties.temporal.len();
+        let configured_name = property.name.clone();
+        let mut pending = vec![property];
+        while let Some(part) = pending.pop() {
+            if remaining == 0 || part.steps.len() >= EXPANSION_LIMIT {
+                return Err(unsupported("Recursive or deeply nested temporal formula"));
+            }
+            remaining -= 1;
+            let (node, environment) = part.resolve(program)?;
+            match &node.kind {
+                NodeKind::Implies(left, _)
+                    if environment.substitutions.is_none()
+                        && matches!(engine.source, crate::state::SpecificationSource::Formula { specification_definition } if matches!(super::theorems::reference(left), Some((target, [])) if target == specification_definition)) =>
+                {
+                    pending.push(part.descend(Step::Conclusion));
+                }
+                NodeKind::Always(inner) if matches!(inner.kind, NodeKind::Square { .. }) => {
+                    properties.actions.push(part.descend(Step::Unbox));
+                }
+                NodeKind::Always(inner)
+                    if !contains_temporal_split(program, inner, &environment, 0) =>
+                {
+                    properties
+                        .invariants
+                        .push(part.invariant(program, specification, inner));
+                }
+                NodeKind::And(..) => {
+                    pending.push(part.descend(Step::Conjunct(1)));
+                    pending.push(part.descend(Step::Conjunct(0)));
+                }
+                NodeKind::ConjunctionList(items) => {
+                    if items.len() > remaining {
+                        return Err(unsupported("Too many property conjuncts"));
+                    }
+                    pending.extend(
+                        (0..items.len())
+                            .rev()
+                            .map(|index| part.descend(Step::Conjunct(index))),
+                    );
+                }
+                _ if !contains_temporal_split(program, node, &environment, 0) => {
+                    properties.initial.push(part.named(program, node));
+                }
+                NodeKind::Call {
+                    callee: Callee::Definition(_),
+                    ..
+                }
+                | NodeKind::Instance { .. }
+                | NodeKind::Let { .. }
+                | NodeKind::Local(_)
+                | NodeKind::Call {
+                    callee: Callee::Local(_),
+                    ..
+                } => pending.push(part.named(program, node).descend(Step::Expand)),
+                _ => {
+                    let mut formula = part;
+                    formula.name.clone_from(&configured_name);
+                    properties.temporal.push(formula);
+                }
+            }
+        }
+        if properties.temporal.len() > previous {
+            configuration.properties.push(configured_name);
+        }
+    }
+    Ok(properties)
+}

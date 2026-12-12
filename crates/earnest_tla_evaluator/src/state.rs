@@ -451,28 +451,6 @@ impl SpecificationEvaluator {
         result
     }
 
-    fn evaluate_boxed_predicate(
-        &mut self,
-        index: usize,
-        states: States<'_>,
-    ) -> Result<Value, EvaluationFailure> {
-        let Some(body) = self.program.property_body(index) else {
-            unreachable!("boxed properties have an expression body")
-        };
-        let NodeKind::Always(inner) = &body.kind else {
-            unreachable!("boxed properties start with always")
-        };
-        Evaluator::new(
-            &self.program,
-            &mut self.table,
-            &mut self.printed,
-            &mut self.definition_values,
-            &mut self.runtime,
-        )
-        .evaluate(inner, &Environment::empty(), states)
-        .map_err(|error| failure_from_evaluation_error(&error))
-    }
-
     fn evaluate_operator(
         &mut self,
         operator_name: &str,

@@ -1244,3 +1244,39 @@ fn action_properties_check_back_edges_and_preserve_the_violating_target() {
         assert_eq!(report.trace, ["x = 0", "x = 1", "x = 0"]);
     }
 }
+
+#[test]
+fn continuation_does_not_hide_a_failed_initial_property() {
+    use earnest_tla_evaluator::{InvariantPolicy, check_with_progress};
+    let module = include_str!("../../../tasks/tla/regressions/SafetyProperties.tla");
+    let specification = read(module, &|_| None).expect("valid module");
+    let configuration =
+        parse_config("INIT Several NEXT Next PROPERTY Zero").expect("valid configuration");
+    let report = check_with_progress(
+        &specification,
+        &configuration,
+        InvariantPolicy::Continue(&|_| panic!("initial property failure must stop exploration")),
+        LIMITS,
+    )
+    .expect("supported property");
+    assert_eq!(report.trace, ["x = 1"]);
+}
+
+#[test]
+fn projected_states_keep_concrete_sources_for_action_checks() {
+    let module = r"---- MODULE Projected ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = (x + 1) % 4
+View == x % 2
+Property == [][x' # 3]_x
+====";
+    let report = run(
+        module,
+        "INIT Init NEXT Next VIEW View PROPERTY Property",
+        LIMITS,
+    );
+    assert_eq!(report.trace, ["x = 0", "x = 1", "x = 2", "x = 3"]);
+    assert_eq!(report.distinct, 2);
+}

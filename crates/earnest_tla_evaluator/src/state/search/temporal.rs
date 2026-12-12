@@ -9,7 +9,7 @@ use crate::program::{
 };
 use crate::state::{
     EvaluationFailure, SpecificationSource, State, contains_temporal_split, enabled_with_change,
-    extract_specification_parts, failure_from_evaluation_error, resolve_configuration_definition,
+    extract_specification_parts, failure_from_evaluation_error,
 };
 
 pub(super) fn definition<'program>(
@@ -71,7 +71,7 @@ pub(super) fn definition<'program>(
 
 struct TemporalGraph<'search> {
     memory: crate::memory::MemoryLimit,
-    properties: &'search [String],
+    properties: &'search [super::properties::Property],
     source: &'search SpecificationSource,
     started: std::time::Instant,
     time_limit: Option<std::time::Duration>,
@@ -92,7 +92,7 @@ impl Search<'_> {
         let engine = &mut self.evaluator;
         let graph = TemporalGraph {
             memory: engine.runtime.memory.clone(),
-            properties: &self.configuration.properties,
+            properties: &self.properties.temporal,
             source: &engine.source,
             started: self.started,
             time_limit: self.limits.time_limit,
@@ -173,22 +173,16 @@ impl<'search> TemporalGraph<'search> {
         evaluator: &mut Evaluator<'_, '_>,
     ) -> Result<Option<Witness<'search>>, EvaluationFailure> {
         let program = evaluator.program();
-        for name in self.properties {
-            let index = resolve_configuration_definition(program, name)
-                .ok_or_else(|| unsupported(format!("Undefined property {name}")))?;
-            let definition = &program.definitions[index];
-            let Some(body) = program.property_body(index) else {
-                return Err(unsupported(format!("Expected a formula for {name}")));
-            };
-            if !definition.parameters.is_empty() {
-                return Err(unsupported(format!("Property {name} takes arguments")));
-            }
+        for property in self.properties {
+            let name = &property.name;
+            let (body, environment) = property.resolve(program)?;
             let mut formulas = Formulas {
                 program,
                 nodes: Vec::new(),
                 fairness: Vec::new(),
             };
-            let (remaining, fairness) = formulas.requirements(evaluator, body, self.source)?;
+            let (remaining, fairness) =
+                formulas.requirements(evaluator, body, &environment, self.source)?;
             if self.properties.len() == 1
                 && remaining.iter().any(|&index| formulas.impossible(index))
             {
@@ -341,15 +335,11 @@ impl<'program> Formulas<'program> {
         &mut self,
         evaluator: &mut Evaluator<'program, '_>,
         body: &'program Node,
+        environment: &Environment<'program>,
         source: &SpecificationSource,
     ) -> Result<(Vec<usize>, Vec<Fairness>), EvaluationFailure> {
-        let mut required = vec![self.compile(
-            evaluator,
-            body,
-            &Environment::empty(),
-            Polarity::Negative,
-            0,
-        )?];
+        let mut required =
+            vec![self.compile(evaluator, body, environment, Polarity::Negative, 0)?];
         if let SpecificationSource::Formula {
             specification_definition,
         } = *source

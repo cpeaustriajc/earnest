@@ -136,10 +136,17 @@ def regression_cases(directory):
         ("KnownTarget", "INIT Init PROPERTY Increasing", 13),
         ("FilteredTarget", "INIT Init CONSTRAINT Zero PROPERTY Decreasing", 13),
         ("ActionEvaluation", "INIT Init PROPERTY BadComparison", 75),
+        ("FilteredAlias", "INIT Init CONSTRAINT Zero PROPERTY Alias", 13),
+        ("FilteredConjunction", "INIT Init CONSTRAINT Zero PROPERTY Both", 13),
+        ("FilteredArgument", "INIT Init CONSTRAINT Zero PROPERTY Indirect", 13),
+        ("MixedProperty", "INIT Init PROPERTY Mixed", 13),
+        ("PropertyLeaves", "INIT Init PROPERTY Leaves", 0),
     ]:
         config = directory / f"{name}.cfg"
         config.write_text(f"NEXT Next {options}\n")
         yield name, [*flags, "-config", config.name, "SafetyProperties"], status
+    (directory / "Conditional.cfg").write_text("SPECIFICATION Spec CONSTRAINT Zero PROPERTY Conditional\n")
+    yield "Conditional", [*flags, "-config", "Conditional.cfg", "SafetyProperties"], 13
     for property_name, status in [("Stuck", 12), ("Unrelated", 151)]:
         config = directory / f"{property_name}.cfg"
         config.write_text(f"SPECIFICATION Spec PROPERTY {property_name}\n")

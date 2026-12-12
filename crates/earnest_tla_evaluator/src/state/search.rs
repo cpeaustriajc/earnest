@@ -1,4 +1,5 @@
 mod metadata;
+mod properties;
 mod statistics;
 mod symmetry;
 mod temporal;
@@ -154,7 +155,7 @@ struct Search<'configuration> {
     invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
     evaluator: SpecificationEvaluator,
-    safety: SafetyProperties,
+    properties: properties::Properties,
     limits: Limits,
     started: Instant,
     report: Report,
@@ -266,18 +267,18 @@ pub fn check_with_successor_policy(
         });
     }
     validation?;
-    let safety = extract_safety(&evaluator.program, specification, &mut normalized);
+    let properties = properties::extract(&evaluator, specification, &mut normalized)?;
     let configuration = &normalized;
     validate_strategy(configuration, limits.strategy)?;
     let full_graph = (!configuration.properties.is_empty()
-        || !safety.actions.is_empty()
-        || !safety.initial.is_empty())
+        || !properties.actions.is_empty()
+        || !properties.initial.is_empty())
         && (configuration.symmetry.is_some() || configuration.view.is_some());
     let mut search = Search {
         invariant_policy,
         configuration,
         evaluator,
-        safety,
+        properties,
         limits,
         started,
         report: Report::default(),
@@ -350,63 +351,6 @@ fn validate_strategy(configuration: &Config, strategy: Strategy) -> Result<(), E
         ));
     }
     Ok(())
-}
-
-#[derive(Default)]
-struct SafetyProperties {
-    invariants: Vec<(String, usize)>,
-    initial: Vec<String>,
-    actions: Vec<(String, usize)>,
-}
-
-fn extract_safety(
-    program: &super::Program,
-    specification: &Specification,
-    configuration: &mut Config,
-) -> SafetyProperties {
-    let mut predicates = SafetyProperties::default();
-    configuration.properties.retain(|name| {
-        let Some(index) = super::resolve_configuration_definition(program, name) else {
-            return true;
-        };
-        let definition = &program.definitions[index];
-        if specification.operator_level(&definition.name) == Some(1)
-            && !program.property_bodies.contains_key(&index)
-        {
-            predicates.initial.push(name.clone());
-            return false;
-        }
-        let Some(body) = program.property_body(index) else {
-            return true;
-        };
-        let super::NodeKind::Always(inner) = &body.kind else {
-            return true;
-        };
-        if matches!(inner.kind, super::NodeKind::Square { .. }) {
-            predicates.actions.push((name.clone(), index));
-            return false;
-        }
-        if super::contains_temporal_split(program, inner, &super::Environment::empty(), 0) {
-            return true;
-        }
-        if let super::NodeKind::Call {
-            callee: super::Callee::Definition(target),
-            arguments,
-        } = &inner.kind
-            && arguments.is_empty()
-            && specification.operator_level(&program.definitions[*target].name) == Some(1)
-            && super::resolve_configuration_definition(program, &program.definitions[*target].name)
-                == Some(*target)
-        {
-            configuration
-                .invariants
-                .push(program.definitions[*target].name.clone());
-        } else {
-            predicates.invariants.push((name.clone(), index));
-        }
-        false
-    });
-    predicates
 }
 
 impl Search<'_> {
@@ -852,12 +796,13 @@ impl Search<'_> {
                 return Ok(());
             }
         }
-        for position in 0..self.safety.invariants.len() {
-            let (name, index) = &self.safety.invariants[position];
+        for position in 0..self.properties.invariants.len() {
+            let property = &self.properties.invariants[position];
+            let name = &property.name;
             if !predicate(
                 name,
-                &self.evaluator.evaluate_boxed_predicate(
-                    *index,
+                &property.evaluate(
+                    &mut self.evaluator,
                     super::States::full_current(state.values()),
                 )?,
             )? {
@@ -870,9 +815,16 @@ impl Search<'_> {
         if let Some(source) = parent {
             return self.check_actions(source, state);
         }
-        for position in 0..self.safety.initial.len() {
-            let name = &self.safety.initial[position];
-            if !predicate(name, &self.evaluator.evaluate_in_state(name, state)?)? {
+        for position in 0..self.properties.initial.len() {
+            let property = &self.properties.initial[position];
+            let name = &property.name;
+            if !predicate(
+                name,
+                &property.evaluate(
+                    &mut self.evaluator,
+                    super::States::full_current(state.values()),
+                )?,
+            )? {
                 self.report.violation = Some(Violation::InitialProperty(name.clone()));
                 self.report.failure =
                     Some(format!("Property {name} is violated by the initial state."));
@@ -884,12 +836,13 @@ impl Search<'_> {
     }
 
     fn check_actions(&mut self, source: usize, state: &State) -> Result<(), EvaluationFailure> {
-        for position in 0..self.safety.actions.len() {
-            let (name, index) = &self.safety.actions[position];
+        for position in 0..self.properties.actions.len() {
+            let property = &self.properties.actions[position];
+            let name = &property.name;
             let transition =
                 super::States::full_transition(self.states[source].values(), state.values());
             self.evaluator.runtime.level -= 1;
-            let result = self.evaluator.evaluate_boxed_predicate(*index, transition);
+            let result = property.evaluate(&mut self.evaluator, transition);
             self.evaluator.runtime.level += 1;
             match result.and_then(|value| predicate(name, &value)) {
                 Ok(true) => {}

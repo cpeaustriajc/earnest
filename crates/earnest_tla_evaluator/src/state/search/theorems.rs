@@ -163,7 +163,7 @@ fn rejected(kind: &str, name: &str) -> EvaluationFailure {
     ))
 }
 
-fn reference(node: &Node) -> Option<(usize, &[InstanceStep])> {
+pub(super) fn reference(node: &Node) -> Option<(usize, &[InstanceStep])> {
     match &node.kind {
         NodeKind::Call {
             callee: Callee::Definition(index),
