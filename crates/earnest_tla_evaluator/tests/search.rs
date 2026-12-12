@@ -2922,3 +2922,30 @@ fn captured_actions_follow_arguments_through_quantified_callers() {
     );
     assert_eq!(report.postcondition_errors, Vec::<String>::new());
 }
+
+#[test]
+fn unchanged_observes_the_successor_level_in_generators_and_constraints() {
+    let specification = r#"---- MODULE Same ----
+EXTENDS TLC
+VARIABLE x
+Init == x=0
+Next == x'=1
+Same == UNCHANGED <<x=x,TLCGet("level")>>
+Guarded == Next /\ Same
+===="#;
+    for config in [
+        "INIT Init NEXT Next ACTION_CONSTRAINT Same",
+        "INIT Init NEXT Guarded",
+    ] {
+        let report = run(
+            specification,
+            config,
+            Limits {
+                strategy: Strategy::Simulate { depth: 1, seed: 1 },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure.as_deref(), Some("Deadlock reached"));
+        assert_eq!(report.trace, ["x = 0"]);
+    }
+}

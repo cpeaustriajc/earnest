@@ -3150,7 +3150,7 @@ fn step_initial<'program>(
                 }
                 ActionItem::Unchanged { node, environment } => {
                     let before = evaluator.evaluate(node, environment, states.unprimed())?;
-                    let after = evaluator.evaluate(node, environment, states.primed())?;
+                    let after = evaluator.evaluate_primed(node, environment, states)?;
                     if before.equals(&after)? {
                         ActionControl::FoundWitness
                     } else {
@@ -3159,7 +3159,7 @@ fn step_initial<'program>(
                 }
                 ActionItem::Changed { node, environment } => {
                     let before = evaluator.evaluate(node, environment, states.unprimed())?;
-                    let after = evaluator.evaluate(node, environment, states.primed())?;
+                    let after = evaluator.evaluate_primed(node, environment, states)?;
                     if before.equals(&after)? {
                         ActionControl::Continue
                     } else {
@@ -3195,7 +3195,7 @@ fn step_initial<'program>(
         ActionItem::Unchanged { node, environment } => {
             let states = States::partial_current(state.partial);
             let before = evaluator.evaluate(node, environment, states.unprimed())?;
-            let after = evaluator.evaluate(node, environment, states.primed())?;
+            let after = evaluator.evaluate_primed(node, environment, states)?;
             if before.equals(&after)? {
                 step_initial(evaluator, entry.rest.clone(), state)
             } else {
@@ -3205,7 +3205,7 @@ fn step_initial<'program>(
         ActionItem::Changed { node, environment } => {
             let states = States::partial_current(state.partial);
             let before = evaluator.evaluate(node, environment, states.unprimed())?;
-            let after = evaluator.evaluate(node, environment, states.primed())?;
+            let after = evaluator.evaluate_primed(node, environment, states)?;
             if before.equals(&after)? {
                 Ok(())
             } else {
@@ -4180,7 +4180,7 @@ fn scoped_step_action<'program>(
         ActionItem::Changed { node, environment } => {
             let states = States::transition(state.current, state.next, state.scope);
             let before = evaluator.evaluate(node, environment, states.unprimed())?;
-            let after = evaluator.evaluate(node, environment, states.primed())?;
+            let after = evaluator.evaluate_primed(node, environment, states)?;
             if before.equals(&after)? {
                 Ok(ActionControl::Continue)
             } else {
@@ -4719,7 +4719,7 @@ fn evaluate_unchanged_expression<'program>(
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
     let before = evaluator.evaluate(node, environment, states.unprimed())?;
-    let after = evaluator.evaluate(node, environment, states.primed())?;
+    let after = evaluator.evaluate_primed(node, environment, states)?;
     if before.equals(&after)? {
         step_action(evaluator, rest, state)
     } else {

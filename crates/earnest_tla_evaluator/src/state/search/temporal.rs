@@ -1089,7 +1089,7 @@ impl<'program> Test<'program> {
                         .evaluate(subscript, environment, states.unprimed())
                         .map_err(failure)?;
                     let after = evaluator
-                        .evaluate(subscript, environment, states.primed())
+                        .evaluate_primed(subscript, environment, states)
                         .map_err(failure)?;
                     return Ok(!before.equals(&after).map_err(|error| invalid(&error))?);
                 }

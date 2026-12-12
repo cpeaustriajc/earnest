@@ -1028,13 +1028,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 environment.substitutions.as_ref().map(Rc::clone),
                 states,
             ),
-            NodeKind::Prime(inner) => {
-                let source = self.runtime.level;
-                self.runtime.level = source + 1;
-                let result = self.evaluate(inner, environment, states.primed());
-                self.runtime.level = source;
-                result
-            }
+            NodeKind::Prime(inner) => self.evaluate_primed(inner, environment, states),
             NodeKind::Unchanged(_)
             | NodeKind::Angle { .. }
             | NodeKind::Square { .. }
@@ -1092,6 +1086,19 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
     }
 
+    pub(crate) fn evaluate_primed(
+        &mut self,
+        node: &'program Node,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let source = self.runtime.level;
+        self.runtime.level = source + 1;
+        let result = self.evaluate(node, environment, states.primed());
+        self.runtime.level = source;
+        result
+    }
+
     fn evaluate_action_or_temporal(
         &mut self,
         node: &'program Node,
@@ -1101,7 +1108,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         match &node.kind {
             NodeKind::Unchanged(inner) => {
                 let before = self.evaluate(inner, environment, states.unprimed())?;
-                let after = self.evaluate(inner, environment, states.primed())?;
+                let after = self.evaluate_primed(inner, environment, states)?;
                 Ok(Value::Boolean(before.equals(&after)?))
             }
             NodeKind::Angle { action, subscript } => {
@@ -1113,7 +1120,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     Ok(false) => Ok(Value::Boolean(false)),
                     Ok(true) => {
                         let before = self.evaluate(subscript, environment, states.unprimed())?;
-                        let after = self.evaluate(subscript, environment, states.primed())?;
+                        let after = self.evaluate_primed(subscript, environment, states)?;
                         Ok(Value::Boolean(!before.equals(&after)?))
                     }
                 }
@@ -1127,7 +1134,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     Ok(true) => Ok(Value::Boolean(true)),
                     Ok(false) => {
                         let before = self.evaluate(subscript, environment, states.unprimed())?;
-                        let after = self.evaluate(subscript, environment, states.primed())?;
+                        let after = self.evaluate_primed(subscript, environment, states)?;
                         Ok(Value::Boolean(before.equals(&after)?))
                     }
                 }
