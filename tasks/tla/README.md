@@ -375,6 +375,18 @@ TLC’s FP64 values and compares state values whenever fingerprints match.
 With `VIEW` or `SYMMETRY`, the comparison uses the projected or canonical values
 for the reduced count. Liveness exploration still distinguishes concrete states.
 
+### Schedule configuration checks
+
+The checker validates the operators named by `_PERIODIC` and `_RL_REWARD`.
+They must be defined and take no arguments. Breadth-first search schedules
+the first periodic check three seconds after initialization. Simulation
+uses a minute. Subsequent checks run at one-minute intervals. Breadth-first search
+polls between state expansions. Simulation also polls between candidates.
+A long evaluation can delay the next poll. A false periodic predicate stops the search with exit 10. A short
+search may finish before the first check. Iterative deepening does not run
+the periodic operator. The available strategies do not use reward-based
+action selection.
+
 ### Inspect selectors and stored functions
 
 Selectors can name a numbered operand, a label, a binder or a LET definition.

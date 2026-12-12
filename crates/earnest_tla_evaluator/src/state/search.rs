@@ -843,7 +843,7 @@ impl Search<'_> {
         candidates: impl IntoIterator<Item = State>,
     ) -> Result<(), EvaluationFailure> {
         for state in candidates {
-            if self.interrupted()? {
+            if self.expired() {
                 break;
             }
             let sampled = self.limits.strategy.simulation().is_some();
@@ -1013,7 +1013,8 @@ impl Search<'_> {
                 Err(error) => {
                     self.report.violation = Some(Violation::ActionPropertyError);
                     self.report.failure = Some(format!(
-                        "Evaluating action property {name} failed.\n{error}"
+                        "Evaluating action property {name} failed.\n{}",
+                        error.to_string().trim_start_matches("Error: ")
                     ));
                     self.report.evaluation_error = Some(error);
                     self.path(Some(source), Some(state))?;
