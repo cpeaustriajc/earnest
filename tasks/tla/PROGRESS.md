@@ -116,6 +116,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `f50cd067`, 6 seconds | 428 | 67 | 51 | 65 | 1 |
 | `ebf5becc`, 6 seconds | 429 | 68 | 50 | 64 | 1 |
 | `1776b9bf`, 6 seconds | 431 | 66 | 49 | 65 | 1 |
+| `2f703cfd`, 6 seconds | 431 | 64 | 51 | 65 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -956,6 +957,29 @@ and 19 CLI tests passed. Focused Clippy, the documentation build and
 `just check` passed. Five-run release medians in seconds including startup
 were 0.7439 Java and 0.0019 native for Count, 0.7832 and 0.0024 for Fair,
 and 1.3769 and 1.0959 for the million-state Ring.
+
+## Unfiltered recheck and parameterized simulation
+
+The three-job, six-second run at `2f703cfd` matched 431 of all 612
+configurations, including 253 pairs of zero exits. Of the earlier matches,
+429 repeated. Github1445j and InitialLivenessEvaluationError joined them.
+Native timeouts on Github1445f and examples/detector_chan96/EnvironmentController
+remain in the table. Separate 45-second retries matched at 32,776 generated,
+16,392 distinct and depth two for the first, and 4,317 generated, 1,042
+distinct and depth 19 for the second. Java timed out in 17 rows and Earnest
+in 33. The raw outcomes appear in [rechecks.tsv](rechecks.tsv).
+
+At `48526a93` sampling follows constant calls through aliases and bounded
+quantifiers to the selected disjunct. SimBranches previously produced 13
+states instead of seven, while a direct state-dependent call could produce
+seven instead of 13. All three new action comparisons matched. The debug
+run matched 119/120 local comparisons, with Restrict still refused. All
+237 focused tests and 19 CLI tests passed, along with focused Clippy.
+Review found speculative effects in unused LET domains and a change in
+grouping from unrelated local variables. Rust tests cover both. An action
+tree with 28 levels of doubled calls reached the explicit group limit
+in 0.11 seconds with 22.3 MiB peak RSS on the debug build. This is a
+resource refusal, excluded from the success counts.
 
 ## Remaining work
 
