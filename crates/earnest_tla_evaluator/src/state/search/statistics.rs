@@ -103,7 +103,7 @@ impl Search<'_> {
             engine.runtime.set_statistic("s:_possible", record);
         }
         if self.report.trace.is_empty() {
-            counterexample(engine, &[], None, self.configuration)?;
+            counterexample(engine, &[], None, self.configuration, |_| None)?;
         }
         for name in &self.configuration.postconditions {
             let result = engine
@@ -140,11 +140,12 @@ impl Search<'_> {
     }
 }
 
-pub(super) fn counterexample(
+pub(super) fn counterexample<'action>(
     engine: &mut SpecificationEvaluator,
     path: &[&State],
     loop_start: Option<usize>,
     configuration: &Config,
+    incoming: impl Fn(usize) -> Option<&'action super::super::IncomingAction>,
 ) -> Result<(), EvaluationFailure> {
     let names: Vec<_> = engine
         .program
@@ -179,11 +180,8 @@ pub(super) fn counterexample(
         )
         .enumerate()
     {
-        let action = match path
-            .get(index + 1)
-            .and_then(|state| state.incoming.as_deref())
-        {
-            Some(incoming) if loop_start.is_none() => super::metadata::action(engine, incoming)?,
+        let action = match incoming(index) {
+            Some(incoming) => super::metadata::action(engine, incoming)?,
             _ => fallback.clone(),
         };
         actions.push(Value::Tuple(

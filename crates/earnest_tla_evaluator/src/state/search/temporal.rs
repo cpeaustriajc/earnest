@@ -80,7 +80,25 @@ impl Search<'_> {
                 .map(|&index| &self.states[index])
                 .collect::<Vec<_>>();
             if !self.configuration.postconditions.is_empty() {
-                super::statistics::counterexample(engine, &trace, start, self.configuration)?;
+                super::statistics::counterexample(
+                    engine,
+                    &trace,
+                    start,
+                    self.configuration,
+                    |index| {
+                        let source = path[index];
+                        let target = *path
+                            .get(index + 1)
+                            .or_else(|| start.map(|first| &path[first]))?;
+                        if self.parents[target] == Some(source) {
+                            self.states[target].incoming.as_deref()
+                        } else {
+                            self.other_actions
+                                .get(&(source, target))
+                                .map(std::rc::Rc::as_ref)
+                        }
+                    },
+                )?;
             }
             self.report.trace = super::render(engine, self.configuration, &trace, start)?;
         } else {

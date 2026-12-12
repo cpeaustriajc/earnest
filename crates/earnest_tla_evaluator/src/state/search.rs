@@ -136,6 +136,7 @@ struct Search<'configuration> {
     parents: Vec<Option<usize>>,
     levels: Vec<usize>,
     edges: Vec<Vec<usize>>,
+    other_actions: HashMap<(usize, usize), std::rc::Rc<super::IncomingAction>>,
 }
 
 fn unsupported(message: impl Into<String>) -> EvaluationFailure {
@@ -254,6 +255,7 @@ pub fn check_with_successor_policy(
         parents: Vec::new(),
         levels: Vec::new(),
         edges: Vec::new(),
+        other_actions: HashMap::new(),
     };
     if let Strategy::Simulate { seed, .. } = limits.strategy {
         search.evaluator.runtime.seed(seed);
@@ -605,7 +607,13 @@ impl Search<'_> {
         path.reverse();
         path.extend(last);
         if !self.configuration.postconditions.is_empty() {
-            statistics::counterexample(&mut self.evaluator, &path, None, self.configuration)?;
+            statistics::counterexample(
+                &mut self.evaluator,
+                &path,
+                None,
+                self.configuration,
+                |index| path[index + 1].incoming.as_deref(),
+            )?;
         }
         self.report.trace = render(&mut self.evaluator, self.configuration, &path, None)?;
         Ok(())
@@ -667,6 +675,15 @@ impl Search<'_> {
             if admitted {
                 match self.admit_state(&state)? {
                     Admission::Known(existing) if !sampled => {
+                        if let Some(source) = parent
+                            && !self.configuration.properties.is_empty()
+                            && self.parents[existing] != parent
+                            && let Some(action) = state.incoming
+                        {
+                            self.other_actions
+                                .entry((source, existing))
+                                .or_insert(action);
+                        }
                         self.connect(parent, existing);
                         continue;
                     }

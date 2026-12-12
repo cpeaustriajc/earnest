@@ -938,3 +938,25 @@ Final == <>TLCGet(1)
     assert_eq!(registers.failure, None);
     assert_eq!(registers.distinct, 1101);
 }
+
+#[test]
+fn temporal_counterexample_uses_the_action_returning_to_an_existing_state() {
+    let model = r#"---- MODULE Cycle ----
+EXTENDS TLCExt
+VARIABLE x
+Rise == x = 0 /\ x' = 1
+Fall == x = 1 /\ x' = 0
+Next == Rise \/ Fall
+Spec == x = 0 /\ [][Next]_x /\ WF_x(Next)
+Reach == <>(x = 2)
+Check == {edge[2].name : edge \in CounterExample.action} = {"Rise", "Fall"}
+===="#;
+    let report = run(
+        model,
+        "SPECIFICATION Spec PROPERTY Reach POSTCONDITION Check",
+        LIMITS,
+    );
+    assert_eq!(report.loop_start, Some(0));
+    assert_eq!(report.failed_postconditions, Vec::<String>::new());
+    assert_eq!(report.postcondition_errors, Vec::<String>::new());
+}
