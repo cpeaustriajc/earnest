@@ -14,6 +14,21 @@ struct Contribution {
 }
 
 impl Contribution {
+    fn substituted<'a>(&self, actual: &impl Fn(&usize) -> Option<&'a Levels>) -> Self {
+        let mut result = Self {
+            level: self.level,
+            ..Self::default()
+        };
+        for identity in &self.parameters {
+            if let Some(argument) = actual(identity) {
+                result.include(argument.level, &argument.parameters);
+            } else {
+                result.parameters.insert(*identity);
+            }
+        }
+        result
+    }
+
     fn include(&mut self, level: u8, parameters: &BTreeSet<usize>) {
         self.level = self.level.max(level);
         self.parameters.extend(parameters);
@@ -24,6 +39,7 @@ impl Contribution {
 struct Dependencies {
     unconditional: Contribution,
     operands: BTreeMap<(usize, usize), Contribution>,
+    inputs: BTreeMap<(usize, usize), Contribution>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -50,6 +66,15 @@ impl Levels {
     }
 
     pub(crate) fn add_constraints(&mut self, other: &Self) {
+        if let Some(source) = &other.dependencies {
+            for (key, contribution) in &source.inputs {
+                self.dependencies()
+                    .inputs
+                    .entry(*key)
+                    .or_default()
+                    .include(contribution.level, &contribution.parameters);
+            }
+        }
         for (identity, most) in &other.constraints {
             self.constrain(*identity, *most);
         }
@@ -90,7 +115,11 @@ impl Levels {
         for identity in identities {
             if let Some(dependencies) = &mut self.dependencies {
                 dependencies.unconditional.parameters.remove(identity);
-                for contribution in dependencies.operands.values_mut() {
+                for contribution in dependencies
+                    .operands
+                    .values_mut()
+                    .chain(dependencies.inputs.values_mut())
+                {
                     contribution.parameters.remove(identity);
                 }
             }
@@ -156,21 +185,31 @@ impl OperatorLevels {
         }
     }
 
-    fn specialized(&self, application: &Application<'_>) -> Result<Option<Self>, Problem> {
+    fn specialized(
+        &self,
+        application: &Application<'_>,
+        deferred: &mut Levels,
+    ) -> Result<Option<Self>, Problem> {
         let Some((formals, dependencies)) = self.dependencies.as_deref() else {
             return Ok(None);
         };
         let mut included = dependencies.unconditional.clone();
         let mut most = self.most.clone();
         let mut constraints = self.constraints.clone();
-        for ((operator, position), contribution) in &dependencies.operands {
-            let argument = formals
+        let actual = |parameter: &usize| {
+            formals
                 .iter()
-                .position(|identity| identity == operator)
+                .position(|identity| identity == parameter)
                 .and_then(|index| application.operands.get(index))
+        };
+        let signature = |operator, position: usize| {
+            actual(operator)
                 .and_then(|operand| operand.signature.as_ref())
-                .and_then(|signature| signature.get(*position));
-            if let Some(&(weighted, limit)) = argument {
+                .and_then(|signature| signature.get(position))
+                .copied()
+        };
+        for ((operator, position), contribution) in &dependencies.inputs {
+            if let Some((_, limit)) = signature(operator, *position) {
                 if contribution.level > limit {
                     return Err(level_error(
                         &format!(
@@ -192,11 +231,40 @@ impl OperatorLevels {
                     };
                     *maximum = (*maximum).min(limit);
                 }
-                if !weighted {
-                    continue;
+            } else if let Some(argument) = actual(operator) {
+                let input = contribution.substituted(&actual);
+                for &identity in &argument.parameters {
+                    deferred
+                        .dependencies()
+                        .inputs
+                        .entry((identity, *position))
+                        .or_default()
+                        .include(input.level, &input.parameters);
                 }
             }
-            included.include(contribution.level, &contribution.parameters);
+        }
+        for ((operator, position), contribution) in &dependencies.operands {
+            match signature(operator, *position) {
+                Some((false, _)) => {}
+                None if actual(operator)
+                    .is_some_and(|argument| !argument.parameters.is_empty()) =>
+                {
+                    let input = contribution.substituted(&actual);
+                    if let Some(argument) = actual(operator) {
+                        for &identity in &argument.parameters {
+                            deferred
+                                .dependencies()
+                                .operands
+                                .entry((identity, *position))
+                                .or_default()
+                                .include(input.level, &input.parameters);
+                        }
+                    }
+                    deferred.level = deferred.level.max(input.level);
+                    deferred.parameters.extend(input.parameters);
+                }
+                _ => included.include(contribution.level, &contribution.parameters),
+            }
         }
         let weights = formals
             .iter()
@@ -304,7 +372,8 @@ pub(crate) fn apply(
     operator: &OperatorLevels,
     application: &Application<'_>,
 ) -> Result<Levels, Problem> {
-    let specialized = operator.specialized(application)?;
+    let mut deferred = Levels::default();
+    let specialized = operator.specialized(application, &mut deferred)?;
     let operator = specialized.as_ref().unwrap_or(operator);
     for (index, operand) in application.operands.iter().enumerate() {
         let most = operator.most.get(index).copied().unwrap_or(TEMPORAL_LEVEL);
@@ -343,6 +412,7 @@ pub(crate) fn apply(
             result.add_constraints(operand);
         }
     }
+    result.join(&deferred);
     for range in application.ranges {
         result.join(range);
     }
@@ -361,6 +431,12 @@ pub(crate) fn apply(
 pub(crate) fn apply_parameter(identity: usize, level: u8, operands: &[Levels]) -> Levels {
     let mut result = Levels::of_parameter(identity, level);
     for (position, operand) in operands.iter().enumerate() {
+        result
+            .dependencies()
+            .inputs
+            .entry((identity, position))
+            .or_default()
+            .include(operand.level, &operand.parameters);
         result
             .dependencies()
             .operands

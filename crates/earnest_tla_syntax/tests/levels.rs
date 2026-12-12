@@ -187,3 +187,27 @@ PickX == Apply(M(x)!Pick, TRUE)
     let invalid = outer.replace("PickX ==", "ASSUME");
     assert!(read(&invalid, &load).is_err());
 }
+
+#[test]
+fn forwarded_and_nested_operators_keep_their_input_constraints() {
+    let definitions = "VARIABLE x\nApply(F(_), a) == F(a)\nForward(G(_), b) == Apply(G, b)\nId(t) == t\nNested(F(_), G(_), a) == F(G(a))";
+    for expression in [
+        "Forward(UNCHANGED, x' = x)",
+        "Nested(Id, UNCHANGED, x' = x)",
+    ] {
+        let body = format!("{definitions}\nBad == {expression}");
+        assert!(
+            read_module(&body)
+                .expect_err(expression)
+                .contains("level error")
+        );
+    }
+    let source =
+        format!("---- MODULE Main ----\n{definitions}\nGood == Forward(ENABLED, x' = x)\n====");
+    assert_eq!(
+        read(&source, &|_| None)
+            .expect("enabled action")
+            .operator_level("Good"),
+        Some(1)
+    );
+}
