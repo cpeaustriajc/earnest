@@ -3246,3 +3246,87 @@ Inv == x=0 \/ TLCGet("action") \in Get("spec").actions
     assert_eq!(report.failure, None);
     assert_eq!(report.generated, 2);
 }
+
+#[test]
+fn incomplete_successors_are_reported_without_becoming_reachable_states() {
+    use earnest_tla_evaluator::{InvariantPolicy, check_with_progress};
+    let source = include_str!("../../../tasks/tla/regressions/PartialSuccessor.tla");
+    let specification = read(source, &|_| None).expect("valid module");
+    let configuration = parse_config("INIT Init NEXT Next").expect("valid configuration");
+    let report = check_with_progress(
+        &specification,
+        &configuration,
+        InvariantPolicy::Stop,
+        LIMITS,
+    )
+    .expect("report");
+    assert_eq!(report.generated, 4);
+    assert_eq!(report.distinct, 3);
+    assert_eq!(report.remaining, 1);
+    assert_eq!(report.depth, 3);
+    assert_eq!(
+        report.trace,
+        [
+            "/\\ x = 0\n/\\ y = 0\n/\\ z = 0",
+            "/\\ x = 1\n/\\ y = 0\n/\\ z = 0",
+            "/\\ x = 3\n/\\ y = null\n/\\ z = null",
+        ]
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some(
+            "Successor state is not completely specified by action Broken of the next-state relation. The following variables are not defined: y, z."
+        )
+    );
+    assert_eq!(
+        report.evaluation_error,
+        check(&specification, &configuration, LIMITS).err()
+    );
+}
+
+#[test]
+fn enabled_accepts_a_partial_assignment_without_emitting_a_candidate() {
+    let source = r"---- MODULE EnabledPartial ----
+VARIABLES x,y
+Init == x=0 /\ y=0
+Next == UNCHANGED <<x,y>>
+Inv == ENABLED (x'=1)
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!(report.generated, 2);
+    assert_eq!(report.distinct, 1);
+}
+
+#[test]
+fn incomplete_successor_names_depend_on_action_decomposition() {
+    let source = r"---- MODULE Missing ----
+VARIABLES x,y
+Init == x=0 /\ y=0
+Bad(n) == x'=n
+Choice(n) == Bad(n) \/ Bad(1)
+Next == Body
+====";
+    let config = parse_config("INIT Init NEXT Next").expect("valid configuration");
+    for (body, subject) in [
+        (
+            r"\E i \in {1,2}: Bad(i)",
+            "action Bad of the next-state relation",
+        ),
+        (r"\/ Bad(1)", "the next-state action"),
+        ("Choice(x)", "the next-state action"),
+        (
+            r"Choice(x) \/ Bad(1)",
+            "action Choice of the next-state relation",
+        ),
+    ] {
+        let specification = read(&source.replace("Body", body), &|_| None).expect("valid module");
+        let error = check(&specification, &config, LIMITS).expect_err("unassigned variable");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Error: Successor state is not completely specified by {subject}. The following variable is not defined: y."
+            )
+        );
+    }
+}

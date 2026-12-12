@@ -84,6 +84,8 @@ pub enum Violation {
     Assumption,
     /// Evaluation failed while generating or checking initial states.
     InitialEvaluationError,
+    /// A generated successor left one or more state variables unassigned.
+    IncompleteSuccessor,
     /// A scheduled configuration check returned FALSE.
     Periodic,
     /// A reachable state has no successors.
@@ -455,7 +457,7 @@ impl Search<'_> {
                 && self.report.violation.is_some()
                 && !matches!(
                     self.report.violation,
-                    Some(Violation::InitialEvaluationError)
+                    Some(Violation::InitialEvaluationError | Violation::IncompleteSuccessor)
                 )
                 && !configuration.postconditions.is_empty())
         {
@@ -849,8 +851,22 @@ impl Search<'_> {
 
     fn path(
         &mut self,
+        index: Option<usize>,
+        last: Option<&State>,
+    ) -> Result<(), EvaluationFailure> {
+        let end = if self.limits.strategy.simulation().is_some() {
+            TraceEnd::Simulation
+        } else {
+            TraceEnd::Safety
+        };
+        self.render_path(index, last, end)
+    }
+
+    fn render_path(
+        &mut self,
         mut index: Option<usize>,
         last: Option<&State>,
+        end: TraceEnd<'_>,
     ) -> Result<(), EvaluationFailure> {
         let mut path = Vec::new();
         while let Some(current) = index {
@@ -859,7 +875,8 @@ impl Search<'_> {
         }
         path.reverse();
         path.extend(last);
-        if !self.configuration.postconditions.is_empty() {
+        if !self.configuration.postconditions.is_empty() && !matches!(end, TraceEnd::Incomplete(_))
+        {
             statistics::counterexample(
                 &mut self.evaluator,
                 &path,
@@ -872,11 +889,7 @@ impl Search<'_> {
             &mut self.evaluator,
             self.configuration,
             &path,
-            if self.limits.strategy.simulation().is_some() {
-                TraceEnd::Simulation
-            } else {
-                TraceEnd::Safety
-            },
+            end,
             self.trace_mode,
         )?;
         Ok(())
@@ -1227,6 +1240,71 @@ fn predicate(name: &str, value: &Value) -> Result<bool, EvaluationFailure> {
     }
 }
 
+fn render_incomplete(
+    engine: &mut SpecificationEvaluator,
+    alias: Option<&str>,
+    current: super::StateFrame<'_>,
+    partial: &[Option<Value>],
+    level: usize,
+) -> Result<String, EvaluationFailure> {
+    let mut diagnostic = None;
+    if let Some(name) = alias {
+        let previous = std::mem::replace(&mut engine.runtime.level, level);
+        let result = engine.evaluate_operator(
+            name,
+            super::States {
+                current,
+                next: super::StateFrame::Partial(partial),
+            },
+        );
+        engine.runtime.level = previous;
+        match result {
+            Ok(value) => {
+                if let Some(record) = value.as_record().map_err(|error| invalid(&error))? {
+                    let names = record
+                        .names()
+                        .iter()
+                        .map(|key| key.content().to_owned())
+                        .collect::<Vec<_>>();
+                    return State {
+                        incoming: None,
+                        values: record.values().into(),
+                    }
+                    .print(&names)
+                    .map_err(|error| invalid(&error));
+                }
+            }
+            Err(error) => {
+                diagnostic = Some(Value::String(
+                    engine
+                        .table
+                        .intern(error.to_string().trim_start_matches("Error: ")),
+                ));
+            }
+        }
+    }
+    let prefix = if engine.variables().len() > 1 || diagnostic.is_some() {
+        r"/\ "
+    } else {
+        ""
+    };
+    let mut lines = Vec::new();
+    for (index, name) in engine.variables().iter().enumerate() {
+        let text = match current.lookup(index) {
+            Some(value) => value.trace_text().map_err(|error| invalid(&error))?,
+            None => "null".to_owned(),
+        };
+        lines.push(format!("{prefix}{name} = {text}"));
+    }
+    if let Some(value) = diagnostic {
+        lines.push(format!(
+            "{prefix}_ALIASEvalError = {}",
+            value.trace_text().map_err(|error| invalid(&error))?
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
 fn alias_state(
     engine: &mut SpecificationEvaluator,
     alias: &str,
@@ -1267,7 +1345,8 @@ fn alias_state(
 }
 
 #[derive(Clone, Copy)]
-enum TraceEnd {
+enum TraceEnd<'a> {
+    Incomplete(&'a [Option<Value>]),
     Safety,
     Simulation,
     Temporal(Option<usize>),
@@ -1277,7 +1356,7 @@ fn render(
     engine: &mut SpecificationEvaluator,
     configuration: &Config,
     path: &[&State],
-    end: TraceEnd,
+    end: TraceEnd<'_>,
     mode: TraceMode,
 ) -> Result<Vec<String>, EvaluationFailure> {
     let loop_start = match end {
@@ -1299,6 +1378,26 @@ fn render(
     let mut rendered = Vec::with_capacity(path.len());
     let mut prior_alias: Option<(Vec<String>, State)> = None;
     for (index, &state) in path.iter().enumerate() {
+        if let TraceEnd::Incomplete(partial) = end
+            && index + 1 == path.len()
+        {
+            let alias = configuration.alias.as_deref();
+            rendered.push(render_incomplete(
+                engine,
+                alias,
+                super::StateFrame::Full(state.values()),
+                partial,
+                index + 1,
+            )?);
+            rendered.push(render_incomplete(
+                engine,
+                alias,
+                super::StateFrame::Partial(partial),
+                partial,
+                index + 2,
+            )?);
+            break;
+        }
         let current = if let Some(name) = &configuration.alias {
             let next = path
                 .get(index + 1)

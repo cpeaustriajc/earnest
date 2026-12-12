@@ -120,6 +120,12 @@ def outcome(process):
                 for reason, location, assignments in initial
             ]
     if process.returncode == 75:
+        result["errors"].extend(re.findall(
+            r"^Error: (Successor state is not completely specified by "
+            r"(?:the next-state action|action [\w!]+ of the next-state relation)\. "
+            r"The following (?:variable is|variables are) not defined: [\w, ]+\.)$",
+            output, re.MULTILINE,
+        ))
         result["evaluation"] = sorted(set(re.findall(
             r"Attempted to check if the value:\n[^\n]+\nis in the integer interval [^\n]+", output
         )))
@@ -175,6 +181,10 @@ def regression_cases(directory):
         if config.exists():
             shutil.copyfile(config, directory / config.name)
             yield source.stem, [*flags, source.stem], None
+    for name in ("PartialSuccessor", "PartialInline", "PartialAlias", "PartialAbsent"):
+        alias = " ALIAS Display" if name in ("PartialAlias", "PartialAbsent") else ""
+        (directory / f"{name}.cfg").write_text(f"INIT Init NEXT Next{alias}\n")
+        yield name, [*flags, name], 75
     for name, options in [
         ("InitialAssertion", "INIT Bad NEXT Next"),
         ("InitialInvariantError", "INIT Init NEXT Next INVARIANT Invalid"),

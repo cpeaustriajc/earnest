@@ -14,6 +14,10 @@ pub(crate) struct EvaluationError {
 pub(crate) enum ErrorKind {
     Evaluation,
     MissingState,
+    IncompleteSuccessor {
+        action: Option<usize>,
+        multiple: bool,
+    },
     UnavailableRegister,
     Assertion,
     FailedAssert,

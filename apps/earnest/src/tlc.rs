@@ -148,6 +148,7 @@ impl Output {
                     }
                 }
                 Some(Violation::Periodic) => (2104, 10, reason.clone()),
+                Some(Violation::IncompleteSuccessor) => (2109, 75, reason.clone()),
                 Some(Violation::InvariantError) => (2111, 76, reason.clone()),
                 Some(Violation::ActionPropertyError) => (2113, 75, reason.clone()),
                 Some(Violation::Deadlock) => (2114, 11, "Deadlock reached.".to_owned()),

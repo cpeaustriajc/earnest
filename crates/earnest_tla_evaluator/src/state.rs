@@ -519,7 +519,7 @@ impl SpecificationEvaluator {
                     None,
                     &mut action_state,
                 )
-                .map_err(|error| failure_from_evaluation_error(&error))?;
+                .map_err(|error| successor_failure(&self.program, None, &error))?;
             }
         }
         Ok(())
@@ -739,27 +739,29 @@ impl SpecificationEvaluator {
                     None,
                     &mut action_state,
                 )
-                .map_err(|error| failure_from_evaluation_error(&error))?;
+                .map_err(|error| successor_failure(&self.program, Some(definition), &error))?;
             }
             DefinitionBody::BuiltIn(built_in) => {
                 run_action_built_in_root(&mut evaluator, *built_in, None, &mut action_state)
-                    .map_err(|error| failure_from_evaluation_error(&error))?;
+                    .map_err(|error| successor_failure(&self.program, Some(definition), &error))?;
             }
             DefinitionBody::ConstantValue(Value::Boolean(holds)) => {
                 if *holds {
-                    step_action(&mut evaluator, None, &mut action_state)
-                        .map_err(|error| failure_from_evaluation_error(&error))?;
+                    step_action(&mut evaluator, None, &mut action_state).map_err(|error| {
+                        successor_failure(&self.program, Some(definition), &error)
+                    })?;
                 }
             }
             DefinitionBody::OperatorTable(table) => {
                 match table
                     .apply(&[])
-                    .map_err(|error| failure_from_evaluation_error(&error))?
+                    .map_err(|error| successor_failure(&self.program, Some(definition), &error))?
                 {
                     Value::Boolean(holds) => {
                         if holds {
-                            step_action(&mut evaluator, None, &mut action_state)
-                                .map_err(|error| failure_from_evaluation_error(&error))?;
+                            step_action(&mut evaluator, None, &mut action_state).map_err(
+                                |error| successor_failure(&self.program, Some(definition), &error),
+                            )?;
                         }
                     }
                     _ => {
@@ -4145,13 +4147,23 @@ fn scoped_step_action<'program>(
                 )?;
                 Ok(ActionControl::Continue)
             }
-            [only] => Err(EvaluationError::evaluation(format!(
-                "Successor state is not completely specified by the next-state action. The following variable is not defined: {only}."
-            ))),
-            several => Err(EvaluationError::evaluation(format!(
-                "Successor state is not completely specified by the next-state action. The following variables are not defined: {}.",
-                several.join(", ")
-            ))),
+            names => {
+                state.output.incomplete(state.next)?;
+                let suffix = if names.len() == 1 {
+                    "variable is"
+                } else {
+                    "variables are"
+                };
+                let mut error = EvaluationError::evaluation(format!(
+                    "The following {suffix} not defined: {}.",
+                    names.join(", ")
+                ));
+                error.kind = ErrorKind::IncompleteSuccessor {
+                    action: None,
+                    multiple: false,
+                };
+                Err(error)
+            }
         };
     };
     match &entry.item {
@@ -4737,6 +4749,51 @@ fn evaluate_unchanged_expression<'program>(
     }
 }
 
+fn successor_failure(
+    program: &Program,
+    root: Option<usize>,
+    error: &EvaluationError,
+) -> EvaluationFailure {
+    let ErrorKind::IncompleteSuccessor { action, multiple } = error.kind else {
+        return failure_from_evaluation_error(error);
+    };
+    let source = if multiple {
+        let name = action.or(root).map_or("UnnamedAction", |index| {
+            program.definitions[index].name.as_str()
+        });
+        format!("action {name} of the next-state relation")
+    } else {
+        "the next-state action".to_owned()
+    };
+    EvaluationFailure::Tlc(vec![format!(
+        "Error: Successor state is not completely specified by {source}. {}",
+        error.message()
+    )])
+}
+
+fn identify_action(node: &Node, error: &mut EvaluationError) {
+    let ErrorKind::IncompleteSuccessor { action, multiple } = &mut error.kind else {
+        return;
+    };
+    match &node.kind {
+        NodeKind::Or(..) => *multiple = true,
+        NodeKind::DisjunctionList(items) => *multiple |= items.len() > 1,
+        NodeKind::Call {
+            callee: Callee::Definition(_),
+            ..
+        }
+        | NodeKind::Let { .. }
+        | NodeKind::Quantified {
+            junction: Junction::Disjunction,
+            ..
+        } => {}
+        _ => {
+            *action = None;
+            *multiple = false;
+        }
+    }
+}
+
 fn run_action<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
@@ -4745,7 +4802,10 @@ fn run_action<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let previous = evaluator.deferred_action();
-    let result = scoped_run_action(evaluator, node, environment, rest, state);
+    let mut result = scoped_run_action(evaluator, node, environment, rest, state);
+    if let Err(error) = &mut result {
+        identify_action(node, error);
+    }
     evaluator.restore_action(previous);
     result
 }
@@ -5220,9 +5280,17 @@ fn run_action_quantified<'program>(
         Junction::Disjunction if !universal::active(evaluator, state.next) => {
             for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
-                if run_action(evaluator, body, bound, rest.clone(), state)?
-                    == ActionControl::FoundWitness
+                let mut result = run_action(evaluator, body, bound, rest.clone(), state);
+                if let Err(error) = &mut result
+                    && let ErrorKind::IncompleteSuccessor { multiple, .. } = &mut error.kind
+                    && Evaluator::choice_count(&slots) != Some(1)
+                    && bounds
+                        .iter()
+                        .all(|bound| constant_operand(evaluator.program(), &bound.set, environment))
                 {
+                    *multiple = true;
+                }
+                if result? == ActionControl::FoundWitness {
                     return Ok(ActionControl::FoundWitness);
                 }
             }
@@ -5266,7 +5334,18 @@ fn run_action_call<'program>(
             },
             rest,
             state,
-        ),
+        )
+        .map_err(|mut error| {
+            if let ErrorKind::IncompleteSuccessor { action, multiple } = &mut error.kind {
+                if constant_arguments(evaluator.program(), context.arguments, context.caller) {
+                    action.get_or_insert(*index);
+                } else {
+                    *multiple = false;
+                    *action = Some(*index);
+                }
+            }
+            error
+        }),
         Callee::Constant(index) => {
             if let Some(target) = evaluator.program().constants[*index].override_definition {
                 run_action_definition(
@@ -5527,6 +5606,10 @@ fn run_action_operator_reference<'program>(
 }
 
 trait Candidates {
+    fn incomplete(&mut self, _values: &[Option<Value>]) -> Result<(), EvaluationError> {
+        Ok(())
+    }
+
     fn action_choice(&mut self) -> Option<crate::randomization::ActionChoice> {
         None
     }

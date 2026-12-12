@@ -617,3 +617,24 @@ fn simulation_without_a_trace_count_stops_at_the_model_exit_request() {
             .code(1);
     }
 }
+
+#[test]
+fn incomplete_successors_have_a_tool_diagnostic_and_partial_trace() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("PartialSuccessor.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/PartialSuccessor.tla"),
+    )
+    .expect("write module");
+    fs::write(module.with_extension("cfg"), "INIT Init NEXT Next").expect("write configuration");
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .arg("-tool")
+        .arg(module)
+        .assert()
+        .code(75)
+        .stdout(contains("@!@!@STARTMSG 2109:1 @!@!@"))
+        .stdout(contains("action Broken of the next-state relation"))
+        .stdout(contains("/\\ x = 3\n/\\ y = null\n/\\ z = null"))
+        .stdout(contains("4 states generated, 3 distinct states found"));
+}

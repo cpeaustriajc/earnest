@@ -17,6 +17,7 @@ struct AdmissionStream<'search, 'configuration> {
     parent: Option<usize>,
     level: usize,
     sampled: Vec<State>,
+    incomplete: Option<Vec<Option<earnest_tla_values::Value>>>,
     deferred: &'search mut DeferredActions,
     choice: Option<crate::randomization::ActionChoice>,
     stopped: Option<Result<(), EvaluationFailure>>,
@@ -84,6 +85,7 @@ impl Search<'_> {
             choice,
             stopped: None,
             sampled: Vec::new(),
+            incomplete: None,
             deferred: &mut buffers.deferred,
         };
         let result = match parent {
@@ -92,17 +94,38 @@ impl Search<'_> {
         };
         generator.runtime.collecting_actions = false;
         generator.runtime.deferred_action = None;
+        let incomplete = stream.incomplete.take();
         let result = stream.stopped.unwrap_or(result).map(|()| stream.sampled);
         std::mem::swap(generator, &mut self.evaluator);
         if let Some(history) = &mut self.evaluator.runtime.history {
             history.tip = None;
         }
         self.buffers = buffers;
+        if let Some(partial) = incomplete
+            && let Err(error) = result
+        {
+            self.report.generated += 1;
+            self.report.failure = Some(error.to_string().trim_start_matches("Error: ").to_owned());
+            self.report.evaluation_error = Some(error);
+            self.report.violation = Some(super::Violation::IncompleteSuccessor);
+            self.render_path(parent, None, super::TraceEnd::Incomplete(&partial))?;
+            return Ok(Vec::new());
+        }
         result
     }
 }
 
 impl Candidates for AdmissionStream<'_, '_> {
+    fn incomplete(
+        &mut self,
+        values: &[Option<earnest_tla_values::Value>],
+    ) -> Result<(), EvaluationError> {
+        if matches!(self.search.limits.strategy, super::Strategy::BreadthFirst) {
+            self.incomplete = Some(values.to_vec());
+        }
+        Ok(())
+    }
+
     fn action_choice(&mut self) -> Option<crate::randomization::ActionChoice> {
         self.choice.take()
     }

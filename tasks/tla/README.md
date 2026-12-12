@@ -305,6 +305,13 @@ a separate random stream for choosing a starting state, trying top-level
 disjuncts and selecting a successor of the first enabled action. Nested action
 groups and quantifiers can still change the choices.
 
+PartialSuccessor and PartialInline check exit 75 on an incomplete successor.
+The comparison checks the action name where applicable, each missing variable,
+the parent trace, the partial assignment and the generated, distinct and
+queued counts. A missing assignment appears as `null` in the trace. It never
+enters the visited set. PartialAlias and PartialAbsent check an alias that
+reads an assigned or missing primed variable respectively.
+
 SimBranches and SimQuantifiedBranches define two choices for each of two
 constant arguments. A seed of 1 selects one branch per step. At depth three
 over two traces the initial state and six successors give a generated count

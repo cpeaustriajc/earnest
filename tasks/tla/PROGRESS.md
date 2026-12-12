@@ -981,6 +981,24 @@ tree with 28 levels of doubled calls reached the explicit group limit
 in 0.11 seconds with 22.3 MiB peak RSS on the debug build. This is a
 resource refusal, excluded from the success counts.
 
+## Specification actions at `949a6b89`
+
+SpecBranches checks the five distinct descriptors from two disjuncts
+at each of two constant bindings and one state-dependent call. Forwarding
+a repeated binding adds no duplicate member. The simulated action must
+belong to the same set. Review found a false violation when parentheses
+around a named action changed only the dynamic source span. Java and
+Earnest now use the inner expression. Constant keys other than "spec"
+skip descriptor expansion. Unknown register keys still allow it.
+
+The release matched 87/87 selected cases and 120/121 local cases.
+Restrict remained the reference refusal. The reruns repeated the exact
+cycle, DiffTrace, seeded, CLI, collision, safety, three-state and symmetry
+results at `2f703cfd`. Focused Rust tests passed 240/240 and the CLI passed
+19/19. Focused Clippy, the docs build and `just check` passed. Five-run
+medians in seconds including startup were 0.7620 Java and 0.0020 native
+for Count, 0.7745 and 0.0021 for Fair and 1.3528 and 0.8854 for Ring.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
