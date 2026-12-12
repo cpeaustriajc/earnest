@@ -299,7 +299,10 @@ fn requires_extension(
     if parts.temporal.is_empty() {
         return Ok(false);
     }
-    if !configuration.constraints.is_empty() || !configuration.action_constraints.is_empty() {
+    if !parts.guards.is_empty()
+        || !configuration.constraints.is_empty()
+        || !configuration.action_constraints.is_empty()
+    {
         return Ok(true);
     }
     let Some((next, scope)) = parts.next_action else {
@@ -308,14 +311,32 @@ fn requires_extension(
     let Some((target, [])) = super::theorems::reference(next) else {
         return Ok(true);
     };
-    if scope.substitutions.is_some() {
-        return Ok(true);
+    if let Some(frame) = &scope.substitutions {
+        let mut variables = std::collections::HashSet::new();
+        for (parameter, binding) in &frame.entries {
+            if engine.program.parameters[*parameter].variable {
+                let Binding::Lazy(argument) = binding else {
+                    return Ok(true);
+                };
+                let NodeKind::Variable(index) = argument.node.kind else {
+                    return Ok(true);
+                };
+                if !variables.insert(index) {
+                    return Ok(true);
+                }
+            }
+        }
     }
     for (node, environment) in parts.temporal {
         let NodeKind::Fairness { action, .. } = &node.kind else {
             return Ok(true);
         };
-        if environment.substitutions.is_some()
+        let same_scope = match (&scope.substitutions, &environment.substitutions) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+            _ => false,
+        };
+        if !same_scope
             || !matches!(super::theorems::reference(action), Some((index, [])) if index == target)
         {
             return Ok(true);

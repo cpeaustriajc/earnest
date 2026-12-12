@@ -2300,3 +2300,61 @@ Dual == CASE Once -> []~Goal [] OTHER -> <>Goal
         }
     }
 }
+
+#[test]
+fn boxed_state_guards_restrict_both_ends_of_every_generated_step() {
+    let source = include_str!("../../../tasks/tla/divergences/StateGuard.tla");
+    let configuration = include_str!("../../../tasks/tla/divergences/StateGuard.cfg");
+    let report = run(source, configuration, LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (6, 2));
+    let failure = run(source, "SPECIFICATION Spec PROPERTY Reaches", LIMITS);
+    assert_eq!(failure.trace, ["x = 0"]);
+    assert_eq!(failure.loop_start, Some(0));
+    let negated = source.replace("Bound(2)", "~<>(x>=2)");
+    assert_eq!(
+        run(&negated, "SPECIFICATION Spec PROPERTY Stable", LIMITS).failure,
+        None
+    );
+}
+
+#[test]
+fn a_state_guard_can_disable_a_fair_extension_of_a_finite_prefix() {
+    let source = r"---- MODULE RestrictFair ----
+VARIABLE x
+Init == x \in {0,1}
+Next == x'=2
+Spec == Init /\ [][Next]_x /\ [](x # 2) /\ WF_x(Next)
+Never == [](x=3)
+====";
+    let report = run(
+        source,
+        "SPECIFICATION Spec PROPERTY Never CHECK_DEADLOCK FALSE",
+        LIMITS,
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (2, 2));
+}
+
+#[test]
+fn fairness_over_the_same_instantiated_action_preserves_the_first_safety_violation() {
+    let inner = r"---- MODULE Moving ----
+VARIABLE x
+Next == x'=1
+Spec == x=0 /\ [][Next]_x /\ WF_x(Next)
+Safe == [](x=0)
+====";
+    let source = r"---- MODULE Imported ----
+VARIABLE y
+INSTANCE Moving WITH x <- y
+====";
+    let model = read(source, &|name| (name == "Moving").then(|| inner.to_owned())).unwrap();
+    let configuration = parse_config("SPECIFICATION Spec PROPERTY Safe").unwrap();
+    let report = check(&model, &configuration, LIMITS).unwrap();
+    assert_eq!((report.generated, report.distinct), (2, 2));
+    assert_eq!(report.trace, ["y = 0", "y = 1"]);
+    assert!(matches!(
+        report.violation,
+        Some(earnest_tla_evaluator::Violation::Invariant(_))
+    ));
+}

@@ -254,15 +254,6 @@ impl SpecificationEvaluator {
             return Ok(Vec::new());
         };
         let parts = extract_specification_parts(&self.program, specification_definition)?;
-        for (node, environment) in parts.temporal {
-            if let NodeKind::Always(inner) = &node.kind
-                && !contains_temporal_split(&self.program, inner, &environment, 0)
-            {
-                return Err(EvaluationFailure::Unsupported(Unsupported {
-                    message: "TLC cannot handle the temporal formula in SPECIFICATION".to_owned(),
-                }));
-            }
-        }
         let Some(subscript) = parts.subscript else {
             return Ok(Vec::new());
         };
@@ -345,6 +336,7 @@ impl SpecificationEvaluator {
                     &mut self.definition_values,
                     &mut self.runtime,
                 );
+                evaluator.state_guards = parts.guards;
                 let mut initial_state = InitialState {
                     partial: &mut partial,
                     output,
@@ -418,6 +410,7 @@ impl SpecificationEvaluator {
                     &mut self.definition_values,
                     &mut self.runtime,
                 );
+                evaluator.state_guards = parts.guards;
                 let mut action_state = ActionState {
                     current,
                     next,
@@ -910,6 +903,7 @@ fn resolve_configuration_definition(program: &Program, name: &str) -> Option<usi
 }
 
 struct SpecificationParts<'program> {
+    guards: Vec<(&'program Node, Environment<'program>)>,
     temporal: Vec<(&'program Node, Environment<'program>)>,
     initial_predicates: Vec<(&'program Node, Environment<'program>)>,
     next_action: Option<(&'program Node, Environment<'program>)>,
@@ -944,6 +938,7 @@ fn extract_specification_parts(
     specification_definition: usize,
 ) -> Result<SpecificationParts<'_>, EvaluationFailure> {
     let mut parts = SpecificationParts {
+        guards: Vec::new(),
         temporal: Vec::new(),
         initial_predicates: Vec::new(),
         next_action: None,
@@ -1004,6 +999,8 @@ fn split_specification_node<'program>(
                 }
                 parts.next_action = Some((action, action_environment));
                 parts.subscript = Some(subscript);
+            } else if !contains_temporal_split(program, inner, &environment, 0) {
+                parts.guards.push((inner, environment));
             } else {
                 parts.temporal.push((node, environment));
             }
@@ -1011,7 +1008,11 @@ fn split_specification_node<'program>(
         NodeKind::Fairness { .. } | NodeKind::Eventually(_) | NodeKind::LeadsTo(..) => {
             parts.temporal.push((node, environment));
         }
-        NodeKind::Quantified { .. }
+        NodeKind::Call {
+            callee: Callee::BuiltIn(BuiltIn::Not | BuiltIn::Equivalent),
+            ..
+        }
+        | NodeKind::Quantified { .. }
         | NodeKind::If { .. }
         | NodeKind::Case { .. }
         | NodeKind::Or(..)
@@ -2992,6 +2993,27 @@ fn evaluate_predicate<'program>(
     }
 }
 
+fn satisfies_guards(
+    evaluator: &mut Evaluator<'_, '_>,
+    values: &[Value],
+    relation: RelationKind,
+) -> Result<bool, EvaluationError> {
+    for index in 0..evaluator.state_guards.len() {
+        let (node, environment) = evaluator.state_guards[index].clone();
+        if evaluate_predicate(
+            evaluator,
+            node,
+            &environment,
+            States::full_current(values),
+            relation,
+        )? == ActionControl::Continue
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn emit_initial(
     evaluator: &mut Evaluator<'_, '_>,
     state: &mut InitialState<'_, '_>,
@@ -3005,6 +3027,9 @@ fn emit_initial(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if !satisfies_guards(evaluator, &values, RelationKind::Initial)? {
+        return Ok(());
+    }
     state.output.emit(
         evaluator,
         State {
@@ -3998,6 +4023,9 @@ fn step_action<'program>(
         }
         return match missing.as_slice() {
             [] => {
+                if !satisfies_guards(evaluator, &values, RelationKind::Next)? {
+                    return Ok(ActionControl::Continue);
+                }
                 state.output.emit(
                     evaluator,
                     State {
