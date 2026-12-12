@@ -278,6 +278,18 @@ evaluating the initial predicate and exits 75. In the
 [IndexedNext](regressions/IndexedNext.tla) control, replacing `Start[0]`
 with its body makes both engines produce the same counterexample.
 
+### Decide a filter without listing its domain
+
+[EmptyFilter](divergences/EmptyFilter.tla) uses `{n \in Nat : FALSE}`.
+Membership requires both `n \in Nat` and `FALSE`, so no element qualifies.
+The set has cardinality zero, its union with a singleton has cardinality one,
+and the union of a family containing only this set is empty. The model checks
+these consequences and reaches one stuttering state. Java TLC 1.8.0 reports
+an error evaluating `IsFiniteSet` because the domain is infinite. Its upstream
+ValueSemanticsAssume checks for that diagnostic with `AssertError`. This row
+remains a difference. The Rust test also replaces `FALSE` with `TRUE` to
+check the infinite case.
+
 ### Check fingerprint collisions independently
 
 ```sh

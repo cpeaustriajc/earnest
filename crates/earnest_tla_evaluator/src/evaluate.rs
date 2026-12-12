@@ -2808,6 +2808,22 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let set = self.evaluate(&bound.set, environment, states)?;
+        if !bound.tuple
+            && matches!(
+                set,
+                Value::Infinite(_) | Value::Sequences(_) | Value::Interval(_) | Value::Set(_)
+            )
+            && let NodeKind::Call {
+                callee: Callee::BuiltIn(predicate),
+                ..
+            } = &body.kind
+        {
+            match predicate {
+                BuiltIn::False => return Ok(Value::Set(Rc::new(SetValue::new(Vec::new())))),
+                BuiltIn::True => return Ok(set),
+                _ => {}
+            }
+        }
         if !set.is_enumerable() {
             return Err(EvaluationError::evaluation(format!(
                 "Attempted to enumerate {{ x \\in S : p(x) }} when S:\n{}\nis not enumerable",

@@ -1442,3 +1442,14 @@ Next == F[0]
         "{failure}"
     );
 }
+
+#[test]
+fn constant_predicates_do_not_require_infinite_enumeration() {
+    let module = include_str!("../../../tasks/tla/divergences/EmptyFilter.tla");
+    let configuration = include_str!("../../../tasks/tla/divergences/EmptyFilter.cfg");
+    let report = run(module, configuration, LIMITS);
+    assert!(report.failure.is_none());
+    assert_eq!((report.generated, report.distinct), (2, 1));
+    let nonempty = module.replace("FALSE", "TRUE");
+    assert!(run(&nonempty, configuration, LIMITS).failure.is_some());
+}
