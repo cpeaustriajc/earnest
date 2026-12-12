@@ -25,7 +25,7 @@ impl Graph {
     pub(super) fn new(
         started: Instant,
         limit: Option<std::time::Duration>,
-        parents: &[Option<usize>],
+        parents: &[super::super::Parent],
         remaining: &[usize],
         memory: crate::memory::MemoryLimit,
     ) -> Self {
@@ -38,7 +38,7 @@ impl Graph {
             if graph.expired() {
                 break;
             }
-            if parent.is_none() {
+            if parent.index().is_none() {
                 graph.insert(
                     index,
                     remaining.to_vec(),

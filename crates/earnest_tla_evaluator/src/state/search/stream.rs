@@ -2,6 +2,12 @@ use super::{EvaluationFailure, Evaluator, Search, SpecificationEvaluator, State}
 use crate::error::EvaluationError;
 use crate::state::Candidates;
 
+#[derive(Default)]
+pub(super) struct Buffers {
+    current: Vec<earnest_tla_values::Value>,
+    next: Vec<Option<earnest_tla_values::Value>>,
+}
+
 struct AdmissionStream<'search, 'configuration> {
     search: &'search mut Search<'configuration>,
     parent: Option<usize>,
@@ -19,7 +25,15 @@ impl Search<'_> {
         level: usize,
         choice: Option<crate::randomization::ActionChoice>,
     ) -> Result<Vec<State>, EvaluationFailure> {
-        let current = parent.map(|index| self.states[index].clone());
+        let mut buffers = std::mem::take(&mut self.buffers);
+        if let Some(index) = parent {
+            buffers.current.clear();
+            buffers
+                .current
+                .extend_from_slice(self.states[index].values());
+            buffers.next.clear();
+            buffers.next.resize(buffers.current.len(), None);
+        }
         std::mem::swap(generator, &mut self.evaluator);
         let mut stream = AdmissionStream {
             search: self,
@@ -29,12 +43,13 @@ impl Search<'_> {
             stopped: None,
             sampled: Vec::new(),
         };
-        let result = match current {
+        let result = match parent {
             None => generator.generate_initial(&mut stream),
-            Some(state) => generator.generate_next(&state, &mut stream),
+            Some(_) => generator.generate_next(&buffers.current, &mut buffers.next, &mut stream),
         };
         let result = stream.stopped.unwrap_or(result).map(|()| stream.sampled);
         std::mem::swap(generator, &mut self.evaluator);
+        self.buffers = buffers;
         result
     }
 }

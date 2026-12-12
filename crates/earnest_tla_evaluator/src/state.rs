@@ -34,7 +34,7 @@ struct IncomingAction {
 #[derive(Clone, Debug)]
 pub struct State {
     incoming: Option<Rc<IncomingAction>>,
-    values: Vec<Value>,
+    values: Box<[Value]>,
 }
 
 impl State {
@@ -64,7 +64,7 @@ impl State {
         Ok(fingerprint)
     }
 
-    /// Formats each variable assignment as TLC formats a state, using [`Value::print_pretty`].
+    /// Formats each variable assignment as TLC formats a state, using [`Value::trace_text`].
     ///
     /// Gives an empty string for zero variables, `name = value` for one variable, and
     /// `/\ name = value` lines for two or more.
@@ -368,17 +368,18 @@ impl SpecificationEvaluator {
     /// in TLC, or [`EvaluationFailure::Unsupported`] when an unsupported TLA+ feature is reached.
     pub fn next_states(&mut self, state: &State) -> Result<Vec<State>, EvaluationFailure> {
         let mut output = Vec::new();
-        self.generate_next(state, &mut output)?;
+        let mut next = vec![None; self.program.variables.len()];
+        self.generate_next(state.values(), &mut next, &mut output)?;
         Ok(output)
     }
 
     fn generate_next(
         &mut self,
-        state: &State,
+        values: &[Value],
+        next: &mut [Option<Value>],
         output: &mut dyn Candidates,
     ) -> Result<(), EvaluationFailure> {
-        let mut next = vec![None; self.program.variables.len()];
-        let current = StateFrame::Full(state.values());
+        let current = StateFrame::Full(values);
         match &self.source {
             SpecificationSource::Assumptions => return Ok(()),
             SpecificationSource::Explicit {
@@ -395,7 +396,7 @@ impl SpecificationEvaluator {
                 ..
             } => {
                 let definition = *next_definition;
-                self.explicit_next_states(definition, current, &mut next, output)?;
+                self.explicit_next_states(definition, current, next, output)?;
             }
             SpecificationSource::Formula {
                 specification_definition,
@@ -416,7 +417,7 @@ impl SpecificationEvaluator {
                 );
                 let mut action_state = ActionState {
                     current,
-                    next: &mut next,
+                    next,
                     scope: &[],
                     mode: ActionMode::Next(self.successor_policy),
                     incoming: None,
@@ -2994,7 +2995,7 @@ fn step_initial<'program>(
         return state.output.emit(
             evaluator,
             State {
-                values,
+                values: values.into_boxed_slice(),
                 incoming: None,
             },
         );
@@ -3043,7 +3044,7 @@ fn step_initial<'program>(
         return state.output.emit(
             evaluator,
             State {
-                values,
+                values: values.into_boxed_slice(),
                 incoming: None,
             },
         );
@@ -3961,7 +3962,7 @@ fn step_action<'program>(
                 state.output.emit(
                     evaluator,
                     State {
-                        values,
+                        values: values.into_boxed_slice(),
                         incoming: state.incoming.clone(),
                     },
                 )?;

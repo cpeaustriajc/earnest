@@ -127,7 +127,7 @@ pub(super) fn representative(
                 Ordering::Equal => {}
                 Ordering::Less => {
                     least = State {
-                        values: candidate,
+                        values: candidate.into_boxed_slice(),
                         incoming: None,
                     };
                     break;

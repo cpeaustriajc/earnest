@@ -154,6 +154,19 @@ impl std::fmt::Debug for InvariantPolicy<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Parent(Option<std::num::NonZeroUsize>);
+
+impl Parent {
+    fn new(index: Option<usize>) -> Self {
+        Self(index.and_then(|position| std::num::NonZeroUsize::new(position + 1)))
+    }
+
+    fn index(self) -> Option<usize> {
+        self.0.map(|position| position.get() - 1)
+    }
+}
+
 struct Search<'configuration> {
     invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
@@ -167,8 +180,9 @@ struct Search<'configuration> {
     reduced: Option<Visited>,
     projections: Vec<State>,
     states: Vec<State>,
+    buffers: stream::Buffers,
     possibilities: Vec<statistics::Possibility>,
-    parents: Vec<Option<usize>>,
+    parents: Vec<Parent>,
     levels: Vec<usize>,
     edges: Vec<Vec<usize>>,
     other_actions: HashMap<(usize, usize), std::rc::Rc<super::IncomingAction>>,
@@ -309,6 +323,7 @@ pub fn check_with_options(
         reduced: full_graph.then(Visited::default),
         projections: Vec::new(),
         states: Vec::new(),
+        buffers: stream::Buffers::default(),
         possibilities: statistics::possibilities(specification, configuration)?,
         parents: Vec::new(),
         levels: Vec::new(),
@@ -588,7 +603,7 @@ impl Search<'_> {
                     continue;
                 }
                 shortest.insert(current, depth);
-                self.parents[current] = parent;
+                self.parents[current] = Parent::new(parent);
                 self.edges[current].clear();
                 self.expand(generator, current, depth + 1)?;
                 for &child in self.edges[current].iter().rev() {
@@ -719,7 +734,7 @@ impl Search<'_> {
         let mut path = Vec::new();
         while let Some(current) = index {
             path.push(&self.states[current]);
-            index = self.parents[current];
+            index = self.parents[current].index();
         }
         path.reverse();
         path.extend(last);
@@ -751,7 +766,7 @@ impl Search<'_> {
         let projection = if let Some(view) = &self.configuration.view {
             State {
                 incoming: None,
-                values: vec![self.evaluator.evaluate_in_state(view, &representative)?],
+                values: Box::new([self.evaluator.evaluate_in_state(view, &representative)?]),
             }
         } else {
             representative
@@ -823,7 +838,7 @@ impl Search<'_> {
                         }
                         if let Some(source) = parent
                             && !self.configuration.properties.is_empty()
-                            && self.parents[existing] != parent
+                            && self.parents[existing].index() != parent
                             && let Some(action) = state.incoming
                         {
                             self.other_actions
@@ -861,7 +876,7 @@ impl Search<'_> {
                     }
                 }
                 self.states.push(state);
-                self.parents.push(parent);
+                self.parents.push(Parent::new(parent));
                 if !self.configuration.properties.is_empty() {
                     self.levels.push(self.evaluator.runtime.level);
                 }
@@ -1077,10 +1092,14 @@ fn render(
                         let message = error.to_string();
                         let mut names = engine.variables().to_vec();
                         names.push("_ALIASEvalError".to_owned());
-                        let mut fallback = (*state).clone();
-                        fallback.values.push(Value::String(
+                        let mut values = state.values().to_vec();
+                        values.push(Value::String(
                             engine.table.intern(message.trim_start_matches("Error: ")),
                         ));
+                        let fallback = State {
+                            incoming: None,
+                            values: values.into_boxed_slice(),
+                        };
                         return fallback.print(&names).map_err(|error| invalid(&error));
                     }
                 };
@@ -1092,7 +1111,7 @@ fn render(
                         .collect::<Vec<_>>();
                     return State {
                         incoming: None,
-                        values: record.values().to_vec(),
+                        values: record.values().into(),
                     }
                     .print(&names)
                     .map_err(|error| invalid(&error));

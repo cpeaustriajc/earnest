@@ -85,7 +85,7 @@ struct TemporalGraph<'search> {
     source: &'search SpecificationSource,
     started: std::time::Instant,
     time_limit: Option<std::time::Duration>,
-    parents: &'search [Option<usize>],
+    parents: &'search [super::Parent],
     levels: &'search [usize],
     edges: &'search [Vec<usize>],
     states: &'search [State],
@@ -162,7 +162,7 @@ impl Search<'_> {
                         let target = *path
                             .get(index + 1)
                             .or_else(|| start.map(|first| &path[first]))?;
-                        if self.parents[target] == Some(source) {
+                        if self.parents[target].index() == Some(source) {
                             self.states[target].incoming.as_deref()
                         } else {
                             self.other_actions
