@@ -75,7 +75,7 @@ impl Output {
         }
     }
 
-    fn report(&self, report: &Report) -> u8 {
+    fn report(&self, report: &Report, strategy: Strategy) -> u8 {
         for line in &report.printed {
             drop(writeln!(io::stdout().lock(), "{line}"));
         }
@@ -101,11 +101,13 @@ impl Output {
             self.trace(report);
             exit
         } else {
-            self.message(
-                2193,
-                0,
-                "Model checking completed. No error has been found.",
-            );
+            if matches!(strategy, Strategy::BreadthFirst) {
+                self.message(
+                    2193,
+                    0,
+                    "Model checking completed. No error has been found.",
+                );
+            }
             0
         };
         for name in &report.failed_postconditions {
@@ -114,7 +116,18 @@ impl Output {
         for message in &report.postcondition_errors {
             self.message(2405, 1, message);
         }
-        if !matches!(report.violation, Some(Violation::Invariant(_))) || report.trace.len() != 1 {
+        if let Strategy::Simulate { seed, .. } = strategy {
+            self.message(
+                2210,
+                0,
+                &format!(
+                    "The number of states generated: {}\nSimulation using seed {seed} and aril 0",
+                    report.generated
+                ),
+            );
+        } else if !matches!(report.violation, Some(Violation::Invariant(_)))
+            || report.trace.len() != 1
+        {
             self.statistics(report);
         }
         exit
@@ -152,11 +165,47 @@ fn source(path: &Path, status: u8) -> Result<String, (u8, String)> {
     fs::read_to_string(path).map_err(|error| (status, format!("{}: {error}", path.display())))
 }
 
-fn execute(arguments: &[String], output: &Output) -> Result<Report, (u8, String)> {
+fn load_model(
+    module: &Path,
+    configuration: Option<PathBuf>,
+) -> Result<
+    (
+        earnest_tla_syntax::Specification,
+        earnest_tla_syntax::Config,
+    ),
+    (u8, String),
+> {
+    let directory = module.parent().unwrap_or_else(|| Path::new("."));
+    let configuration = configuration.map_or_else(
+        || module.with_extension("cfg"),
+        |path| {
+            if path.exists() {
+                path
+            } else {
+                directory.join(path)
+            }
+        },
+    );
+    let libraries = std::env::var_os("TLA_LIBRARY").unwrap_or_default();
+    let specification = read(&source(module, 150)?, &|name| {
+        std::iter::once(directory.to_owned())
+            .chain(std::env::split_paths(&libraries))
+            .find_map(|folder| fs::read_to_string(folder.join(format!("{name}.tla"))).ok())
+    })
+    .map_err(|error| (150, error.to_string()))?;
+    let configuration =
+        parse_config(&source(&configuration, 151)?).map_err(|error| (151, error.to_string()))?;
+    Ok((specification, configuration))
+}
+
+fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), (u8, String)> {
     let mut arguments = arguments.iter();
     let mut module = None;
     let mut configuration = None;
     let mut deadlock = None;
+    let mut simulate = false;
+    let mut depth = None;
+    let mut seed = None;
     let notify = |report: &Report| {
         if let Some(Violation::Invariant(name)) = &report.violation {
             output.invariant(name, report);
@@ -170,6 +219,26 @@ fn execute(arguments: &[String], output: &Output) -> Result<Report, (u8, String)
                 .ok_or_else(|| (1, format!("Missing value for {argument}")))
         };
         match argument.as_str() {
+            "-simulate" => {
+                if value()? != "num=1" {
+                    return Err((1, "Native TLC supports -simulate num=1".to_owned()));
+                }
+                simulate = true;
+            }
+            "-depth" => {
+                depth = Some(
+                    value()?
+                        .parse::<usize>()
+                        .map_err(|_| (1, "Invalid simulation depth".to_owned()))?,
+                );
+            }
+            "-seed" => {
+                seed = Some(
+                    value()?
+                        .parse::<u64>()
+                        .map_err(|_| (1, "Invalid simulation seed".to_owned()))?,
+                );
+            }
             "-config" => configuration = Some(extension(value()?, ".cfg")),
             "-continue" => policy = InvariantPolicy::Continue(&notify),
             "-metadir" => {
@@ -189,39 +258,31 @@ fn execute(arguments: &[String], output: &Output) -> Result<Report, (u8, String)
             _ => return Err((1, "Expected one module".to_owned())),
         }
     }
+    let strategy = if simulate {
+        Strategy::Simulate {
+            depth: depth.unwrap_or(100),
+            seed: seed.unwrap_or_default(),
+        }
+    } else if depth.is_some() || seed.is_some() {
+        return Err((1, "Use -simulate num=1 with -depth or -seed".to_owned()));
+    } else {
+        Strategy::BreadthFirst
+    };
     let module =
         module.ok_or_else(|| (1, "Missing module. Use tlc -help for usage.".to_owned()))?;
-    let directory = module.parent().unwrap_or_else(|| Path::new("."));
-    let configuration = configuration.map_or_else(
-        || module.with_extension("cfg"),
-        |path| {
-            if path.exists() {
-                path
-            } else {
-                directory.join(path)
-            }
-        },
-    );
-    let libraries = std::env::var_os("TLA_LIBRARY").unwrap_or_default();
-    let specification = read(&source(&module, 150)?, &|name| {
-        std::iter::once(directory.to_owned())
-            .chain(std::env::split_paths(&libraries))
-            .find_map(|folder| fs::read_to_string(folder.join(format!("{name}.tla"))).ok())
-    })
-    .map_err(|error| (150, error.to_string()))?;
-    let mut configuration =
-        parse_config(&source(&configuration, 151)?).map_err(|error| (151, error.to_string()))?;
+    let (specification, mut configuration) = load_model(&module, configuration)?;
     configuration.check_deadlock = deadlock.or(configuration.check_deadlock);
     check_with_progress(
         &specification,
         &configuration,
         policy,
         Limits {
-            strategy: Strategy::BreadthFirst,
+            strategy,
             max_states: usize::MAX,
             time_limit: None,
         },
     )
+    .map(|report| (report, strategy))
     .map_err(|error| {
         let status = match error {
             EvaluationFailure::Configuration(_) => 151,
@@ -243,18 +304,18 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-simulate num=1 [-depth n] [-seed n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");
     let status = match execute(arguments, &output) {
-        Ok(report) => {
+        Ok((report, strategy)) => {
             if !arguments.iter().any(|argument| argument == "-nowarning") {
                 for warning in &report.warnings {
                     output.message(2140, 3, warning);
                 }
             }
-            output.report(&report)
+            output.report(&report, strategy)
         }
         Err((status, message)) => {
             output.message(

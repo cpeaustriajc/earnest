@@ -47,9 +47,11 @@ def outcome(process):
     output = process.stdout
     result = {"exit": process.returncode}
     for field, pattern in {
+        "simulation": r"^The number of states generated: (\d+)",
+        "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
         "prints": r'^"ARG-EVALUATED"',
@@ -94,6 +96,29 @@ Safe == x \in {literal(members(allowed))}
         yield name, ["-deadlock", "-workers", "1", "-noGenerateSpecTE", name], status
 
 
+def regression_cases(directory):
+    root = Path(__file__).resolve().parent
+    flags = ["-workers", "1", "-noGenerateSpecTE"]
+    for source in sorted((root / "regressions").glob("*.tla")):
+        shutil.copyfile(source, directory / source.name)
+        config = source.with_suffix(".cfg")
+        if config.exists():
+            shutil.copyfile(config, directory / config.name)
+            yield source.stem, [*flags, source.stem], None
+    for kind in ("ACTION_CONSTRAINT", "CONSTRAINT", "INVARIANT"):
+        for predicate in ("Typo", "Arg"):
+            name = f"{kind}_{predicate}"
+            config = directory / f"{name}.cfg"
+            config.write_text(f"INIT Init NEXT Next CHECK_DEADLOCK FALSE {kind} {predicate}\n")
+            yield name, [*flags, "-config", config.name, "Predicates"], 151
+    for source in (root / "models").glob("Count.*"):
+        shutil.copyfile(source, directory / source.name)
+    for depth, status in [(2, 0), (3, 12)]:
+        yield f"CountSimulation{depth}", [
+            *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
+        ], status
+
+
 def compare(name, flags, commands, directory, options, status):
     durations = {checker: [] for checker in commands}
     for trial in range(options.runs):
@@ -113,8 +138,8 @@ def compare(name, flags, commands, directory, options, status):
             if value != actual[key]
         }
         if status is not None and expected["exit"] != status:
-            differences["expected safety verdict"] = (status, expected["exit"])
-        if differences or not (expected["success"] or expected["errors"] or expected.get("evaluation")):
+            differences["expected exit status"] = (status, expected["exit"])
+        if differences or not (expected["success"] or expected["simulation"] or expected["errors"] or expected.get("evaluation")):
             print(name, differences or "unclassified reference result", flush=True)
             return False
     medians = " ".join(
@@ -134,10 +159,11 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", choices=CASES)
     selection.add_argument("--module", action="append")
+    selection.add_argument("--regressions", action="store_true")
     selection.add_argument("--two-state", action="store_true")
     options = parser.parse_args()
-    if not options.two_state and not options.models:
-        parser.error("--models is required unless --two-state is specified")
+    if not (options.two_state or options.regressions or options.models):
+        parser.error("--models is required unless --two-state or --regressions is specified")
     if options.runs < 1:
         parser.error("--runs must be positive")
     cases = options.module or options.case or CASES
@@ -145,7 +171,9 @@ def main():
     native = [str(options.binary.resolve())]
     matched = 0
     with tempfile.TemporaryDirectory() as directory:
-        if options.two_state:
+        if options.regressions:
+            checks = list(regression_cases(Path(directory)))
+        elif options.two_state:
             checks = list(two_state_cases(Path(directory)))
         else:
             for pattern in ("*.tla", "*.cfg"):
