@@ -102,11 +102,10 @@ impl<'program> Evaluator<'program, '_> {
         states: States<'_>,
     ) -> Option<Evaluated> {
         let (source, scope) = match record.kind {
-            NodeKind::Local(depth) => match &super::frame(environment, depth).ok()?.binding {
-                Binding::Operator(closure) => (closure.body, &closure.environment),
-                Binding::Lazy(lazy) => (lazy.node, &lazy.environment),
-                _ => return None,
-            },
+            NodeKind::Local(depth) => super::frame(environment, depth)
+                .ok()?
+                .binding
+                .direct_expression()?,
             _ => (record, environment),
         };
         let NodeKind::Record(fields) = &source.kind else {

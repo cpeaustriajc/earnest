@@ -1381,3 +1381,38 @@ fn indexed_initial_and_next_relations_bind_their_selected_arguments() {
     );
     assert_eq!(other.trace, ["x = 1"]);
 }
+
+#[test]
+fn local_recursion_captures_the_outer_argument_and_action() {
+    let module = r"---- MODULE Recurse ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Advance(target) ==
+  LET RECURSIVE Step(_)
+      Step(i) == IF i = 0 THEN x' = target ELSE Step(i - 1)
+  IN Step(3)
+Next == Advance((x + 1) % 4)
+====";
+    let report = run(module, "INIT Init NEXT Next", LIMITS);
+    assert_eq!(report.distinct, 4);
+    let unbounded = module.replace("Step(i - 1)", "Step(i + 1)");
+    let specification = read(&unbounded, &|_| None).unwrap();
+    let configuration = parse_config("INIT Init NEXT Next").unwrap();
+    let failure = check(&specification, &configuration, LIMITS).unwrap_err();
+    assert!(failure.to_string().contains("Recursive LET"), "{failure}");
+}
+
+#[test]
+fn temporal_classification_stops_at_recursive_local_calls() {
+    let module = r"---- MODULE LocalProperty ----
+VARIABLE x
+Init == x = 0
+Next == x' = 1
+P == [](LET RECURSIVE F(_)
+            F(n) == IF n = 0 THEN x = 0 ELSE F(0) /\ F(0)
+        IN F(0))
+====";
+    let report = run(module, "INIT Init NEXT Next PROPERTY P", LIMITS);
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+}

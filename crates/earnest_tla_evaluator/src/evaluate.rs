@@ -140,9 +140,56 @@ pub(crate) struct Lazy<'program> {
 
 /// A LAMBDA, or an operator a LET defines, with the names bound where it was written.
 pub(crate) struct Closure<'program> {
+    recursive: Option<(&'program [Node], usize)>,
     constant: Option<Rc<OnceCell<Value>>>,
     pub(crate) body: &'program Node,
     pub(crate) environment: Environment<'program>,
+}
+
+impl<'program> Binding<'program> {
+    fn direct_expression(&self) -> Option<(&'program Node, &Environment<'program>)> {
+        match self {
+            Self::Lazy(lazy) => Some((lazy.node, &lazy.environment)),
+            Self::Operator(closure) if closure.recursive.is_none() => {
+                Some((closure.body, &closure.environment))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'program> Closure<'program> {
+    pub(crate) fn scope(&self) -> Result<Environment<'program>, EvaluationError> {
+        let Some((group, depth)) = self.recursive else {
+            return Ok(self.environment.clone());
+        };
+        if depth >= crate::state::EXPANSION_LIMIT {
+            return Err(EvaluationError::unsupported(
+                "Recursive LET expansion limit exceeded".to_owned(),
+            ));
+        }
+        Ok(Self::group_scope(&self.environment, group, depth + 1))
+    }
+
+    fn group_scope(
+        parent: &Environment<'program>,
+        group: &'program [Node],
+        depth: usize,
+    ) -> Environment<'program> {
+        let mut scope = parent.clone();
+        for body in group {
+            scope = bind(
+                &scope,
+                Binding::Operator(Rc::new(Self {
+                    constant: None,
+                    body,
+                    environment: parent.clone(),
+                    recursive: Some((group, depth)),
+                })),
+            );
+        }
+        scope
+    }
 }
 
 pub(crate) fn bind<'program>(
@@ -1098,7 +1145,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 if let Some(value) = closure.constant.as_ref().and_then(|cache| cache.get()) {
                     return Ok(value.clone());
                 }
-                let value = self.evaluate(closure.body, &closure.environment, states)?;
+                let value = self.evaluate(closure.body, &closure.scope()?, states)?;
                 if let Some(cache) = &closure.constant {
                     let _ = cache.set(value.clone());
                 }
@@ -1342,8 +1389,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
         match binding {
             Binding::Operator(closure) => {
-                let bound =
-                    Self::bind_arguments(arguments, caller_environment, &closure.environment)?;
+                let bound = Self::bind_arguments(arguments, caller_environment, &closure.scope()?)?;
                 self.evaluate(closure.body, &bound, states)
             }
             Binding::Definition {
@@ -1951,7 +1997,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     ) -> Evaluated {
         match binding {
             Binding::Operator(closure) => {
-                let mut bound = closure.environment.clone();
+                let mut bound = closure.scope()?;
                 for value in values {
                     bound = bind(&bound, Binding::Value(value.clone()));
                 }
@@ -2262,6 +2308,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 frame(caller, *depth)?.binding.clone()
             }
             OperatorReference::Lambda(body) => Binding::Operator(Rc::new(Closure {
+                recursive: None,
                 constant: None,
                 body,
                 environment: caller.clone(),
@@ -2529,7 +2576,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut inner = environment.clone();
         for definition in definitions {
             let binding = match &definition.body {
+                LetBody::Recursive(group) => {
+                    inner = Closure::group_scope(&inner, group, 0);
+                    continue;
+                }
                 LetBody::Expression(expression) => Binding::Operator(Rc::new(Closure {
+                    recursive: None,
                     constant: constants.next(),
                     body: expression,
                     environment: inner.clone(),
@@ -3113,11 +3165,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     Ok(found) => Rc::clone(found),
                     Err(error) => return Some(Err(error)),
                 };
-                let expression = match &found.binding {
-                    Binding::Lazy(lazy) => Some((lazy.node, &lazy.environment)),
-                    Binding::Operator(closure) => Some((closure.body, &closure.environment)),
-                    _ => None,
-                };
+                let expression = found.binding.direct_expression();
                 if let Some((body, scope)) = expression
                     && matches!(
                         body.kind,

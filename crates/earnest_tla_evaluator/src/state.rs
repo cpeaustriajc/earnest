@@ -1187,7 +1187,7 @@ fn expand_specification_binding<'program>(
         ),
         Binding::Operator(closure) => {
             let bound =
-                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.scope()?)?;
             split_specification_node(program, closure.body, bound, parts, depth + 1)
         }
         Binding::Definition {
@@ -1542,7 +1542,8 @@ fn unwrap_box_square_binding<'program>(
             unwrap_box_square(program, lazy.node, lazy.environment.clone(), depth + 1)
         }
         Binding::Operator(closure) => {
-            let bound = Evaluator::bind_arguments(arguments, caller, &closure.environment).ok()?;
+            let bound =
+                Evaluator::bind_arguments(arguments, caller, &closure.scope().ok()?).ok()?;
             unwrap_box_square(program, closure.body, bound, depth + 1)
         }
         Binding::Definition {
@@ -1689,7 +1690,7 @@ fn contains_temporal_split<'program>(
 }
 
 struct TemporalClassification<'program> {
-    active: Vec<(usize, &'program [Argument])>,
+    active: Vec<(&'program Node, &'program [Argument])>,
 }
 
 impl<'program> TemporalClassification<'program> {
@@ -1930,11 +1931,13 @@ impl<'program> TemporalClassification<'program> {
                 self.contains_temporal_split(program, lazy.node, &lazy.environment, depth + 1)
             }
             Binding::Operator(closure) => {
-                let Ok(bound) = Evaluator::bind_arguments(arguments, caller, &closure.environment)
+                let Ok(bound) = closure
+                    .scope()
+                    .and_then(|scope| Evaluator::bind_arguments(arguments, caller, &scope))
                 else {
                     return false;
                 };
-                self.contains_temporal_split(program, closure.body, &bound, depth + 1)
+                self.body_contains_temporal(program, closure.body, arguments, &bound, depth + 1)
             }
             Binding::Definition {
                 index,
@@ -2045,6 +2048,25 @@ impl<'program> TemporalClassification<'program> {
         }
     }
 
+    fn body_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        body: &'program Node,
+        arguments: &'program [Argument],
+        bound: &Environment<'program>,
+        depth: usize,
+    ) -> bool {
+        if self.active.iter().any(|(previous, actual)| {
+            std::ptr::eq(*previous, body) && std::ptr::eq(*actual, arguments)
+        }) {
+            return false;
+        }
+        self.active.push((body, arguments));
+        let temporal = self.contains_temporal_split(program, body, bound, depth);
+        self.active.pop();
+        temporal
+    }
+
     fn definition_contains_temporal(
         &mut self,
         program: &'program Program,
@@ -2070,15 +2092,7 @@ impl<'program> TemporalClassification<'program> {
                 }) else {
                     return false;
                 };
-                if self.active.iter().any(|(index, arguments)| {
-                    *index == resolved && std::ptr::eq(*arguments, call.arguments)
-                }) {
-                    return false;
-                }
-                self.active.push((resolved, call.arguments));
-                let temporal = self.contains_temporal_split(program, body, &bound, depth);
-                self.active.pop();
-                temporal
+                self.body_contains_temporal(program, body, call.arguments, &bound, depth)
             }
             _ => false,
         }
@@ -2374,7 +2388,8 @@ fn resolve_initial_binding<'program>(
             resolve_initial_variable(program, lazy.node, &lazy.environment, depth + 1)
         }
         Binding::Operator(closure) => {
-            let bound = Evaluator::bind_arguments(arguments, caller, &closure.environment).ok()?;
+            let bound =
+                Evaluator::bind_arguments(arguments, caller, &closure.scope().ok()?).ok()?;
             resolve_initial_variable(program, closure.body, &bound, depth + 1)
         }
         Binding::Definition {
@@ -2729,7 +2744,8 @@ fn resolve_primed_binding<'program>(
             depth + 1,
         ),
         Binding::Operator(closure) => {
-            let bound = Evaluator::bind_arguments(arguments, caller, &closure.environment).ok()?;
+            let bound =
+                Evaluator::bind_arguments(arguments, caller, &closure.scope().ok()?).ok()?;
             resolve_primed_variable(program, closure.body, &bound, prime_context, depth + 1)
         }
         Binding::Definition {
@@ -3463,7 +3479,7 @@ fn run_initial_binding<'program>(
         }
         Binding::Operator(closure) => {
             let bound =
-                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.scope()?)?;
             run_initial(evaluator, closure.body, bound, rest, state)
         }
         Binding::Definition {
@@ -4287,7 +4303,7 @@ fn process_unchanged_binding<'program>(
         ),
         Binding::Operator(closure) => {
             let bound =
-                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.scope()?)?;
             process_unchanged(evaluator, closure.body, &bound, rest, state, depth + 1)
         }
         Binding::Definition {
@@ -4983,7 +4999,7 @@ fn run_action_binding<'program>(
         }
         Binding::Operator(closure) => {
             let bound =
-                Evaluator::bind_arguments(context.arguments, context.caller, &closure.environment)?;
+                Evaluator::bind_arguments(context.arguments, context.caller, &closure.scope()?)?;
             run_action(evaluator, closure.body, bound, rest, state)
         }
         Binding::Definition {

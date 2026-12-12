@@ -31,8 +31,12 @@ pub(super) fn definition<'program>(
         return match &found.binding {
             Binding::Lazy(lazy) => Ok((lazy.node, lazy.environment.clone())),
             Binding::Operator(closure) => {
-                let bound = Evaluator::bind_arguments(arguments, environment, &closure.environment)
-                    .map_err(failure)?;
+                let bound = Evaluator::bind_arguments(
+                    arguments,
+                    environment,
+                    &closure.scope().map_err(failure)?,
+                )
+                .map_err(failure)?;
                 Ok((closure.body, bound))
             }
             _ => Err(unsupported("Expected a local temporal formula")),

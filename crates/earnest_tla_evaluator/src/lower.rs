@@ -2323,6 +2323,46 @@ impl Lowerer<'_> {
         Ok((lowered, count))
     }
 
+    fn recursive_group(
+        &mut self,
+        scope: &mut Scope<'_>,
+        declarations: &[Declared],
+        remaining: &mut std::slice::Iter<'_, Unit>,
+        place: Place,
+    ) -> Lowered<LetDefinition> {
+        for declaration in declarations {
+            scope.push(&declaration.name.text, vec![0; declaration.arity]);
+        }
+
+        let mut group = Vec::new();
+        for declaration in declarations {
+            let Some(Unit::Definition(definition)) = remaining.next() else {
+                return unsupported("a nonadjacent recursive LET declaration", place);
+            };
+            let Defined::Operator {
+                parameters,
+                body: expression,
+            } = &definition.body
+            else {
+                return unsupported("a recursive LET declaration without an operator", place);
+            };
+            if definition.name.text != declaration.name.text
+                || parameters.len() != declaration.arity
+            {
+                return unsupported("a reordered recursive LET declaration", place);
+            }
+            for parameter in parameters {
+                scope.push(&parameter.name.text, vec![0; parameter.arity]);
+            }
+            let lowered = self.expression(scope, expression);
+            scope.pop(parameters.len());
+            group.push(lowered?);
+        }
+        Ok(LetDefinition {
+            body: LetBody::Recursive(group),
+        })
+    }
+
     fn let_in(
         &mut self,
         scope: &mut Scope<'_>,
@@ -2330,7 +2370,20 @@ impl Lowerer<'_> {
         body: &Expression,
     ) -> Lowered<NodeKind> {
         let mut definitions = Vec::new();
-        for unit in units {
+        let mut remaining = units.iter();
+        let mut bindings = 0;
+        while let Some(unit) = remaining.next() {
+            if let Unit::Recursive(declarations) = unit {
+                bindings += declarations.len();
+                definitions.push(self.recursive_group(
+                    scope,
+                    declarations,
+                    &mut remaining,
+                    body.place,
+                )?);
+                continue;
+            }
+            bindings += 1;
             let Unit::Definition(definition) = unit else {
                 return unsupported("this unit inside LET", body.place);
             };
@@ -2391,7 +2444,7 @@ impl Lowerer<'_> {
             }
         }
         let lowered_body = self.boxed(scope, body);
-        scope.pop(definitions.len());
+        scope.pop(bindings);
         Ok(NodeKind::Let {
             definitions,
             body: lowered_body?,

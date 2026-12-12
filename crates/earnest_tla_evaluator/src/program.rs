@@ -710,6 +710,7 @@ fn let_is_constant(
     local_definitions
         .iter()
         .all(|definition| match &definition.body {
+            LetBody::Recursive(_) => false,
             LetBody::Expression(expression) => node_is_constant(
                 expression,
                 definitions,
@@ -950,6 +951,9 @@ fn compound_references_definition(node: &Node, target: usize) -> bool {
         }
         NodeKind::Let { definitions, body } => {
             definitions.iter().any(|definition| match &definition.body {
+                LetBody::Recursive(group) => {
+                    group.iter().any(|node| references_definition(node, target))
+                }
                 LetBody::Expression(expression) => references_definition(expression, target),
                 LetBody::Function { bounds, body } => {
                     bounds
@@ -1223,6 +1227,7 @@ pub(crate) struct LetDefinition {
 
 #[derive(Clone, Debug)]
 pub(crate) enum LetBody {
+    Recursive(Vec<Node>),
     Expression(Node),
     Function {
         bounds: Vec<BoundNode>,
