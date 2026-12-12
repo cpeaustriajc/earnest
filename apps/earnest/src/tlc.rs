@@ -1,6 +1,6 @@
 use earnest_tla_evaluator::{
-    EvaluationFailure, InvariantPolicy, Limits, Report, Strategy, SuccessorPolicy, Violation,
-    check_with_options,
+    EvaluationFailure, InvariantPolicy, Limits, Report, SearchOptions, Strategy, SuccessorPolicy,
+    TraceMode, Violation,
 };
 use earnest_tla_syntax::{parse_config, read};
 use std::fs;
@@ -357,6 +357,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
     let mut dfid = None;
     let mut depth = None;
     let mut seed = None;
+    let mut trace_mode = TraceMode::Full;
     let mut polynomial = earnest_tla_evaluator::FingerprintPolynomial::default();
     let notify = |report: &Report| {
         if let Some(violation) = &report.violation {
@@ -394,6 +395,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             "-metadir" => {
                 value()?;
             }
+            "-difftrace" => trace_mode = TraceMode::Changes,
             "-deadlock" => deadlock = Some(false),
             "-workers" => {
                 if value()? != "1" {
@@ -413,7 +415,13 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         module.ok_or_else(|| (1, "Missing module. Use tlc -help for usage.".to_owned()))?;
     let (specification, mut configuration) = load_model(&module, configuration)?;
     configuration.check_deadlock = deadlock.or(configuration.check_deadlock);
-    check_with_options(
+    SearchOptions {
+        successor_policy,
+        polynomial,
+        seed,
+        trace_mode,
+    }
+    .check(
         &specification,
         &configuration,
         policy,
@@ -422,9 +430,6 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             max_states: usize::MAX,
             time_limit: None,
         },
-        successor_policy,
-        polynomial,
-        seed,
     )
     .map(|report| (report, strategy))
     .map_err(|error| {
@@ -449,7 +454,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-simulate num=N [-depth n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-simulate num=N [-depth n]] [-deadlock] [-difftrace] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");

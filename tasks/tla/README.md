@@ -175,6 +175,17 @@ comparison separately from verdicts. Neither mode compares all action labels,
 multiline values or full output.
 
 
+### Compare reduced traces
+
+```sh
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --models "$models" --binary target/release/tlc --difftrace
+```
+
+This runs all 13 selected upstream DiffTrace configurations with `-difftrace`.
+It compares assignments and checks temporal loop targets. A state after the
+first can have no assignments when its displayed values are unchanged.
+The ordinary selected run still compares the full traces.
+
 ### Check a temporal CASE without OTHER
 
 [Coverage](divergences/Coverage.tla) starts at zero and can only step to

@@ -77,17 +77,38 @@ impl State {
     /// Gives TLC's error when any variable's value contains a set or function domain that cannot
     /// be normalized.
     pub fn print(&self, variables: &[String]) -> Result<String, ValueError> {
-        let mut pairs = variables.iter().zip(&self.values);
-        let Some((first_name, first_value)) = pairs.next() else {
-            return Ok(String::new());
+        self.print_changes(variables, None, None)
+    }
+
+    fn print_changes(
+        &self,
+        variables: &[String],
+        previous: Option<(&[String], &Self)>,
+        always_print: Option<&str>,
+    ) -> Result<String, ValueError> {
+        let prefix = if variables.len().min(self.values.len()) > 1 {
+            "/\\ "
+        } else {
+            ""
         };
-        if variables.len() == 1 || self.values.len() == 1 {
-            return Ok(format!("{first_name} = {}", first_value.trace_text()?));
-        }
-        let mut lines = Vec::with_capacity(variables.len());
-        lines.push(format!("/\\ {first_name} = {}", first_value.trace_text()?));
-        for (name, value) in pairs {
-            lines.push(format!("/\\ {name} = {}", value.trace_text()?));
+        let mut lines = Vec::new();
+        for (index, (name, value)) in variables.iter().zip(&self.values).enumerate() {
+            if let Some((names, state)) = previous
+                && always_print != Some(name.as_str())
+            {
+                let prior = if names.get(index) == Some(name) {
+                    state.get(index)
+                } else {
+                    names
+                        .iter()
+                        .position(|key| key == name)
+                        .and_then(|i| state.get(i))
+                };
+                if prior.is_some_and(|old| matches!(old.equals(value), Ok(true))) {
+                    continue;
+                }
+            }
+            lines.push(format!("{prefix}{name} = {}", value.trace_text()?));
         }
         Ok(lines.join("\n"))
     }

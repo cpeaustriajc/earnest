@@ -173,6 +173,7 @@ impl Parent {
 }
 
 struct Search<'configuration> {
+    trace_mode: TraceMode,
     invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
     evaluator: SpecificationEvaluator,
@@ -279,105 +280,141 @@ pub fn check_with_options(
     polynomial: crate::FingerprintPolynomial,
     seed: Option<u64>,
 ) -> Result<Report, EvaluationFailure> {
-    let started = Instant::now();
-    let mut evaluator =
-        SpecificationEvaluator::with_polynomial(specification, configuration, polynomial)?;
-    if let Some(seed) = seed {
-        evaluator.runtime.seed(seed);
+    SearchOptions {
+        successor_policy: policy,
+        polynomial,
+        seed,
+        trace_mode: TraceMode::Full,
     }
-    evaluator.runtime.deadline = limits
-        .time_limit
-        .and_then(|limit| started.checked_add(limit));
-    evaluator.successor_policy = policy;
-    evaluator.runtime.memory = crate::memory::MemoryLimit::detect();
-    if let Some(view) = &configuration.view
-        && specification.operator_level(view) == Some(0)
-    {
-        return Err(EvaluationFailure::Configuration(format!(
-            "The view function {view} cannot be a constant."
-        )));
-    }
-    metadata::initialize(&mut evaluator, specification, configuration)?;
-    let mut normalized = configuration.clone();
-    theorems::prepare(&mut evaluator, configuration, specification)?;
-    evaluator.runtime.program = Some(std::rc::Rc::clone(&evaluator.program));
-    let properties = validation::predicates(&mut evaluator, specification, &mut normalized)
-        .and_then(|()| properties::extract(&mut evaluator, specification, &mut normalized));
-    if evaluator.runtime.timed_out.get() {
-        return Ok(Report {
-            failure: Some("Incomplete: time limit reached".to_owned()),
-            ..Report::default()
-        });
-    }
-    let properties = properties?;
-    let configuration = &normalized;
-    validate_strategy(configuration, limits.strategy)?;
-    let full_graph = (!configuration.properties.is_empty()
-        || !properties.actions.is_empty()
-        || !properties.initial.is_empty())
-        && (configuration.symmetry.is_some() || configuration.view.is_some());
-    let mut search = Search {
-        invariant_policy,
-        configuration,
-        evaluator,
-        properties,
-        limits,
-        started,
-        periodic: None,
-        report: Report::default(),
-        permutations: Vec::new(),
-        seen: Visited::default(),
-        reduced: full_graph.then(Visited::default),
-        projections: Vec::new(),
-        states: Vec::new(),
-        buffers: stream::Buffers::default(),
-        possibilities: statistics::possibilities(specification, configuration)?,
-        parents: Vec::new(),
-        levels: Vec::new(),
-        edges: Vec::new(),
-        other_actions: HashMap::new(),
-    };
-    if let Some((_, traces, seed)) = limits.strategy.simulation() {
-        if traces == 0 {
-            return Err(EvaluationFailure::Configuration(
-                "Simulation requires at least one trace.".to_owned(),
-            ));
+    .check(specification, configuration, invariant_policy, limits)
+}
+
+/// Assignment selection for displayed state traces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TraceMode {
+    /// Print every assignment in every state.
+    Full,
+    /// After the initial state, print only changed assignments.
+    Changes,
+}
+
+/// TLC settings shared by exploration and trace rendering.
+#[derive(Clone, Copy, Debug)]
+pub struct SearchOptions {
+    /// How to treat remaining predicates on fully assigned successors.
+    pub successor_policy: super::SuccessorPolicy,
+    /// Fingerprint polynomial used for state storage and TLC fingerprints.
+    pub polynomial: crate::FingerprintPolynomial,
+    /// Optional random seed.
+    pub seed: Option<u64>,
+    /// Which assignments to show when reporting a trace.
+    pub trace_mode: TraceMode,
+}
+
+impl SearchOptions {
+    /// Check a specification with these TLC settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same diagnostics as [`check_with_progress`].
+    pub fn check(
+        self,
+        specification: &Specification,
+        configuration: &Config,
+        invariant_policy: InvariantPolicy<'_>,
+        limits: Limits,
+    ) -> Result<Report, EvaluationFailure> {
+        let Self {
+            successor_policy: policy,
+            polynomial,
+            seed,
+            trace_mode,
+        } = self;
+        let started = Instant::now();
+        let mut evaluator =
+            SpecificationEvaluator::with_polynomial(specification, configuration, polynomial)?;
+        if let Some(seed) = seed {
+            evaluator.runtime.seed(seed);
         }
-        search.evaluator.runtime.seed(seed);
+        evaluator.runtime.deadline = limits
+            .time_limit
+            .and_then(|limit| started.checked_add(limit));
+        evaluator.successor_policy = policy;
+        evaluator.runtime.memory = crate::memory::MemoryLimit::detect();
+        if let Some(view) = &configuration.view
+            && specification.operator_level(view) == Some(0)
+        {
+            return Err(EvaluationFailure::Configuration(format!(
+                "The view function {view} cannot be a constant."
+            )));
+        }
+        metadata::initialize(&mut evaluator, specification, configuration)?;
+        let mut normalized = configuration.clone();
+        theorems::prepare(&mut evaluator, configuration, specification)?;
+        evaluator.runtime.program = Some(std::rc::Rc::clone(&evaluator.program));
+        let properties = validation::predicates(&mut evaluator, specification, &mut normalized)
+            .and_then(|()| properties::extract(&mut evaluator, specification, &mut normalized));
+        if evaluator.runtime.timed_out.get() {
+            return Ok(Report {
+                failure: Some("Incomplete: time limit reached".to_owned()),
+                ..Report::default()
+            });
+        }
+        let properties = properties?;
+        let configuration = &normalized;
+        validate_strategy(configuration, limits.strategy)?;
+        let full_graph = (!configuration.properties.is_empty()
+            || !properties.actions.is_empty()
+            || !properties.initial.is_empty())
+            && (configuration.symmetry.is_some() || configuration.view.is_some());
+        let mut search = Search {
+            trace_mode,
+            invariant_policy,
+            configuration,
+            evaluator,
+            properties,
+            limits,
+            started,
+            periodic: None,
+            report: Report::default(),
+            permutations: Vec::new(),
+            seen: Visited::default(),
+            reduced: full_graph.then(Visited::default),
+            projections: Vec::new(),
+            states: Vec::new(),
+            buffers: stream::Buffers::default(),
+            possibilities: statistics::possibilities(specification, configuration)?,
+            parents: Vec::new(),
+            levels: Vec::new(),
+            edges: Vec::new(),
+            other_actions: HashMap::new(),
+        };
+        if let Some((_, traces, seed)) = limits.strategy.simulation() {
+            if traces == 0 {
+                return Err(EvaluationFailure::Configuration(
+                    "Simulation requires at least one trace.".to_owned(),
+                ));
+            }
+            search.evaluator.runtime.seed(seed);
+        }
+        if let Some(alias) = &configuration.alias
+            && !search.evaluator.program.root_symbols.contains_key(alias)
+        {
+            return Err(unsupported(format!("Undefined trace alias {alias}")));
+        }
+        search.evaluator.runtime.configuration = Some((
+            limits.strategy,
+            configuration.check_deadlock.unwrap_or(true),
+        ));
+        if matches!(limits.strategy, Strategy::BreadthFirst) {
+            search.evaluator.runtime.statistics =
+                Some(crate::evaluate::SearchStatistics::new(started));
+        }
+        search.report.warnings = search.evaluator.subscript_warnings()?;
+        search.explore_with_limits()?;
+        search.into_report()
     }
-    if let Some(alias) = &configuration.alias
-        && !search.evaluator.program.root_symbols.contains_key(alias)
-    {
-        return Err(unsupported(format!("Undefined trace alias {alias}")));
-    }
-    search.evaluator.runtime.configuration = Some((
-        limits.strategy,
-        configuration.check_deadlock.unwrap_or(true),
-    ));
-    if matches!(limits.strategy, Strategy::BreadthFirst) {
-        search.evaluator.runtime.statistics = Some(crate::evaluate::SearchStatistics::new(started));
-    }
-    search.report.warnings = search.evaluator.subscript_warnings()?;
-    search.explore_with_limits()?;
-    search.report.exit_requested = search.evaluator.runtime.exit_requested;
-    search.report.printed = search.evaluator.take_printed();
-    search.report.distinct = search
-        .reduced
-        .as_ref()
-        .map_or(search.seen.len(), Visited::len);
-    if (search.report.failure.is_none()
-        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty()))
-        || (!search.report.trace.is_empty()
-            && search.report.violation.is_some()
-            && !matches!(
-                search.report.violation,
-                Some(Violation::InitialEvaluationError)
-            )
-            && !configuration.postconditions.is_empty())
-    {
-        search.finish()?;
-    }
-    Ok(search.report)
 }
 
 fn validate_strategy(configuration: &Config, strategy: Strategy) -> Result<(), EvaluationFailure> {
@@ -397,6 +434,26 @@ fn validate_strategy(configuration: &Config, strategy: Strategy) -> Result<(), E
 }
 
 impl Search<'_> {
+    fn into_report(mut self) -> Result<Report, EvaluationFailure> {
+        let configuration = self.configuration;
+        self.report.exit_requested = self.evaluator.runtime.exit_requested;
+        self.report.printed = self.evaluator.take_printed();
+        self.report.distinct = self.reduced.as_ref().map_or(self.seen.len(), Visited::len);
+        if (self.report.failure.is_none()
+            && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty()))
+            || (!self.report.trace.is_empty()
+                && self.report.violation.is_some()
+                && !matches!(
+                    self.report.violation,
+                    Some(Violation::InitialEvaluationError)
+                )
+                && !configuration.postconditions.is_empty())
+        {
+            self.finish()?;
+        }
+        Ok(self.report)
+    }
+
     fn explore_with_limits(&mut self) -> Result<(), EvaluationFailure> {
         let result = self.explore();
         self.evaluator.runtime.deadline = None;
@@ -787,7 +844,17 @@ impl Search<'_> {
                 |index| path[index + 1].incoming.as_deref(),
             )?;
         }
-        self.report.trace = render(&mut self.evaluator, self.configuration, &path, None)?;
+        self.report.trace = render(
+            &mut self.evaluator,
+            self.configuration,
+            &path,
+            if self.limits.strategy.simulation().is_some() {
+                TraceEnd::Simulation
+            } else {
+                TraceEnd::Safety
+            },
+            self.trace_mode,
+        )?;
         Ok(())
     }
 
@@ -1122,54 +1189,97 @@ fn predicate(name: &str, value: &Value) -> Result<bool, EvaluationFailure> {
     }
 }
 
+fn alias_state(
+    engine: &mut SpecificationEvaluator,
+    alias: &str,
+    state: &State,
+    next: &State,
+    level: usize,
+) -> Result<Option<(Vec<String>, State)>, EvaluationFailure> {
+    let (names, values) = match engine.evaluate_at_level(alias, state, next, level) {
+        Ok(view) => {
+            let Some(record) = view.as_record().map_err(|error| invalid(&error))? else {
+                return Ok(None);
+            };
+            let names = record
+                .names()
+                .iter()
+                .map(|name| name.content().to_owned())
+                .collect();
+            (names, record.values().into())
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let mut names = engine.variables().to_vec();
+            names.push("_ALIASEvalError".to_owned());
+            let mut values = state.values().to_vec();
+            values.push(Value::String(
+                engine.table.intern(message.trim_start_matches("Error: ")),
+            ));
+            (names, values.into_boxed_slice())
+        }
+    };
+    Ok(Some((
+        names,
+        State {
+            incoming: None,
+            values,
+        },
+    )))
+}
+
+#[derive(Clone, Copy)]
+enum TraceEnd {
+    Safety,
+    Simulation,
+    Temporal(Option<usize>),
+}
+
 fn render(
     engine: &mut SpecificationEvaluator,
     configuration: &Config,
     path: &[&State],
-    loop_start: Option<usize>,
+    end: TraceEnd,
+    mode: TraceMode,
 ) -> Result<Vec<String>, EvaluationFailure> {
-    path.iter()
-        .enumerate()
-        .map(|(index, state)| {
-            if let Some(alias) = &configuration.alias {
-                let next = path
-                    .get(index + 1)
-                    .or_else(|| loop_start.map(|start| &path[start]))
-                    .unwrap_or(state);
-                let view = match engine.evaluate_at_level(alias, state, next, index + 1) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let message = error.to_string();
-                        let mut names = engine.variables().to_vec();
-                        names.push("_ALIASEvalError".to_owned());
-                        let mut values = state.values().to_vec();
-                        values.push(Value::String(
-                            engine.table.intern(message.trim_start_matches("Error: ")),
-                        ));
-                        let fallback = State {
-                            incoming: None,
-                            values: values.into_boxed_slice(),
-                        };
-                        return fallback.print(&names).map_err(|error| invalid(&error));
-                    }
-                };
-                if let Some(record) = view.as_record().map_err(|error| invalid(&error))? {
-                    let names = record
-                        .names()
-                        .iter()
-                        .map(|name| name.content().to_owned())
-                        .collect::<Vec<_>>();
-                    return State {
-                        incoming: None,
-                        values: record.values().into(),
-                    }
-                    .print(&names)
-                    .map_err(|error| invalid(&error));
-                }
-            }
-            state
-                .print(engine.variables())
-                .map_err(|error| invalid(&error))
-        })
-        .collect()
+    let loop_start = match end {
+        TraceEnd::Temporal(start) => start,
+        _ => None,
+    };
+    let mut rendered = Vec::with_capacity(path.len());
+    let mut prior_alias: Option<(Vec<String>, State)> = None;
+    for (index, &state) in path.iter().enumerate() {
+        let current = if let Some(name) = &configuration.alias {
+            let next = path
+                .get(index + 1)
+                .or_else(|| loop_start.map(|start| &path[start]))
+                .copied()
+                .unwrap_or(state);
+            alias_state(engine, name, state, next, index + 1)?
+        } else {
+            None
+        };
+        let previous = if mode == TraceMode::Changes
+            && index > 0
+            && !(matches!(end, TraceEnd::Safety) && index + 1 == path.len())
+        {
+            Some(match (&current, &prior_alias) {
+                (Some(_), Some((names, alias))) => (names.as_slice(), alias),
+                _ => (engine.variables(), path[index - 1]),
+            })
+        } else {
+            None
+        };
+        let (names, display) = match &current {
+            Some((names, alias)) => (names.as_slice(), alias),
+            None => (engine.variables(), state),
+        };
+        rendered.push(
+            display
+                .print_changes(names, previous, current.as_ref().map(|_| "_ALIASEvalError"))
+                .map_err(|error| invalid(&error))?,
+        );
+        prior_alias = current;
+    }
+    Ok(rendered)
 }

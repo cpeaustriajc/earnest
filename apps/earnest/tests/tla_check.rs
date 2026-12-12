@@ -515,3 +515,36 @@ fn distinguishes_false_assumptions_from_evaluation_failures() {
             .stdout(contains(detail));
     }
 }
+
+#[test]
+fn difftrace_keeps_the_first_and_last_safety_states_and_compares_alias_values() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Changes.tla");
+    fs::write(
+        &module,
+        r"---- MODULE Changes ----
+EXTENDS Naturals
+VARIABLE x
+Init == x=0
+Next == x'=x+1
+Inv == x<2
+Alias == [count |-> x, fixed |-> TRUE]
+====",
+    )
+    .unwrap();
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next INVARIANT Inv ALIAS Alias",
+    )
+    .unwrap();
+    for (options, repetitions) in [(vec!["-difftrace"], 2), (Vec::new(), 3)] {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(options)
+            .arg(&module)
+            .assert()
+            .code(12)
+            .stdout(contains("fixed = TRUE").count(repetitions))
+            .stdout(contains("count = 1"))
+            .stdout(contains("count = 2"));
+    }
+}

@@ -65,7 +65,7 @@ def arguments(case):
     return [*flags, "-config", name + ".cfg", module]
 
 
-def temporal_trace(output, status):
+def temporal_trace(output, status, difftrace=False):
     states = []
     closing = None
     for line in output.splitlines():
@@ -82,7 +82,7 @@ def temporal_trace(output, status):
             closing = ("back", int(match[1]))
         elif states and not closing and (assignment := re.fullmatch(r"(?:/\\ )?(\w+ = .*)", line)):
             states[-1].append(assignment[1])
-    if not states or not all(states):
+    if not states or not states[0] or (not difftrace and not all(states)):
         return None
     if status == 12 and closing is None:
         return [sorted(state) for state in states], None
@@ -304,7 +304,7 @@ def compare(name, flags, commands, directory, options, status):
             if options.temporal_traces and any(
                 error.startswith("Temporal property ") for error in results[checker]["errors"]
             ):
-                trace = temporal_trace(process.stdout, process.returncode)
+                trace = temporal_trace(process.stdout, process.returncode, "-difftrace" in flags)
                 if trace is None:
                     print(name, checker, "missing or malformed temporal trace", flush=True)
                     aborted = True
@@ -349,6 +349,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", choices=CASES)
     selection.add_argument("--module", action="append")
+    selection.add_argument("--difftrace", action="store_true", help="compare reduced traces for the upstream DiffTrace cases")
     selection.add_argument("--seeded", action="store_true")
     selection.add_argument("--regressions", action="store_true")
     selection.add_argument("--collisions", action="store_true")
@@ -359,6 +360,9 @@ def main():
     if options.runs < 1:
         parser.error("--runs must be positive")
     cases = COLLISIONS if options.collisions else options.module or options.case or CASES
+    if options.difftrace:
+        cases = [case for case in CASES if case.startswith("DiffTrace")]
+        options.temporal_traces = True
     reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC"]
     native = [str(options.binary.resolve())]
     matched = 0
@@ -381,6 +385,8 @@ def main():
         if options.seeded:
             checks = list(seeded_cases())
         for name, flags, status in checks:
+            if options.difftrace:
+                flags = ["-difftrace", *flags]
             try:
                 if compare(name, flags, {"java": reference, "native": native}, directory, options, status):
                     matched += 1

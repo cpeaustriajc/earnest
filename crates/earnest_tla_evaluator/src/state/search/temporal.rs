@@ -197,7 +197,13 @@ impl Search<'_> {
                     },
                 )?;
             }
-            self.report.trace = super::render(engine, self.configuration, &trace, start)?;
+            self.report.trace = super::render(
+                engine,
+                self.configuration,
+                &trace,
+                super::TraceEnd::Temporal(start),
+                self.trace_mode,
+            )?;
         } else {
             self.expired();
         }

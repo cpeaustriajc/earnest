@@ -50,6 +50,8 @@ You can also pass `-seed` during model checking. For example, `tlc -seed 1 -fp 7
 
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
+Use `-difftrace` to show only changed assignments after the first state. Breadth-first safety traces also print the final state in full. When an `ALIAS` returns a record, the checker compares its fields by name. It always shows alias evaluation errors.
+
 Use `-dfid <level>` for iterative deepening. Level one is the initial state. If the checker reaches the bound before completing the search, it reports an incomplete result and exits 75. Temporal checks require breadth-first search.
 
 Use `-fp <index>` to select one of TLC’s 131 fingerprint polynomials (0 through 130). The native default is 0. The choice affects state fingerprints, `TLCFP`, `TLCCache` and `TLCGet("config").fingerprint`. Earnest compares values when fingerprints collide.
