@@ -1921,3 +1921,26 @@ fn scheduled_checks_and_rewards_require_defined_nullary_operators() {
     assert!(report.failure.is_none());
     assert_eq!(report.distinct, 3);
 }
+
+#[test]
+fn let_instances_use_the_local_body_but_follow_overrides_in_nested_calls() {
+    let module = include_str!("../../../tasks/tla/regressions/LetOverride.tla");
+    let original = include_str!("../../../tasks/tla/regressions/OriginalBody.tla");
+    let spec = read(module, &|name| {
+        (name == "OriginalBody").then(|| original.to_owned())
+    })
+    .unwrap();
+    for assignment in [
+        "Read <- [OriginalBody] Always",
+        "Read = [OriginalBody] TRUE",
+    ] {
+        let config = format!("INIT Init NEXT Next INVARIANT Scope CONSTANTS {assignment}");
+        let report = check(&spec, &parse_config(&config).unwrap(), LIMITS).unwrap();
+        assert_eq!(report.distinct, 2, "{report:?}");
+        assert!(report.failure.is_none(), "{report:?}");
+        let config =
+            parse_config(&config.replace("INVARIANT Scope", "INVARIANT Original")).unwrap();
+        let report = check(&spec, &config, LIMITS).unwrap();
+        assert_eq!(report.trace, ["x = FALSE"]);
+    }
+}
