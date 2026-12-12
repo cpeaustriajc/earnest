@@ -327,6 +327,7 @@ enum Formula<'program> {
     Branch(&'program Node, Environment<'program>, usize, usize),
     NoMatch(&'program Node),
     DeferredError(std::cell::OnceCell<Box<EvaluationFailure>>),
+    Selection(usize, usize),
     All(Vec<usize>),
     Any(Vec<usize>),
     Always(usize),
@@ -373,6 +374,7 @@ impl<'program> Formulas<'program> {
 
     fn impossible(&self, index: usize) -> bool {
         match &self.nodes[index] {
+            Formula::Selection(arm, guard) => self.impossible(*arm) || self.impossible(*guard),
             Formula::All(items) => items.iter().any(|&item| self.impossible(item)),
             Formula::Any(items) => items.iter().all(|&item| self.impossible(item)),
             Formula::Atom(Test::Predicate(node), _, positive) => match node.kind {
@@ -391,6 +393,63 @@ impl<'program> Formulas<'program> {
         }
     }
 
+    fn include_uncovered_cases(&mut self, root: usize) -> usize {
+        if !self
+            .guarded
+            .keys()
+            .any(|&index| matches!(self.nodes[index], Formula::NoMatch(_)))
+        {
+            return root;
+        }
+        let mut errors = std::collections::HashMap::new();
+        let empty = self.add(Formula::Any(Vec::new()));
+        for index in 0..=root {
+            let mut alternatives = Vec::new();
+            match &self.nodes[index] {
+                Formula::NoMatch(_) if self.guarded.contains_key(&index) => {
+                    alternatives.push(index);
+                }
+                Formula::All(items) | Formula::Any(items) => {
+                    alternatives.extend(items.iter().filter_map(|item| errors.get(item).copied()));
+                }
+                Formula::Selection(arm, guard) => {
+                    alternatives.extend(errors.get(guard).copied());
+                    if let Some(&failure) = errors.get(arm) {
+                        alternatives.push(self.add(Formula::Selection(failure, *guard)));
+                    }
+                }
+                Formula::Branch(condition, environment, yes, no) => {
+                    let yes = errors.get(yes).copied().unwrap_or(empty);
+                    let no = errors.get(no).copied().unwrap_or(empty);
+                    if yes != empty || no != empty {
+                        alternatives.push(self.add(Formula::Branch(
+                            condition,
+                            environment.clone(),
+                            yes,
+                            no,
+                        )));
+                    }
+                }
+                Formula::Always(inner) | Formula::Eventually(inner) => {
+                    if let Some(&failure) = errors.get(inner) {
+                        alternatives.push(self.add(Formula::Eventually(failure)));
+                    }
+                }
+                _ => {}
+            }
+            match alternatives.as_slice() {
+                [] => continue,
+                [only] => errors.insert(index, *only),
+                _ => errors.insert(index, self.add(Formula::Any(alternatives))),
+            };
+        }
+        if let Some(&failure) = errors.get(&root) {
+            self.add(Formula::Any(vec![root, failure]))
+        } else {
+            root
+        }
+    }
+
     fn requirements(
         &mut self,
         evaluator: &mut Evaluator<'program, '_>,
@@ -398,8 +457,8 @@ impl<'program> Formulas<'program> {
         environment: &Environment<'program>,
         source: &SpecificationSource,
     ) -> Result<(Vec<usize>, Vec<Fairness>), EvaluationFailure> {
-        let mut required =
-            vec![self.compile(evaluator, body, environment, Polarity::Negative, 0)?];
+        let property = self.compile(evaluator, body, environment, Polarity::Negative, 0)?;
+        let mut required = vec![self.include_uncovered_cases(property)];
         if let SpecificationSource::Formula {
             specification_definition,
         } = *source
@@ -604,12 +663,8 @@ impl<'program> Formulas<'program> {
             .remaining
             .checked_sub(1)
             .ok_or_else(|| unsupported("Too many temporal branches"))?;
-        for branch in [yes, no] {
-            if matches!(self.nodes[branch], Formula::Atom(Test::Predicate(_), _, _)) {
-                let marker = self.add(Formula::DeferredError(std::cell::OnceCell::new()));
-                self.guarded.insert(branch, marker);
-            }
-        }
+        self.guard_selection(yes);
+        self.guard_selection(no);
         let guard = self.compile(
             evaluator,
             condition,
@@ -624,9 +679,58 @@ impl<'program> Formulas<'program> {
             Polarity::Negative,
             depth + 1,
         )?;
-        let left = self.add(Formula::All(vec![yes, guard]));
-        let right = self.add(Formula::All(vec![no, negated]));
+        let left = self.add(Formula::Selection(yes, guard));
+        let right = self.add(Formula::Selection(no, negated));
         Ok(self.add(Formula::Any(vec![left, right])))
+    }
+
+    fn guard_selection(&mut self, index: usize) {
+        let mut pending = vec![index];
+        while let Some(current) = pending.pop() {
+            if self.guarded.contains_key(&current) {
+                continue;
+            }
+            match &self.nodes[current] {
+                Formula::Atom(Test::Predicate(_), _, _) | Formula::NoMatch(_) => {}
+                Formula::Branch(_, _, yes, no) => pending.extend([*yes, *no]),
+                Formula::Selection(arm, guard) => {
+                    pending.extend([*arm, *guard]);
+                    continue;
+                }
+                Formula::Any(items) | Formula::All(items) => {
+                    pending.extend(items);
+                    continue;
+                }
+                Formula::Always(inner) | Formula::Eventually(inner) => {
+                    pending.push(*inner);
+                    continue;
+                }
+                _ => continue,
+            }
+            let marker = self.add(Formula::DeferredError(std::cell::OnceCell::new()));
+            self.guarded.insert(current, marker);
+        }
+    }
+
+    fn guarded_failure(
+        &self,
+        index: usize,
+        error: EvaluationFailure,
+    ) -> Result<usize, EvaluationFailure> {
+        let Some(&marker) = self.guarded.get(&index) else {
+            return Err(error);
+        };
+        if !matches!(
+            error,
+            EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)
+        ) {
+            return Err(error);
+        }
+        let Formula::DeferredError(slot) = &self.nodes[marker] else {
+            unreachable!("deferred evaluation failure")
+        };
+        slot.get_or_init(|| Box::new(error));
+        Ok(marker)
     }
 
     fn case(
@@ -643,12 +747,6 @@ impl<'program> Formulas<'program> {
         let mut result = if let Some(other) = other {
             self.compile(evaluator, other, environment, polarity, depth + 1)?
         } else {
-            if arms
-                .iter()
-                .any(|(guard, _)| contains_temporal_split(self.program, guard, environment, 0))
-            {
-                return Err(unsupported("A temporal CASE guard requires OTHER"));
-            }
             self.add(Formula::NoMatch(node))
         };
         for (guard, value) in arms.iter().rev() {
@@ -789,19 +887,17 @@ impl<'program> Formulas<'program> {
                 }
                 match &self.nodes[index] {
                     Formula::Branch(guard, environment, yes, no) => {
-                        pending.push(
-                            if Test::Predicate(guard).holds(evaluator, environment, states)? {
-                                *yes
-                            } else {
-                                *no
-                            },
-                        );
+                        match Test::Predicate(guard).holds(evaluator, environment, states) {
+                            Ok(value) => pending.push(if value { *yes } else { *no }),
+                            Err(error) => next.push(self.guarded_failure(index, error)?),
+                        }
                     }
                     Formula::NoMatch(node) => {
-                        return Err(failure_from_evaluation_error(&evaluator.located(
+                        let error = failure_from_evaluation_error(&evaluator.located(
                             "Attempted to evaluate a CASE with no conditions true.",
                             node,
-                        )));
+                        ));
+                        next.push(self.guarded_failure(index, error)?);
                     }
                     Formula::Atom(test, environment, positive) => {
                         if matches!(
@@ -817,20 +913,11 @@ impl<'program> Formulas<'program> {
                         match test.holds(evaluator, environment, states) {
                             Ok(value) if value != *positive => continue 'branch,
                             Ok(_) => {}
-                            Err(error @ EvaluationFailure::Tlc(_))
-                                if self.guarded.contains_key(&index) =>
-                            {
-                                let marker = self.guarded[&index];
-                                let Formula::DeferredError(slot) = &self.nodes[marker] else {
-                                    unreachable!("deferred evaluation failure")
-                                };
-                                slot.get_or_init(|| Box::new(error));
-                                next.push(marker);
-                            }
-                            Err(error) => return Err(error),
+                            Err(error) => next.push(self.guarded_failure(index, error)?),
                         }
                     }
                     Formula::DeferredError(_) => next.push(index),
+                    Formula::Selection(arm, guard) => pending.extend([*arm, *guard]),
                     Formula::All(items) => pending.extend(items),
                     Formula::Any(items) => {
                         for item in items {

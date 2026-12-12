@@ -2417,3 +2417,49 @@ fn a_boxed_state_guard_can_exclude_the_only_successor() {
     assert_eq!((report.generated, report.distinct), (1, 1));
     assert_eq!(report.trace, ["x = 0"]);
 }
+
+#[test]
+fn temporal_case_without_other_needs_an_uncovered_behavior_to_fail() {
+    let source = r"---- MODULE Coverage ----
+EXTENDS Naturals
+VARIABLE x
+Next == x'=1
+Base == x=0 /\ [][Next]_x
+Fair == Base /\ WF_x(Next)
+Covered == CASE <>(x=1) -> TRUE [] [](x=0) -> TRUE
+Partial == CASE <>(x=1) -> TRUE
+Masked == Partial \/ [](x=0)
+Late == CASE <>(x=1) -> TRUE [] x=1 -> FALSE
+Invalid == CASE <>(x=1) -> TRUE [] 1 \div x = 1 -> [](x=1) [] OTHER -> TRUE
+Nested == IF <>(x=1) THEN TRUE ELSE [](1 \div x = 1)
+Temporal == CASE <>(x=1) -> TRUE [] OTHER -> [](1 \div x = 1)
+Violated == CASE <>(x=1) -> FALSE [] [](x=0) -> TRUE
+====";
+    let model = read(source, &|_| None).unwrap();
+    let result = |spec: &str, property: &str| {
+        let config = parse_config(&format!("SPECIFICATION {spec} PROPERTY {property}")).unwrap();
+        check(&model, &config, LIMITS)
+    };
+    for property in [
+        "Covered", "Partial", "Late", "Invalid", "Nested", "Temporal",
+    ] {
+        assert_eq!(
+            result("Fair", property).unwrap().failure,
+            None,
+            "{property}"
+        );
+    }
+    assert_eq!(result("Base", "Covered").unwrap().failure, None);
+    for property in ["Partial", "Late", "Masked"] {
+        let problem = result("Base", property).unwrap_err();
+        assert!(
+            problem.to_string().contains("no conditions true"),
+            "{problem}"
+        );
+    }
+    for property in ["Invalid", "Nested", "Temporal"] {
+        let problem = result("Base", property).unwrap_err();
+        assert!(problem.to_string().contains("second argument"), "{problem}");
+    }
+    assert!(result("Fair", "Violated").unwrap().violation.is_some());
+}
