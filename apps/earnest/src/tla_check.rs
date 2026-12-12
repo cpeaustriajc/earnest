@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use earnest_tla_evaluator::{Limits, Strategy, check};
+use earnest_tla_evaluator::{InvariantPolicy, Limits, Strategy, check_with_progress};
 use earnest_tla_syntax::{parse_config, read};
 
 use crate::arguments::Check;
@@ -44,17 +44,30 @@ pub(crate) fn run(arguments: &Check) -> Result<Exit, String> {
         max_states: arguments.max_states,
         time_limit: arguments.time_limit.map(Duration::from_secs),
     };
-    let result =
-        check(&specification, &configuration, limits).map_err(|failure| failure.to_string())?;
+    let result = check_with_progress(
+        &specification,
+        &configuration,
+        InvariantPolicy::Stop,
+        limits,
+    )
+    .map_err(|failure| failure.to_string())?;
+    for warning in &result.warnings {
+        to_stdout(&format!("Warning: {warning}"));
+    }
     for line in &result.printed {
         to_stdout(line);
     }
-    let success = if arguments.simulate {
+    let success = if result.exit_requested {
+        "Incomplete: the model requested an early exit"
+    } else if arguments.simulate {
         "Simulation finished without a violation"
     } else {
         "Passed"
     };
     to_stdout(result.failure.as_deref().unwrap_or(success));
+    for message in &result.postcondition_errors {
+        to_stdout(message);
+    }
     for (index, state) in result.trace.iter().enumerate() {
         to_stdout(&format!("State {}:\n{state}", index + 1));
     }
@@ -65,7 +78,9 @@ pub(crate) fn run(arguments: &Check) -> Result<Exit, String> {
         "{} states generated, {} distinct states found",
         result.generated, result.distinct
     ));
-    Ok(if result.failure.is_some() {
+    Ok(if result.evaluation_error.is_some() {
+        Exit::Misused
+    } else if result.failure.is_some() || result.exit_requested {
         Exit::Failed
     } else {
         Exit::Passed

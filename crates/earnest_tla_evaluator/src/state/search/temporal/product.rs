@@ -1,8 +1,11 @@
 use super::{Fairness, FairnessKind, Formula};
 use std::collections::{HashMap, VecDeque};
 
+use std::time::Instant;
+
 #[derive(Default)]
 pub(super) struct Graph {
+    deadline: Option<Instant>,
     indices: HashMap<(usize, Vec<usize>, Vec<usize>), usize>,
     vertices: Vec<Vertex>,
 }
@@ -17,6 +20,29 @@ struct Vertex {
 }
 
 impl Graph {
+    pub(super) fn new(
+        started: Instant,
+        limit: Option<std::time::Duration>,
+        parents: &[Option<usize>],
+        remaining: &[usize],
+    ) -> Self {
+        let mut graph = Self {
+            deadline: limit.and_then(|duration| started.checked_add(duration)),
+            ..Self::default()
+        };
+        for (index, parent) in parents.iter().enumerate() {
+            if parent.is_none() {
+                graph.insert(index, remaining.to_vec(), Vec::new(), None);
+            }
+        }
+        graph
+    }
+
+    pub(super) fn expired(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
     pub(super) fn len(&self) -> usize {
         self.vertices.len()
     }
@@ -48,7 +74,9 @@ impl Graph {
                 });
                 self.vertices.len() - 1
             });
-        if let Some(source) = parent {
+        if let Some(source) = parent
+            && self.vertices[index].incoming.last() != Some(&source)
+        {
             self.vertices[source].outgoing.push(index);
             self.vertices[index].incoming.push(source);
         }
@@ -64,6 +92,9 @@ impl Graph {
             seen[root] = true;
             let mut stack = vec![(root, self.vertices[root].outgoing.iter())];
             while let Some((index, children)) = stack.last_mut() {
+                if self.expired() {
+                    return Vec::new();
+                }
                 if let Some(&child) = children.next() {
                     if !seen[child] {
                         seen[child] = true;
@@ -83,13 +114,16 @@ impl Graph {
         formulas: &[Formula<'_>],
         fairness: &[Fairness],
     ) -> Option<(Vec<usize>, usize)> {
+        if self.expired() {
+            return None;
+        }
         let mut excluded = vec![false; self.len()];
         loop {
             let mut removed = false;
             if let Some(trace) = self.find_cycle(formulas, fairness, &mut excluded, &mut removed) {
                 return Some(trace);
             }
-            if !removed {
+            if !removed || self.expired() {
                 return None;
             }
         }
@@ -111,6 +145,9 @@ impl Graph {
             let mut stack = vec![root];
             let mut members = Vec::new();
             while let Some(index) = stack.pop() {
+                if self.expired() {
+                    return None;
+                }
                 members.push(index);
                 for &previous in &self.vertices[index].incoming {
                     if !excluded[previous] && component[previous].is_none() {
@@ -135,6 +172,9 @@ impl Graph {
                 }
             }
             for condition in fairness {
+                if self.expired() {
+                    return None;
+                }
                 let occurred =
                     |index: usize| self.vertices[index].events.contains(&condition.taken);
                 let enabled =
@@ -166,6 +206,9 @@ impl Graph {
             let start = path.len() - 1;
             let mut source = root;
             for target in witnesses.into_iter().chain(std::iter::once(root)) {
+                if self.expired() {
+                    return None;
+                }
                 if source != target || path.len() == start + 1 {
                     path.extend(self.route(source, target, &component));
                 }
@@ -181,6 +224,9 @@ impl Graph {
         let mut queue = VecDeque::from([source]);
         let mut parent = HashMap::new();
         while let Some(index) = queue.pop_front() {
+            if self.expired() {
+                return Vec::new();
+            }
             for &child in &self.vertices[index].outgoing {
                 if child == target {
                     let mut route = vec![self.state(target)];

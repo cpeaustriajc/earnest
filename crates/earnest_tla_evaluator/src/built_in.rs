@@ -350,6 +350,8 @@ pub(crate) trait Surroundings {
     fn register_get_integer(&self, key: i32) -> Option<Value>;
     fn register_set_integer(&mut self, key: i32, value: Value);
     fn register_get_named(&self, key: &str) -> Option<Value>;
+    fn all_named(&mut self) -> Value;
+    fn request_exit(&mut self);
     fn register_set_named(&mut self, key: &str, value: Value);
     fn random_index(&mut self, bound: usize) -> usize;
     fn random_unit_float(&mut self) -> f64;
@@ -723,7 +725,7 @@ fn collect_permutations(
     }
 }
 
-fn tlc_get(key: &Value, surroundings: &dyn Surroundings) -> Result<Value, EvaluationError> {
+fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, EvaluationError> {
     match key {
         Value::Integer(index) if *index >= 0 => {
             if let Some(value) = surroundings.register_get_integer(*index) {
@@ -733,12 +735,10 @@ fn tlc_get(key: &Value, surroundings: &dyn Surroundings) -> Result<Value, Evalua
                 "TLCGet({index}) was undefined."
             )))
         }
+        Value::String(text) if text.content() == "all:named" => Ok(surroundings.all_named()),
         Value::String(text)
             if text.content().starts_with("s:")
-                || matches!(
-                    text.content(),
-                    "all:named" | "generated" | "distinct" | "diameter"
-                ) =>
+                || matches!(text.content(), "generated" | "distinct" | "diameter") =>
         {
             if let Some(value) = surroundings.register_get_named(text.content()) {
                 return Ok(value);
@@ -770,6 +770,14 @@ fn tlc_set(
             Ok(Value::Boolean(true))
         }
         Value::String(text) if matches!(text.content(), "exit" | "pause") => {
+            if matches!(value, Value::Boolean(true)) {
+                if text.content() == "pause" {
+                    return Err(EvaluationError::unsupported(
+                        "Interactive TLC pause".to_owned(),
+                    ));
+                }
+                surroundings.request_exit();
+            }
             Ok(Value::Boolean(true))
         }
         _ => Err(EvaluationError::evaluation(format!(

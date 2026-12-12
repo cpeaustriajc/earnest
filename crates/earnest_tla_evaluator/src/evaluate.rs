@@ -235,6 +235,7 @@ impl<'state> States<'state> {
 pub(crate) struct RuntimeState {
     integer_registers: HashMap<i32, Value>,
     named_registers: HashMap<String, Value>,
+    pub(crate) exit_requested: bool,
     random_state: u64,
 }
 
@@ -243,6 +244,7 @@ impl RuntimeState {
         Self {
             integer_registers: HashMap::new(),
             named_registers: HashMap::new(),
+            exit_requested: false,
             random_state: 0x9E37_79B9_7F4A_7C15,
         }
     }
@@ -318,6 +320,30 @@ impl Surroundings for Evaluator<'_, '_> {
 
     fn register_get_named(&self, key: &str) -> Option<Value> {
         self.runtime.named_registers.get(key).cloned()
+    }
+
+    fn all_named(&mut self) -> Value {
+        let mut registers = self
+            .runtime
+            .named_registers
+            .iter()
+            .filter(|(key, _)| key.starts_with("s:"))
+            .collect::<Vec<_>>();
+        registers.sort_unstable_by_key(|(key, _)| *key);
+        let (keys, values) = registers
+            .into_iter()
+            .map(|(key, value)| {
+                (
+                    Value::String(self.table.intern(key)),
+                    Value::Tuple(vec![value.clone()].into()),
+                )
+            })
+            .unzip();
+        Value::Function(Rc::new(FunctionValue::over_listed(keys, values)))
+    }
+
+    fn request_exit(&mut self) {
+        self.runtime.exit_requested = true;
     }
 
     fn register_set_named(&mut self, key: &str, value: Value) {

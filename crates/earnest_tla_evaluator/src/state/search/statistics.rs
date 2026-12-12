@@ -93,28 +93,41 @@ impl Search<'_> {
             self.report.violation = Some(Violation::Unwitnessed(item.name.clone()));
             return Ok(());
         }
-        let possible = Value::Tuple(vec![record].into());
-        engine
-            .runtime
-            .set_statistic("s:_possible", possible.clone());
-        let registers = Value::Record(Rc::new(RecordValue::new(
-            vec![engine.table.intern("s:_possible")],
-            vec![possible],
-        )));
-        engine.runtime.set_statistic("all:named", registers);
+        if !self.possibilities.is_empty() {
+            engine.runtime.set_statistic("s:_possible", record);
+        }
         if self.report.trace.is_empty() {
             counterexample(engine, &[], None, self.configuration)?;
         }
         for name in &self.configuration.postconditions {
-            if !predicate(name, &engine.evaluate_operator(name, States::empty())?)? {
-                if self.report.failure.is_some() {
+            let result = engine
+                .evaluate_operator(name, States::empty())
+                .and_then(|value| predicate(name, &value));
+            let (violation, message) = match result {
+                Ok(true) => continue,
+                Ok(false) if self.report.failure.is_some() => {
                     self.report.failed_postconditions.push(name.clone());
                     continue;
                 }
-                self.report.violation = Some(Violation::Postcondition(name.clone()));
-                self.report.failure = Some(format!("Postcondition {name} is false."));
-                break;
-            }
+                Ok(false) => (
+                    Violation::Postcondition(name.clone()),
+                    format!("Postcondition {name} is false."),
+                ),
+                Err(error) => {
+                    let reason = error.to_string();
+                    let message = format!(
+                        "Evaluating postcondition {name} failed.\n{}",
+                        reason.trim_start_matches("Error: ")
+                    );
+                    if self.report.failure.is_some() {
+                        self.report.postcondition_errors.push(message);
+                        continue;
+                    }
+                    (Violation::PostconditionError, message)
+                }
+            };
+            self.report.violation = Some(violation);
+            self.report.failure = Some(message);
         }
         self.report.printed.extend(engine.take_printed());
         Ok(())

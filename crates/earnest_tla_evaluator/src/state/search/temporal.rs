@@ -45,22 +45,14 @@ impl Search<'_> {
             {
                 return Err(EvaluationFailure::TemporalTautology);
             }
-            let mut graph = product::Graph::default();
-            for (index, parent) in self.parents.iter().enumerate() {
-                if parent.is_none() {
-                    graph.insert(index, remaining.clone(), Vec::new(), None);
-                }
-            }
+            let mut graph = product::Graph::new(
+                self.started,
+                self.limits.time_limit,
+                &self.parents,
+                &remaining,
+            );
             let mut current = 0;
-            while current < graph.len() {
-                if self
-                    .limits
-                    .time_limit
-                    .is_some_and(|limit| self.started.elapsed() >= limit)
-                {
-                    self.report.failure = Some("Incomplete: time limit reached".to_owned());
-                    return Ok(());
-                }
+            while current < graph.len() && !graph.expired() {
                 let source = graph.state(current);
                 for target in self.edges[source]
                     .iter()
@@ -68,11 +60,16 @@ impl Search<'_> {
                     .chain((!self.edges[source].contains(&source)).then_some(source))
                 {
                     let alternatives = formulas.advance(
+                        &graph,
                         graph.required(current),
                         &mut evaluator,
                         &self.states[source],
                         &self.states[target],
                     )?;
+                    if graph.expired() {
+                        self.report.failure = Some("Incomplete: time limit reached".to_owned());
+                        return Ok(());
+                    }
                     if alternatives.is_empty() {
                         continue;
                     }
@@ -90,7 +87,12 @@ impl Search<'_> {
                 }
                 current += 1;
             }
-            if let Some((path, start)) = graph.counterexample(&formulas.nodes, &fairness) {
+            let counterexample = graph.counterexample(&formulas.nodes, &fairness);
+            if graph.expired() {
+                self.report.failure = Some("Incomplete: time limit reached".to_owned());
+                return Ok(());
+            }
+            if let Some((path, start)) = counterexample {
                 self.report.violation = Some(super::Violation::Temporal(name.clone()));
                 self.report.failure = Some(format!("Property {name} is violated."));
                 self.report.loop_start = Some(start);
@@ -489,16 +491,26 @@ impl<'program> Formulas<'program> {
 
     fn advance(
         &self,
+        graph: &product::Graph,
         required: &[usize],
         evaluator: &mut Evaluator<'program, '_>,
         source: &State,
         target: &State,
     ) -> Result<Vec<Vec<usize>>, EvaluationFailure> {
+        let mut splits = std::collections::HashSet::new();
         let mut alternatives = vec![(required.to_vec(), Vec::new())];
         let mut results = Vec::new();
         let states = States::full_transition(source.values(), target.values());
         'branch: while let Some((mut pending, mut next)) = alternatives.pop() {
+            if graph.expired() {
+                return Ok(Vec::new());
+            }
             while let Some(index) = pending.pop() {
+                if matches!(self.nodes[index], Formula::Any(_) | Formula::Eventually(_))
+                    && !splits.insert((index, pending.clone(), next.clone()))
+                {
+                    continue 'branch;
+                }
                 match &self.nodes[index] {
                     Formula::Atom(test, environment, positive) => {
                         if test.holds(evaluator, environment, states)? != *positive {

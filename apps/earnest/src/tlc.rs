@@ -19,6 +19,7 @@ impl Output {
             Self::Text => {
                 let prefix = match class {
                     1 => "Error: ",
+                    3 => "Warning: ",
                     4 => "State ",
                     _ => "",
                 };
@@ -91,6 +92,7 @@ impl Output {
                 Some(Violation::Temporal(name)) => {
                     (2116, 13, format!("Temporal property {name} was violated."))
                 }
+                Some(Violation::PostconditionError) => (2405, 10, reason.clone()),
                 Some(Violation::Postcondition(_)) => (2404, 10, reason.clone()),
                 Some(Violation::Unwitnessed(_)) => (2780, 10, reason.clone()),
                 _ => (1000, 75, reason.clone()),
@@ -108,6 +110,9 @@ impl Output {
         };
         for name in &report.failed_postconditions {
             self.message(2404, 1, &format!("Postcondition {name} is false."));
+        }
+        for message in &report.postcondition_errors {
+            self.message(2405, 1, message);
         }
         if !matches!(report.violation, Some(Violation::Invariant(_))) || report.trace.len() != 1 {
             self.statistics(report);
@@ -243,7 +248,14 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
     }
     output.message(2185, 0, "Starting Earnest native TLC");
     let status = match execute(arguments, &output) {
-        Ok(report) => output.report(&report),
+        Ok(report) => {
+            if !arguments.iter().any(|argument| argument == "-nowarning") {
+                for warning in &report.warnings {
+                    output.message(2140, 3, warning);
+                }
+            }
+            output.report(&report)
+        }
         Err((status, message)) => {
             output.message(
                 if status == 77 { 2253 } else { 1000 },

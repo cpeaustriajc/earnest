@@ -195,6 +195,42 @@ impl SpecificationEvaluator {
         })
     }
 
+    fn subscript_warnings(&self) -> Result<Vec<String>, EvaluationFailure> {
+        let SpecificationSource::Formula {
+            specification_definition,
+        } = self.source
+        else {
+            return Ok(Vec::new());
+        };
+        let parts = extract_specification_parts(&self.program, specification_definition)?;
+        for (node, environment) in parts.temporal {
+            if let NodeKind::Always(inner) = &node.kind
+                && !contains_temporal_split(&self.program, inner, &environment, 0)
+            {
+                return Err(EvaluationFailure::Unsupported(Unsupported {
+                    message: "TLC cannot handle the temporal formula in SPECIFICATION".to_owned(),
+                }));
+            }
+        }
+        let Some(subscript) = parts.subscript else {
+            return Ok(Vec::new());
+        };
+        let mut included = vec![false; self.program.variables.len()];
+        if !mark_subscript(&self.program, subscript, &mut included, 0) {
+            return Ok(Vec::new());
+        }
+        let mut warnings = Vec::new();
+        for (name, present) in self.program.variables.iter().zip(included) {
+            if !present {
+                warnings.push(format!(
+                    "The subscript of the next-state relation specified by the specification\n\
+                     does not seem to contain the state variable {name}"
+                ));
+            }
+        }
+        Ok(warnings)
+    }
+
     /// Declared specification variable names in lexicographical order, matching [`State::values`].
     #[must_use]
     pub fn variables(&self) -> &[String] {
@@ -706,6 +742,7 @@ struct SpecificationParts<'program> {
     temporal: Vec<(&'program Node, Environment<'program>)>,
     initial_predicates: Vec<(&'program Node, Environment<'program>)>,
     next_action: Option<(&'program Node, Environment<'program>)>,
+    subscript: Option<&'program Node>,
 }
 
 #[derive(Clone, Copy)]
@@ -739,6 +776,7 @@ fn extract_specification_parts(
         temporal: Vec::new(),
         initial_predicates: Vec::new(),
         next_action: None,
+        subscript: None,
     };
     let (resolved, _) = program.resolve_definition_index(specification_definition);
     match &program.definitions[resolved].body {
@@ -785,7 +823,7 @@ fn split_specification_node<'program>(
             split_specification_node(program, body, inner, parts, depth + 1)?;
         }
         NodeKind::Always(inner) => {
-            if let Some((action, action_environment)) =
+            if let Some((action, subscript, action_environment)) =
                 unwrap_box_square(program, inner, environment.clone(), 0)
             {
                 if parts.next_action.is_some() {
@@ -794,6 +832,7 @@ fn split_specification_node<'program>(
                     ));
                 }
                 parts.next_action = Some((action, action_environment));
+                parts.subscript = Some(subscript);
             } else {
                 parts.temporal.push((node, environment));
             }
@@ -1192,17 +1231,43 @@ fn expand_specification_definition<'program>(
     }
 }
 
+fn mark_subscript(program: &Program, node: &Node, included: &mut [bool], depth: usize) -> bool {
+    if depth >= EXPANSION_LIMIT {
+        return false;
+    }
+    match &node.kind {
+        NodeKind::Variable(index) => {
+            included[*index] = true;
+            true
+        }
+        NodeKind::Tuple(items) => items
+            .iter()
+            .all(|item| mark_subscript(program, item, included, depth + 1)),
+        NodeKind::Call {
+            callee: Callee::Definition(index),
+            arguments,
+        } if arguments.is_empty() => {
+            let (resolved, _) = program.resolve_definition_index(*index);
+            let DefinitionBody::Expression(body) = &program.definitions[resolved].body else {
+                return false;
+            };
+            mark_subscript(program, body, included, depth + 1)
+        }
+        _ => false,
+    }
+}
+
 fn unwrap_box_square<'program>(
     program: &'program Program,
     node: &'program Node,
     environment: Environment<'program>,
     depth: usize,
-) -> Option<(&'program Node, Environment<'program>)> {
+) -> Option<(&'program Node, &'program Node, Environment<'program>)> {
     if depth >= EXPANSION_LIMIT {
         return None;
     }
     match &node.kind {
-        NodeKind::Square { action, .. } => Some((action, environment)),
+        NodeKind::Square { action, subscript } => Some((action, subscript, environment)),
         NodeKind::Let { definitions, body } => {
             let inner = Evaluator::let_environment(definitions, &environment);
             unwrap_box_square(program, body, inner, depth + 1)
@@ -1274,7 +1339,7 @@ fn unwrap_box_square_call<'program>(
     program: &'program Program,
     call: NodeCall<'program, '_>,
     depth: usize,
-) -> Option<(&'program Node, Environment<'program>)> {
+) -> Option<(&'program Node, &'program Node, Environment<'program>)> {
     match call.callee {
         Callee::Definition(index) => unwrap_box_square_definition(
             program,
@@ -1325,7 +1390,7 @@ fn unwrap_box_square_parameter<'program>(
     caller: &Environment<'program>,
     target: &Environment<'program>,
     depth: usize,
-) -> Option<(&'program Node, Environment<'program>)> {
+) -> Option<(&'program Node, &'program Node, Environment<'program>)> {
     if depth >= EXPANSION_LIMIT {
         return None;
     }
@@ -1358,7 +1423,7 @@ fn unwrap_box_square_binding<'program>(
     arguments: &'program [Argument],
     caller: &Environment<'program>,
     depth: usize,
-) -> Option<(&'program Node, Environment<'program>)> {
+) -> Option<(&'program Node, &'program Node, Environment<'program>)> {
     if depth >= EXPANSION_LIMIT {
         return None;
     }
@@ -1438,7 +1503,7 @@ fn unwrap_box_square_operator_reference<'program>(
     caller: &Environment<'program>,
     target: &Environment<'program>,
     depth: usize,
-) -> Option<(&'program Node, Environment<'program>)> {
+) -> Option<(&'program Node, &'program Node, Environment<'program>)> {
     if depth >= EXPANSION_LIMIT {
         return None;
     }
@@ -1475,7 +1540,7 @@ fn unwrap_box_square_definition<'program>(
     program: &'program Program,
     call: NodeDefinition<'program, '_>,
     depth: usize,
-) -> Option<(&'program Node, Environment<'program>)> {
+) -> Option<(&'program Node, &'program Node, Environment<'program>)> {
     let (resolved, status) = program.resolve_definition_index(call.index);
     let body_substitutions = match status {
         OverrideStatus::Original => call.substitutions,

@@ -232,3 +232,27 @@ Outside == ~Inside
         .code(75)
         .stdout(contains("is in the integer interval 0..1"));
 }
+
+#[test]
+fn transition_error_preserves_the_path() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Broken.tla");
+    fs::write(
+        &module,
+        r"---- MODULE Broken ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 1 \div 0
+====",
+    )
+    .expect("write module");
+    fs::write(module.with_extension("cfg"), "INIT Init NEXT Next").expect("write configuration");
+    Command::new(env!("CARGO_BIN_EXE_earnest"))
+        .arg("check")
+        .arg(module)
+        .assert()
+        .code(2)
+        .stdout(contains("State 1:\nx = 0\nState 2:\nx = 1"))
+        .stdout(contains("2 states generated, 2 distinct states found"));
+}

@@ -1,4 +1,5 @@
 import argparse
+from itertools import product
 from pathlib import Path
 import re
 import shutil
@@ -48,7 +49,8 @@ def outcome(process):
     for field, pattern in {
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|Temporal formula is a tautology)",
+        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
         "prints": r'^"ARG-EVALUATED"',
     }.items():
@@ -65,7 +67,34 @@ def outcome(process):
     return result
 
 
-def compare(name, flags, commands, directory, options):
+def members(mask):
+    return {state for state in range(2) if mask & (1 << state)}
+
+
+def literal(states):
+    return "{" + ", ".join(map(str, sorted(states))) + "}"
+
+
+def two_state_cases(directory):
+    for initial, left, right, allowed in product(range(1, 4), range(4), range(4), range(4)):
+        name = f"Finite_{initial}_{left}_{right}_{allowed}"
+        module = rf"""---- MODULE {name} ----
+VARIABLE x
+Init == x \in {literal(members(initial))}
+Next == x' \in IF x = 0 THEN {literal(members(left))} ELSE {literal(members(right))}
+Safe == x \in {literal(members(allowed))}
+====
+"""
+        (directory / f"{name}.tla").write_text(module)
+        (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Safe\n")
+        reachable = members(initial)
+        for state in members(initial):
+            reachable.update(members((left, right)[state]))
+        status = 0 if reachable <= members(allowed) else 12
+        yield name, ["-deadlock", "-workers", "1", "-noGenerateSpecTE", name], status
+
+
+def compare(name, flags, commands, directory, options, status):
     durations = {checker: [] for checker in commands}
     for trial in range(options.runs):
         results = {}
@@ -83,6 +112,8 @@ def compare(name, flags, commands, directory, options):
             key: (value, actual[key]) for key, value in expected.items()
             if value != actual[key]
         }
+        if status is not None and expected["exit"] != status:
+            differences["expected safety verdict"] = (status, expected["exit"])
         if differences or not (expected["success"] or expected["errors"] or expected.get("evaluation")):
             print(name, differences or "unclassified reference result", flush=True)
             return False
@@ -96,14 +127,17 @@ def compare(name, flags, commands, directory, options):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--jar", required=True, type=Path)
-    parser.add_argument("--models", required=True, type=Path)
+    parser.add_argument("--models", type=Path)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/tlc"))
     parser.add_argument("--timeout", type=float, default=15)
     parser.add_argument("--runs", type=int, default=1)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", choices=CASES)
     selection.add_argument("--module", action="append")
+    selection.add_argument("--two-state", action="store_true")
     options = parser.parse_args()
+    if not options.two_state and not options.models:
+        parser.error("--models is required unless --two-state is specified")
     if options.runs < 1:
         parser.error("--runs must be positive")
     cases = options.module or options.case or CASES
@@ -111,18 +145,24 @@ def main():
     native = [str(options.binary.resolve())]
     matched = 0
     with tempfile.TemporaryDirectory() as directory:
-        for pattern in ("*.tla", "*.cfg"):
-            for source in options.models.glob(pattern):
-                shutil.copyfile(source, Path(directory) / source.name)
-        for name in cases:
-            flags = ["-workers", "1", "-noGenerateSpecTE", name] if options.module else arguments(name)
+        if options.two_state:
+            checks = list(two_state_cases(Path(directory)))
+        else:
+            for pattern in ("*.tla", "*.cfg"):
+                for source in options.models.glob(pattern):
+                    shutil.copyfile(source, Path(directory) / source.name)
+            checks = [
+                (name, ["-workers", "1", "-noGenerateSpecTE", name] if options.module else arguments(name), None)
+                for name in cases
+            ]
+        for name, flags, status in checks:
             try:
-                if compare(name, flags, {"java": reference, "native": native}, directory, options):
+                if compare(name, flags, {"java": reference, "native": native}, directory, options, status):
                     matched += 1
             except subprocess.TimeoutExpired as error:
                 print(name, "timeout", error.cmd[0], flush=True)
-    print(f"{matched}/{len(cases)} matched")
-    return int(matched != len(cases))
+    print(f"{matched}/{len(checks)} matched")
+    return int(matched != len(checks))
 
 
 if __name__ == "__main__":

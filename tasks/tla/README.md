@@ -158,6 +158,34 @@ marker in Github1515DoubleEval. Temporal checks compare verdicts without requiri
 the same cycle. A match does not establish full output or language compatibility.
 
 
+### Check every two-state safety model
+
+```sh
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --two-state
+cargo test -p earnest_tla_evaluator --test search two_state_liveness
+```
+
+The first command checks 192 models. It combines three nonempty initial sets, 16 directed
+graphs and four invariant sets. Deadlock checking is off. Every reachable state is either
+initial or one step away, so the runner also computes the verdict directly from these sets.
+
+The Rust test checks eventuality and recurrence for each graph and target set with no
+fairness, weak fairness and strong fairness on Next. It uses an independent calculation.
+Without fairness a behavior can stutter forever. With either fairness condition, a state
+with an outgoing edge to the other state must eventually take that edge if it stays enabled.
+
+### Reproduce TLC compatibility cases
+
+```sh
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --models tasks/tla/regressions \
+  --module Collision --module Partial --module Restrict --module Registers --module Secondary --module ExitRequest
+```
+
+Collision demonstrates a limitation shared with Java TLC. The strings `"A"` and `"Ł"`
+have the same fingerprint in this model. Both checkers report one distinct state and
+miss the invariant violation. ExitRequest stops exploration with one state still queued.
+The `tlc` command follows Java’s exit status. `earnest check` reports an incomplete search.
+
 ### Time the native checker against TLC
 
 ```sh

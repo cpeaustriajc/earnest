@@ -325,3 +325,74 @@ Display == [position |-> x]
         "trace includes the fair suffix"
     );
 }
+
+#[test]
+fn two_state_liveness_matches_reachability_with_and_without_fairness() {
+    let sets = ["{}", "{0}", "{1}", "{0, 1}"];
+    for initial in 1..4 {
+        for left in 0..4 {
+            for right in 0..4 {
+                let reachable = initial
+                    | if initial & 1 != 0 { left } else { 0 }
+                    | if initial & 2 != 0 { right } else { 0 };
+                for goal in 0..4 {
+                    let module = format!(
+                        r"---- MODULE Pair ----
+VARIABLE x
+Init == x \in {}
+Next == x' \in IF x = 0 THEN {} ELSE {}
+Base == Init /\ [][Next]_x
+Weak == Base /\ WF_x(Next)
+Strong == Base /\ SF_x(Next)
+Goal == x \in {}
+Once == <>Goal
+Often == []<>Goal
+====",
+                        sets[initial], sets[left], sets[right], sets[goal]
+                    );
+                    let can_reach = goal
+                        | usize::from(left & goal != 0)
+                        | (usize::from(right & goal != 0) << 1);
+                    for spec in ["Base", "Weak", "Strong"] {
+                        let guaranteed = if spec == "Base" { goal } else { can_reach };
+                        for (property, starts) in [("Once", initial), ("Often", reachable)] {
+                            let config = format!(
+                                "SPECIFICATION {spec} PROPERTY {property} CHECK_DEADLOCK FALSE"
+                            );
+                            let report = run(&module, &config, LIMITS);
+                            let violation = starts & !guaranteed != 0;
+                            assert_eq!(
+                                (report.failure.is_some(), report.loop_start.is_some()),
+                                (violation, violation),
+                                "{module}\n{config}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn simulation_samples_only_admitted_states() {
+    let module = r"---- MODULE Sample ----
+VARIABLE x
+Init == x \in {0, 1}
+Next == x' \in {0, 1}
+Zero == x = 0
+====";
+    for seed in 0..32 {
+        let limits = Limits {
+            strategy: Strategy::Simulate { depth: 4, seed },
+            ..LIMITS
+        };
+        let report = run(
+            module,
+            "INIT Init NEXT Next CONSTRAINT Zero INVARIANT Zero",
+            limits,
+        );
+        assert_eq!(report.failure, None);
+        assert!(report.generated >= 4);
+    }
+}

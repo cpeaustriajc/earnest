@@ -56,6 +56,8 @@ pub enum Violation {
     Temporal(String),
     /// The named postcondition was false.
     Postcondition(String),
+    /// Evaluating a configured postcondition raised an error.
+    PostconditionError,
     /// No witness was found for the named predicate.
     Unwitnessed(String),
 }
@@ -71,6 +73,12 @@ pub struct Report {
     pub evaluation_error: Option<EvaluationFailure>,
     /// Postconditions that also failed after a counterexample was found.
     pub failed_postconditions: Vec<String>,
+    /// Errors from evaluating postconditions after an earlier failure.
+    pub postcondition_errors: Vec<String>,
+    /// Diagnostics about incomplete next-state subscripts.
+    pub warnings: Vec<String>,
+    /// The model requested an early stop through `TLCSet`.
+    pub exit_requested: bool,
     /// The model violation, if any. Resource limits are reported separately in failure.
     pub violation: Option<Violation>,
     /// Number of initial and successor states before filtering or deduplication.
@@ -210,7 +218,9 @@ pub fn check_with_progress(
     {
         return Err(unsupported(format!("Undefined trace alias {alias}")));
     }
+    search.report.warnings = search.evaluator.subscript_warnings()?;
     search.explore()?;
+    search.report.exit_requested = search.evaluator.runtime.exit_requested;
     search.report.printed = search.evaluator.take_printed();
     search.report.distinct = search
         .reduced
@@ -308,6 +318,10 @@ impl Search<'_> {
                 self.report.depth = level + 1;
             }
             current += 1;
+            if self.evaluator.runtime.exit_requested {
+                self.report.remaining = self.states.len() - current;
+                return Ok(());
+            }
         }
         if self.report.failure.is_none() && !self.configuration.properties.is_empty() {
             self.check_temporal()?;
@@ -331,7 +345,10 @@ impl Search<'_> {
             let mut stack: Vec<_> = (0..roots).rev().map(|index| (index, 0, None)).collect();
             let mut shortest = HashMap::new();
             while let Some((current, depth, parent)) = stack.pop() {
-                if self.report.failure.is_some() || self.expired() {
+                if self.report.failure.is_some()
+                    || self.evaluator.runtime.exit_requested
+                    || self.expired()
+                {
                     return Ok(());
                 }
                 if depth == bound
@@ -376,11 +393,16 @@ impl Search<'_> {
                 }
                 break;
             }
-            let choice = self.evaluator.runtime.random_index(candidates.len());
             let index = self.states.len();
-            self.visit(parent, vec![candidates.swap_remove(choice)])?;
-            if self.report.failure.is_some() {
-                return Ok(());
+            while !candidates.is_empty() && self.states.len() == index {
+                if self.expired() {
+                    return Ok(());
+                }
+                let choice = self.evaluator.runtime.random_index(candidates.len());
+                self.visit(parent, vec![candidates.swap_remove(choice)])?;
+                if self.report.failure.is_some() {
+                    return Ok(());
+                }
             }
             if self.states.len() == index {
                 if parent.is_none() {
@@ -390,7 +412,7 @@ impl Search<'_> {
                 break;
             }
             parent = Some(index);
-            if step == depth {
+            if step == depth || self.evaluator.runtime.exit_requested {
                 break;
             }
             candidates = self.evaluator.next_states(&self.states[index])?;
@@ -446,6 +468,9 @@ impl Search<'_> {
             self.report.generated += 1;
             self.witness(parent, &state)?;
             let admitted = self.admitted(parent, &state)?;
+            if !admitted && matches!(self.limits.strategy, Strategy::Simulate { .. }) {
+                continue;
+            }
             let slot = if admitted {
                 let representative;
                 let canonical = if self.permutations.is_empty() {
