@@ -73,11 +73,16 @@ pub(crate) enum BuiltIn {
     SortSeq,
     Any,
     TlcEval,
+    TlcCache,
     TlcGet,
     TlcSet,
     RandomElement,
     JavaTime,
     AssertError,
+    CounterExample,
+    TlcDefer,
+    Trace,
+    ToTrace,
     TlcGetOrDefault,
     TlcNoOp,
     TlcModelValue,
@@ -148,7 +153,12 @@ impl BuiltIn {
             ("TLC", "TLCSet") => BuiltIn::TlcSet,
             ("TLC", "RandomElement") => BuiltIn::RandomElement,
             ("TLC", "JavaTime") => BuiltIn::JavaTime,
+            ("TLCExt", "TLCCache") => BuiltIn::TlcCache,
             ("TLCExt", "AssertError") => BuiltIn::AssertError,
+            ("TLCExt", "TLCDefer") => BuiltIn::TlcDefer,
+            ("TLCExt", "Trace") => BuiltIn::Trace,
+            ("TLCExt", "CounterExample") => BuiltIn::CounterExample,
+            ("TLCExt", "ToTrace") => BuiltIn::ToTrace,
             ("TLCExt", "TLCGetOrDefault") => BuiltIn::TlcGetOrDefault,
             ("TLCExt", "TLCNoOp") => BuiltIn::TlcNoOp,
             ("TLCExt", "TLCModelValue") => BuiltIn::TlcModelValue,
@@ -251,11 +261,16 @@ impl BuiltIn {
             BuiltIn::SortSeq => "SortSeq",
             BuiltIn::Any => "Any",
             BuiltIn::TlcEval => "TLCEval",
+            BuiltIn::TlcCache => "TLCCache",
             BuiltIn::TlcGet => "TLCGet",
             BuiltIn::TlcSet => "TLCSet",
             BuiltIn::RandomElement => "RandomElement",
             BuiltIn::JavaTime => "JavaTime",
             BuiltIn::AssertError => "AssertError",
+            BuiltIn::TlcDefer => "TLCDefer",
+            BuiltIn::Trace => "Trace",
+            BuiltIn::CounterExample => "CounterExample",
+            BuiltIn::ToTrace => "ToTrace",
             BuiltIn::TlcGetOrDefault => "TLCGetOrDefault",
             BuiltIn::TlcNoOp => "TLCNoOp",
             BuiltIn::TlcModelValue => "TLCModelValue",
@@ -306,7 +321,10 @@ impl BuiltIn {
             BuiltIn::CombineFunctions => (value, "TLC", "CombineFcn", vec![value, value]),
             BuiltIn::ToString => (value, "TLC", "ToString", vec![value]),
             BuiltIn::TlcGet => (value, "TLCGetSet", "TLCGetEval", evaluation_parameters),
+            BuiltIn::RandomSubset => (value, "Randomization", "RandomSubset", vec![value, value]),
             BuiltIn::RandomElement => (value, "TLC", "RandomElement", vec![value]),
+            BuiltIn::SelectSeq => (value, "Sequences", "SelectSeq", vec![value, value]),
+            BuiltIn::TlcEval => (value, "TLCEval", "tlcEval", evaluation_parameters),
             BuiltIn::TlcEvalDefinition => (value, "TLCExt", "tlcDefByName", evaluation_parameters),
             BuiltIn::Cardinality => (integer, "FiniteSets", "Cardinality", vec![value]),
             BuiltIn::IsFiniteSet => (boolean, "FiniteSets", "IsFiniteSet", vec![value]),
@@ -338,15 +356,27 @@ impl BuiltIn {
 
 /// What a built-in operator needs from the evaluation around it.
 pub(crate) trait Surroundings {
+    fn fingerprint(
+        &mut self,
+        value: &Value,
+    ) -> Result<earnest_tla_values::Fingerprint, EvaluationError>;
+    fn observe_runtime(&mut self);
     fn print(&mut self, line: String);
     fn intern(&mut self, content: &str) -> Value;
     fn model_value(&mut self, name: &str) -> Value;
     fn register_get_integer(&self, key: i32) -> Option<Value>;
     fn register_set_integer(&mut self, key: i32, value: Value);
-    fn register_get_named(&self, key: &str) -> Option<Value>;
+    fn register_get_named(&mut self, key: &str) -> Option<Value>;
+    fn all_integer(&self) -> Value;
+    fn all_named(&mut self) -> Value;
+    fn request_exit(&mut self);
     fn register_set_named(&mut self, key: &str, value: Value);
+    fn reserve_draw(&mut self, values: &mut Vec<Value>) -> Result<(), EvaluationError>;
+    fn element_random(&mut self) -> Option<&mut crate::randomization::ElementRandom>;
+    fn element_index(&mut self, bound: usize) -> usize;
     fn random_index(&mut self, bound: usize) -> usize;
-    fn random_unit_float(&mut self) -> f64;
+    fn skip_draws(&mut self, count: u64);
+    fn random_unit_float(&mut self) -> Result<f64, EvaluationError>;
 }
 
 /// Applies a built-in operator to its evaluated arguments, as TLC does.
@@ -358,11 +388,25 @@ pub(crate) fn apply(
     arguments: &[Value],
     surroundings: &mut dyn Surroundings,
 ) -> Result<Value, EvaluationError> {
+    if matches!(
+        built_in,
+        BuiltIn::TlcGet
+            | BuiltIn::TlcGetOrDefault
+            | BuiltIn::TlcSet
+            | BuiltIn::TlcDefer
+            | BuiltIn::Trace
+            | BuiltIn::CounterExample
+            | BuiltIn::RandomElement
+            | BuiltIn::RandomSubset
+            | BuiltIn::RandomSetOfSubsets
+            | BuiltIn::JavaTime
+            | BuiltIn::Print
+            | BuiltIn::PrintT
+    ) {
+        surroundings.observe_runtime();
+    }
     let result = if built_in.takes_integers() {
-        match integers(arguments) {
-            Some(integers) => apply_to_integers(built_in, &integers),
-            None => Err(cast_error(arguments)),
-        }
+        apply_to_integers(built_in, arguments)
     } else {
         apply_to_values(built_in, arguments, surroundings)
     };
@@ -373,25 +417,21 @@ pub(crate) fn wrap_java_method(
     built_in: BuiltIn,
     result: Result<Value, EvaluationError>,
 ) -> Result<Value, EvaluationError> {
-    match (result, built_in.java_method()) {
-        (Err(error), Some(method)) if error.kind == crate::error::ErrorKind::Assertion => {
-            Err(EvaluationError::evaluation(format!(
+    result.map_err(|error| {
+        if matches!(error.kind, crate::error::ErrorKind::Assertion | crate::error::ErrorKind::UnavailableRegister)
+            && let Some(method) = built_in.java_method()
+        {
+            let mut wrapped = EvaluationError::evaluation(format!(
                 "Attempted to apply the operator overridden by the Java method\n{method},\nbut it produced the following error:\n{}",
                 error.message()
-            )))
+            ));
+            if error.kind == crate::error::ErrorKind::UnavailableRegister {
+                wrapped.kind = crate::error::ErrorKind::UnavailableRegister;
+            }
+            return wrapped;
         }
-        (result, _) => result,
-    }
-}
-
-fn integers(arguments: &[Value]) -> Option<Vec<i32>> {
-    arguments
-        .iter()
-        .map(|argument| match argument {
-            Value::Integer(integer) => Some(*integer),
-            _ => None,
-        })
-        .collect()
+        error
+    })
 }
 
 fn cast_error(arguments: &[Value]) -> EvaluationError {
@@ -424,15 +464,21 @@ fn overflow(computation: &str) -> EvaluationError {
     EvaluationError::evaluation(format!("Overflow when computing {computation}"))
 }
 
-fn apply_to_integers(built_in: BuiltIn, integers: &[i32]) -> Result<Value, EvaluationError> {
-    if let [operand] = integers {
+fn apply_to_integers(built_in: BuiltIn, arguments: &[Value]) -> Result<Value, EvaluationError> {
+    if let [Value::Integer(operand)] = arguments {
         let operand = *operand;
         if operand == i32::MIN {
             return Err(overflow("--2147483648"));
         }
         return Ok(Value::Integer(-operand));
     }
-    let [left, right] = integers else {
+    let [Value::Integer(left), Value::Integer(right)] = arguments else {
+        if arguments
+            .iter()
+            .any(|argument| !matches!(argument, Value::Integer(_)))
+        {
+            return Err(cast_error(arguments));
+        }
         return Err(EvaluationError::assertion(
             "wrong number of arguments".to_owned(),
         ));
@@ -538,7 +584,7 @@ fn apply_to_values(
         (BuiltIn::Naturals, []) => Ok(Value::Infinite(InfiniteSet::Naturals)),
         (BuiltIn::Integers, []) => Ok(Value::Infinite(InfiniteSet::Integers)),
         (BuiltIn::Strings, []) => Ok(Value::Infinite(InfiniteSet::Strings)),
-        (BuiltIn::Sequences, [range]) => Ok(Value::Sequences(Rc::new(range.clone()))),
+        (BuiltIn::Sequences, [range]) => Ok(sets::sequences(range)),
         (BuiltIn::Equal, [left, right]) => Ok(Value::Boolean(left.equals(right)?)),
         (BuiltIn::NotEqual, [left, right]) => Ok(Value::Boolean(!left.equals(right)?)),
         (BuiltIn::In, [element, set]) => Ok(Value::Boolean(set.contains(element)?)),
@@ -557,7 +603,7 @@ fn apply_to_values(
             )),
         },
         (BuiltIn::Union, [left, right]) => Ok(left.union(right)?),
-        (BuiltIn::Intersection, [left, right]) => Ok(left.intersection(right)?),
+        (BuiltIn::Intersection, [left, right]) => sets::intersection(left, right),
         (BuiltIn::Difference, [left, right]) => Ok(left.difference(right)?),
         (BuiltIn::SubsetOf, [left, right]) => sets::subset_of(left, right),
         (BuiltIn::PowerSet, [set]) => Ok(set.power_set()),
@@ -586,7 +632,7 @@ fn apply_to_values(
             if let Value::Boolean(true) = condition {
                 return Ok(condition.clone());
             }
-            Err(EvaluationError::evaluation(format!(
+            Err(EvaluationError::failed_assert(format!(
                 "The first argument of Assert evaluated to FALSE; the second argument was:\n{}",
                 shown(message)?
             )))
@@ -604,9 +650,11 @@ fn apply_to_values(
         (BuiltIn::Length, [sequence]) => sets::length(sequence),
         (BuiltIn::Append, [sequence, element]) => sets::append(sequence, element),
         (BuiltIn::Head, [sequence]) => sets::head(sequence),
-        (BuiltIn::Tail, [sequence]) => sets::tail(sequence),
-        (BuiltIn::Concatenate, [first, second]) => sets::concatenate(first, second),
-        (BuiltIn::SubSequence, [sequence, from, to]) => sets::sub_sequence(sequence, from, to),
+        (BuiltIn::Tail, [sequence]) => sets::tail(sequence, surroundings),
+        (BuiltIn::Concatenate, [first, second]) => sets::concatenate(first, second, surroundings),
+        (BuiltIn::SubSequence, [sequence, from, to]) => {
+            sets::sub_sequence(sequence, from, to, surroundings)
+        }
         _ => apply_extended_values(built_in, arguments, surroundings),
     }
 }
@@ -636,14 +684,20 @@ fn apply_extended_values(
         (BuiltIn::TlcEval, [value]) => evaluate_tlc_value(value),
         (BuiltIn::TlcGet, [key]) => tlc_get(key, surroundings),
         (BuiltIn::TlcSet, [key, value]) => tlc_set(key, value, surroundings),
-        (BuiltIn::RandomElement, [set]) => random_element(set, surroundings),
+        (BuiltIn::RandomElement, [set]) => crate::randomization::random_element(set, surroundings),
         (BuiltIn::JavaTime, []) => Ok(java_time()),
+        (BuiltIn::CounterExample, []) => surroundings
+            .register_get_named("CounterExample")
+            .ok_or_else(|| {
+                EvaluationError::evaluation("CounterExample requires a postcondition".to_owned())
+            }),
+        (BuiltIn::ToTrace, [graph]) => to_trace(graph),
         (BuiltIn::TlcGetOrDefault, [key, default]) => {
             Ok(tlc_get_or_default(key, default, surroundings))
         }
-        (BuiltIn::TlcNoOp, [value]) => Ok(value.clone()),
+        (BuiltIn::TlcCache, [value, _]) | (BuiltIn::TlcNoOp, [value]) => Ok(value.clone()),
         (BuiltIn::TlcModelValue, [value]) => tlc_model_value(value, surroundings),
-        (BuiltIn::TlcFingerprint, [value]) => tlc_fingerprint(value),
+        (BuiltIn::TlcFingerprint, [value]) => tlc_fingerprint(value, surroundings),
         (BuiltIn::ToJson, [value]) => Ok(surroundings.intern(&crate::json::to_json(value)?)),
         (BuiltIn::ToJsonArray, [value]) => {
             Ok(surroundings.intern(&crate::json::to_json_array(value)?))
@@ -716,23 +770,40 @@ fn collect_permutations(
     }
 }
 
-fn tlc_get(key: &Value, surroundings: &dyn Surroundings) -> Result<Value, EvaluationError> {
+fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, EvaluationError> {
     match key {
         Value::Integer(index) if *index >= 0 => {
             if let Some(value) = surroundings.register_get_integer(*index) {
                 return Ok(value);
             }
-            Err(EvaluationError::assertion(format!(
+            Err(EvaluationError::unavailable_register(format!(
                 "TLCGet({index}) was undefined."
             )))
         }
-        Value::String(text) if text.content().starts_with("s:") => {
+        Value::String(text) if text.content() == "all" => Ok(surroundings.all_integer()),
+        Value::String(text) if text.content() == "all:named" => Ok(surroundings.all_named()),
+        Value::String(text)
+            if text.content().starts_with("s:")
+                || matches!(
+                    text.content(),
+                    "config"
+                        | "action"
+                        | "spec"
+                        | "stats"
+                        | "duration"
+                        | "generated"
+                        | "distinct"
+                        | "diameter"
+                        | "level"
+                        | "queue"
+                ) =>
+        {
             if let Some(value) = surroundings.register_get_named(text.content()) {
                 return Ok(value);
             }
-            Err(EvaluationError::assertion(format!(
+            Err(EvaluationError::unavailable_register(format!(
                 "TLCGet({}) was undefined.",
-                shown(key)?
+                text.content()
             )))
         }
         _ => Err(EvaluationError::assertion(format!(
@@ -757,6 +828,14 @@ fn tlc_set(
             Ok(Value::Boolean(true))
         }
         Value::String(text) if matches!(text.content(), "exit" | "pause") => {
+            if matches!(value, Value::Boolean(true)) {
+                if text.content() == "pause" {
+                    return Err(EvaluationError::unsupported(
+                        "Interactive TLC pause".to_owned(),
+                    ));
+                }
+                surroundings.request_exit();
+            }
             Ok(Value::Boolean(true))
         }
         _ => Err(EvaluationError::evaluation(format!(
@@ -766,7 +845,7 @@ fn tlc_set(
     }
 }
 
-fn tlc_get_or_default(key: &Value, default: &Value, surroundings: &dyn Surroundings) -> Value {
+fn tlc_get_or_default(key: &Value, default: &Value, surroundings: &mut dyn Surroundings) -> Value {
     match key {
         Value::Integer(index) if *index >= 0 => surroundings
             .register_get_integer(*index)
@@ -776,26 +855,6 @@ fn tlc_get_or_default(key: &Value, default: &Value, surroundings: &dyn Surroundi
             .unwrap_or_else(|| default.clone()),
         _ => default.clone(),
     }
-}
-
-fn random_element(
-    set: &Value,
-    surroundings: &mut dyn Surroundings,
-) -> Result<Value, EvaluationError> {
-    let Some(listed) = set.enumerated()? else {
-        return Err(EvaluationError::evaluation(format!(
-            "Applying RandomElement to the following value,\nwhich is not a finite set:\n{}",
-            shown(set)?
-        )));
-    };
-    let elements = listed.elements();
-    if elements.is_empty() {
-        return Err(EvaluationError::assertion(
-            "Index 0 out of bounds for length 0".to_owned(),
-        ));
-    }
-    let choice = surroundings.random_index(elements.len());
-    Ok(elements[choice].clone())
 }
 
 fn java_time() -> Value {
@@ -819,9 +878,12 @@ fn tlc_model_value(
     Ok(surroundings.model_value(text.content()))
 }
 
-fn tlc_fingerprint(value: &Value) -> Result<Value, EvaluationError> {
+fn tlc_fingerprint(
+    value: &Value,
+    surroundings: &mut dyn Surroundings,
+) -> Result<Value, EvaluationError> {
     let normalized = value.deep_normalized()?;
-    let fingerprint = normalized.fingerprint()?;
+    let fingerprint = surroundings.fingerprint(&normalized)?;
     let bytes = fingerprint.raw().to_le_bytes();
     Ok(Value::Integer(i32::from_le_bytes([
         bytes[0], bytes[1], bytes[2], bytes[3],
@@ -861,4 +923,31 @@ pub(crate) fn function_domain_values(function: &FunctionValue) -> Vec<Value> {
         FunctionDomain::Listed(domain) => domain.clone(),
         _ => Vec::new(),
     }
+}
+
+fn to_trace(graph: &Value) -> Result<Value, EvaluationError> {
+    let invalid = || {
+        EvaluationError::evaluation(
+            "ToTrace expects a counterexample with numbered states".to_owned(),
+        )
+    };
+    let record = graph.as_record()?.ok_or_else(invalid)?;
+    let index = record
+        .names()
+        .iter()
+        .position(|name| name.content() == "state")
+        .ok_or_else(invalid)?;
+    let states = record.values()[index].enumerate()?;
+    let mut trace = Vec::with_capacity(states.len());
+    for state in states {
+        let pair = state.as_tuple().ok_or_else(invalid)?;
+        let [Value::Integer(number), value] = pair.as_ref() else {
+            return Err(invalid());
+        };
+        if usize::try_from(*number).ok() != Some(trace.len() + 1) {
+            return Err(invalid());
+        }
+        trace.push(value.clone());
+    }
+    Ok(Value::Tuple(trace.into()))
 }

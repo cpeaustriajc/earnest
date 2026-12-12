@@ -13,7 +13,6 @@ import sys
 import urllib.request
 
 TLA_TOOLS = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
-CACHED_JAR = pathlib.Path("/tmp/tla-probe/tla2tools.jar")
 PROBES = pathlib.Path(__file__).resolve().parents[2] / "crates/earnest_tla_evaluator/tests/states"
 CONFIG_KEYWORDS = {
     "CONSTANT",
@@ -59,9 +58,6 @@ CONFIG_TOKEN = re.compile(r'"[^"]*"|<-|[{}(),\[\]!=]|-?\d+|(?:(?!<-)[^\s"{}(),\[
 
 def fetch_jar(url, path):
     if path.exists():
-        return path
-    if CACHED_JAR.exists():
-        shutil.copy(CACHED_JAR, path)
         return path
     urllib.request.urlretrieve(url, path)
     return path

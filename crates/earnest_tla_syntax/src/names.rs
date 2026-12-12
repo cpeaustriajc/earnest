@@ -12,6 +12,11 @@ use crate::{
 };
 
 type Resolved<T> = Result<T, Problem>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatementScope {
+    TopLevel,
+    Nested,
+}
 
 const BUILT_IN: &[(&str, usize)] = &[
     ("TRUE", 0),
@@ -60,6 +65,7 @@ const STANDARD_MODULES: &[(&str, &str)] = &[
     ("TLC", include_str!("../modules/TLC.tla")),
     ("TLCExt", include_str!("../modules/TLCExt.tla")),
     ("Toolbox", include_str!("../modules/Toolbox.tla")),
+    ("_Possible", include_str!("../modules/_Possible.tla")),
 ];
 
 /// The text of one of TLC's standard modules, such as `Naturals` or `TLC`, as TLC 1.8.0 ships it.
@@ -78,6 +84,23 @@ pub struct Specification {
     /// Every other top-level module reached through `EXTENDS` or `INSTANCE`, in the order first
     /// reached.
     pub modules: Vec<Module>,
+    levels: HashMap<String, u8>,
+    argument_levels: HashMap<Place, u8>,
+}
+
+impl Specification {
+    /// Semantic levels of root value arguments by position, excluding parentheses.
+    /// An argument can still depend on formal parameters or locally bound names.
+    #[must_use]
+    pub fn argument_levels(&self) -> &HashMap<Place, u8> {
+        &self.argument_levels
+    }
+
+    /// Semantic level of a root operator, from 0 (constant) through 3 (temporal).
+    #[must_use]
+    pub fn operator_level(&self, name: &str) -> Option<u8> {
+        self.levels.get(name).copied()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -146,12 +169,46 @@ impl Symbol {
 
 #[derive(Debug, Default)]
 struct Exports {
+    formals: Vec<usize>,
     symbols: HashMap<String, Symbol>,
     constant_module: bool,
     constraints: BTreeMap<usize, u8>,
 }
 
 impl Exports {
+    fn substituted(
+        &self,
+        formals: Vec<usize>,
+        substitution: &Substitution,
+        place: Place,
+        cache: &mut HashMap<*const Self, Rc<Self>>,
+    ) -> Resolved<Rc<Self>> {
+        let mut symbols = HashMap::new();
+        for (name, symbol) in self.definitions() {
+            let mut instanced = symbol.clone();
+            instanced.levels = Rc::new(symbol.levels.substituted(substitution, name, place)?);
+            if let Kind::Instance(inner) = &symbol.kind {
+                let key = Rc::as_ptr(inner);
+                let nested = if let Some(known) = cache.get(&key) {
+                    Rc::clone(known)
+                } else {
+                    let nested =
+                        inner.substituted(inner.formals.clone(), substitution, place, cache)?;
+                    cache.insert(key, Rc::clone(&nested));
+                    nested
+                };
+                instanced.kind = Kind::Instance(nested);
+            }
+            symbols.insert(name.clone(), instanced);
+        }
+        Ok(Rc::new(Self {
+            formals,
+            symbols,
+            constant_module: self.constant_module,
+            constraints: BTreeMap::new(),
+        }))
+    }
+
     fn definitions(&self) -> impl Iterator<Item = (&String, &Symbol)> {
         self.symbols
             .iter()
@@ -177,7 +234,7 @@ impl Exports {
 /// through others, or a name that SANY refuses.
 pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specification, Problem> {
     let mut modules = crate::parse(text)?;
-    let root = modules.remove(0);
+    let mut root = modules.remove(0);
     let mut resolver = Resolver {
         load,
         written_beside: modules
@@ -185,24 +242,43 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
             .map(|module| (module.name.text.clone(), module))
             .collect(),
         finished: HashMap::new(),
+        expanded: HashSet::new(),
         reached: Vec::new(),
+        argument_levels: HashMap::new(),
         in_progress: HashSet::new(),
         nested: Vec::new(),
         context: HashMap::new(),
         locals: Vec::new(),
         next_origin: 0,
+        recursive_level_steps: 0,
         facts: Levels::default(),
         constant_identities: HashSet::new(),
         old_values: Vec::new(),
+        labels_restricted: false,
     };
     resolver.in_progress.insert(root.name.text.clone());
     resolver.context = resolver.built_in_context();
-    resolver
+    if text.contains('!') {
+        crate::selectors::expand(&mut root, &mut resolver);
+    }
+    resolver.expand_dependencies(&root);
+    let exports = resolver
         .module(&root)
         .map_err(|problem| problem.in_module(&root.name.text))?;
     Ok(Specification {
         root,
         modules: resolver.reached,
+        argument_levels: resolver.argument_levels,
+        levels: exports
+            .symbols
+            .iter()
+            .map(|(name, symbol)| {
+                (
+                    name.clone(),
+                    symbol.levels.level.max(symbol.declared_level()),
+                )
+            })
+            .collect(),
     })
 }
 
@@ -210,15 +286,19 @@ struct Resolver<'load> {
     load: &'load dyn Fn(&str) -> Option<String>,
     written_beside: HashMap<String, Module>,
     finished: HashMap<String, Rc<Exports>>,
+    expanded: HashSet<String>,
     reached: Vec<Module>,
+    argument_levels: HashMap<Place, u8>,
     in_progress: HashSet<String>,
     nested: Vec<HashMap<String, Rc<Exports>>>,
     context: HashMap<String, Symbol>,
     locals: Vec<(String, Symbol)>,
     next_origin: usize,
+    recursive_level_steps: usize,
     facts: Levels,
     constant_identities: HashSet<usize>,
     old_values: Vec<Levels>,
+    labels_restricted: bool,
 }
 
 impl Resolver<'_> {
@@ -257,7 +337,9 @@ impl Resolver<'_> {
         }
         self.nested.push(HashMap::new());
         let saved_facts = std::mem::take(&mut self.facts);
+        let restricted = std::mem::take(&mut self.labels_restricted);
         let resolved = self.units(&module.units);
+        self.labels_restricted = restricted;
         let facts = std::mem::replace(&mut self.facts, saved_facts);
         self.nested.pop();
         resolved?;
@@ -282,6 +364,7 @@ impl Resolver<'_> {
             .map(|(name, symbol)| (name.clone(), symbol.clone()))
             .collect();
         Ok(Rc::new(Exports {
+            formals: Vec::new(),
             symbols,
             constant_module,
             constraints: module_levels.constraints,
@@ -346,7 +429,7 @@ impl Resolver<'_> {
                 self.define_in_module(&definition.name, symbol)?;
             }
             Unit::Instance(instance) => {
-                let exports = self.instance(instance)?;
+                let exports = self.instance(instance, Vec::new())?;
                 for (name, symbol) in exports.definitions() {
                     let imported = Symbol {
                         local: instance.local,
@@ -376,6 +459,9 @@ impl Resolver<'_> {
                 self.facts.level = self.facts.level.max(levels.level);
                 if let Some(name) = &theorem.name {
                     self.declare_in_module(name, Kind::Fact, Vec::new())?;
+                    if let Some(symbol) = self.context.get_mut(&name.text) {
+                        symbol.levels = Rc::new(OperatorLevels::of_definition(&levels, &[]));
+                    }
                 }
                 if let Some(proof) = &theorem.proof {
                     self.scoped(|resolver| {
@@ -400,6 +486,28 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    fn expand_dependencies(&mut self, root: &Module) {
+        let mut pending = crate::selectors::dependencies(root);
+        while let Some(name) = pending.pop() {
+            if self.in_progress.contains(&name.text) || !self.expanded.insert(name.text.clone()) {
+                continue;
+            }
+            let Some(mut module) = self
+                .written_beside
+                .remove(&name.text)
+                .or_else(|| self.load_module(&name).ok())
+            else {
+                self.expanded.remove(&name.text);
+                continue;
+            };
+            self.in_progress.insert(name.text.clone());
+            crate::selectors::expand(&mut module, self);
+            self.in_progress.remove(&name.text);
+            pending.extend(crate::selectors::dependencies(&module));
+            self.written_beside.insert(name.text, module);
+        }
+    }
+
     fn module_named(&mut self, name: &Name) -> Resolved<Rc<Exports>> {
         for scope in self.nested.iter().rev() {
             if let Some(exports) = scope.get(&name.text) {
@@ -418,7 +526,7 @@ impl Resolver<'_> {
                 name.place,
             ));
         }
-        let module = match self.written_beside.remove(&name.text) {
+        let mut module = match self.written_beside.remove(&name.text) {
             Some(module) => module,
             None => self.load_module(name)?,
         };
@@ -427,6 +535,9 @@ impl Resolver<'_> {
         let saved_nested = std::mem::take(&mut self.nested);
         self.context = self.built_in_context();
         self.in_progress.insert(name.text.clone());
+        if !self.expanded.contains(&name.text) {
+            crate::selectors::expand(&mut module, self);
+        }
         let resolved = self.module(&module);
         self.in_progress.remove(&name.text);
         self.context = saved_context;
@@ -470,7 +581,7 @@ impl Resolver<'_> {
         Ok(module)
     }
 
-    fn instance(&mut self, instance: &Instance) -> Resolved<Rc<Exports>> {
+    fn instance(&mut self, instance: &Instance, formals: Vec<usize>) -> Resolved<Rc<Exports>> {
         let exports = self.module_named(&instance.module)?;
         let mut substitution = Substitution {
             constant_module: exports.constant_module,
@@ -516,22 +627,12 @@ impl Resolver<'_> {
             Self::check_substitution(instance, &exports, name, parameter, &levels)?;
             substitution.replace(parameter.origin, parameter.declared_level(), levels);
         }
-        let symbols = exports
-            .definitions()
-            .map(|(name, symbol)| {
-                let substituted_levels = symbol.levels.substituted(&substitution);
-                let instanced = Symbol {
-                    levels: Rc::new(substituted_levels),
-                    ..symbol.clone()
-                };
-                (name.clone(), instanced)
-            })
-            .collect();
-        Ok(Rc::new(Exports {
-            symbols,
-            constant_module: exports.constant_module,
-            constraints: BTreeMap::new(),
-        }))
+        exports.substituted(
+            formals,
+            &substitution,
+            instance.module.place,
+            &mut HashMap::new(),
+        )
     }
 
     fn check_substitution(
@@ -541,6 +642,12 @@ impl Resolver<'_> {
         parameter: &Symbol,
         levels: &Levels,
     ) -> Resolved<()> {
+        if !parameter.parameters.is_empty() && !levels.is_leibniz() {
+            return Err(level_error(
+                &format!("A non-Leibniz operator substituted for '{name}'."),
+                instance.module.place,
+            ));
+        }
         let mut most = parameter.declared_level();
         if exports.constant_module {
             most = TEMPORAL_LEVEL;
@@ -600,7 +707,15 @@ impl Resolver<'_> {
                 Ok((Kind::Definition, arities, levels))
             }
             Defined::Function { bounds, body } => {
-                let itself = self.bind(&definition.name, Vec::new())?;
+                let itself = match self.lookup(&definition.name.text) {
+                    Some(symbol)
+                        if matches!(symbol.kind, Kind::Recursive)
+                            && symbol.parameters.is_empty() =>
+                    {
+                        symbol.origin
+                    }
+                    _ => self.bind(&definition.name, Vec::new())?,
+                };
                 let (ranges, bound) = self.bounds(bounds)?;
                 let body_levels = self.expression(body)?;
                 let mut function_levels = Self::built_in_application(
@@ -618,10 +733,11 @@ impl Resolver<'_> {
                 parameters,
                 instance,
             } => {
+                let mut identities = Vec::new();
                 for parameter in parameters {
-                    self.bind(&parameter.name, vec![0; parameter.arity])?;
+                    identities.push(self.bind(&parameter.name, vec![0; parameter.arity])?);
                 }
-                let exports = self.instance(instance)?;
+                let exports = self.instance(instance, identities)?;
                 let arities: Vec<usize> =
                     parameters.iter().map(|parameter| parameter.arity).collect();
                 let levels = OperatorLevels::constant(arities.len());
@@ -1035,12 +1151,16 @@ impl Resolver<'_> {
                 let levels = OperatorLevels::of_definition(&body_levels, &identities);
                 Ok(levels.as_argument())
             }),
+            ExpressionKind::Label(name, _, _) if self.labels_restricted => Err(Problem::at(
+                "Label not allowed within scope of declaration in nested ASSUME/PROVE.",
+                name.place,
+            )),
             ExpressionKind::Label(_, _, body) => self.expression(body),
             ExpressionKind::Old => Ok(self.old_values.last().cloned().unwrap_or_default()),
-            ExpressionKind::Number(_)
-            | ExpressionKind::Text(_)
-            | ExpressionKind::StepName { .. }
-            | ExpressionKind::ModuleName(_) => Ok(Levels::default()),
+            ExpressionKind::StepName { selectors, .. } => self.subexpression_arguments(selectors),
+            ExpressionKind::Number(_) | ExpressionKind::Text(_) | ExpressionKind::ModuleName(_) => {
+                Ok(Levels::default())
+            }
         }
     }
 
@@ -1062,12 +1182,60 @@ impl Resolver<'_> {
         Self::built_in_application("$Case", &pairs, &[], &[], place)
     }
 
+    fn local_recursive_levels(
+        &mut self,
+        mark: usize,
+        members: &[Unit],
+        definitions: &mut Levels,
+        place: Place,
+    ) -> Resolved<()> {
+        let origin = self.next_origin;
+        while self.recursive_level_steps < 65536 {
+            self.recursive_level_steps += 1;
+            self.next_origin = origin;
+            let mut changed = false;
+            for (position, member) in members.iter().enumerate() {
+                let Unit::Definition(definition) = member else {
+                    unreachable!()
+                };
+                let symbol = self.definition(definition)?;
+                Self::check_recursive_parameters(&definition.name, &symbol)?;
+                let entry = &mut self.locals[mark + position].1;
+                changed |= entry.levels != symbol.levels;
+                *entry = symbol;
+            }
+            if !changed {
+                for (_, symbol) in &self.locals[mark..] {
+                    definitions.add_constraints(&symbol.levels.as_argument());
+                }
+                return Ok(());
+            }
+        }
+        Err(level_error("recursive LET levels did not converge", place))
+    }
+
     fn let_in(&mut self, units: &[Unit], body: &Expression) -> Resolved<Levels> {
         self.scoped(|resolver| {
             let mut definitions = Levels::default();
-            for unit in units {
+            let mut remaining = units;
+            while let Some((unit, rest)) = remaining.split_first() {
+                remaining = rest;
+                let mark = resolver.locals.len();
                 let unit_levels = resolver.let_unit(unit)?;
                 definitions.add_constraints(&unit_levels);
+                if let Unit::Recursive(group) = unit
+                    && let Some((members, tail)) = rest.split_at_checked(group.len())
+                    && members.iter().zip(group).all(|(member, declaration)| {
+                        let Unit::Definition(definition) = member else {
+                            return false;
+                        };
+                        definition.name.text == declaration.name.text
+                            && matches!(definition.body, Defined::Operator { .. })
+                    })
+                {
+                    resolver.local_recursive_levels(mark, members, &mut definitions, body.place)?;
+                    remaining = tail;
+                }
             }
             let mut levels = resolver.expression(body)?;
             levels.add_constraints(&definitions);
@@ -1149,7 +1317,11 @@ impl Resolver<'_> {
 
     fn field_values(&mut self, fields: &[(Name, Expression)]) -> Resolved<Vec<Levels>> {
         let mut levels = Vec::new();
-        for (_, value) in fields {
+        let mut names = HashSet::with_capacity(fields.len());
+        for (name, value) in fields {
+            if !names.insert(&name.text) {
+                return Err(Problem::at("Non-unique fields in constructor.", name.place));
+            }
             levels.push(self.expression(value)?);
         }
         Ok(levels)
@@ -1224,7 +1396,8 @@ impl Resolver<'_> {
                 first.name.place,
             ));
         };
-        let mut instance_arguments = Levels::default();
+        let mut formals = Vec::new();
+        let mut instance_arguments = Vec::new();
         for (index, segment) in segments.iter().enumerate() {
             if index > 0 {
                 let Kind::Instance(exports) = &symbol.kind else {
@@ -1239,23 +1412,21 @@ impl Resolver<'_> {
                 symbol = next;
             }
             let is_last = index + 1 == segments.len();
-            let instance_with_more = matches!(symbol.kind, Kind::Instance(_)) && !is_last;
             let operands = self.arguments(&symbol, segment)?;
-            if instance_with_more {
-                for operand in &operands {
-                    instance_arguments.join(operand);
-                }
+            if !is_last && let Kind::Instance(exports) = &symbol.kind {
+                formals.extend_from_slice(&exports.formals);
+                instance_arguments.extend(operands);
                 continue;
             }
             let mut levels =
                 Self::symbol_application(&symbol, &segment.name.text, &operands, place)?;
-            levels.join(&instance_arguments);
+            levels.instantiate(&formals, &instance_arguments, &segment.name.text, place)?;
             if !is_last {
                 levels.join(&self.subexpression_arguments(&segments[index + 1..])?);
             }
             return Ok(levels);
         }
-        Ok(instance_arguments)
+        unreachable!("a qualified name has a final segment")
     }
 
     fn subexpression_arguments(&mut self, segments: &[Segment]) -> Resolved<Levels> {
@@ -1277,7 +1448,12 @@ impl Resolver<'_> {
         }
         let mut levels = Vec::new();
         for (argument, arity) in segment.arguments.iter().zip(&symbol.parameters) {
-            levels.push(self.argument(argument, *arity)?);
+            let operand = self.argument(argument, *arity)?;
+            if *arity == 0 && self.in_progress.len() == 1 && self.nested.len() == 1 {
+                self.argument_levels
+                    .insert(Self::without_parentheses(argument).place, operand.level);
+            }
+            levels.push(operand);
         }
         Ok(levels)
     }
@@ -1319,10 +1495,24 @@ impl Resolver<'_> {
                 first.name.place,
             ));
         };
-        for segment in &segments[1..] {
+        let mut formals = Vec::new();
+        let mut instance_arguments = Vec::new();
+        let unapplied = segments.iter().all(|segment| segment.arguments.is_empty());
+        for (prefix, segment) in segments.iter().zip(&segments[1..]) {
             let Kind::Instance(exports) = &symbol.kind else {
                 return Ok(Levels::default());
             };
+            formals.extend_from_slice(&exports.formals);
+            if unapplied {
+                if symbol.parameters.iter().any(|arity| *arity != 0) {
+                    return Err(Problem::at(
+                        "Instance needs an operator argument",
+                        prefix.name.place,
+                    ));
+                }
+            } else {
+                instance_arguments.extend(self.arguments(&symbol, prefix)?);
+            }
             let Some(next) = exports.symbols.get(&segment.name.text).cloned() else {
                 return Err(Problem::at(
                     format!("`{}` is not defined in that instance", segment.name.text),
@@ -1331,21 +1521,47 @@ impl Resolver<'_> {
             };
             symbol = next;
         }
-        if symbol.parameters.len() != arity {
-            return Err(Self::wrong_arguments(&last.name, symbol.parameters.len()));
+        let expected = symbol.parameters.len() + if unapplied { formals.len() } else { 0 };
+        if expected != arity {
+            return Err(Self::wrong_arguments(&last.name, expected));
         }
-        Ok(Self::symbol_as_argument(&symbol))
+        if formals.is_empty() {
+            return Ok(Self::symbol_as_argument(&symbol));
+        }
+        if unapplied {
+            return Ok(symbol.levels.qualified_argument(&formals));
+        }
+        let result = symbol.levels.instantiated(
+            &formals,
+            &instance_arguments,
+            &last.name.text,
+            last.name.place,
+        )?;
+        Ok(result.as_argument())
     }
 
     fn statement(&mut self, statement: &Statement) -> Resolved<Levels> {
+        self.statement_in_scope(statement, StatementScope::TopLevel)
+    }
+
+    fn statement_in_scope(
+        &mut self,
+        statement: &Statement,
+        scope: StatementScope,
+    ) -> Resolved<Levels> {
         match statement {
             Statement::Formula(formula) => self.expression(formula),
             Statement::AssumeProve { assumptions, goal } => {
                 let mut levels = Levels::default();
+                let restricted = self.labels_restricted;
                 for assumed in assumptions {
                     levels.join(&self.assumed(assumed)?);
+                    if scope == StatementScope::Nested && matches!(assumed, Assumed::New { .. }) {
+                        self.labels_restricted = true;
+                    }
                 }
                 levels.join(&self.expression(goal)?);
+                self.labels_restricted = restricted;
                 Ok(levels)
             }
         }
@@ -1353,7 +1569,8 @@ impl Resolver<'_> {
 
     fn assumed(&mut self, assumed: &Assumed) -> Resolved<Levels> {
         match assumed {
-            Assumed::Statement(statement) => self.scoped(|resolver| resolver.statement(statement)),
+            Assumed::Statement(statement) => self
+                .scoped(|resolver| resolver.statement_in_scope(statement, StatementScope::Nested)),
             Assumed::New { declared, set } => {
                 if let Some(set) = set {
                     let set_levels = self.expression(set)?;
@@ -1397,6 +1614,13 @@ impl Resolver<'_> {
         }
         if let StepBody::Pick { bounds, body } = &step.body {
             return self.pick(bounds, body, step.proof.as_ref());
+        }
+        if let StepBody::Suffices(statement) = &step.body {
+            if let Some(proof) = &step.proof {
+                self.proof(proof)?;
+            }
+            self.statement(statement)?;
+            return Ok(());
         }
         self.step_body(&step.body)?;
         match &step.proof {
@@ -1444,7 +1668,7 @@ impl Resolver<'_> {
             }
             StepBody::Use(usage) => self.usage(usage)?,
             StepBody::Instance(instance) => {
-                let exports = self.instance(instance)?;
+                let exports = self.instance(instance, Vec::new())?;
                 for (name, symbol) in exports.definitions() {
                     if self.lookup(name).is_none() {
                         self.locals.push((name.clone(), symbol.clone()));
@@ -1459,6 +1683,16 @@ impl Resolver<'_> {
     fn usage(&mut self, usage: &Usage) -> Resolved<()> {
         for fact in &usage.facts {
             self.fact(fact)?;
+            if usage.hide
+                && let ExpressionKind::Name(segments) = &fact.kind
+                && let [segment] = segments.as_slice()
+                && !self.lookup(&segment.name.text).is_some_and(Symbol::is_fact)
+            {
+                return Err(Problem::at(
+                    "HIDE expects the name of a theorem, assumption, or step.",
+                    fact.place,
+                ));
+            }
         }
         for definition in &usage.definitions {
             self.fact(definition)?;
@@ -1482,5 +1716,24 @@ impl Resolver<'_> {
         }
         self.expression(fact)?;
         Ok(())
+    }
+}
+
+impl crate::selectors::Library for Resolver<'_> {
+    fn module_source(&mut self, name: &Name) -> Option<&mut Module> {
+        if self.finished.contains_key(&name.text)
+            || self.in_progress.contains(&name.text)
+            || self
+                .nested
+                .iter()
+                .any(|scope| scope.contains_key(&name.text))
+        {
+            return None;
+        }
+        if !self.written_beside.contains_key(&name.text) {
+            let module = self.load_module(name).ok()?;
+            self.written_beside.insert(name.text.clone(), module);
+        }
+        self.written_beside.get_mut(&name.text)
     }
 }

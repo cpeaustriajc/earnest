@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 38 of module InstHigherOrderError failed.
+The second argument of SelectSeq should be a boolean-valued operator, but instead it is:
+<Operator A!Bad>

@@ -1,4 +1,4 @@
-//! Checks all 48 probes in `tests/states` against TLC 1.8.0's `.out` files, plus evaluator
+//! Checks all 58 probes in `tests/states` against TLC 1.8.0's `.out` files, plus evaluator
 //! methods.
 //!
 //! Places compare as `<place>`: the syntax tree doesn't keep where an expression ends, matching
@@ -228,7 +228,7 @@ fn state_probes_match_tlc() {
         })
         .collect();
     modules.sort();
-    assert_eq!(modules.len(), 48, "expected all 48 state probes");
+    assert_eq!(modules.len(), 58, "expected all 58 state probes");
 
     let mut differences = Vec::new();
     for module in &modules {

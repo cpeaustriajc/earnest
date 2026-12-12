@@ -22,6 +22,7 @@ mod names;
 mod operators;
 mod parser;
 mod problem;
+mod selectors;
 mod syntax_tree;
 
 pub use config::{Config, ConfigValue, Constant, Override, parse_config};

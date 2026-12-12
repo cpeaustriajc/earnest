@@ -1,4 +1,4 @@
-use super::expression::Sets;
+use super::expression::{ArgumentContext, Sets};
 use super::{Parse, Parser};
 use crate::lexer::Kind;
 use crate::{
@@ -35,6 +35,9 @@ impl Parser {
                 extends.push(self.identifier()?);
             }
         }
+        let span_start = self.spans.len();
+        let fairness_start = self.fairness_ends.len();
+        let disjunct_start = self.disjunct_ends.len();
         let mut units = Vec::new();
         loop {
             match self.kind() {
@@ -44,6 +47,18 @@ impl Parser {
                         name,
                         extends,
                         units,
+                        spans: self.spans.split_off(span_start).into_iter().collect(),
+                        fairness_ends: self
+                            .fairness_ends
+                            .split_off(fairness_start)
+                            .into_iter()
+                            .collect(),
+                        disjunct_ends: self
+                            .disjunct_ends
+                            .split_off(disjunct_start)
+                            .into_iter()
+                            .rev()
+                            .collect(),
                     });
                 }
                 Kind::Dashes if self.is_word_at(1, "MODULE") => {
@@ -92,15 +107,16 @@ impl Parser {
                 local,
                 ..self.instance()?
             }),
-            "USE" | "HIDE" => {
-                self.bump();
-                Unit::Use(self.usage()?)
-            }
+            "USE" | "HIDE" => Unit::Use(self.usage()?),
             _ if ASSUMPTIONS.contains(&word.as_str()) => {
                 self.bump();
                 let name = self.name_before_definition()?;
                 let body = self.expression()?;
-                Unit::Assume(Assumption { name, body })
+                Unit::Assume(Assumption {
+                    name,
+                    body,
+                    axiom: word == "AXIOM",
+                })
             }
             _ if THEOREMS.contains(&word.as_str()) => {
                 self.bump();
@@ -269,6 +285,37 @@ impl Parser {
         })
     }
 
+    pub(super) fn ends_substitution(&mut self) -> bool {
+        self.at += 1;
+        let boundary = match self.kind() {
+            Kind::ModuleEnd | Kind::End | Kind::Dashes | Kind::Step(_) => true,
+            Kind::Word(word)
+                if ASSUMPTIONS.contains(&word.as_str()) || THEOREMS.contains(&word.as_str()) =>
+            {
+                true
+            }
+            Kind::Word(word)
+                if matches!(
+                    word.as_str(),
+                    "IN" | "LOCAL"
+                        | "VARIABLE"
+                        | "VARIABLES"
+                        | "CONSTANT"
+                        | "CONSTANTS"
+                        | "RECURSIVE"
+                        | "INSTANCE"
+                        | "USE"
+                        | "HIDE"
+                ) =>
+            {
+                true
+            }
+            _ => self.is_definition_start(),
+        };
+        self.at -= 1;
+        boundary
+    }
+
     pub(crate) fn instance(&mut self) -> Parse<Instance> {
         self.expect_word("INSTANCE")?;
         let module = self.identifier()?;
@@ -287,7 +334,7 @@ impl Parser {
                     _ => self.identifier()?,
                 };
                 self.expect_operator("<-")?;
-                let value = self.argument()?;
+                let value = self.argument(ArgumentContext::Substitution)?;
                 substitutions.push((name, value));
                 if !self.eat_operator(",") {
                     break;

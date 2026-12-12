@@ -13,7 +13,14 @@ pub(crate) struct EvaluationError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorKind {
     Evaluation,
+    MissingState,
+    IncompleteSuccessor {
+        action: Option<usize>,
+        multiple: bool,
+    },
+    UnavailableRegister,
     Assertion,
+    FailedAssert,
     Unsupported,
 }
 
@@ -25,10 +32,24 @@ impl EvaluationError {
         }
     }
 
+    pub(crate) fn failed_assert(message: String) -> Self {
+        Self {
+            message,
+            kind: ErrorKind::FailedAssert,
+        }
+    }
+
     pub(crate) fn assertion(message: String) -> Self {
         Self {
             message,
             kind: ErrorKind::Assertion,
+        }
+    }
+
+    pub(crate) fn unavailable_register(message: String) -> Self {
+        Self {
+            message,
+            kind: ErrorKind::UnavailableRegister,
         }
     }
 
@@ -49,6 +70,9 @@ impl EvaluationError {
 impl From<ValueError> for EvaluationError {
     fn from(error: ValueError) -> Self {
         let message = error.message().to_owned();
+        if error.is_unsupported() {
+            return Self::unsupported(message);
+        }
         if error.is_raised_by_override() {
             return Self::evaluation(message);
         }

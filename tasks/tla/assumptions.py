@@ -18,8 +18,9 @@ ENDINGS = ("Computing initial states", "Finished in", "Starting...", "Semantic p
 
 
 def fetch(url, path):
-    if not path.exists():
-        urllib.request.urlretrieve(url, path)
+    if path.exists():
+        return path
+    urllib.request.urlretrieve(url, path)
     return path
 
 
@@ -47,9 +48,11 @@ def main():
     work = pathlib.Path(sys.argv[1])
     work.mkdir(parents=True, exist_ok=True)
     jar = fetch(TLA_TOOLS, work / "tla2tools.jar")
-    for probe in sorted(PROBES.glob("*.tla")):
-        module = probe.stem
+    probes = sorted(PROBES.glob("*.tla"))
+    for probe in probes:
         shutil.copy(probe, work / probe.name)
+    for probe in probes:
+        module = probe.stem
         configuration = probe.with_suffix(".cfg")
         if configuration.exists():
             shutil.copy(configuration, work / configuration.name)

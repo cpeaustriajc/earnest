@@ -17,6 +17,9 @@ pub(crate) struct Parser {
     at: usize,
     fences: Vec<usize>,
     depth: usize,
+    spans: Vec<(Place, Place)>,
+    disjunct_ends: Vec<(Place, Place)>,
+    fairness_ends: Vec<(Place, Place)>,
 }
 
 impl Parser {
@@ -26,6 +29,9 @@ impl Parser {
             at: 0,
             fences: Vec::new(),
             depth: 0,
+            spans: Vec::new(),
+            disjunct_ends: Vec::new(),
+            fairness_ends: Vec::new(),
         }
     }
 

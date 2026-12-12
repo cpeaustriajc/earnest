@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 21 of module CfgParamFormat failed.
+Attempted to apply operator:
+{ <"a", {1, 2}>, <"b", 3>}
+to arguments ("c"), which is undefined.

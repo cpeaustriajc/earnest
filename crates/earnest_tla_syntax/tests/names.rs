@@ -2,6 +2,7 @@
 //! Each refusal and each acceptance below is what SANY of TLC 1.8.0 says of the same text.
 
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use earnest_tla_syntax::{Problem, Specification, read, standard_module};
 
@@ -221,4 +222,79 @@ fn a_theorem_is_named_in_its_proof_and_not_in_its_statement() {
 fn a_module_that_names_itself_through_others_is_refused() {
     let problem = refused("EXTENDS Loop", &[("Loop", "EXTENDS Main")]);
     assert_eq!(problem.module, "Loop", "{problem}");
+}
+
+#[test]
+fn field_names_are_unique_within_each_constructor() {
+    for body in [
+        "Foo == [a |-> 1, b |-> 2, a |-> 1]",
+        "Bar == [a : {1}, b : {2}, a : {1}]",
+    ] {
+        let problem = refused(body, &[]);
+        assert!(problem.message.contains("Non-unique fields"));
+        assert_eq!(problem.column, 27);
+    }
+    accepted("Nested == [a |-> [a |-> 1], b |-> [a |-> 2]]", &[]);
+}
+
+#[test]
+fn hide_distinguishes_facts_from_ordinary_operators() {
+    accepted("THEOREM Known == TRUE\nHIDE Known\nUSE TRUE", &[]);
+    refused("HIDE TRUE", &[]);
+    refused(
+        "Predicate == TRUE\nTHEOREM TRUE\n<1>1. HIDE Predicate\n<1>2. QED",
+        &[],
+    );
+}
+
+#[test]
+fn suffices_binds_new_names_after_the_subproof() {
+    let statement = r"THEOREM TRUE
+<1>1. /\ \A x : x = x OBVIOUS
+<1>2. SUFFICES ASSUME NEW y, <1>1!1!(y) PROVE TRUE
+  <2>1. \A y : TRUE OBVIOUS
+  <2>2. QED OBVIOUS
+<1>3. y = y OBVIOUS
+<1>4. QED OBVIOUS";
+    accepted(statement, &[]);
+    refused(&statement.replace("!(y)", "!(unknown)"), &[]);
+}
+
+#[test]
+fn selected_operands_have_their_own_levels_and_share_their_definition() {
+    let mut body =
+        String::from("VARIABLE x\nPair(a) == <<a,x'>>\nFirst == Pair(1)!1\nSecond == Pair(1)!2\n");
+    for value in 0..100 {
+        writeln!(body, "ASSUME Pair({value})!1 = {value}").unwrap();
+    }
+    let specification = accepted(&body, &[]);
+    assert_eq!(specification.operator_level("First"), Some(0));
+    assert_eq!(specification.operator_level("Second"), Some(2));
+    let count = specification
+        .root
+        .units
+        .iter()
+        .filter(|unit| matches!(unit, earnest_tla_syntax::Unit::Definition(_)))
+        .count();
+    assert_eq!(count, 5);
+}
+
+#[test]
+fn a_nested_declaration_restricts_labels_only_in_its_scope() {
+    accepted(
+        r"THEOREM T == ASSUME NEW x, ASSUME NEW a \in lab :: {0} PROVE TRUE PROVE top :: TRUE",
+        &[],
+    );
+    for clause in [
+        r"NEW v PROVE lab :: TRUE",
+        r"NEW u, NEW v \in lab :: {0} PROVE TRUE",
+    ] {
+        let text = format!("THEOREM T == ASSUME TRUE, ASSUME {clause} PROVE TRUE");
+        assert!(
+            refused(&text, &[])
+                .to_string()
+                .contains("Label not allowed"),
+            "{text}"
+        );
+    }
 }
