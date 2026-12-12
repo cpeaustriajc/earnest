@@ -2402,3 +2402,18 @@ fn nested_temporal_identity_guards_do_not_duplicate_their_operands() {
         None
     );
 }
+
+#[test]
+fn a_boxed_state_guard_can_exclude_the_only_successor() {
+    let report = run(
+        include_str!("../../../tasks/tla/regressions/Restrict.tla"),
+        include_str!("../../../tasks/tla/regressions/Restrict.cfg"),
+        LIMITS,
+    );
+    assert!(matches!(
+        report.violation,
+        Some(earnest_tla_evaluator::Violation::Deadlock)
+    ));
+    assert_eq!((report.generated, report.distinct), (1, 1));
+    assert_eq!(report.trace, ["x = 0"]);
+}

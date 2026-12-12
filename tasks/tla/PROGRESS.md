@@ -5,9 +5,21 @@ the tlaplus revision and JAR in [README.md](README.md), Java 21 and FP64 index 7
 The cloud machine has a four-core CPU quota and 16 GiB of memory. Run the commands
 in the README from the repository root.
 
+## Counting unsupported runs
+
+Earlier regression reports counted Restrict because both implementations
+exited 255 and printed the same refusal. That is not a supported model.
+The historical local totals below exclude that row from the numerator
+and retain it in the denominator. The archived baseline output was 22/22
+before this correction. The upstream inventory already classified exit
+255 as incomplete. At `5c557286` Earnest began evaluating the boxed state
+guard. Restrict has only the initial state 0. Its only proposed transition
+leads to 1, which the guard excludes, so Earnest reports a deadlock.
+The Java refusal still prevents a differential match.
+
 ## Reproduced baseline
 
-At `5c0721ea`, the selected 87 upstream comparisons and 22 local regression
+At `5c0721ea`, the selected 87 upstream comparisons and 21/22 local regression
 comparisons matched. All 192 enumerated two-state safety models agreed with Java
 and the independent reachability calculation. The four collision cases met the
 independent expectations. The Rust runs passed 102 ordinary checker tests, nine CLI
@@ -131,7 +143,7 @@ Among rows classified as different, six had a zero native exit and a nonzero
 Java exit. These were Github742, the four symmetry cases and suite/test57.
 There were 32 differences with the opposite exit pattern. A nonzero exit can
 indicate an evaluation or configuration failure. The table records the diagnostics
-and counts separately. On that revision, all 87 selected comparisons and 26
+and counts separately. On that revision, all 87 selected comparisons and 25/26
 local comparisons matched. The four collision cases, 192 safety cases, 12,288
 three-state temporal cases with 8,880 checked traces and both independent symmetry
 suites (five and two cases) met their expectations.
@@ -145,7 +157,7 @@ differences had a zero Java exit and nonzero native exit. Java timed out
 NormalizationAssume regressed at line 83. The focused rerun after `f1c0b7c3`
 passes, and the original failure remains in the snapshot.
 
-The selected run at `4835a688` matched 87 upstream and 34 local cases. All
+The selected run at `4835a688` matched 87 upstream and 33/34 local cases. All
 192 safety cases, four collision checks, 12,288 temporal cases, 8,880 trace
 checks and both symmetry suites met the independent expectations. The
 checker test run at `edd88e6c` passed 130 ordinary Rust tests plus three
@@ -249,7 +261,7 @@ The two invalid-reduction checks passed alongside the five recurrence checks.
 ## Final focused checks
 
 The release build at `cacb3bde` matched 87/87 selected upstream cases and
-25/25 regressions. A separate single-job follow-up at 45 seconds per process
+24/25 regressions. A separate single-job follow-up at 45 seconds per process
 matched all ten cases listed below. These overlap the inventory.
 
 - ConstantContextTLCCache, Github1389ViolatedC, MinimalSetOfNextStates
@@ -268,7 +280,7 @@ assignment for each state.
 
 At `bb7e870a`, 157 Rust checker tests passed including the three external
 fixtures. The release build matched 87/87 selected upstream comparisons,
-63/63 regressions and 4/4 independent collision expectations. The three-state
+62/63 regressions and 4/4 independent collision expectations. The three-state
 oracle passed all 12,288 cases with 8,880 verified traces. The repository
 `just check` command passed again with two proofs verified and zero errors.
 
@@ -332,7 +344,7 @@ harness initially marked the result unclassified. At `6c9d989a` it checks
 the invariant name, cause and trace.
 
 The release build at `f4b356fa` matched 87/87 selected upstream cases and
-66/66 regressions. It passed 4/4 collision checks, 192/192 two-state safety
+65/66 regressions. It passed 4/4 collision checks, 192/192 two-state safety
 checks, all 12,288 three-state cases with 8,880 verified traces, five
 symmetry checks and two checks of invalid symmetry declarations.
 The 162 Rust tests include three external fixtures and the independent
@@ -380,7 +392,7 @@ release runs at `ef5fdf7a` measured Java/native medians in seconds of
 
 ## Seeded search, simulation and temporal witnesses
 
-At `1ec979e0`, 87 selected upstream and 78 local comparisons matched. The
+At `1ec979e0`, 87 selected upstream and 77/78 local comparisons matched. The
 two-state safety sweep matched 192/192, the three-state run met 12,288/12,288
 expectations and checked 8,880 traces, and the independent checks passed for
 four collisions and both symmetry groups of five and two models. Six local
@@ -402,7 +414,7 @@ the invariant. Java and Earnest both report three generated states and exit 12.
 The level-dependent conditional in LevelGuard previously passed. At `892c1ebc`
 it fails on the stuttering behavior at the initial state, matching Java.
 
-The `9e2940c5` release build matched 87/87 selected upstream and 81/81 local
+The `9e2940c5` release build matched 87/87 selected upstream and 80/81 local
 cases. Five alternating runs measured Java/native medians of 0.9232/0.0022
 seconds for Count, 0.7516/0.0018 for Fair and 1.4045/0.9083 for Ring. Ring
 was 1.55 times as fast natively on this run. The focused Rust run passed
@@ -425,7 +437,7 @@ seven states and print the same path. SimBound has two constant quantifier
 domains with six assignments. It generated 14 states before `2d3f9deb` and
 now generates five, matching Java on counts and paths at 1, −5 and 417.
 
-The 87 selected upstream and 87 local comparisons matched. The 192 two-state
+The 87 selected upstream and 86/87 local comparisons matched. The 192 two-state
 safety models matched, the 12,288 three-state checks verified 8,880 traces,
 and all four collision and seven symmetry expectations held. The focused
 Rust run passed 168 tests including the external fixtures. The separate
@@ -451,7 +463,7 @@ module. Individual outcomes are in [rechecks.tsv](rechecks.tsv).
 SimLocal guards against splitting a simulation action on a state-dependent
 domain hidden by LET. SimNested checks selection within a quantified
 disjunction. Selectors checks selection by position and binder, including
-scope inside LET. All 90 local and 87 selected upstream comparisons matched.
+scope inside LET. 89/90 local and 87 selected upstream comparisons matched.
 The 192 safety comparisons, 12,288 three-state expectations (8,880 traces),
 four collision checks and seven symmetry checks passed. The focused Rust
 run passed 170 tests including the external fixtures. The repository check
@@ -484,7 +496,7 @@ case and the smaller FilterEnumeration model on the `59e640eb` build.
 VariableSpec matched the declaration location and configuration error at
 that revision as well. The original 612-row snapshot remains unchanged.
 
-At `634c86d6`, all 92 local comparisons and 192 two-state comparisons
+At `634c86d6`, 91/92 local comparisons and 192 two-state comparisons
 matched. All 12,288 independent three-state expectations held, with 8,880
 verified traces. The four collision and seven symmetry checks passed.
 The seeded run matched 4/5, with the known RandomElementXandY reference
@@ -507,7 +519,7 @@ Median times including startup were 0.8358 and 0.8596 seconds, a 2.9%
 slowdown. Before measuring, the retention criteria were at least 10% lower
 peak memory, at most 5% slower and unchanged answers.
 
-The native comparisons matched 87/87 selected cases, 94/94 local cases and
+The native comparisons matched 87/87 selected cases, 93/94 local cases and
 192/192 two-state cases. The independent runs passed 12,288 three-state
 expectations with 8,880 verified traces, four fingerprint collision checks
 and seven symmetry checks. All 175 focused Rust tests passed.
@@ -535,7 +547,7 @@ configuration time could discard it. The checker now reports the same
 initial violation with and without the alias. Java reports a configuration
 error on the alias and an initial violation on the inline expression.
 
-At the same revision 87/87 selected and 97/97 local comparisons matched.
+At the same revision 87/87 selected and 96/97 local comparisons matched.
 The two-state run matched 192/192. The independent runs verified 12,288
 three-state cases, 8,880 witnesses, four collision cases and seven symmetry
 cases. Four of five seeded comparisons matched. The other run hit the
@@ -552,7 +564,7 @@ RuntimeHooks search. The focused run passed 180 tests. The selected
 comparisons matched 87/87, the two-state cases matched 192/192, and
 the 12,288 independent three-state expectations held with 8,880 verified
 traces. All collision and symmetry checks passed. The regression run
-matched 100/102. The harness did not classify the Java diagnostics for
+matched 99/102. The harness did not classify the Java diagnostics for
 undefined periodic and reward operators.
 
 At `6c1e0319` the direct reference in LetOverride reads the original
@@ -582,7 +594,7 @@ model-value diagnostic. The domain lookup now compares keys in the same
 direction as TLC. A failure on the second initial candidate retained two
 generated and one distinct state for a constraint, two distinct for an
 invariant. The focused Rust run passed 182 tests. Selected cases matched
-87/87, safety 192/192 and regressions 107/108. The extended comparison
+87/87, safety 192/192 and regressions 106/108. The extended comparison
 caught an extra error prefix in ActionEvaluation, corrected at `cf1be082`.
 The independent checks passed 4 collision cases, 12,288 temporal cases
 with 8,880 verified traces and both symmetry groups (5 and 2). Ten
@@ -602,7 +614,7 @@ universal quantifier exposed a separate stack overflow.
 
 ## Universal actions at `6af8b168`
 
-The release build matched 87/87 selected cases, 109/109 regressions,
+The release build matched 87/87 selected cases, 108/109 regressions,
 192/192 safety cases and ten targeted upstream cases. All 12,288 independent
 temporal verdicts, 8,880 traces, four collision checks and seven symmetry
 checks passed. The seeded comparison remained at 4/5. All 188 focused Rust

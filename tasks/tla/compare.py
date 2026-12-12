@@ -262,7 +262,13 @@ def compare(name, flags, commands, directory, options, status):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             durations[checker].append(time.perf_counter() - started)
-            if process.returncode < 0 or re.search(
+            if process.returncode == 255 or re.search(
+                r"(?m)^Error: (?:Incomplete:|Unsupported|TLC cannot handle the temporal formula|The current version of TLC does not support)",
+                process.stdout,
+            ):
+                print(name, checker, "unsupported or incomplete", process.returncode, flush=True)
+                aborted = True
+            elif process.returncode < 0 or process.returncode == 101 or re.search(
                 r"StackOverflowError|OutOfMemoryError|java\.lang\.NullPointerException|thread '[^']+' panicked at",
                 process.stdout,
             ):
