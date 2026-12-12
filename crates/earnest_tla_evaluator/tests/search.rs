@@ -2949,3 +2949,121 @@ Guarded == Next /\ Same
         assert_eq!(report.trace, ["x = 0"]);
     }
 }
+
+#[test]
+fn simulation_reports_selected_actions_and_completed_trace_lengths() {
+    let report = run(
+        include_str!("../../../tasks/tla/regressions/SimMetrics.tla"),
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 2,
+                depth: 3,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(report.generated, 7);
+}
+
+#[test]
+fn simulation_counts_candidates_globally_and_selected_actions_per_trace() {
+    let text = r#"---- MODULE Multi ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x=0
+Next == x' \in {x+1,x+2}
+Stats == TLCGet("stats")
+C == PrintT(<<x,Stats.generated,Stats.traces,Stats.behavior.actions,TLCGet("action").name>>)
+===="#;
+    let report = run(
+        text,
+        "INIT Init NEXT Next CONSTRAINT C",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 2,
+                depth: 2,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(
+        report.printed,
+        [
+            r#"<<0, 1, 0, [], "Init">>"#,
+            r#"<<1, 2, 1, [Next |-> 1], "Next">>"#,
+            r#"<<2, 3, 1, [Next |-> 1], "Next">>"#,
+            r#"<<3, 4, 1, [Next |-> 2], "Next">>"#,
+            r#"<<4, 5, 1, [Next |-> 2], "Next">>"#,
+            r#"<<1, 6, 2, [Next |-> 1], "Next">>"#,
+            r#"<<2, 7, 2, [Next |-> 1], "Next">>"#,
+            r#"<<2, 8, 2, [Next |-> 2], "Next">>"#,
+            r#"<<3, 9, 2, [Next |-> 2], "Next">>"#,
+        ]
+    );
+}
+
+#[test]
+fn model_checking_uses_the_unknown_action_descriptor() {
+    let text = r#"---- MODULE Unknown ----
+EXTENDS TLC
+VARIABLE x
+Unknown == TLCGet("action") = [name |-> "UnnamedAction",
+              location |-> [module |-> "--TLA+ BUILTINS--", beginLine |-> 0,
+                            endLine |-> 0, beginColumn |-> 0, endColumn |-> 0]]
+ASSUME Unknown
+Init == x = 0
+Next == UNCHANGED x
+===="#;
+    let report = run(text, "INIT Init NEXT Next INVARIANT Unknown", LIMITS);
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn reading_levels_and_trace_counts_does_not_force_unused_operands() {
+    let source = r#"---- MODULE Cheap ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x=0
+Ignore(v) == x'=1
+Next == Ignore(\A i \in 1..1000000000 : i=i)
+Inv == TLCGet("level")>0
+===="#;
+    for predicate in [r#"TLCGet("level")>0"#, r#"TLCGet("stats").generated>0"#] {
+        let report = run(
+            &source.replace(r#"TLCGet("level")>0"#, predicate),
+            "INIT Init NEXT Next INVARIANT Inv",
+            Limits {
+                strategy: Strategy::Simulate { depth: 1, seed: 1 },
+                time_limit: Some(Duration::from_secs(2)),
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(report.generated, 2);
+    }
+}
+
+#[test]
+fn unchanged_action_names_compare_the_two_distinct_actions() {
+    let source = r#"---- MODULE Names ----
+EXTENDS TLC
+VARIABLE x
+Init == x=0
+Next == x'=1
+Same == UNCHANGED TLCGet("action").name
+===="#;
+    let report = run(
+        source,
+        "INIT Init NEXT Next ACTION_CONSTRAINT Same",
+        Limits {
+            strategy: Strategy::Simulate { depth: 1, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure.as_deref(), Some("Deadlock reached"));
+}

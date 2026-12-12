@@ -145,6 +145,7 @@ pub(crate) struct ActionSource {
 
 #[derive(Debug)]
 pub(crate) struct Program {
+    pub(crate) simulation_actions: SimulationActions,
     pub(crate) theorems: HashSet<usize>,
     pub(crate) constant_theorem_aliases: HashSet<usize>,
     pub(crate) theorem_names: HashSet<String>,
@@ -865,6 +866,13 @@ fn structure_is_constant(
         ),
         _ => false,
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SimulationActions {
+    None,
+    Names,
+    Records,
 }
 
 pub(crate) fn uses_history(program: &Program, alias: Option<&str>) -> bool {

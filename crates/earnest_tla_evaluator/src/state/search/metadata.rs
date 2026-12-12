@@ -34,6 +34,14 @@ fn location(
     ))
 }
 
+pub(crate) fn unknown_action(table: &mut InternTable) -> Value {
+    let name = Value::String(table.intern("UnnamedAction"));
+    let missing = Place { line: 0, column: 0 };
+    let location =
+        location(table, "--TLA+ BUILTINS--", missing, missing).expect("zero fits an integer");
+    record(table, vec![("name", name), ("location", location)])
+}
+
 pub(super) fn action(
     engine: &mut SpecificationEvaluator,
     incoming: &IncomingAction,
@@ -225,6 +233,7 @@ pub(super) fn initialize_simulation(
     evaluator: &mut SpecificationEvaluator,
     source: &Specification,
     configuration: &Config,
+    started: std::time::Instant,
 ) -> Result<(), EvaluationFailure> {
     let module = &source.root;
     let initial = initial_expression(module, configuration)
@@ -233,10 +242,8 @@ pub(super) fn initialize_simulation(
             Some(descriptor(&mut evaluator.table, module, name, body.place, *end).map(Rc::new))
         })
         .transpose()?;
-    evaluator.runtime.simulation_trace = Some(crate::evaluate::SimulationTrace {
-        initial,
-        candidate: None,
-    });
+    evaluator.runtime.simulation_trace =
+        Some(crate::evaluate::SimulationTrace::new(initial, started));
     Ok(())
 }
 

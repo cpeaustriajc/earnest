@@ -76,6 +76,10 @@ Compatibility is partial. `-tool` frames the main results and traces, with gener
 
 Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. Coverage counters and some action shapes are unavailable.
 
+In simulation, `TLCGet("action")` describes the action that produced the current state. Its primed form describes the candidate action. Outside a known action context, including ordinary breadth-first exploration, the placeholder is `UnnamedAction` with zero source coordinates.
+
+Simulation exposes the trace number through `TLCGet("diameter")`. The `TLCGet("stats")` record includes `traces`, `generated`, `behavior`, `duration`, `worker`, `levelmean` and `levelvariance`. The generated count includes every candidate. In a state constraint, `behavior.actions` counts the selected prefix plus the current candidate. Extended counters for distinct states, distinct values and retries have the default value -1.
+
 For breadth-first search, `TLCGet("stats")` includes `worker`, `duration`, `initial`, `generated`, `distinct`, `diameter` and `queue`. Duration is in seconds. Earnest checks each candidate before generating the next one. A later branch of the same action can read counts that include its earlier siblings.
 
 Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.

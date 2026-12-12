@@ -236,6 +236,10 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    (directory / "SimMetrics.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+    yield "SimMetrics", [
+        *flags, "-simulate", "num=2", "-depth", "3", "-seed", "1", "SimMetrics"
+    ], 0
     (directory / "SimHistory.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
     yield "SimHistory", [
         *flags, "-simulate", "num=2", "-depth", "4", "-seed", "1", "SimHistory"

@@ -786,6 +786,7 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
                 || matches!(
                     text.content(),
                     "config"
+                        | "action"
                         | "spec"
                         | "stats"
                         | "duration"

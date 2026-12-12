@@ -1,5 +1,5 @@
 mod metadata;
-pub(crate) use metadata::action_record;
+pub(crate) use metadata::{action_record, unknown_action};
 mod periodic;
 mod properties;
 mod statistics;
@@ -355,9 +355,9 @@ impl SearchOptions {
             )));
         }
         if limits.strategy.simulation().is_some()
-            && crate::program::uses_history(&evaluator.program, None)
+            && evaluator.program.simulation_actions != crate::program::SimulationActions::None
         {
-            metadata::initialize_simulation(&mut evaluator, specification, configuration)?;
+            metadata::initialize_simulation(&mut evaluator, specification, configuration, started)?;
         }
         metadata::initialize(&mut evaluator, specification, configuration)?;
         let mut normalized = configuration.clone();
@@ -718,6 +718,9 @@ impl Search<'_> {
         if parent.is_some() {
             self.report.generated += 1;
         }
+        if let Some(trace) = &mut self.evaluator.runtime.simulation_trace {
+            trace.generated = self.report.generated;
+        }
         self.evaluator
             .set_candidate_action(&candidate, self.evaluator.runtime.level)?;
         self.check_safety(parent, &candidate)?;
@@ -760,6 +763,9 @@ impl Search<'_> {
             if self.interrupted()? {
                 return Ok(());
             }
+            if let Some(stats) = &mut self.evaluator.runtime.simulation_trace {
+                stats.traces = trace + 1;
+            }
             self.states.clear();
             if let Some(history) = &mut self.evaluator.runtime.history {
                 history.states.clear();
@@ -793,6 +799,9 @@ impl Search<'_> {
                 let selected = admitted.swap_remove(choice);
                 self.execute_deferred(step, choice, &selected)?;
                 self.visit(Some(step), vec![selected])?;
+            }
+            if let Some(stats) = &mut self.evaluator.runtime.simulation_trace {
+                stats.finish(depth);
             }
             if self.report.failure.is_some()
                 || self.evaluator.runtime.exit_requested
@@ -1276,11 +1285,7 @@ fn render(
         _ => None,
     };
     let saved = engine.runtime.history.take();
-    let previous = engine
-        .runtime
-        .simulation_trace
-        .as_mut()
-        .and_then(|trace| trace.candidate.take());
+    let previous = engine.runtime.simulation_trace.clone();
     if configuration.alias.is_some()
         && engine.program.definitions.iter().any(|definition| {
             matches!(
@@ -1332,8 +1337,6 @@ fn render(
         prior_alias = current;
     }
     engine.runtime.history = saved;
-    if let Some(trace) = &mut engine.runtime.simulation_trace {
-        trace.candidate = previous;
-    }
+    engine.runtime.simulation_trace = previous;
     Ok(rendered)
 }

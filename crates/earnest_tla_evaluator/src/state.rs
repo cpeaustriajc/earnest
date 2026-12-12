@@ -291,6 +291,9 @@ impl SpecificationEvaluator {
         level: usize,
     ) -> Result<(), EvaluationFailure> {
         let action = self.trace_action(state, level)?;
+        if let Some(trace) = &mut self.runtime.simulation_trace {
+            trace.select(level, action.clone());
+        }
         if let Some(history) = &mut self.runtime.history {
             if !self.runtime.memory.reserve(&mut history.states) {
                 return Err(EvaluationFailure::Unsupported(Unsupported {
@@ -5557,6 +5560,11 @@ fn action_arguments<'program>(
     };
     if !arguments.iter().all(constant) {
         return None;
+    }
+    if evaluator.simulation_trace()
+        && evaluator.program().simulation_actions == crate::program::SimulationActions::Names
+    {
+        return Some(Vec::new());
     }
     let mut scopes = Vec::new();
     if arguments.iter().any(|argument| {

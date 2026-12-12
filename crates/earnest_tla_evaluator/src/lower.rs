@@ -293,6 +293,7 @@ pub(crate) fn lower(
             constant_theorem_aliases: HashSet::new(),
             theorem_names: HashSet::new(),
             property_bodies: HashMap::new(),
+            simulation_actions: crate::program::SimulationActions::None,
             action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
@@ -328,24 +329,8 @@ pub(crate) fn lower(
     }
     lowerer.program.compute_constancy();
     lowerer.program.prepare_range_checks();
-    if strategy.simulation().is_some()
-        && config.postconditions.is_empty()
-        && !crate::program::uses_history(&lowerer.program, None)
-    {
-        lowerer.program.action_sources.clear();
-    }
-    if strategy.simulation().is_some() && !lowerer.program.action_sources.is_empty() {
-        for (index, name) in lowerer.program.module_names.iter().enumerate() {
-            if let Some(module) = lowerer.modules.get(name.as_str()) {
-                lowerer.program.action_ends.extend(
-                    module
-                        .spans
-                        .iter()
-                        .chain(&module.disjunct_ends)
-                        .map(|(&place, &end)| ((index, place), end)),
-                );
-            }
-        }
+    if strategy.simulation().is_some() {
+        lowerer.prepare_simulation_actions();
     }
     Ok(lowerer.program)
 }
@@ -2558,12 +2543,68 @@ impl Lowerer<'_> {
         })
     }
 
+    fn prepare_simulation_actions(&mut self) {
+        use crate::program::SimulationActions;
+        let config = &self.config;
+        if crate::program::uses_history(&self.program, None)
+            || config
+                .overrides
+                .iter()
+                .any(|item| matches!(item.with.as_str(), "TLCGet" | "TLCGetOrDefault"))
+        {
+            self.program.simulation_actions = SimulationActions::Records;
+        }
+        if config.postconditions.is_empty()
+            && self.program.simulation_actions == SimulationActions::None
+        {
+            self.program.action_sources.clear();
+        }
+        if self.program.action_sources.is_empty() {
+            return;
+        }
+        for (index, name) in self.program.module_names.iter().enumerate() {
+            if let Some(module) = self.modules.get(name.as_str()) {
+                self.program.action_ends.extend(
+                    module
+                        .spans
+                        .iter()
+                        .chain(&module.disjunct_ends)
+                        .map(|(&place, &end)| ((index, place), end)),
+                );
+            }
+        }
+    }
+
+    fn observe_register(&mut self, segments: &[Segment]) {
+        use crate::program::SimulationActions;
+        let Some(segment) = segments.last() else {
+            return;
+        };
+        if !matches!(segment.name.text.as_str(), "TLCGet" | "TLCGetOrDefault") {
+            return;
+        }
+        match segment.arguments.first().map(|expression| &expression.kind) {
+            Some(ExpressionKind::Text(key)) if key == "action" => {
+                self.program.simulation_actions = SimulationActions::Records;
+            }
+            Some(ExpressionKind::Text(key))
+                if matches!(key.as_str(), "stats" | "diameter")
+                    && self.program.simulation_actions == SimulationActions::None =>
+            {
+                self.program.simulation_actions = SimulationActions::Names;
+            }
+            Some(ExpressionKind::Text(_) | ExpressionKind::Number(_)) => {}
+            _ => self.program.simulation_actions = SimulationActions::Records,
+        }
+    }
+
     fn qualified_name(
         &mut self,
         scope: &mut Scope<'_>,
         segments: &[Segment],
         place: Place,
     ) -> Lowered<Node> {
+        self.observe_register(segments);
         let Some((first, rest)) = segments.split_first() else {
             return unsupported("an empty name", place);
         };
@@ -2989,6 +3030,7 @@ impl Lowerer<'_> {
                 Ok(OperatorReference::Lambda(lowered?))
             }
             ExpressionKind::Name(segments) => {
+                self.observe_register(segments);
                 let Some((first, rest)) = segments.split_first() else {
                     return unsupported("this operator argument", argument.place);
                 };

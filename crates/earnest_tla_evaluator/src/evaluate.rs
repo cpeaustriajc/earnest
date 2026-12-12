@@ -408,11 +408,8 @@ impl SearchStatistics {
     }
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct SimulationTrace {
-    pub(crate) initial: Option<Rc<Value>>,
-    pub(crate) candidate: Option<Rc<Value>>,
-}
+mod simulation;
+pub(crate) use simulation::SimulationTrace;
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
@@ -644,6 +641,29 @@ impl Surroundings for Evaluator<'_, '_> {
     }
 
     fn register_get_named(&mut self, key: &str) -> Option<Value> {
+        if let Some(trace) = &self.runtime.simulation_trace {
+            match key {
+                "diameter" => {
+                    return Some(Value::Integer(
+                        i32::try_from(trace.traces).unwrap_or(i32::MAX),
+                    ));
+                }
+                "stats" => return Some(trace.statistics(self.runtime.level, self.table)),
+                _ => {}
+            }
+        }
+        if key == "action" {
+            let incoming = self
+                .runtime
+                .simulation_trace
+                .as_ref()
+                .and_then(|trace| trace.incoming(self.runtime.level));
+            return Some(
+                incoming
+                    .cloned()
+                    .unwrap_or_else(|| crate::state::search::unknown_action(self.table)),
+            );
+        }
         if key == "config" && self.runtime.configuration.is_some() {
             return self.runtime.configuration_record(self.table);
         }
