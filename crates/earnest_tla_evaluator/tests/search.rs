@@ -2480,3 +2480,91 @@ fn a_qualified_operator_takes_instance_arguments_before_its_own() {
         matches!(report.violation,Some(earnest_tla_evaluator::Violation::Invariant(ref name)) if name=="Zero")
     );
 }
+
+#[test]
+fn trace_is_the_sequence_of_states_on_the_selected_path() {
+    let report = run(
+        include_str!("../../../tasks/tla/regressions/History.tla"),
+        include_str!("../../../tasks/tla/regressions/History.cfg"),
+        LIMITS,
+    );
+    assert!(
+        matches!(report.violation,Some(earnest_tla_evaluator::Violation::Invariant(ref name)) if name=="Stop")
+    );
+    assert_eq!(report.trace.len(), 4);
+    for (step, state) in report.trace.iter().enumerate() {
+        assert_eq!(state.matches("root |-> 2").count(), step + 1);
+        assert!(!state.contains("root |-> 1"));
+    }
+    let report = run(
+        include_str!("../../../tasks/tla/divergences/Prefix.tla"),
+        include_str!("../../../tasks/tla/divergences/Prefix.cfg"),
+        LIMITS,
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (4, 4));
+}
+
+#[test]
+fn trace_requires_a_fully_assigned_state() {
+    let model = read(
+        r"---- MODULE Partial ----
+EXTENDS TLCExt,Sequences
+VARIABLE x
+Init == Len(Trace) = 1 /\ x = 0
+Next == UNCHANGED x
+====",
+        &|_| None,
+    )
+    .unwrap();
+    let config = parse_config("INIT Init NEXT Next").unwrap();
+    let error = check(&model, &config, LIMITS).unwrap_err();
+    assert!(
+        error.to_string().contains("variable x undefined"),
+        "{error}"
+    );
+}
+
+#[test]
+fn trace_uses_the_target_level_in_guards_and_primed_expressions() {
+    let source = r"---- MODULE HistoryLevel ----
+EXTENDS TLCExt, Sequences, Naturals
+VARIABLE x
+Init == x=0
+Next == x'=1 /\ Len(Trace')=2
+Guarded == Init /\ [][x'=x+1]_x /\ [](Len(Trace)=x+1)
+Inv == x=0
+Stutter == UNCHANGED x
+Live == []<>(Len(Trace)=1)
+====";
+    for config in ["INIT Init NEXT Next", "SPECIFICATION Guarded"] {
+        let report = run(
+            source,
+            &format!("{config} INVARIANT Inv CHECK_DEADLOCK FALSE"),
+            LIMITS,
+        );
+        assert_eq!(report.trace, ["x = 0", "x = 1"], "{config}");
+    }
+    let model = read(source, &|_| None).unwrap();
+    let config = parse_config("INIT Init NEXT Stutter PROPERTY Live").unwrap();
+    let error = check(&model, &config, LIMITS).unwrap_err();
+    assert!(
+        error.to_string().contains("Trace needs a predecessor path"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_function_bound_can_request_trace_without_another_reference() {
+    let source = r"---- MODULE HistoryBounds ----
+EXTENDS TLCExt, Sequences, Naturals
+VARIABLE x
+Init == x=0
+Next == x'=1
+F[i \in 1..Len(Trace)] == i
+Inv == F[x+1]=x+1
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!(report.distinct, 2);
+}

@@ -80,6 +80,7 @@ pub(crate) enum BuiltIn {
     JavaTime,
     AssertError,
     CounterExample,
+    Trace,
     ToTrace,
     TlcGetOrDefault,
     TlcNoOp,
@@ -153,6 +154,7 @@ impl BuiltIn {
             ("TLC", "JavaTime") => BuiltIn::JavaTime,
             ("TLCExt", "TLCCache") => BuiltIn::TlcCache,
             ("TLCExt", "AssertError") => BuiltIn::AssertError,
+            ("TLCExt", "Trace") => BuiltIn::Trace,
             ("TLCExt", "CounterExample") => BuiltIn::CounterExample,
             ("TLCExt", "ToTrace") => BuiltIn::ToTrace,
             ("TLCExt", "TLCGetOrDefault") => BuiltIn::TlcGetOrDefault,
@@ -263,6 +265,7 @@ impl BuiltIn {
             BuiltIn::RandomElement => "RandomElement",
             BuiltIn::JavaTime => "JavaTime",
             BuiltIn::AssertError => "AssertError",
+            BuiltIn::Trace => "Trace",
             BuiltIn::CounterExample => "CounterExample",
             BuiltIn::ToTrace => "ToTrace",
             BuiltIn::TlcGetOrDefault => "TLCGetOrDefault",
@@ -386,6 +389,7 @@ pub(crate) fn apply(
         BuiltIn::TlcGet
             | BuiltIn::TlcGetOrDefault
             | BuiltIn::TlcSet
+            | BuiltIn::Trace
             | BuiltIn::CounterExample
             | BuiltIn::RandomElement
             | BuiltIn::RandomSubset

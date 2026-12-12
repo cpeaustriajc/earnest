@@ -201,6 +201,22 @@ cargo test --locked -p earnest_tla_evaluator --test search temporal_case_without
 (cd tasks/tla/divergences && ../../../target/release/tlc -workers 1 -fp 71 Coverage)
 ```
 
+### Check TLCExt history
+
+[History](regressions/History.tla) has two roots. Each step increases x by one
+because the trace before that step has length x + 1. Every record along one
+path must have the same root. Stop fails on the second path at x = 3.
+In [Prefix](divergences/Prefix.tla), the only possible path is 0, 1, 2, 3.
+Both the constraint and the invariant check that the prefix ending at x has
+length x + 1. The reference reports an invariant violation at 3 when Next
+uses `Len(Trace)`. Replacing that expression with `x + 1` gives the same
+steps and removes the reference violation. Earnest accepts both versions.
+
+```sh
+target/release/tlc -workers 1 -fp 71 tasks/tla/divergences/Prefix
+cargo test --locked -p earnest_tla_evaluator --test search trace_is_the_sequence
+```
+
 ### Check every two-state safety model
 
 ```sh

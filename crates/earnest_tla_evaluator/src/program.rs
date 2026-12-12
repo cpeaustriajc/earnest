@@ -324,6 +324,7 @@ pub(crate) fn is_side_effect(built_in: BuiltIn) -> bool {
             | BuiltIn::PrintT
             | BuiltIn::Assert
             | BuiltIn::TlcGet
+            | BuiltIn::Trace
             | BuiltIn::TlcSet
             | BuiltIn::TlcGetOrDefault
             | BuiltIn::RandomElement
@@ -862,6 +863,43 @@ fn structure_is_constant(
         ),
         _ => false,
     }
+}
+
+pub(crate) fn uses_history(program: &Program, alias: Option<&str>) -> bool {
+    let display = alias.and_then(|name| program.root_symbols.get(name));
+    program
+        .definitions
+        .iter()
+        .enumerate()
+        .any(|(target, definition)| {
+            if !matches!(definition.body, DefinitionBody::BuiltIn(BuiltIn::Trace)) {
+                return false;
+            }
+            program.instance_templates.iter().any(|template| {
+                template
+                    .substitutions
+                    .iter()
+                    .any(|(_, argument)| argument_references_definition(argument, target))
+            }) || program
+                .definitions
+                .iter()
+                .enumerate()
+                .any(|(index, caller)| {
+                    if matches!(display,Some(RootSymbol::Definition(id)) if *id==index) {
+                        return false;
+                    }
+                    match &caller.body {
+                        DefinitionBody::Expression(body) => references_definition(body, target),
+                        DefinitionBody::Function { body, bounds, .. } => {
+                            references_definition(body, target)
+                                || bounds
+                                    .iter()
+                                    .any(|bound| references_definition(&bound.set, target))
+                        }
+                        _ => false,
+                    }
+                })
+        })
 }
 
 pub(crate) fn references_definition(node: &Node, target: usize) -> bool {

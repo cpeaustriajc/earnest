@@ -159,6 +159,7 @@ impl Search<'_> {
                 return Ok(());
             }
         }
+        let history = engine.runtime.history.take();
         let mut evaluator = Evaluator::new(
             &engine.program,
             &mut engine.table,
@@ -166,8 +167,10 @@ impl Search<'_> {
             &mut engine.definition_values,
             &mut engine.runtime,
         );
-        let witness = graph.find(&mut evaluator)?;
+        let witness = graph.find(&mut evaluator);
         drop(evaluator);
+        engine.runtime.history = history;
+        let witness = witness?;
         if let Some(Witness { name, path, start }) = witness {
             self.report.violation = Some(super::Violation::Temporal(name.to_owned()));
             self.report.failure = Some(format!("Property {name} is violated."));

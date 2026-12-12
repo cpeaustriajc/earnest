@@ -752,6 +752,10 @@ impl Search<'_> {
                 return Ok(());
             }
             self.states.clear();
+            if let Some(history) = &mut self.evaluator.runtime.history {
+                history.states.clear();
+                history.tip = None;
+            }
             self.parents.clear();
             self.evaluator.runtime.level = 1;
             let choice = choices.index(initial.len());
@@ -991,6 +995,8 @@ impl Search<'_> {
                         statistics.queue = self.report.remaining;
                     }
                 }
+                self.evaluator
+                    .append_history(&state, parent, self.evaluator.runtime.level)?;
                 self.states.push(state);
                 self.parents.push(Parent::new(parent));
                 if !self.configuration.properties.is_empty() {
@@ -1246,6 +1252,17 @@ fn render(
         TraceEnd::Temporal(start) => start,
         _ => None,
     };
+    let saved = engine.runtime.history.take();
+    if configuration.alias.is_some()
+        && engine.program.definitions.iter().any(|definition| {
+            matches!(
+                definition.body,
+                crate::program::DefinitionBody::BuiltIn(crate::built_in::BuiltIn::Trace)
+            )
+        })
+    {
+        engine.runtime.history = Some(crate::evaluate::History::default());
+    }
     let mut rendered = Vec::with_capacity(path.len());
     let mut prior_alias: Option<(Vec<String>, State)> = None;
     for (index, &state) in path.iter().enumerate() {
@@ -1255,6 +1272,10 @@ fn render(
                 .or_else(|| loop_start.map(|start| &path[start]))
                 .copied()
                 .unwrap_or(state);
+            engine.append_history(state, index.checked_sub(1), index + 1)?;
+            if let Some(history) = &mut engine.runtime.history {
+                history.tip = Some(index);
+            }
             alias_state(engine, name, state, next, index + 1)?
         } else {
             None
@@ -1281,5 +1302,6 @@ fn render(
         );
         prior_alias = current;
     }
+    engine.runtime.history = saved;
     Ok(rendered)
 }

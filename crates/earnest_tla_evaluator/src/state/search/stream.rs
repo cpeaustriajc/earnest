@@ -25,6 +25,9 @@ impl Search<'_> {
         level: usize,
         choice: Option<crate::randomization::ActionChoice>,
     ) -> Result<Vec<State>, EvaluationFailure> {
+        if let Some(history) = &mut self.evaluator.runtime.history {
+            history.tip = parent;
+        }
         let mut buffers = std::mem::take(&mut self.buffers);
         if let Some(index) = parent {
             buffers.current.clear();
@@ -49,6 +52,9 @@ impl Search<'_> {
         };
         let result = stream.stopped.unwrap_or(result).map(|()| stream.sampled);
         std::mem::swap(generator, &mut self.evaluator);
+        if let Some(history) = &mut self.evaluator.runtime.history {
+            history.tip = None;
+        }
         self.buffers = buffers;
         result
     }

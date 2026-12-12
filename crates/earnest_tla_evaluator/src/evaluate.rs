@@ -407,9 +407,23 @@ impl SearchStatistics {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct History {
+    pub(crate) states: Vec<HistoryState>,
+    pub(crate) tip: Option<usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct HistoryState {
+    pub(crate) parent: Option<usize>,
+    pub(crate) level: usize,
+    pub(crate) values: Box<[Value]>,
+}
+
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
+    pub(crate) history: Option<History>,
     pub(crate) program: Option<Rc<Program>>,
     pub(crate) polynomial: earnest_tla_values::FingerprintPolynomial,
     pub(crate) memory: crate::memory::MemoryLimit,
@@ -432,6 +446,7 @@ impl RuntimeState {
 
     pub(crate) fn new() -> Self {
         Self {
+            history: None,
             program: None,
             polynomial: earnest_tla_values::FingerprintPolynomial::default(),
             memory: crate::memory::MemoryLimit::default(),
@@ -751,6 +766,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             pending: None,
             override_depth: 0,
         }
+    }
+
+    pub(crate) fn level(&self) -> usize {
+        self.runtime.level
     }
 
     pub(crate) fn set_level(&mut self, level: usize) {
@@ -1649,6 +1668,64 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
     }
 
+    fn trace(&mut self, states: States<'_>) -> Evaluated {
+        self.observed_runtime = true;
+        let variables = &self.program.variables;
+        let missing = variables
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| states.current.lookup(*index).is_none())
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(EvaluationError::evaluation(format!(
+                "In evaluating TLCExt!Trace, the state is not completely specified yet (variable{} {} undefined).",
+                if missing.len() == 1 { "" } else { "s" },
+                missing.join(", ")
+            )));
+        }
+        let unavailable = || {
+            EvaluationError::unsupported(
+                "Trace needs a predecessor path in this evaluation context".to_owned(),
+            )
+        };
+        let mut count = self.runtime.level.saturating_sub(1);
+        let mut index = self.runtime.history.as_ref().ok_or_else(unavailable)?.tip;
+        let names: Vec<_> = variables
+            .iter()
+            .map(|name| self.table.intern(name))
+            .collect();
+        let mut records = Vec::new();
+        while count > 0 {
+            self.check_deadline()?;
+            self.reserve_output(&mut records)?;
+            let entry = self
+                .runtime
+                .history
+                .as_ref()
+                .and_then(|history| history.states.get(index?))
+                .ok_or_else(unavailable)?;
+            index = entry.parent;
+            if entry.level > count {
+                continue;
+            }
+            if entry.level != count {
+                return Err(unavailable());
+            }
+            records.push(Value::Record(Rc::new(RecordValue::new(
+                names.clone(),
+                entry.values.to_vec(),
+            ))));
+            count -= 1;
+        }
+        records.reverse();
+        let values = (0..variables.len())
+            .filter_map(|index| states.current.lookup(index).cloned())
+            .collect();
+        records.push(Value::Record(Rc::new(RecordValue::new(names, values))));
+        Ok(Value::Tuple(records.into()))
+    }
+
     fn call_built_in_arguments(
         &mut self,
         built_in: BuiltIn,
@@ -1657,6 +1734,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         match (built_in, arguments) {
+            (BuiltIn::Trace, []) => self.trace(states),
             (BuiltIn::SelectSeq, [sequence_argument, predicate_argument]) => {
                 let sequence =
                     self.evaluate_value_argument(sequence_argument, environment, states)?;

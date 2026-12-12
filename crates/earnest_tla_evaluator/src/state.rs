@@ -240,6 +240,9 @@ impl SpecificationEvaluator {
         validate_substitutions(specification, &program, &mut table, polynomial)?;
         let mut runtime = Box::new(RuntimeState::new());
         runtime.polynomial = polynomial;
+        if crate::program::uses_history(&program, configuration.alias.as_deref()) {
+            runtime.history = Some(crate::evaluate::History::default());
+        }
         let (source, has_next) = resolve_specification_source(&program, configuration)?;
         let program = Rc::new(program);
         Ok(Self {
@@ -252,6 +255,27 @@ impl SpecificationEvaluator {
             has_next,
             successor_policy: SuccessorPolicy::Enumerate,
         })
+    }
+
+    fn append_history(
+        &mut self,
+        state: &State,
+        parent: Option<usize>,
+        level: usize,
+    ) -> Result<(), EvaluationFailure> {
+        if let Some(history) = &mut self.runtime.history {
+            if !self.runtime.memory.reserve(&mut history.states) {
+                return Err(EvaluationFailure::Unsupported(Unsupported {
+                    message: crate::memory::INCOMPLETE.to_owned(),
+                }));
+            }
+            history.states.push(crate::evaluate::HistoryState {
+                parent,
+                level,
+                values: state.values.clone(),
+            });
+        }
+        Ok(())
     }
 
     fn empty_session(&self) -> Self {
@@ -3021,14 +3045,19 @@ fn satisfies_guards(
 ) -> Result<bool, EvaluationError> {
     for index in 0..evaluator.state_guards.len() {
         let (node, environment) = evaluator.state_guards[index].clone();
-        if evaluate_predicate(
+        let level = evaluator.level();
+        if relation == RelationKind::Next {
+            evaluator.set_level(level + 1);
+        }
+        let result = evaluate_predicate(
             evaluator,
             node,
             &environment,
             States::full_current(values),
             relation,
-        )? == ActionControl::Continue
-        {
+        );
+        evaluator.set_level(level);
+        if result? == ActionControl::Continue {
             return Ok(false);
         }
     }

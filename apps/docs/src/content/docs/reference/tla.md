@@ -66,6 +66,8 @@ Earnest counts `_POSSIBLE` witnesses before removing duplicate states. It checks
 
 By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant and action property violations as it finds them and keeps exploring. A completed search can then exit 0 even if those checks failed. Deadlocks and failed initial properties still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 covers initial and action property violations and temporal counterexamples with a cycle. A failed `Assert` during successor generation exits 14. An error evaluating an invariant on a successor exits 76 and includes the failing state in the trace.
 
+`TLCExt!Trace` returns a sequence of state records ending at the current state. In a breadth-first search, a stored state has one predecessor path. If a property must distinguish every history reaching the same state, put the relevant history in model variables. Temporal checks that need `Trace` without a concrete path report an unsupported evaluation.
+
 Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records can include the source span, context and parameter bindings, including on transitions that close a cycle. Implicit stuttering steps can have generic records.
 
 Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. Coverage counters and some action shapes are unavailable.
