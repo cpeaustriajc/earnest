@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use earnest_tla_syntax::{
-    Bound, Change, Config, ConfigValue, Defined, Definition, Expression, ExpressionKind, Instance,
-    Module, Name, Place, Quantifier, Selector, Specification, Unit,
+    Bound, Change, Config, ConfigValue, Declared, Defined, Definition, Expression, ExpressionKind,
+    Instance, Module, Name, Place, Quantifier, Selector, Specification, Unit,
 };
 use earnest_tla_values::{InternTable, ModelValue, SetValue, Value};
 
@@ -541,6 +541,8 @@ impl Lowerer<'_> {
                 let arity = self.program.constants[target_constant].arity;
                 let node = constant_override_node(target_constant, arity, override_entry.place);
                 self.program.definitions.push(DefinitionNode {
+                    name: override_entry.name.clone(),
+                    signature: format_arity_signature(&override_entry.name, arity),
                     parameters: vec![0; arity],
                     body: DefinitionBody::Expression(node),
                     constant: true,
@@ -560,6 +562,8 @@ impl Lowerer<'_> {
                 };
                 let arity = built_in_arity(built_in);
                 self.program.definitions.push(DefinitionNode {
+                    name: override_entry.name.clone(),
+                    signature: format_arity_signature(&override_entry.name, arity),
                     parameters: vec![0; arity],
                     body: DefinitionBody::BuiltIn(built_in),
                     constant: true,
@@ -676,6 +680,8 @@ impl Lowerer<'_> {
 
     fn reserve(&mut self) -> usize {
         self.program.definitions.push(DefinitionNode {
+            name: String::new(),
+            signature: String::new(),
             parameters: Vec::new(),
             body: DefinitionBody::BuiltIn(BuiltIn::True),
             constant: true,
@@ -762,6 +768,8 @@ impl Lowerer<'_> {
                     }
                 };
                 let lowered = DefinitionNode {
+                    name: name.clone(),
+                    signature: definition_signature(name, parameters),
                     parameters: arities.clone(),
                     body: lowered_body,
                     constant: true,
@@ -794,6 +802,8 @@ impl Lowerer<'_> {
                     Err(refusal) => return Err(refusal),
                 };
                 self.program.definitions[index] = DefinitionNode {
+                    name: name.clone(),
+                    signature: name.clone(),
                     parameters: Vec::new(),
                     body: lowered_body,
                     constant: true,
@@ -918,22 +928,30 @@ impl Lowerer<'_> {
                     Quantifier::Exists => Junction::Disjunction,
                     _ => return unsupported("a temporal quantifier", place),
                 };
-                let (bounds, count) = self.bounds(scope, bounds)?;
-                let body = self.boxed(scope, body)?;
-                scope.pop(count);
-                NodeKind::Quantified {
-                    junction,
-                    bounds,
-                    body,
+                if bounds.iter().any(|bound| bound.set.is_none()) {
+                    NodeKind::UnboundedQuantified { junction }
+                } else {
+                    let (bounds, count) = self.bounds(scope, bounds)?;
+                    let body = self.boxed(scope, body)?;
+                    scope.pop(count);
+                    NodeKind::Quantified {
+                        junction,
+                        bounds,
+                        body,
+                    }
                 }
             }
             ExpressionKind::Choose(bound, body) => {
-                let (mut bounds, count) = self.bounds(scope, std::slice::from_ref(bound))?;
-                let body = self.boxed(scope, body)?;
-                scope.pop(count);
-                NodeKind::Choose {
-                    bound: Box::new(bounds.remove(0)),
-                    body,
+                if bound.set.is_none() {
+                    NodeKind::UnboundedChoose
+                } else {
+                    let (mut bounds, count) = self.bounds(scope, std::slice::from_ref(bound))?;
+                    let body = self.boxed(scope, body)?;
+                    scope.pop(count);
+                    NodeKind::Choose {
+                        bound: Box::new(bounds.remove(0)),
+                        body,
+                    }
                 }
             }
             ExpressionKind::Filter(bound, body) => {
@@ -1234,7 +1252,7 @@ impl Lowerer<'_> {
                 let [segment] = segments.as_slice() else {
                     return unsupported("an operator through an instance", argument.place);
                 };
-                let text = &segment.name.text;
+                let text = synonym(&segment.name.text);
                 if let Some((depth, _)) = scope.local(text) {
                     return Ok(OperatorReference::Callee(Callee::Local(depth)));
                 }
@@ -1430,5 +1448,25 @@ fn constant_override_node(target_constant: usize, arity: usize, place: Place) ->
         },
         place,
         module: 0,
+    }
+}
+
+fn definition_signature(name: &str, parameters: &[Declared]) -> String {
+    if parameters.is_empty() {
+        return name.to_owned();
+    }
+    let formatted: Vec<String> = parameters
+        .iter()
+        .map(|parameter| format_arity_signature(&parameter.name.text, parameter.arity))
+        .collect();
+    format!("{name}({})", formatted.join(", "))
+}
+
+fn format_arity_signature(name: &str, arity: usize) -> String {
+    if arity == 0 {
+        name.to_owned()
+    } else {
+        let blanks = vec!["_"; arity].join(", ");
+        format!("{name}({blanks})")
     }
 }

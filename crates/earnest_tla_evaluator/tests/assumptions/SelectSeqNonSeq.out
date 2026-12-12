@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 44 of module SelectSeqNonSeq failed.
+The first argument of SelectSeq should be a sequence, but instead it is:
+1

@@ -317,4 +317,13 @@ fn infinite_and_sequence_sets_refuse_fingerprinting_with_tlc_messages() {
         "TLC has found a state in which the value of a variable contains Nat",
         "nested Nat fingerprinting error matches TLC"
     );
+
+    let any = Value::Infinite(InfiniteSet::Any);
+    assert_eq!(
+        any.fingerprint()
+            .expect_err("ANY must fail fingerprinting")
+            .message(),
+        "TLC has found a state in which the value of a variable contains ANY",
+        "ANY fingerprinting error matches TLC"
+    );
 }

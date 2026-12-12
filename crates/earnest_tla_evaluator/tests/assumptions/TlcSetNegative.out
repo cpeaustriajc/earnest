@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 28 of module TlcSetNegative failed.
+The first argument of TLCSet should be a nonnegative integer, but instead it is:
+-1

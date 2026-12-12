@@ -9,7 +9,7 @@ use crate::Unsupported;
 use crate::built_in::BuiltIn;
 use crate::error::{ErrorKind, EvaluationError};
 use crate::evaluate::{
-    Binding, Environment, Evaluator, StateFrame, States, frame, kind_string, shown,
+    Binding, Environment, Evaluator, RuntimeState, StateFrame, States, frame, kind_string, shown,
 };
 use crate::lower::{self, Refusal};
 use crate::program::{
@@ -143,6 +143,7 @@ pub struct SpecificationEvaluator {
     table: InternTable,
     printed: Vec<String>,
     definition_values: HashMap<usize, Value>,
+    runtime: RuntimeState,
     source: SpecificationSource,
     has_next: bool,
 }
@@ -173,6 +174,7 @@ impl SpecificationEvaluator {
             table,
             printed: Vec::new(),
             definition_values: HashMap::new(),
+            runtime: RuntimeState::new(),
             source,
             has_next,
         })
@@ -209,6 +211,7 @@ impl SpecificationEvaluator {
                     &mut self.table,
                     &mut self.printed,
                     &mut self.definition_values,
+                    &mut self.runtime,
                 );
                 let mut initial_state = InitialState {
                     partial: &mut partial,
@@ -268,6 +271,7 @@ impl SpecificationEvaluator {
                     &mut self.table,
                     &mut self.printed,
                     &mut self.definition_values,
+                    &mut self.runtime,
                 );
                 let mut initial_state = InitialState {
                     partial: &mut partial,
@@ -317,6 +321,7 @@ impl SpecificationEvaluator {
                     &mut self.table,
                     &mut self.printed,
                     &mut self.definition_values,
+                    &mut self.runtime,
                 );
                 let mut action_state = ActionState {
                     current,
@@ -366,6 +371,7 @@ impl SpecificationEvaluator {
                     &mut self.table,
                     &mut self.printed,
                     &mut self.definition_values,
+                    &mut self.runtime,
                 );
                 let mut action_state = ActionState {
                     current,
@@ -437,6 +443,7 @@ impl SpecificationEvaluator {
             &mut self.table,
             &mut self.printed,
             &mut self.definition_values,
+            &mut self.runtime,
         );
         let result = match symbol {
             Some(RootSymbol::Definition(index) | RootSymbol::Function(index)) => {

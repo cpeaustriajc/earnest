@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 36 of module BagCupSecondNonBag failed.
+The second argument of (+) should be a bag, but instead it is:
+<<0>>

@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 40 of module BagOfAllNonBag failed.
+The second argument of BagOfAll should be a function with a finite domain, but instead it is:
+1

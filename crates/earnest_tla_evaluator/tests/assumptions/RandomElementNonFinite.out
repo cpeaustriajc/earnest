@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 33 of module RandomElementNonFinite failed.
+Applying RandomElement to the following value,
+which is not a finite set:
+Nat

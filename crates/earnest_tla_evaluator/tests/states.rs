@@ -403,3 +403,129 @@ fn orders_variables_lexicographically_and_reports_has_next() {
         "NoNext omits NEXT so has_next is false"
     );
 }
+
+fn bag_fingerprint_tag(
+    table: &mut earnest_tla_values::InternTable,
+    first_count: i32,
+    second_count: i32,
+) -> i32 {
+    use earnest_tla_values::FunctionValue;
+    use std::rc::Rc;
+
+    let bag = Value::Function(Rc::new(FunctionValue::over_listed(
+        vec![
+            Value::String(table.intern("a")),
+            Value::String(table.intern("b")),
+        ],
+        vec![Value::Integer(first_count), Value::Integer(second_count)],
+    )));
+    let bytes = bag
+        .deep_normalized()
+        .expect("bag normalizes cleanly")
+        .fingerprint()
+        .expect("bag fingerprints with FP64.Polys[0]")
+        .raw()
+        .to_le_bytes();
+    i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+#[test]
+fn standard_module_registers_bags_and_tlcfp_persist_across_states() {
+    let specification_text = "\
+---- MODULE StateBagsAndRegisters ----
+EXTENDS Integers, Bags, TLC, TLCExt
+VARIABLE bag
+Init == TLCSet(1, 0) /\\ bag = SetToBag({\"a\", \"b\"})
+Next == /\\ BagCardinality(bag) < 3
+        /\\ bag' = bag (+) SetToBag({\"a\"})
+        /\\ TLCSet(1, TLCGet(1) + 1)
+Tag == TLCFP(bag)
+Copies == CopiesIn(\"a\", bag)
+Seen == TLCGet(1)
+====
+";
+    let specification = read(specification_text, &|_| None)
+        .expect("standard module test specification parses cleanly");
+    let configuration = parse_config("INIT Init\nNEXT Next\n")
+        .expect("standard module test configuration parses cleanly");
+    let mut evaluator = SpecificationEvaluator::new(&specification, &configuration)
+        .expect("SpecificationEvaluator accepts Bags, TLC, and TLCExt");
+
+    let initial_states = evaluator
+        .initial_states()
+        .expect("initial states evaluate Bags and TLCSet");
+    assert_eq!(initial_states.len(), 1, "Init produces one initial state");
+
+    let mut table = earnest_tla_values::InternTable::new();
+    let initial_tag = bag_fingerprint_tag(&mut table, 1, 1);
+
+    let seen_initial = evaluator
+        .evaluate_in_state("Seen", &initial_states[0])
+        .expect("TLCGet(1) evaluates in initial state");
+    assert!(
+        seen_initial
+            .equals(&Value::Integer(0))
+            .expect("integer equality succeeds"),
+        "TLCSet(1, 0) in Init persists to TLCGet(1) in state evaluation"
+    );
+    let copies_initial = evaluator
+        .evaluate_in_state("Copies", &initial_states[0])
+        .expect("CopiesIn evaluates in initial state");
+    assert!(
+        copies_initial
+            .equals(&Value::Integer(1))
+            .expect("integer equality succeeds"),
+        "CopiesIn finds 1 copy of \"a\" in SetToBag({{\"a\", \"b\"}})"
+    );
+    let tag_initial = evaluator
+        .evaluate_in_state("Tag", &initial_states[0])
+        .expect("TLCFP evaluates in initial state");
+    assert!(
+        tag_initial
+            .equals(&Value::Integer(initial_tag))
+            .expect("integer equality succeeds"),
+        "TLCFP matches the signed lower 32 bits of FP64.Polys[0]"
+    );
+
+    let successor_states = evaluator
+        .next_states(&initial_states[0])
+        .expect("Next evaluates bag union (+) and increments TLCGet(1)");
+    assert_eq!(
+        successor_states.len(),
+        1,
+        "Next produces one successor state"
+    );
+
+    let successor_tag = bag_fingerprint_tag(&mut table, 2, 1);
+    let seen_successor = evaluator
+        .evaluate_in_state("Seen", &successor_states[0])
+        .expect("TLCGet(1) evaluates in successor state");
+    assert!(
+        seen_successor
+            .equals(&Value::Integer(1))
+            .expect("integer equality succeeds"),
+        "TLCSet in Next persists updated register value across states"
+    );
+    let copies_successor = evaluator
+        .evaluate_in_state("Copies", &successor_states[0])
+        .expect("CopiesIn evaluates in successor state");
+    assert!(
+        copies_successor
+            .equals(&Value::Integer(2))
+            .expect("integer equality succeeds"),
+        "CopiesIn finds 2 copies of \"a\" after bag (+)"
+    );
+    let tag_successor = evaluator
+        .evaluate_in_state("Tag", &successor_states[0])
+        .expect("TLCFP evaluates in successor state");
+    assert!(
+        tag_successor
+            .equals(&Value::Integer(successor_tag))
+            .expect("integer equality succeeds"),
+        "TLCFP reflects updated bag fingerprint in successor state"
+    );
+    assert_ne!(
+        successor_tag, initial_tag,
+        "bag (+) produces a distinct TLCFP fingerprint from the initial bag"
+    );
+}

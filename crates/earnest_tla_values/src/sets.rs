@@ -107,6 +107,41 @@ impl Value {
         }
     }
 
+    /// Whether the value is a finite set, decided as TLC's `isFinite` decides it for each kind.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when the value is not a set (such as an integer or string), or when TLC
+    /// refuses to decide finiteness (such as `Nat \cap Int` or `Nat \ Int`).
+    pub fn is_finite(&self) -> Answer<bool> {
+        match self {
+            Value::Set(_)
+            | Value::Interval(_)
+            | Value::Tuple(_)
+            | Value::Record(_)
+            | Value::Function(_) => Ok(true),
+            Value::Infinite(_) => Ok(false),
+            Value::Sequences(range) => Ok(range.is_finite()? && range.is_empty_set()?),
+            Value::Lazy(lazy) => is_finite_lazy(lazy, self),
+            Value::Boolean(_) => Err(error(format!(
+                "Attempted to check if the boolean {} is a finite set.",
+                shown(self)?
+            ))),
+            Value::Integer(_) => Err(error(format!(
+                "Attempted to check if the integer {} is a finite set.",
+                shown(self)?
+            ))),
+            Value::String(_) => Err(error(format!(
+                "Attempted to check if the string {} is a finite set.",
+                shown(self)?
+            ))),
+            Value::Model(_) => Err(error(format!(
+                "Attempted to check if the model value {} is a finite set.",
+                shown(self)?
+            ))),
+        }
+    }
+
     /// Whether `element` is in the set, asked as TLC asks each kind of set.
     ///
     /// # Errors
@@ -138,6 +173,75 @@ impl Value {
                 shown(element)?,
                 shown(self)?
             ))),
+        }
+    }
+}
+
+fn is_finite_lazy(lazy: &LazySet, set: &Value) -> Answer<bool> {
+    match lazy {
+        LazySet::PowerSet(base) => base.is_finite(),
+        LazySet::Functions { domain, range } => {
+            let finite_domain = domain.is_finite()?;
+            if finite_domain && domain.is_empty_set()? {
+                return Ok(true);
+            }
+            let finite_range = range.is_finite()?;
+            if finite_range && range.is_empty_set()? {
+                return Ok(true);
+            }
+            if finite_domain && finite_range {
+                return Ok(true);
+            }
+            Ok(finite_range && range.size()? == 1)
+        }
+        LazySet::Records { sets, .. } | LazySet::Product(sets) => {
+            let mut all_finite = true;
+            for part_set in sets {
+                if part_set.is_finite()? {
+                    if part_set.is_empty_set()? {
+                        return Ok(true);
+                    }
+                } else {
+                    all_finite = false;
+                }
+            }
+            Ok(all_finite)
+        }
+        LazySet::Union(left, right) => Ok(left.is_finite()? && right.is_finite()?),
+        LazySet::Intersection(left, right) => {
+            if !left.is_finite()? && !right.is_finite()? {
+                return Err(error(format!(
+                    "Attempted to check if the set {}is finite.",
+                    shown(set)?
+                )));
+            }
+            Ok(true)
+        }
+        LazySet::Difference(left, right) => {
+            if left.is_finite()? {
+                return Ok(true);
+            }
+            if !right.is_finite()? {
+                return Err(error(format!(
+                    "Attempted to check if the set {}is finite.",
+                    shown(set)?
+                )));
+            }
+            Ok(false)
+        }
+        LazySet::BigUnion(sets) => {
+            if !sets.is_enumerable() {
+                return Err(error(format!(
+                    "Attempted to check if the nonenumerable set:\n{}\nis a finite set.",
+                    shown(set)?
+                )));
+            }
+            for element in sets.enumerate()? {
+                if !element.is_finite()? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         }
     }
 }
@@ -196,6 +300,9 @@ fn not_member(element: &Value, set: &Value) -> Answer<ValueError> {
 }
 
 fn contains_infinite(infinite: InfiniteSet, set: &Value, element: &Value) -> Answer<bool> {
+    if infinite == InfiniteSet::Any {
+        return Ok(true);
+    }
     if let Some(answer) = model_member(element, set)? {
         return Ok(answer);
     }

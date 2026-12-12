@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 53 of module SortSeqNonBool failed.
+The second argument of SortSeq should be a boolean function, but instead it is:
+3

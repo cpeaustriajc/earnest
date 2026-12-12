@@ -1,0 +1,3 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 24 of module AnySelfCompare failed.
+Attempted to compare ANY with the value
+ANY

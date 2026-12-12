@@ -1,0 +1,5 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 29 of module BagCupNonBag failed.
+Attempted to apply the operator overridden by the Java method
+public static tlc2.value.impl.Value tlc2.module.Bags.BagCup(tlc2.value.impl.Value,tlc2.value.impl.Value),
+but it produced the following error:
+Cannot invoke "tlc2.value.impl.Value.toFcnRcd()" because "b" is null

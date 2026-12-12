@@ -5,11 +5,14 @@
 //! [`SpecificationEvaluator`] generates initial and next states, evaluates state and transition
 //! operators, computes `FP64` state fingerprints, and collects `Print` and `PrintT` output.
 
+mod bags;
 mod built_in;
 mod error;
 mod evaluate;
+mod json;
 mod lower;
 mod program;
+mod randomization;
 mod sets;
 mod state;
 
@@ -22,7 +25,7 @@ use earnest_tla_values::InternTable;
 pub use state::{EvaluationFailure, SpecificationEvaluator, State};
 
 use crate::error::ErrorKind;
-use crate::evaluate::Evaluator;
+use crate::evaluate::{Evaluator, RuntimeState};
 use crate::lower::Refusal;
 
 /// A part of TLA+ that earnest can't evaluate yet, though TLC can.
@@ -66,7 +69,14 @@ pub fn check_assumptions(
     };
     let mut printed = Vec::new();
     let mut definition_values = HashMap::new();
-    let mut evaluator = Evaluator::new(&program, &mut table, &mut printed, &mut definition_values);
+    let mut runtime = RuntimeState::new();
+    let mut evaluator = Evaluator::new(
+        &program,
+        &mut table,
+        &mut printed,
+        &mut definition_values,
+        &mut runtime,
+    );
     let mut lines = Vec::new();
     for assumption in &program.assumptions {
         let outcome = evaluator.assumption(&assumption.body);

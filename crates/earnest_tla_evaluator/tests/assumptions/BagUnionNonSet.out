@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 26 of module BagUnionNonSet failed.
+Applying BagUnion to the following value,
+which is not a finite enumerable set:
+1

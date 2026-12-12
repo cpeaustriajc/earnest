@@ -47,6 +47,8 @@ pub enum InfiniteSet {
     Integers,
     /// `STRING`, the set of all strings.
     Strings,
+    /// `ANY`, the universal set from `TLC`.
+    Any,
 }
 
 impl InfiniteSet {
@@ -57,6 +59,7 @@ impl InfiniteSet {
             InfiniteSet::Naturals => "Nat",
             InfiniteSet::Integers => "Int",
             InfiniteSet::Strings => "STRING",
+            InfiniteSet::Any => "ANY",
         }
     }
 }

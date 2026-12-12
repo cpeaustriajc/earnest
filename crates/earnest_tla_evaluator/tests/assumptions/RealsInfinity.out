@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 23 of module RealsInfinity failed.
+TLC attempted to evaluate an unbounded CHOOSE.
+Make sure that the expression is of form CHOOSE x \in S: P(x).
+line 17, col 13 to line 17, col 65 of module Reals

@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use earnest_tla_values::{
-    FunctionValue, InternTable, Interval, ModelValue, RecordValue, SetValue, Value,
+    FunctionValue, InfiniteSet, InternTable, Interval, LazySet, ModelValue, RecordValue, SetValue,
+    Value,
 };
 
 struct Values {
@@ -346,6 +347,134 @@ fn typed_model_values_refuse_other_kinds() {
     );
     assert_eq!(
         equality_error(&typed, &other_type),
-        "Attempted to check equality of the differently-typed model values p_1 and q_1"
+        "Attempted to check equality of the differently-typed model values p_1 and q_1",
+        "differently-typed model values refuse equality"
+    );
+}
+
+#[test]
+fn any_contains_every_value_and_refuses_comparison() {
+    let mut values = Values::new();
+    let any = Value::Infinite(InfiniteSet::Any);
+    let naturals = Value::Infinite(InfiniteSet::Naturals);
+    assert_eq!(any.print().expect("ANY prints"), "ANY", "ANY prints as ANY");
+    assert!(
+        any.contains(&integer(1)).expect("integer in ANY"),
+        "ANY contains integers"
+    );
+    assert!(
+        any.contains(&values.string("aq")).expect("string in ANY"),
+        "ANY contains strings"
+    );
+    assert!(
+        any.contains(&naturals).expect("Nat in ANY"),
+        "ANY contains Nat"
+    );
+    assert!(
+        any.contains(&values.model("p_1"))
+            .expect("typed model in ANY"),
+        "ANY contains typed model values"
+    );
+    assert!(
+        !any.is_empty_set().expect("ANY is non-empty"),
+        "ANY is not empty"
+    );
+    assert_eq!(
+        equality_error(&any, &naturals),
+        "Attempted to compare ANY with the value\nNat",
+        "ANY = Nat fails with TLC message"
+    );
+    assert_eq!(
+        equality_error(&any, &any),
+        "Attempted to compare ANY with the value\nANY",
+        "ANY = ANY fails with TLC message"
+    );
+}
+
+#[test]
+fn is_finite_matches_tlc_rules_and_errors() {
+    let naturals = Value::Infinite(InfiniteSet::Naturals);
+    let integers = Value::Infinite(InfiniteSet::Integers);
+    let any = Value::Infinite(InfiniteSet::Any);
+    let empty = set(vec![]);
+    let one = set(vec![integer(1)]);
+    let two = set(vec![integer(1), integer(2)]);
+
+    assert!(
+        one.is_finite().expect("listed set is finite"),
+        "listed set is finite"
+    );
+    assert!(
+        interval(1, 3).is_finite().expect("interval is finite"),
+        "interval is finite"
+    );
+    assert!(
+        !naturals.is_finite().expect("Nat is infinite"),
+        "Nat is infinite"
+    );
+    assert!(
+        !any.is_finite().expect("ANY is infinite"),
+        "ANY is infinite"
+    );
+    assert!(
+        Value::Sequences(Rc::new(empty.clone()))
+            .is_finite()
+            .expect("Seq({}) is finite"),
+        "Seq({{}}) is finite"
+    );
+    assert!(
+        !Value::Sequences(Rc::new(one.clone()))
+            .is_finite()
+            .expect("Seq({1}) is infinite"),
+        "Seq({{1}}) is infinite"
+    );
+    assert!(
+        Value::Lazy(Rc::new(LazySet::Functions {
+            domain: naturals.clone(),
+            range: empty,
+        }))
+        .is_finite()
+        .expect("[Nat -> {}] is finite"),
+        "[Nat -> {{}}] is finite"
+    );
+    assert!(
+        Value::Lazy(Rc::new(LazySet::Functions {
+            domain: naturals.clone(),
+            range: one.clone(),
+        }))
+        .is_finite()
+        .expect("[Nat -> {1}] is finite"),
+        "[Nat -> {{1}}] is finite"
+    );
+    assert!(
+        !Value::Lazy(Rc::new(LazySet::Functions {
+            domain: naturals.clone(),
+            range: two,
+        }))
+        .is_finite()
+        .expect("[Nat -> {1, 2}] is infinite"),
+        "[Nat -> {{1, 2}}] is infinite"
+    );
+    assert!(
+        !Value::Lazy(Rc::new(LazySet::Difference(naturals.clone(), one)))
+            .is_finite()
+            .expect("Nat \\ {1} is infinite"),
+        "Nat \\ {{1}} is infinite"
+    );
+    assert_eq!(
+        Value::Lazy(Rc::new(LazySet::Intersection(naturals, integers)))
+            .is_finite()
+            .expect_err("Nat \\cap Int refuses is_finite")
+            .message(),
+        "Attempted to check if the set Nat \\cap Intis finite.",
+        "Nat \\cap Int error matches TLC"
+    );
+    assert_eq!(
+        integer(1)
+            .is_finite()
+            .expect_err("integer 1 refuses is_finite")
+            .message(),
+        "Attempted to check if the integer 1 is a finite set.",
+        "integer is_finite error matches TLC"
     );
 }
