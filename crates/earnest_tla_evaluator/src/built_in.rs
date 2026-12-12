@@ -616,7 +616,7 @@ fn apply_to_values(
             if let Value::Boolean(true) = condition {
                 return Ok(condition.clone());
             }
-            Err(EvaluationError::evaluation(format!(
+            Err(EvaluationError::failed_assert(format!(
                 "The first argument of Assert evaluated to FALSE; the second argument was:\n{}",
                 shown(message)?
             )))

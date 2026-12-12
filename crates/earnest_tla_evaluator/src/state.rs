@@ -98,6 +98,8 @@ impl State {
 pub enum EvaluationFailure {
     /// TLC refused the configuration, formula, or value, with TLC's message lines.
     Tlc(Vec<String>),
+    /// The TLC module’s Assert operator failed.
+    FailedAssert(Vec<String>),
     /// A configuration directive cannot be applied to the specified module.
     Configuration(String),
     /// An invariant contains a prime or temporal operator.
@@ -114,7 +116,7 @@ impl EvaluationFailure {
     #[must_use]
     pub fn tlc_lines(&self) -> Option<&[String]> {
         match self {
-            EvaluationFailure::Tlc(lines) => Some(lines),
+            EvaluationFailure::Tlc(lines) | EvaluationFailure::FailedAssert(lines) => Some(lines),
             EvaluationFailure::Unsupported(_)
             | EvaluationFailure::InvalidInvariant(_)
             | EvaluationFailure::Configuration(_)
@@ -127,6 +129,7 @@ impl EvaluationFailure {
     pub fn unsupported(&self) -> Option<&Unsupported> {
         match self {
             EvaluationFailure::Tlc(_)
+            | EvaluationFailure::FailedAssert(_)
             | EvaluationFailure::InvalidInvariant(_)
             | EvaluationFailure::Configuration(_)
             | EvaluationFailure::TemporalTautology => None,
@@ -138,7 +141,9 @@ impl EvaluationFailure {
 impl fmt::Display for EvaluationFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EvaluationFailure::Tlc(lines) => formatter.write_str(&lines.join("\n")),
+            EvaluationFailure::Tlc(lines) | EvaluationFailure::FailedAssert(lines) => {
+                formatter.write_str(&lines.join("\n"))
+            }
             EvaluationFailure::TemporalTautology => formatter
                 .write_str("Temporal formula is a tautology (its negation is unsatisfiable)."),
             EvaluationFailure::Configuration(message)
@@ -862,7 +867,11 @@ fn failure_from_evaluation_error(error: &EvaluationError) -> EvaluationFailure {
         Some(first) => *first = format!("Error: {first}"),
         None => lines.push("Error: ".to_owned()),
     }
-    EvaluationFailure::Tlc(lines)
+    if error.kind == ErrorKind::FailedAssert {
+        EvaluationFailure::FailedAssert(lines)
+    } else {
+        EvaluationFailure::Tlc(lines)
+    }
 }
 
 fn resolve_configuration_definition(program: &Program, name: &str) -> Option<usize> {

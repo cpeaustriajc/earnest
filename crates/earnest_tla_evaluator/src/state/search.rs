@@ -917,7 +917,9 @@ impl Search<'_> {
         match result {
             Ok(true) => return Ok(false),
             Ok(false) => {}
-            Err(error @ EvaluationFailure::Tlc(_)) if parent.is_some() => {
+            Err(error @ (EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)))
+                if parent.is_some() =>
+            {
                 self.report.violation = Some(Violation::InvariantError);
                 let message = error.to_string();
                 self.report.failure = Some(format!(

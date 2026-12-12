@@ -16,6 +16,7 @@ pub(crate) enum ErrorKind {
     MissingState,
     UnavailableRegister,
     Assertion,
+    FailedAssert,
     Unsupported,
 }
 
@@ -24,6 +25,13 @@ impl EvaluationError {
         Self {
             message,
             kind: ErrorKind::Evaluation,
+        }
+    }
+
+    pub(crate) fn failed_assert(message: String) -> Self {
+        Self {
+            message,
+            kind: ErrorKind::FailedAssert,
         }
     }
 

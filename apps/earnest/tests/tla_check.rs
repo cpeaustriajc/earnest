@@ -381,3 +381,26 @@ Next == UNCHANGED x
     ));
     run("9223372036854775808").code(1);
 }
+
+#[test]
+fn tlc_assert_exit_code_depends_on_the_evaluation_phase() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("AssertWhere.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/AssertWhere.tla"),
+    )
+    .expect("write module");
+    for (configuration, code, message) in [
+        ("INIT Initial NEXT Next", 75, "initial"),
+        ("INIT Init NEXT Bad", 14, "next"),
+        ("INIT Init NEXT Next INVARIANT Inv", 76, "invariant"),
+    ] {
+        fs::write(module.with_extension("cfg"), configuration).expect("write configuration");
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg(&module)
+            .assert()
+            .code(code)
+            .stdout(contains(format!("\"{message}\"")));
+    }
+}

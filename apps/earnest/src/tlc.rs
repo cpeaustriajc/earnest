@@ -126,6 +126,13 @@ impl Output {
                 Some(Violation::PostconditionError) => (2405, 10, reason.clone()),
                 Some(Violation::Postcondition(_)) => (2404, 10, reason.clone()),
                 Some(Violation::Unwitnessed(_)) => (2780, 10, reason.clone()),
+                None if matches!(
+                    report.evaluation_error,
+                    Some(EvaluationFailure::FailedAssert(_))
+                ) =>
+                {
+                    (2132, 14, reason.clone())
+                }
                 _ => (1000, 75, reason.clone()),
             };
             self.message(code, 1, &message);
