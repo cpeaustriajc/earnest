@@ -184,7 +184,7 @@ impl Graph {
             if members.len() == 1 && !self.vertices[root].outgoing.contains(&root) {
                 continue;
             }
-            let mut witnesses = vec![root];
+            let mut witnesses = Vec::new();
             for obligation in self.required(root) {
                 if matches!(formulas[*obligation], Formula::Eventually(_)) {
                     let Some(&witness) = members
@@ -222,6 +222,12 @@ impl Graph {
                 }
             }
             let anchor = witnesses.iter().copied().min().unwrap_or(root);
+            if self.required(anchor).iter().any(|&obligation| {
+                matches!(formulas[obligation], Formula::Eventually(_))
+                    && !self.required(root).contains(&obligation)
+            }) {
+                witnesses.push(root);
+            }
             let mut path = self.prefix(anchor);
             let mut start = path.len() - 1;
             let mut source = anchor;
