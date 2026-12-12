@@ -8,6 +8,28 @@ pub(super) trait Library {
     fn module_source(&mut self, name: &Name) -> Option<&mut Module>;
 }
 
+pub(super) fn dependencies(module: &Module) -> Vec<Name> {
+    let mut names = module.extends.clone();
+    let mut nested = std::collections::HashSet::new();
+    for unit in &module.units {
+        let dependency = match unit {
+            Unit::Module(inner) => {
+                nested.insert(&inner.name.text);
+                continue;
+            }
+            Unit::Instance(instance) => Some(&instance.module),
+            _ => instance_module(unit),
+        };
+        if let Some(name) = dependency
+            && !nested.contains(&name.text)
+        {
+            names.push(name.clone());
+        }
+    }
+    names.reverse();
+    names
+}
+
 pub(super) fn expand(module: &mut Module, library: &mut dyn Library) {
     let mut cache = HashMap::new();
     let mut preceding = HashMap::new();

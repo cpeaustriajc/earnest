@@ -203,6 +203,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
             .map(|module| (module.name.text.clone(), module))
             .collect(),
         finished: HashMap::new(),
+        expanded: HashSet::new(),
         reached: Vec::new(),
         argument_levels: HashMap::new(),
         in_progress: HashSet::new(),
@@ -220,6 +221,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
     if text.contains('!') {
         crate::selectors::expand(&mut root, &mut resolver);
     }
+    resolver.expand_dependencies(&root);
     let exports = resolver
         .module(&root)
         .map_err(|problem| problem.in_module(&root.name.text))?;
@@ -244,6 +246,7 @@ struct Resolver<'load> {
     load: &'load dyn Fn(&str) -> Option<String>,
     written_beside: HashMap<String, Module>,
     finished: HashMap<String, Rc<Exports>>,
+    expanded: HashSet<String>,
     reached: Vec<Module>,
     argument_levels: HashMap<Place, u8>,
     in_progress: HashSet<String>,
@@ -439,6 +442,28 @@ impl Resolver<'_> {
         Ok(())
     }
 
+    fn expand_dependencies(&mut self, root: &Module) {
+        let mut pending = crate::selectors::dependencies(root);
+        while let Some(name) = pending.pop() {
+            if self.in_progress.contains(&name.text) || !self.expanded.insert(name.text.clone()) {
+                continue;
+            }
+            let Some(mut module) = self
+                .written_beside
+                .remove(&name.text)
+                .or_else(|| self.load_module(&name).ok())
+            else {
+                self.expanded.remove(&name.text);
+                continue;
+            };
+            self.in_progress.insert(name.text.clone());
+            crate::selectors::expand(&mut module, self);
+            self.in_progress.remove(&name.text);
+            pending.extend(crate::selectors::dependencies(&module));
+            self.written_beside.insert(name.text, module);
+        }
+    }
+
     fn module_named(&mut self, name: &Name) -> Resolved<Rc<Exports>> {
         for scope in self.nested.iter().rev() {
             if let Some(exports) = scope.get(&name.text) {
@@ -466,7 +491,9 @@ impl Resolver<'_> {
         let saved_nested = std::mem::take(&mut self.nested);
         self.context = self.built_in_context();
         self.in_progress.insert(name.text.clone());
-        crate::selectors::expand(&mut module, self);
+        if !self.expanded.contains(&name.text) {
+            crate::selectors::expand(&mut module, self);
+        }
         let resolved = self.module(&module);
         self.in_progress.remove(&name.text);
         self.context = saved_context;

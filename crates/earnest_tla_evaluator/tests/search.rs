@@ -1766,3 +1766,27 @@ Inv == 0 \in s
         "{report:?}"
     );
 }
+
+#[test]
+fn imported_selectors_are_resolved_before_shared_modules_are_exported() {
+    let config = parse_config("").unwrap();
+    for imports in ["Inner, Wrapper", "Wrapper, Inner"] {
+        for index in [1, 2] {
+            let source = format!("---- MODULE Root ----\nEXTENDS {imports}\n====");
+            let specification = read(&source, &|name| match name {
+                "Inner" => Some("---- MODULE Inner ----\nPick == <<TRUE,FALSE>>\n====".to_owned()),
+                "Wrapper" => Some(format!(
+                    "---- MODULE Wrapper ----\nM == INSTANCE Inner\nASSUME M!Pick!{index}\n===="
+                )),
+                _ => None,
+            })
+            .unwrap();
+            let report = check(&specification, &config, LIMITS).unwrap();
+            assert_eq!(
+                report.failure.is_some(),
+                index == 2,
+                "{imports} {index} {report:?}"
+            );
+        }
+    }
+}
