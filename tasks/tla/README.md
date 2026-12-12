@@ -168,8 +168,9 @@ The comparison covers exit status, selected diagnostics, generated and distinct 
 queue size, depth, single-line safety trace assignments and the argument evaluation
 marker in Github1515DoubleEval. Temporal checks compare verdicts without requiring
 the same cycle. Add `--temporal-traces` to compare single-line state assignments
-and the loop target or stuttering marker as well. This option rejects missing or
-malformed loop closures. Two valid witnesses can differ, so report this stricter
+and the loop target or stuttering marker as well. This option requires a readable
+assignment in each state. It accepts finite witnesses at exit 12 and requires
+a valid loop closure at exit 13. Two valid witnesses can differ, so report this stricter
 comparison separately from verdicts. Neither mode compares all action labels,
 multiline values or full output.
 

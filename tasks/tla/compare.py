@@ -65,7 +65,7 @@ def arguments(case):
     return [*flags, "-config", name + ".cfg", module]
 
 
-def temporal_trace(output):
+def temporal_trace(output, status):
     states = []
     closing = None
     for line in output.splitlines():
@@ -82,7 +82,11 @@ def temporal_trace(output):
             closing = ("back", int(match[1]))
         elif states and not closing and (assignment := re.fullmatch(r"(?:/\\ )?(\w+ = .*)", line)):
             states[-1].append(assignment[1])
-    if not closing or not 1 <= closing[1] <= len(states):
+    if not states or not all(states):
+        return None
+    if status == 12 and closing is None:
+        return [sorted(state) for state in states], None
+    if status != 13 or not closing or not 1 <= closing[1] <= len(states):
         return None
     return [sorted(state) for state in states], closing
 
@@ -300,7 +304,7 @@ def compare(name, flags, commands, directory, options, status):
             if options.temporal_traces and any(
                 error.startswith("Temporal property ") for error in results[checker]["errors"]
             ):
-                trace = temporal_trace(process.stdout)
+                trace = temporal_trace(process.stdout, process.returncode)
                 if trace is None:
                     print(name, checker, "missing or malformed temporal trace", flush=True)
                     aborted = True

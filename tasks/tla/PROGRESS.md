@@ -675,7 +675,7 @@ checked it as a temporal property one expansion later. The instance
 renaming check in `5c557286` restores the initial safety classification
 for an unchanged next-state action with shared substitutions.
 
-`just check` passed. The selected suite matched 87/87, regressions 109/109
+`just check` passed. The selected suite matched 87/87, regressions 108/109
 and two-state safety 192/192. Collision checks passed 4/4, the independent
 three-state suite passed 12,288/12,288 with 8,880 verified traces and the
 symmetry suites passed 5/5 and 2/2. The five-run release medians in seconds
@@ -712,6 +712,49 @@ until it finds an accepting continuation. Removing fairness in the test
 makes the error observable again. Nested identity guards avoid compiling
 both polarities at every level. Temporal CASE guards still need OTHER.
 Unselected branches can still incur compilation work and resource limits.
+
+## Instance levels, proof scope and witness comparisons
+
+At `1d835a89`, named INSTANCE arguments affect the selected definition,
+including when an operator is passed through WITH. A primed argument to a
+parameter used under UNCHANGED is invalid. A parameter ignored by the
+selected definition does not raise its level. SANY accepts two additional
+substitutions that fail when expanded directly. With Read equal to y,
+instantiating y with ENABLED z and choosing z equal to []x yields ENABLED
+([]x), which takes an invalid temporal operand. Substituting z' for a
+constant y and choosing x' for z yields a double prime. The Rust test
+checks both expansions and their valid counterparts.
+
+At `be4a97d5`, suite/test210 and suite/test217 both reached exit 150
+during semantic analysis, in agreement with Java. They remain unclassified
+because the diagnostics have different formats. The focused test run
+passed 204/204 including the three external fixture tests.
+
+`just check` passed at `f50cd067`. With that harness, 87/87 selected comparisons matched, as
+did 109/110 regressions (Java refused Restrict) and 192/192 two-state
+safety cases. The seeded group matched 4/5 with a Java internal error
+in RandomElementXandY. Independent checks passed 4/4 for collisions,
+5/5 and 2/2 for symmetry, and 12,288/12,288 for three-state models with
+8,880 traces verified. All ten additional checks including suite/test51
+matched and its printed test lines agreed. The seven targeted cases
+matched Github1394c, Github1394l, Github696 and Github817b. Github525
+and both Github1389 recursion refusals still count as incomplete.
+
+Adding `--temporal-traces` to the 16 exit-13 cases in the selected suite
+gave 14/16 exact matches on single-line assignments and cycle closure.
+Both differing witnesses satisfy their specifications and violate the
+reported property.
+
+- Github1389ViolatedC repeats 0, 67 in Java and 0, 1 in Earnest. Both
+  cycles take changing steps in 0..99 forever and never reach 99.
+- Test3 repeats 0, 2, 0, 1 in Java and 0, 1, 1, 0, 2 in Earnest.
+  The extra stutter is legal. Both cycles take infinitely many Next
+  steps and visit both 1 and 2 infinitely often, falsifying Prop1.
+  Both postconditions reject the selected trace.
+
+Five isolated release runs including startup gave Java and native median
+seconds of 0.7649 and 0.0022 for Count, 0.7478 and 0.0018 for Fair, and
+1.3642 and 1.2273 for the million-state Ring (1.11×).
 
 ## Remaining work
 
