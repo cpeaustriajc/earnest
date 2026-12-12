@@ -940,13 +940,11 @@ impl Search<'_> {
                 |index| path[index + 1].incoming.as_deref(),
             )?;
         }
-        self.report.trace = render(
-            &mut self.evaluator,
-            self.configuration,
-            &path,
-            end,
-            self.trace_mode,
-        )?;
+        let alias = match (self.limits.strategy, end) {
+            (Strategy::IterativeDeepening(_), TraceEnd::Incomplete(_)) => None,
+            _ => self.configuration.alias.as_deref(),
+        };
+        self.report.trace = render(&mut self.evaluator, alias, &path, end, self.trace_mode)?;
         Ok(())
     }
 
@@ -1400,9 +1398,14 @@ fn alias_state(
     )))
 }
 
+struct Incomplete {
+    values: Vec<Option<Value>>,
+    action: Option<std::rc::Rc<Value>>,
+}
+
 #[derive(Clone, Copy)]
 enum TraceEnd<'a> {
-    Incomplete(&'a [Option<Value>]),
+    Incomplete(&'a Incomplete),
     Safety,
     Simulation,
     Temporal(Option<usize>),
@@ -1410,7 +1413,7 @@ enum TraceEnd<'a> {
 
 fn render(
     engine: &mut SpecificationEvaluator,
-    configuration: &Config,
+    alias: Option<&str>,
     path: &[&State],
     end: TraceEnd<'_>,
     mode: TraceMode,
@@ -1421,7 +1424,7 @@ fn render(
     };
     let saved = engine.runtime.history.take();
     let previous = engine.runtime.simulation_trace.clone();
-    if configuration.alias.is_some()
+    if alias.is_some()
         && engine.program.definitions.iter().any(|definition| {
             matches!(
                 definition.body,
@@ -1434,10 +1437,19 @@ fn render(
     let mut rendered = Vec::with_capacity(path.len());
     let mut prior_alias: Option<(Vec<String>, State)> = None;
     for (index, &state) in path.iter().enumerate() {
-        if let TraceEnd::Incomplete(partial) = end
+        if alias.is_some() {
+            engine.append_history(state, index.checked_sub(1), index + 1)?;
+            if let Some(history) = &mut engine.runtime.history {
+                history.tip = Some(index);
+            }
+        }
+        if let TraceEnd::Incomplete(incomplete) = end
             && index + 1 == path.len()
         {
-            let alias = configuration.alias.as_deref();
+            if let Some(trace) = &mut engine.runtime.simulation_trace {
+                trace.candidate.clone_from(&incomplete.action);
+            }
+            let partial = &incomplete.values;
             rendered.push(render_incomplete(
                 engine,
                 alias,
@@ -1454,16 +1466,12 @@ fn render(
             )?);
             break;
         }
-        let current = if let Some(name) = &configuration.alias {
+        let current = if let Some(name) = alias {
             let next = path
                 .get(index + 1)
                 .or_else(|| loop_start.map(|start| &path[start]))
                 .copied()
                 .unwrap_or(state);
-            engine.append_history(state, index.checked_sub(1), index + 1)?;
-            if let Some(history) = &mut engine.runtime.history {
-                history.tip = Some(index);
-            }
             engine.set_candidate_action(next, (index + 2).min(path.len()))?;
             alias_state(engine, name, state, next, index + 1)?
         } else {

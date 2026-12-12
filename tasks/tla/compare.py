@@ -185,6 +185,19 @@ def regression_cases(directory):
         alias = " ALIAS Display" if name in ("PartialAlias", "PartialAbsent") else ""
         (directory / f"{name}.cfg").write_text(f"INIT Init NEXT Next{alias}\n")
         yield name, [*flags, name], 75
+        yield f"{name}/dfid", [*flags, "-dfid", "4", name], 75
+        for depth in ("5", "-1"):
+            yield f"{name}/simulate/{depth}", [
+                *flags, "-simulate", "num=1", "-seed", "5", "-depth", depth, name,
+            ], 75
+    for action in ("Indirect", "Quantified", "Grouped"):
+        for alias in ("", " ALIAS Display"):
+            name = "Partial" + action + ("Alias" if alias else "")
+            config = directory / f"{name}.cfg"
+            config.write_text(f"INIT Init NEXT {action}{alias}\n")
+            yield name, [
+                *flags, "-simulate", "num=1", "-seed", "5", "-config", config.name, "PartialActions",
+            ], 75
     for name, options in [
         ("InitialAssertion", "INIT Bad NEXT Next"),
         ("InitialInvariantError", "INIT Init NEXT Next INVARIANT Invalid"),

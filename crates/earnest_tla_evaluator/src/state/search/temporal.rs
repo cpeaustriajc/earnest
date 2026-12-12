@@ -243,7 +243,7 @@ impl Search<'_> {
             }
             self.report.trace = super::render(
                 engine,
-                self.configuration,
+                self.configuration.alias.as_deref(),
                 &trace,
                 super::TraceEnd::Temporal(start),
                 self.trace_mode,

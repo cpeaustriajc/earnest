@@ -4148,7 +4148,9 @@ fn scoped_step_action<'program>(
                 Ok(ActionControl::Continue)
             }
             names => {
-                state.output.incomplete(state.next)?;
+                state
+                    .output
+                    .incomplete(state.next, evaluator.candidate_action());
                 let suffix = if names.len() == 1 {
                     "variable is"
                 } else {
@@ -5606,9 +5608,7 @@ fn run_action_operator_reference<'program>(
 }
 
 trait Candidates {
-    fn incomplete(&mut self, _values: &[Option<Value>]) -> Result<(), EvaluationError> {
-        Ok(())
-    }
+    fn incomplete(&mut self, _values: &[Option<Value>], _action: Option<Rc<Value>>) {}
 
     fn action_choice(&mut self) -> Option<crate::randomization::ActionChoice> {
         None

@@ -322,6 +322,14 @@ queued counts. A missing assignment appears as `null` in the trace. It never
 enters the visited set. PartialAlias and PartialAbsent check an alias that
 reads an assigned or missing primed variable respectively.
 
+These four models also run with `-dfid 4` and with a single simulation
+at seed 5 and depths 5 and −1. Iterative deepening counts the partial
+successor and prints the raw path. Simulation counts only complete states.
+At depth 5 it renders aliases, while depth −1 shows only the raw error
+state. PartialActions checks indirect, quantified and grouped actions with
+and without an alias that reads both action names. State headings still
+differ. The comparison uses the assignments and diagnostic text.
+
 SimBranches and SimQuantifiedBranches define two choices for each of two
 constant arguments. A seed of 1 selects one branch per step. At depth three
 over two traces the initial state and six successors give a generated count

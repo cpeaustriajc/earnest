@@ -17,7 +17,7 @@ struct AdmissionStream<'search, 'configuration> {
     parent: Option<usize>,
     level: usize,
     sampled: Vec<State>,
-    incomplete: Option<Vec<Option<earnest_tla_values::Value>>>,
+    incomplete: Option<super::Incomplete>,
     deferred: &'search mut DeferredActions,
     choice: Option<crate::randomization::ActionChoice>,
     stopped: Option<Result<(), EvaluationFailure>>,
@@ -105,11 +105,24 @@ impl Search<'_> {
         if let Some(partial) = incomplete
             && let Err(error) = result
         {
-            self.report.generated += 1;
+            if self.limits.strategy.simulation().is_none() {
+                self.report.generated += 1;
+            }
             self.report.failure = Some(error.to_string().trim_start_matches("Error: ").to_owned());
             self.report.evaluation_error = Some(error);
             self.report.violation = Some(super::Violation::IncompleteSuccessor);
-            self.render_path(parent, None, super::TraceEnd::Incomplete(&partial))?;
+            if self.limits.strategy.terminal_only() {
+                self.report.standalone_error = true;
+                self.report.trace = vec![super::render_incomplete(
+                    &mut self.evaluator,
+                    None,
+                    crate::state::StateFrame::Partial(&partial.values),
+                    &partial.values,
+                    level,
+                )?];
+            } else {
+                self.render_path(parent, None, super::TraceEnd::Incomplete(&partial))?;
+            }
             return Ok(Vec::new());
         }
         result
@@ -120,11 +133,12 @@ impl Candidates for AdmissionStream<'_, '_> {
     fn incomplete(
         &mut self,
         values: &[Option<earnest_tla_values::Value>],
-    ) -> Result<(), EvaluationError> {
-        if matches!(self.search.limits.strategy, super::Strategy::BreadthFirst) {
-            self.incomplete = Some(values.to_vec());
-        }
-        Ok(())
+        action: Option<std::rc::Rc<earnest_tla_values::Value>>,
+    ) {
+        self.incomplete = Some(super::Incomplete {
+            values: values.to_vec(),
+            action,
+        });
     }
 
     fn action_choice(&mut self) -> Option<crate::randomization::ActionChoice> {

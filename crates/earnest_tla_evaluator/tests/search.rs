@@ -3472,3 +3472,60 @@ Inv == Cardinality(RandomSubset(1,[1..2147483647 -> {0}]))=1
         Some("Incomplete: time limit reached")
     );
 }
+
+#[test]
+fn partial_successors_preserve_the_path_and_counts_of_each_strategy() {
+    use earnest_tla_evaluator::{InvariantPolicy, check_with_progress};
+    let source = include_str!("../../../tasks/tla/regressions/PartialSuccessor.tla");
+    let specification = read(source, &|_| None).expect("valid module");
+    let configuration = parse_config("INIT Init NEXT Next").expect("valid configuration");
+    let path = [
+        "/\\ x = 0\n/\\ y = 0\n/\\ z = 0",
+        "/\\ x = 1\n/\\ y = 0\n/\\ z = 0",
+        "/\\ x = 3\n/\\ y = null\n/\\ z = null",
+    ];
+    for (strategy, generated, distinct, standalone) in [
+        (Strategy::IterativeDeepening(4), 5, 3, false),
+        (Strategy::Simulate { depth: 5, seed: 5 }, 2, 2, false),
+        (
+            Strategy::SimulateTraces {
+                depth: 2_147_483_647,
+                traces: 1,
+                seed: 5,
+            },
+            2,
+            2,
+            true,
+        ),
+    ] {
+        let report = check_with_progress(
+            &specification,
+            &configuration,
+            InvariantPolicy::Stop,
+            Limits { strategy, ..LIMITS },
+        )
+        .expect("report");
+        assert_eq!(report.generated, generated);
+        assert_eq!(report.distinct, distinct);
+        assert_eq!(report.standalone_error, standalone);
+        assert_eq!(
+            report.trace,
+            if standalone { &path[2..] } else { &path[..] }
+        );
+        assert_eq!(
+            report.evaluation_error,
+            check(
+                &specification,
+                &configuration,
+                Limits { strategy, ..LIMITS }
+            )
+            .err()
+        );
+        assert!(
+            report
+                .failure
+                .as_deref()
+                .is_some_and(|reason| reason.contains("action Broken"))
+        );
+    }
+}

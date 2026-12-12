@@ -813,6 +813,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         self.runtime.simulation_trace.is_some()
     }
 
+    pub(crate) fn candidate_action(&self) -> Option<Rc<Value>> {
+        self.runtime.simulation_trace.as_ref()?.candidate.clone()
+    }
+
     pub(crate) fn enter_action(
         &mut self,
         incoming: Option<&crate::state::IncomingAction>,

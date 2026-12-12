@@ -1053,6 +1053,29 @@ out on 13 inputs and Earnest on 32. Among completed differences, native-only
 zero exits remain suite/test57 and the four symmetry cases. Java alone
 exited zero on ValueSemanticsAssume and symmetry/UnsymmetricMCB.
 
+## Composite random sampling at `6554bfbf`
+
+The expanded seeded suite matched 35/37, including all eight RandomSubset
+and RandomSubsetNextTuples traces that differed before this change. Java
+aborted in RandomElementXandY at seeds 1 and 8006642976694192746. A separate
+Java probe with a billion-element factor exceeded 4 GiB RSS and was stopped.
+The paired ProductDraws comparison uses two factors of size 50,000. The Rust
+test also samples the billion-element factor, checks nested function spaces
+and covers the two field overflows documented in the README.
+
+The release matched 87/87 selected models, 134/136 regressions, 192/192
+safety models and 13/13 reduced traces. Restrict and ProjectedSimulation
+at depth −1 still differed. The same two exact cycles differed (14/16).
+The three suite models, Github1487Infinite and ten extra CLI cases all
+matched. The separate seven-case selection matched four, with Github525
+and both recursive guards incomplete. Collision (4/4), symmetry (5/5 and
+2/2) and three-state checks (12,288/12,288, 8,880 verified witnesses)
+met their independent expectations. All 249 focused and 22 CLI tests,
+Clippy and `just check` passed. Five-run Java and native medians were
+0.7962 and 0.0037 seconds for Count, 0.7770 and 0.0026 for Fair, and
+1.7635 and 1.2750 for Ring. A diagnostic probe overlapped the end of
+the timing run, so these timings should be repeated in isolation.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

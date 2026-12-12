@@ -200,7 +200,7 @@ pub(super) fn sample<'program>(
         let branch = group.branches[offset % group.branches.len()];
         let values = Evaluator::choice_at(&group.slots, offset / group.branches.len());
         let bound = Evaluator::bind_choice(&group.slots, &values, &group.environment)?;
-        if evaluator.simulation_trace() {
+        let result = if evaluator.simulation_trace() {
             let (definition, arguments) = if let Some(call) = &group.call {
                 (
                     Some(call.definition),
@@ -223,10 +223,19 @@ pub(super) fn sample<'program>(
             let result = run_action(evaluator, branch, bound, rest.clone(), state);
             state.incoming = previous;
             evaluator.leave_action(saved);
-            result?;
+            result
         } else {
-            run_action(evaluator, branch, bound, rest.clone(), state)?;
-        }
+            run_action(evaluator, branch, bound, rest.clone(), state)
+        };
+        result.map_err(|mut error| {
+            if let super::ErrorKind::IncompleteSuccessor { action, multiple } = &mut error.kind {
+                *multiple |= actions.count > 1;
+                if let Some(call) = &group.call {
+                    action.get_or_insert(call.definition);
+                }
+            }
+            error
+        })?;
         if state.output.has_successor() {
             break;
         }
