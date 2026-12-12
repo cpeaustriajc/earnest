@@ -34,6 +34,7 @@ compare different subsets as described in the README.
 | `22bec046` | suite/test45 evaluates nested recursive applications without recursively forcing every sibling. All twelve upstream assertions hold. |
 | `1f82e7ed` | Sampling domains normalize overlapping union members. Interrupted searches can release long predicate lists iteratively. |
 | `7caf91f4` | MinimalSetOfNextStates generates 57 states by default and 71 under `-nowarning`. Both engines count seven distinct states in each mode. |
+| `2541a5f2`, `cacb3bde` | Cycle reconstruction retains a witness for eventualities pending at the loop anchor while avoiding an extra step in Github1389ViolatedC. |
 
 ## Corpus scope
 
@@ -54,6 +55,33 @@ There were 350 CLI matches (210 with both engines exiting zero), 131 differences
 Java timed out in 16 rows and Earnest in 34. Twelve native processes aborted,
 including the interval, product, nested recursion and filename cases fixed later.
 The longer timeout and competing build jobs affect the totals.
+
+The second snapshot in the same file uses `7caf91f4` with the original six-second
+limit and three jobs. The counts columns show generated/distinct/queued and depth.
+
+| Snapshot | CLI matches | Differences | Incomplete | Unclassified | Unresolved |
+|---|---:|---:|---:|---:|---:|
+| Baseline, 6 seconds | 336 | 137 | 95 | 43 | 1 |
+| Intermediate, 12 seconds | 350 | 131 | 82 | 48 | 1 |
+| Follow-up, 6 seconds | 348 | 129 | 83 | 51 | 1 |
+
+Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
+336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
+isolated 45-second retry both engines generated 5,414 states, visited 2,095 and
+reported depth 106. The timeout remains in the table. Across the follow-up, Java
+timed out in 33 rows and Earnest in 42. Three native allocations failed under
+the address-space limit in EWD840/MC, TESpecTest/TESpecLassoTest and
+examples/SpanningTree/SpanTreeTest5Nodes. The lasso example has an unbounded
+counter and an immediate fair cycle between 0 and 1. Waiting for the entire
+reachable graph before checking liveness cannot discover it in finite time.
+
+The follow-up had five zero native exits against completed nonzero Java exits.
+They comprise Github742 and the four symmetry cases below. In the opposite
+direction, inspect NormalizationAssume, RandomElementXandY, pcal/Bakery,
+suite/test55 and symmetry/UnsymmetricMCB. The last case uses an invalid
+symmetry declaration. The README gives the independent counterexample.
+Investigate the remaining cases individually, including the two variables
+mapped to one state variable under ENABLED in test55.
 
 ## Independent checks and reference limits
 
@@ -79,6 +107,28 @@ Earnest returns 0 for Both and 13 for Settles, showing the alternating cycle.
 target/release/tlc tasks/tla/divergences/ManyFair
 target/release/tlc -config Settles.cfg tasks/tla/divergences/ManyFair
 ```
+
+## Counterexample audit
+
+The independent [three-state check](three_state.py) found 96 invalid loops at
+`7caf91f4`. The verdicts themselves agreed in all 12,288 combinations. One
+example starts at 0, moves to 1 and then 2, and lets 2 return to 0 or 1. Under
+weak or strong fairness for steps into 2, the property that the system eventually
+stays in {1, 2} is false. The loop 1, 2, 1 printed by the old checker stays
+inside the goal forever. The counterexample must visit 0 infinitely often.
+
+The product search checked eventualities at the root of a strongly connected
+component but could begin its loop at a fairness witness. If that witness has a
+pending eventuality that the root has already discharged, the reconstructed loop
+now visits the root. The first repair visited it unconditionally. That passed
+the generated matrix but produced an unnecessary stuttering step and failed the
+Github1389ViolatedC postcondition in the selected suite (86/87). The narrower
+condition restores the required two-state loop.
+
+At `cacb3bde` the matrix passed 12,288/12,288, including validation of 8,880
+counterexample traces. The other 3,408 inputs had no violation. These are
+native checks against a graph calculation, separate from the Java comparisons.
+The two invalid-reduction checks passed alongside the five recurrence checks.
 
 ## Remaining work
 
