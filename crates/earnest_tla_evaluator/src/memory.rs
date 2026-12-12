@@ -48,6 +48,15 @@ impl MemoryLimit {
         false
     }
 
+    pub(crate) fn grow<T>(&self, values: &mut Vec<T>) -> Result<(), crate::error::EvaluationError> {
+        if self.exhausted() || !self.reserve(values) {
+            return Err(crate::error::EvaluationError::evaluation(
+                INCOMPLETE.to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn reserve<T>(&self, values: &mut Vec<T>) -> bool {
         if let Some(space) = &self.0
             && values.len() == values.capacity()

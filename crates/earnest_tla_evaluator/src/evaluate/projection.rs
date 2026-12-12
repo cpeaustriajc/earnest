@@ -432,14 +432,8 @@ impl<'program> Evaluator<'program, '_> {
             .collect::<Result<Vec<_>, EvaluationError>>()?;
         for choice in Self::choices(&slots) {
             self.check_deadline()?;
-            if self.runtime.memory.exhausted()
-                || !self.runtime.memory.reserve(&mut keys)
-                || !self.runtime.memory.reserve(&mut values)
-            {
-                return Err(EvaluationError::evaluation(
-                    crate::memory::INCOMPLETE.to_owned(),
-                ));
-            }
+            self.runtime.memory.grow(&mut keys)?;
+            self.runtime.memory.grow(&mut values)?;
             let key = match choice.as_slice() {
                 [single] => single.clone(),
                 _ => Value::Tuple(choice.into()),

@@ -765,11 +765,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         &mut self,
         output: &mut Vec<crate::State>,
     ) -> Result<(), EvaluationError> {
-        if self.runtime.memory.exhausted() || !self.runtime.memory.reserve(output) {
-            return Err(EvaluationError::evaluation(
-                crate::memory::INCOMPLETE.to_owned(),
-            ));
-        }
+        self.runtime.memory.grow(output)?;
         if let Some(statistics) = &mut self.runtime.statistics {
             statistics.pending = true;
         }
@@ -2731,11 +2727,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut kept = Vec::new();
         for element in sets::Domain::new(set)?.iter() {
             if self.filter_element(&element, bound, body, environment, states)? {
-                if self.runtime.memory.exhausted() || !self.runtime.memory.reserve(&mut kept) {
-                    return Err(EvaluationError::evaluation(
-                        crate::memory::INCOMPLETE.to_owned(),
-                    ));
-                }
+                self.runtime.memory.grow(&mut kept)?;
                 kept.push(element);
             }
         }
@@ -2767,6 +2759,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut values = Vec::new();
         for choice in Self::choices(&slots) {
             let bound = Self::bind_choice(&slots, &choice, environment)?;
+            self.runtime.memory.grow(&mut values)?;
             values.push(self.evaluate(body, &bound, states)?);
         }
         Ok(Value::Set(Rc::new(SetValue::new(values))))
@@ -2794,12 +2787,14 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut values = Vec::new();
         for choice in Self::choices(&slots) {
             let bound = Self::bind_choice(&slots, &choice, environment)?;
+            self.runtime.memory.grow(&mut values)?;
             values.push(self.evaluate(body, &bound, states)?);
             let key = if single {
                 choice[0].clone()
             } else {
                 Value::Tuple(choice.into())
             };
+            self.runtime.memory.grow(&mut domain)?;
             domain.push(key);
         }
         let function = match interval {
