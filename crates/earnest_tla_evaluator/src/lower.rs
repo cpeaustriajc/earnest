@@ -1893,7 +1893,11 @@ impl Lowerer<'_> {
         module_index: usize,
         context: &Context,
     ) -> Lowered<Option<Symbol>> {
-        let index = self.reserve();
+        let reserved = match context.get(name) {
+            Some(Symbol::Definition { index, .. }) if self.is_reserved(*index) => Some(*index),
+            _ => None,
+        };
+        let index = reserved.unwrap_or_else(|| self.reserve());
         let mut own_context = context.clone();
         own_context.insert(
             name.to_owned(),
@@ -1910,7 +1914,7 @@ impl Lowerer<'_> {
         let lowered = self.function_definition(&mut scope, bounds, body);
         let lowered_body = match lowered {
             Ok((bounds, body)) => {
-                let kind = if references_definition(&body, index) {
+                let kind = if reserved.is_some() || references_definition(&body, index) {
                     FunctionKind::Recursive
                 } else {
                     FunctionKind::Plain

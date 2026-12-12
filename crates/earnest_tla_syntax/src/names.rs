@@ -631,7 +631,15 @@ impl Resolver<'_> {
                 Ok((Kind::Definition, arities, levels))
             }
             Defined::Function { bounds, body } => {
-                let itself = self.bind(&definition.name, Vec::new())?;
+                let itself = match self.lookup(&definition.name.text) {
+                    Some(symbol)
+                        if matches!(symbol.kind, Kind::Recursive)
+                            && symbol.parameters.is_empty() =>
+                    {
+                        symbol.origin
+                    }
+                    _ => self.bind(&definition.name, Vec::new())?,
+                };
                 let (ranges, bound) = self.bounds(bounds)?;
                 let body_levels = self.expression(body)?;
                 let mut function_levels = Self::built_in_application(
