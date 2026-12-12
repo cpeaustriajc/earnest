@@ -3654,6 +3654,7 @@ fn non_boolean_constraints_keep_the_candidate_out_of_the_state_graph() {
     let specification = read(source, &|_| None).unwrap();
     for (directive, generated, distinct, remaining) in [
         ("CONSTRAINT AlwaysBad", 1, 0, 0),
+        ("CONSTRAINT BadFunction", 1, 0, 0),
         ("INVARIANT AlwaysBad", 1, 1, 1),
         ("CONSTRAINT Later", 2, 1, 0),
         ("ACTION_CONSTRAINT Edge", 2, 1, 0),
@@ -3690,6 +3691,7 @@ fn simulation_keeps_diagnostics_for_non_boolean_predicates() {
     let specification = read(source, &|_| None).unwrap();
     for (directive, generated, states) in [
         ("CONSTRAINT AlwaysBad", 1, 1),
+        ("CONSTRAINT BadFunction", 1, 1),
         ("INVARIANT AlwaysBad", 1, 1),
         ("CONSTRAINT Later", 2, 1),
         ("ACTION_CONSTRAINT Edge", 2, 1),
@@ -3721,5 +3723,39 @@ fn simulation_keeps_diagnostics_for_non_boolean_predicates() {
             report.evaluation_error,
             check(&specification, &configuration, limits).err()
         );
+    }
+}
+
+#[test]
+fn missing_spans_do_not_discard_a_constraint_error_or_its_candidate() {
+    use earnest_tla_evaluator::{EvaluationFailure, InvariantPolicy, check_with_progress};
+    let mut specification = read(
+        include_str!("../../../tasks/tla/regressions/PredicateValues.tla"),
+        &|_| None,
+    )
+    .unwrap();
+    specification.root.spans.clear();
+    let configuration = parse_config("INIT Init NEXT Next CONSTRAINT AlwaysBad").unwrap();
+    for strategy in [
+        LIMITS.strategy,
+        Strategy::SimulateTraces {
+            depth: 5,
+            seed: 1,
+            traces: 1,
+        },
+    ] {
+        let report = check_with_progress(
+            &specification,
+            &configuration,
+            InvariantPolicy::Stop,
+            Limits { strategy, ..LIMITS },
+        )
+        .unwrap();
+        assert!(matches!(
+            report.evaluation_error,
+            Some(EvaluationFailure::ExpectedBoolean(_))
+        ));
+        assert_eq!(report.trace, ["x = 0"]);
+        assert_eq!(report.generated, 1);
     }
 }

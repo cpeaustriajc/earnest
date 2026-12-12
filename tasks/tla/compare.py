@@ -91,6 +91,35 @@ def temporal_trace(output, status, difftrace=False):
     return [sorted(state) for state in states], closing
 
 
+def incomplete_reason(process):
+    if process.returncode == 255 or re.search(
+        r"(?m)Incomplete:|Unsupported|^Error: (?:TLC cannot handle the temporal formula|"
+        r"The current version of TLC does not support)|not supported", process.stdout,
+    ):
+        return "unsupported or incomplete"
+    if process.returncode < 0 or process.returncode == 101 or re.search(
+        r"StackOverflowError|OutOfMemoryError|java\.lang\.NullPointerException|stack overflow|"
+        r"thread '[^']+' panicked at", process.stdout,
+    ):
+        return "aborted or failed internally"
+    return None
+
+
+def initial_candidates(output):
+    candidates = []
+    for block in re.split(r"^While working on the initial state:\n", output, flags=re.MULTILINE)[1:]:
+        assignments = []
+        for line in block.splitlines():
+            if not line or re.match(r"^(?:Error: |\d+ states generated|The number of states generated:)", line):
+                break
+            if assignments and line[0].isspace():
+                assignments[-1] += "\n" + line
+            else:
+                assignments.append(line)
+        candidates.append(sorted(assignments))
+    return candidates
+
+
 def outcome(process):
     output = process.stdout
     result = {"exit": process.returncode}
@@ -107,20 +136,25 @@ def outcome(process):
         "prints": r'^"(?:ARG-EVALUATED|TLCSet works\.)"',
     }.items():
         result[field] = re.findall(pattern, output, re.MULTILINE)
-    boolean = re.findall(
+    result["exception"] = re.findall(r"^Error: TLC threw an unexpected exception\.", output, re.MULTILINE)
+    result["initial candidate"] = initial_candidates(output)
+    result["errors"].extend(re.findall(
+        r"^Error: (No next state actions defined to generate successor states from\.|"
+        r"The spec is trivially false because [\w!]+ is false\.|"
+        r"The constant parameter [\w!]+ is not assigned a value by the configuration file\.|"
+        r"The invariant [\w!]+ is not a state predicate \(one with no primes or temporal operators\)\.|"
+        r"A non-function \([^\n]+\) was applied as a function\.|"
+        r"Attempted to apply function:\n[^\n]+\nto argument [^\n]+, which is not in the domain of the function\.|"
+        r"Attempted to check if the value:\n[^\n]+\nis an element of (?:Nat|Int|STRING)\.)$",
+        output, re.MULTILINE,
+    ))
+    result["errors"].extend(re.findall(
         r"^(?:Error: |: )?(TLC expected a boolean value, but did not find one\. "
         r"line \d+, col \d+ to line \d+, col \d+ of module [\w!]+)$",
         output, re.MULTILINE,
-    )
-    if boolean:
-        result["errors"].extend(boolean)
-        result["initial candidate"] = [
-            sorted(state.splitlines()) for state in re.findall(
-                r"^While working on the initial state:\n((?:(?:/\\ )?\w+ = [^\n]+\n)+)",
-                output, re.MULTILINE,
-            )
-        ]
-        result["exception"] = re.findall(r"^Error: TLC threw an unexpected exception\.", output, re.MULTILINE)
+    ))
+    if process.returncode == 75:
+        result["printed pairs"] = re.findall(r'^".*"  .+$', output, re.MULTILINE)
     if process.returncode == 151:
         initial = re.findall(
             r"^Error: (In evaluation, the identifier [^\n]+ is either undefined or not an operator\.)\n"
@@ -214,6 +248,7 @@ def regression_cases(directory):
             ], 75
     for directive, predicate, status in (
         ("CONSTRAINT", "AlwaysBad", 75),
+        ("CONSTRAINT", "BadFunction", 75),
         ("INVARIANT", "AlwaysBad", 75),
         ("CONSTRAINT", "Later", 75),
         ("INVARIANT", "Later", 76),
@@ -411,17 +446,8 @@ def compare(name, flags, commands, directory, options, status):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             durations[checker].append(time.perf_counter() - started)
-            if process.returncode == 255 or re.search(
-                r"(?m)^Error: (?:Incomplete:|Unsupported|TLC cannot handle the temporal formula|The current version of TLC does not support)",
-                process.stdout,
-            ):
-                print(name, checker, "unsupported or incomplete", process.returncode, flush=True)
-                aborted = True
-            elif process.returncode < 0 or process.returncode == 101 or re.search(
-                r"StackOverflowError|OutOfMemoryError|java\.lang\.NullPointerException|thread '[^']+' panicked at",
-                process.stdout,
-            ):
-                print(name, checker, "aborted or failed internally", process.returncode, flush=True)
+            if reason := incomplete_reason(process):
+                print(name, checker, reason, process.returncode, flush=True)
                 aborted = True
             results[checker] = outcome(process)
             if options.temporal_traces and any(

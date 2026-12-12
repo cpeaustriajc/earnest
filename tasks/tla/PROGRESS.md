@@ -1121,7 +1121,7 @@ suite 163/165. Restrict aborted in Java and ProjectedSimulation generated
 seven states in Java and six in Earnest. The 256 focused tests, 22 CLI tests,
 Clippy, documentation and `just check` passed.
 
-The next change retains initial candidates on non-Boolean predicates and
+At `be57110b` the checker retains initial candidates on non-Boolean predicates and
 reports the predicate span. DoInitFunctorEvalException now matches on the
 diagnostic, initial x=1 and counts. DoInitFunctorMinimalErrorStack remains
 unclassified. Java names the first argument of > and the source uses >=.
@@ -1129,6 +1129,28 @@ Four of ten new PredicateValues comparisons match. Two differ in Java's
 exception wrapper and four simulation runs exit 255 in Java. Native tests
 also check the error state and counts independently. All 258 focused tests,
 23 CLI tests and focused Clippy passed.
+
+At `be57110b` the selected comparisons matched 87/87 and the local
+suite 167/175 with the original diagnostic checks. ProjectedSimulation
+generated eleven states in Java and six in Earnest. The seeded runs matched
+35/37 with two Java aborts in RandomElementXandY. The independent checks
+passed 4/4 collisions, 192/192 safety cases, 12,288/12,288 three-state
+cases with 8,880 verified traces and both symmetry suites (5/5 and 2/2).
+Difftrace matched 13/13. Strict temporal traces matched 14/16 with different
+cycles for Github1389ViolatedC and Test3. The ten extra comparisons matched
+with no differences in the checked print lines. The seven-case selection
+matched 4/7 with Github525 and both recursive guards incomplete. The suite
+and infinite-set probes matched 3/3 and 1/1. The repository check passed.
+Isolated five-run medians for Java and Earnest in seconds were 0.7693 and
+0.0025 for Count, 0.8192 and 0.0020 for Fair and 1.5143 and 0.9635 for Ring.
+
+Review found that missing spans could drop a type error's candidate and
+that multiline initial candidates were being truncated by the comparison.
+The follow-up checks the function definition span and tests absent spans
+in both breadth-first search and simulation. The runners now share a refusal
+check and compare exception wrappers and complete initial candidates.
+This exposes differences in EmptySubsetEq and InitialInvariantError that
+earlier comparisons missed. Negative diagnostics are CLI observations only.
 
 ## Remaining work
 

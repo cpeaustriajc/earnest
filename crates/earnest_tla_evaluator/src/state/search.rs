@@ -1302,7 +1302,9 @@ impl Search<'_> {
             let Some(location) =
                 metadata::predicate_location(self.specification, &self.evaluator.program, name)
             else {
-                return predicate(name, value);
+                return Err(EvaluationFailure::ExpectedBoolean(vec![format!(
+                    "Error: {name} did not evaluate to a boolean"
+                )]));
             };
             return Err(EvaluationFailure::ExpectedBoolean(vec![format!(
                 "Error: TLC expected a boolean value, but did not find one. {location}"

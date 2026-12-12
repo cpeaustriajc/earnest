@@ -144,15 +144,29 @@ pub(super) fn predicate_location(
     name: &str,
 ) -> Option<String> {
     let resolved = crate::state::resolve_configuration_definition(program, name)?;
-    let DefinitionBody::Expression(node) = &program.definitions[resolved].body else {
+    let body = &program.definitions[resolved].body;
+    let (DefinitionBody::Expression(node) | DefinitionBody::Function { body: node, .. }) = body
+    else {
         return None;
     };
     let module_name = &program.module_names[node.module];
     let module = std::iter::once(&specification.root)
         .chain(&specification.modules)
         .find(|module| module.name.text == *module_name)?;
-    let start = node.place;
-    let end = module.spans.get(&start)?;
+    let start = if matches!(body, DefinitionBody::Function { .. }) {
+        module.units.iter().find_map(|unit| {
+            let Unit::Definition(definition) = unit else {
+                return None;
+            };
+            let Defined::Function { body, .. } = &definition.body else {
+                return None;
+            };
+            (body.place == node.place).then_some(definition.name.place)
+        })?
+    } else {
+        node.place
+    };
+    let end = module.spans.get(&node.place)?;
     Some(format!(
         "line {}, col {} to line {}, col {} of module {module_name}",
         start.line, start.column, end.line, end.column

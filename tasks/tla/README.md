@@ -164,6 +164,14 @@ Each difference lists Java first. The regression set includes `Restrict`, where 
 refuses the specification. Its native deadlock is checked independently in Rust.
 The refusal stays in the regression denominator and makes that command exit nonzero.
 
+Run `python3 -I tasks/tla/test_compare.py` to check the comparison logic.
+Both runners reject unsupported diagnostics and aborted processes. Both
+compare multiline initial candidates, unexpected exception wrappers and
+printed string pairs at exit 75. EmptySubsetEq has the same membership error
+in each engine. Java also reports an unexpected exception and a fingerprint
+failure. InitialInvariantError includes the failing candidate only in Earnest.
+Keep both differences visible when comparing with earlier measurements.
+
 The comparison covers exit status, selected diagnostics, generated and distinct states,
 queue size, depth, single-line safety trace assignments and the argument evaluation
 marker in Github1515DoubleEval. Temporal checks compare verdicts without requiring
@@ -319,7 +327,7 @@ PredicateValues returns a number where a constraint or invariant requires a
 Boolean. The initial errors include the candidate state and the predicate's
 source span. For successor constraints Java wraps the type error in an
 unexpected exception. Earnest reports the type error directly. The comparison
-retains that difference. Java exits 255 in four of the five simulation probes.
+retains that difference. Java exits 255 in five of the six simulation probes.
 The later invariant is the only simulation probe with a comparable verdict.
 
 PartialSuccessor and PartialInline check exit 75 on an incomplete successor.
