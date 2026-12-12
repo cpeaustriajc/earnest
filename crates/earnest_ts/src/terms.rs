@@ -387,21 +387,18 @@ impl Reader<'_> {
                         .key
                         .literal_name()
                         .map(|name| name.display().to_string());
-                    match name {
-                        Some(key) => {
-                            if fields.iter().any(|(earlier, _)| *earlier == key) {
-                                self.refuse(written.span.start, &key, WRITTEN_TWICE);
-                            }
-                            fields.push((key, self.term(&written.value)));
+                    if let Some(key) = name {
+                        if fields.iter().any(|(earlier, _)| *earlier == key) {
+                            self.refuse(written.span.start, &key, WRITTEN_TWICE);
                         }
-                        None => {
-                            let feature = self.quoted(written.key.span());
-                            self.refuse(
-                                written.span.start,
-                                &feature,
-                                "a record field is written as `name: value`",
-                            );
-                        }
+                        fields.push((key, self.term(&written.value)));
+                    } else {
+                        let feature = self.quoted(written.key.span());
+                        self.refuse(
+                            written.span.start,
+                            &feature,
+                            "a record field is written as `name: value`",
+                        );
                     }
                 }
             }

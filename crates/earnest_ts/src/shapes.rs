@@ -141,21 +141,18 @@ impl Reader<'_> {
                     continue;
                 }
             };
-            match written
+            if let Some(name) = written
                 .key
                 .literal_name()
                 .map(|name| name.display().to_string())
             {
-                Some(name) => {
-                    if found.iter().any(|(earlier, _, _)| *earlier == name) {
-                        self.refuse(start, &name, WRITTEN_TWICE);
-                    }
-                    found.push((name, start, &written.value));
+                if found.iter().any(|(earlier, _, _)| *earlier == name) {
+                    self.refuse(start, &name, WRITTEN_TWICE);
                 }
-                None => {
-                    let feature = self.quoted(written.key.span());
-                    self.refuse(start, &feature, "each part is written as `name: value`");
-                }
+                found.push((name, start, &written.value));
+            } else {
+                let feature = self.quoted(written.key.span());
+                self.refuse(start, &feature, "each part is written as `name: value`");
             }
         }
         found
