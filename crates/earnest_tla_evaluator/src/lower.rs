@@ -222,6 +222,7 @@ struct Lowerer<'specification> {
     program: Program,
     table: &'specification mut InternTable,
     config: &'specification Config,
+    capture_actions: bool,
 }
 
 fn collect_variables(
@@ -254,6 +255,7 @@ pub(crate) fn lower(
     specification: &Specification,
     config: &Config,
     table: &mut InternTable,
+    strategy: crate::Strategy,
 ) -> Lowered<Program> {
     let mut modules = HashMap::new();
     modules.insert(specification.root.name.text.as_str(), &specification.root);
@@ -294,6 +296,7 @@ pub(crate) fn lower(
             action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
+            action_ends: HashMap::new(),
             bound_ends: HashMap::new(),
             local_calls: HashMap::new(),
             variable_locations: HashMap::new(),
@@ -309,6 +312,7 @@ pub(crate) fn lower(
         },
         table,
         config,
+        capture_actions: !config.postconditions.is_empty() || strategy.simulation().is_some(),
     };
     lowerer.module_template(root_name, ModuleMode::RootOrExtended)?;
     lowerer.populate_root_symbols();
@@ -324,6 +328,25 @@ pub(crate) fn lower(
     }
     lowerer.program.compute_constancy();
     lowerer.program.prepare_range_checks();
+    if strategy.simulation().is_some()
+        && config.postconditions.is_empty()
+        && !crate::program::uses_history(&lowerer.program, None)
+    {
+        lowerer.program.action_sources.clear();
+    }
+    if strategy.simulation().is_some() && !lowerer.program.action_sources.is_empty() {
+        for (index, name) in lowerer.program.module_names.iter().enumerate() {
+            if let Some(module) = lowerer.modules.get(name.as_str()) {
+                lowerer.program.action_ends.extend(
+                    module
+                        .spans
+                        .iter()
+                        .chain(&module.disjunct_ends)
+                        .map(|(&place, &end)| ((index, place), end)),
+                );
+            }
+        }
+    }
     Ok(lowerer.program)
 }
 
@@ -1947,7 +1970,7 @@ impl Lowerer<'_> {
             self.program.definitions.push(lowered);
             self.program.definitions.len() - 1
         };
-        if !self.config.postconditions.is_empty()
+        if self.capture_actions
             && let Some(&end) = module.spans.get(&body.place)
         {
             self.program.action_sources.insert(

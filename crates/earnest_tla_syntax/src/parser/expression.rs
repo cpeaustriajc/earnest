@@ -78,12 +78,18 @@ impl Parser {
                     self.place(),
                 ));
             }
+            let left_end = self.tokens[self.at - 1].end;
             let token = self.bump();
             let name = Name {
                 text: symbol.to_owned(),
                 place: token.place,
             };
             let right = self.expression_within(Some((precedence, symbol)))?;
+            if symbol == r"\/" {
+                self.disjunct_ends.push((left.place, left_end));
+                self.disjunct_ends
+                    .push((right.place, self.tokens[self.at - 1].end));
+            }
             let place = left.place;
             let kind = if symbol == "\\X" {
                 match left.kind {

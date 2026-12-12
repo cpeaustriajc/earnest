@@ -409,6 +409,12 @@ impl SearchStatistics {
 }
 
 #[derive(Debug, Default)]
+pub(crate) struct SimulationTrace {
+    pub(crate) initial: Option<Rc<Value>>,
+    pub(crate) candidate: Option<Rc<Value>>,
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct History {
     pub(crate) states: Vec<HistoryState>,
     pub(crate) tip: Option<usize>,
@@ -416,6 +422,7 @@ pub(crate) struct History {
 
 #[derive(Debug)]
 pub(crate) struct HistoryState {
+    pub(crate) action: Option<Rc<Value>>,
     pub(crate) parent: Option<usize>,
     pub(crate) level: usize,
     pub(crate) values: Box<[Value]>,
@@ -427,6 +434,7 @@ pub(crate) struct RuntimeState {
     pub(crate) collecting_actions: bool,
     pub(crate) deferred_action: Option<Rc<DeferredAction>>,
     pub(crate) history: Option<History>,
+    pub(crate) simulation_trace: Option<SimulationTrace>,
     pub(crate) program: Option<Rc<Program>>,
     pub(crate) polynomial: earnest_tla_values::FingerprintPolynomial,
     pub(crate) memory: crate::memory::MemoryLimit,
@@ -452,6 +460,7 @@ impl RuntimeState {
             collecting_actions: false,
             deferred_action: None,
             history: None,
+            simulation_trace: None,
             program: None,
             polynomial: earnest_tla_values::FingerprintPolynomial::default(),
             memory: crate::memory::MemoryLimit::default(),
@@ -770,6 +779,32 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             universal_depth: 0,
             pending: None,
             override_depth: 0,
+        }
+    }
+
+    pub(crate) fn simulation_trace(&self) -> bool {
+        self.runtime.simulation_trace.is_some()
+    }
+
+    pub(crate) fn enter_action(
+        &mut self,
+        incoming: Option<&crate::state::IncomingAction>,
+    ) -> Result<Option<Rc<Value>>, EvaluationError> {
+        let Some(trace) = &mut self.runtime.simulation_trace else {
+            return Ok(None);
+        };
+        let action = incoming
+            .map(|incoming| {
+                crate::state::search::action_record(self.program, self.table, incoming).map(Rc::new)
+            })
+            .transpose()
+            .map_err(|error| EvaluationError::unsupported(error.to_string()))?;
+        Ok(std::mem::replace(&mut trace.candidate, action))
+    }
+
+    pub(crate) fn leave_action(&mut self, previous: Option<Rc<Value>>) {
+        if let Some(trace) = &mut self.runtime.simulation_trace {
+            trace.candidate = previous;
         }
     }
 
@@ -1708,6 +1743,41 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             .iter()
             .map(|name| self.table.intern(name))
             .collect();
+        let simulation = self.runtime.simulation_trace.as_ref();
+        let include_action = simulation.is_some();
+        let mut names = names;
+        if include_action {
+            if variables.iter().any(|name| name == "_action") {
+                return Err(EvaluationError::unsupported(
+                    "Simulation Trace requires a distinct _action field".to_owned(),
+                ));
+            }
+            names.push(self.table.intern("_action"));
+        }
+        let record = |mut values: Vec<Value>, action: Option<&Value>| {
+            if include_action {
+                values.push(
+                    action
+                        .ok_or_else(|| {
+                            EvaluationError::unsupported(
+                                "Trace needs the incoming simulation action".to_owned(),
+                            )
+                        })?
+                        .clone(),
+                );
+            }
+            Ok::<_, EvaluationError>(Value::Record(Rc::new(RecordValue::new(
+                names.clone(),
+                values,
+            ))))
+        };
+        let mut current = simulation.and_then(|trace| {
+            if self.runtime.level <= 1 {
+                trace.initial.clone()
+            } else {
+                trace.candidate.clone()
+            }
+        });
         let mut records = Vec::new();
         while count > 0 {
             self.check_deadline()?;
@@ -1719,23 +1789,23 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 .and_then(|history| history.states.get(index?))
                 .ok_or_else(unavailable)?;
             index = entry.parent;
+            if entry.level == self.runtime.level {
+                current.clone_from(&entry.action);
+            }
             if entry.level > count {
                 continue;
             }
             if entry.level != count {
                 return Err(unavailable());
             }
-            records.push(Value::Record(Rc::new(RecordValue::new(
-                names.clone(),
-                entry.values.to_vec(),
-            ))));
+            records.push(record(entry.values.to_vec(), entry.action.as_deref())?);
             count -= 1;
         }
         records.reverse();
         let values = (0..variables.len())
             .filter_map(|index| states.current.lookup(index).cloned())
             .collect();
-        records.push(Value::Record(Rc::new(RecordValue::new(names, values))));
+        records.push(record(values, current.as_deref())?);
         Ok(Value::Tuple(records.into()))
     }
 

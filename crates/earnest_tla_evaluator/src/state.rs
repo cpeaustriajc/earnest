@@ -27,9 +27,29 @@ use crate::sets;
 pub(crate) const EXPANSION_LIMIT: usize = 64;
 
 #[derive(Clone, Debug)]
-struct IncomingAction {
-    definition: usize,
-    arguments: Vec<Option<Value>>,
+pub(crate) enum IncomingAction {
+    Named {
+        definition: usize,
+        arguments: Vec<Value>,
+    },
+    Branch {
+        definition: Option<usize>,
+        module: usize,
+        start: earnest_tla_syntax::Place,
+        end: earnest_tla_syntax::Place,
+    },
+}
+
+impl IncomingAction {
+    fn branch(program: &Program, node: &Node, definition: Option<usize>) -> Option<Rc<Self>> {
+        let end = *program.action_ends.get(&(node.module, node.place))?;
+        Some(Rc::new(Self::Branch {
+            definition,
+            module: node.module,
+            start: node.place,
+            end,
+        }))
+    }
 }
 
 /// One assignment of a [`Value`] to each declared variable of a specification, ordered
@@ -224,6 +244,7 @@ impl SpecificationEvaluator {
             specification,
             configuration,
             crate::FingerprintPolynomial::default(),
+            crate::Strategy::BreadthFirst,
         )?;
         evaluator.runtime.program = Some(Rc::clone(&evaluator.program));
         Ok(evaluator)
@@ -233,9 +254,10 @@ impl SpecificationEvaluator {
         specification: &Specification,
         configuration: &Config,
         polynomial: crate::FingerprintPolynomial,
+        strategy: crate::Strategy,
     ) -> Result<Self, EvaluationFailure> {
         let mut table = InternTable::new();
-        let program = match lower::lower(specification, configuration, &mut table) {
+        let program = match lower::lower(specification, configuration, &mut table, strategy) {
             Ok(lowered) => lowered,
             Err(Refusal::Tlc(lines)) => return Err(EvaluationFailure::Tlc(lines)),
             Err(Refusal::Unsupported(message)) => {
@@ -268,6 +290,7 @@ impl SpecificationEvaluator {
         parent: Option<usize>,
         level: usize,
     ) -> Result<(), EvaluationFailure> {
+        let action = self.trace_action(state, level)?;
         if let Some(history) = &mut self.runtime.history {
             if !self.runtime.memory.reserve(&mut history.states) {
                 return Err(EvaluationFailure::Unsupported(Unsupported {
@@ -275,6 +298,7 @@ impl SpecificationEvaluator {
                 }));
             }
             history.states.push(crate::evaluate::HistoryState {
+                action,
                 parent,
                 level,
                 values: state.values.clone(),
@@ -461,12 +485,19 @@ impl SpecificationEvaluator {
                     &mut self.runtime,
                 );
                 evaluator.state_guards = parts.guards;
+                let incoming = evaluator
+                    .simulation_trace()
+                    .then(|| IncomingAction::branch(&self.program, action_node, None))
+                    .flatten();
+                evaluator
+                    .enter_action(incoming.as_deref())
+                    .map_err(|error| failure_from_evaluation_error(&error))?;
                 let mut action_state = ActionState {
                     current,
                     next,
                     scope: &[],
                     mode: ActionMode::Next(self.successor_policy),
-                    incoming: None,
+                    incoming,
                     capture: !self.program.action_sources.is_empty(),
                     choice: output.action_choice(),
                     output,
@@ -679,13 +710,16 @@ impl SpecificationEvaluator {
                 .action_sources
                 .contains_key(&definition)
                 .then(|| {
-                    Rc::new(IncomingAction {
+                    Rc::new(IncomingAction::Named {
                         definition,
                         arguments: Vec::new(),
                     })
                 }),
             output,
         };
+        evaluator
+            .enter_action(action_state.incoming.as_deref())
+            .map_err(|error| failure_from_evaluation_error(&error))?;
         match &self.program.definitions[definition].body {
             DefinitionBody::Expression(body) => {
                 run_action(
@@ -5509,6 +5543,38 @@ impl Candidates for Vec<State> {
     }
 }
 
+fn action_arguments<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+) -> Option<Vec<Value>> {
+    if arguments.is_empty() {
+        return Some(Vec::new());
+    }
+    if caller.substitutions.is_some() || !arguments.iter().all(|argument| matches!(argument,Argument::Value(node) if evaluator.program().is_constant(node))) {
+        return None;
+    }
+    let mut frame = caller.locals.as_deref();
+    while let Some(local) = frame {
+        match &local.binding {
+            Binding::Value(_) => {}
+            Binding::Lazy(argument)
+                if argument.environment.locals.is_none()
+                    && argument.environment.substitutions.is_none()
+                    && evaluator.program().is_constant(argument.node) => {}
+            _ => return None,
+        }
+        frame = local.parent.as_deref();
+    }
+    arguments
+        .iter()
+        .map(|argument| match argument {
+            Argument::Value(node) => evaluator.evaluate(node, caller, States::empty()).ok(),
+            Argument::Operator(_) => None,
+        })
+        .collect()
+}
+
 fn run_action_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     call: ActionDefinitionCall<'program, '_>,
@@ -5539,22 +5605,20 @@ fn run_action_definition<'program>(
             if !state.capture || !evaluator.program().action_sources.contains_key(&resolved) {
                 return run_action(evaluator, body, bound, rest, state);
             }
-            let arguments = call
-                .arguments
-                .iter()
-                .map(|argument| match argument {
-                    Argument::Value(node) if evaluator.program().is_constant(node) => {
-                        evaluator.evaluate(node, call.caller, States::empty()).ok()
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            state.capture = arguments.iter().all(Option::is_some);
-            let previous = state.incoming.replace(Rc::new(IncomingAction {
-                definition: resolved,
-                arguments,
-            }));
+            let arguments = action_arguments(evaluator, call.arguments, call.caller);
+            state.capture = arguments.is_some();
+            let incoming = if arguments.is_none() && evaluator.simulation_trace() {
+                IncomingAction::branch(evaluator.program(), call.node, Some(resolved))
+            } else {
+                Some(Rc::new(IncomingAction::Named {
+                    definition: resolved,
+                    arguments: arguments.unwrap_or_default(),
+                }))
+            };
+            let previous = std::mem::replace(&mut state.incoming, incoming);
+            let saved = evaluator.enter_action(state.incoming.as_deref())?;
             let result = run_action(evaluator, body, bound, rest, state);
+            evaluator.leave_action(saved);
             state.capture = true;
             state.incoming = previous;
             result

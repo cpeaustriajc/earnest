@@ -233,6 +233,22 @@ target/release/tlc -workers 1 -fp 71 -simulate num=1 -depth 1 -seed 1 tasks/tla/
 cargo test --locked -p earnest_tla_evaluator --test search deferred
 ```
 
+[SimHistory](regressions/SimHistory.tla) is a seeded two-trace comparison.
+It checks the initial and incoming action names, source locations, parameter
+bindings and the register set by the previous selected transition.
+
+[Repeated](divergences/Repeated.tla) takes two UNCHANGED steps. A three-state
+prefix has three occurrences of x equal to zero. The implicit history should
+therefore have length three at level three. Java's simulation worker drops
+finite stuttering steps from Trace. Its invariant fails at level two, where
+the history has length one. Earnest keeps each occurrence and its action.
+This difference concerns the history extension. Both behaviors are equivalent
+for stuttering-invariant formulas over x.
+
+```sh
+target/release/tlc -workers 1 -fp 71 -simulate num=1 -depth 2 -seed 1 tasks/tla/divergences/Repeated
+```
+
 ### Check every two-state safety model
 
 ```sh

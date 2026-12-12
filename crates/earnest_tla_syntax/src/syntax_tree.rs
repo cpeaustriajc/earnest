@@ -27,6 +27,8 @@ pub struct Module {
     pub units: Vec<Unit>,
     /// Inclusive end positions of complete expressions, keyed by their first token.
     pub spans: std::collections::HashMap<Place, Place>,
+    /// Inclusive ends of individual disjuncts that can share a start with their enclosing expression.
+    pub disjunct_ends: std::collections::HashMap<Place, Place>,
 }
 
 /// One unit of a module.

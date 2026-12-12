@@ -38,14 +38,39 @@ pub(super) fn action(
     engine: &mut SpecificationEvaluator,
     incoming: &IncomingAction,
 ) -> Result<Value, EvaluationFailure> {
-    let index = incoming.definition;
-    let source = &engine.program.action_sources[&index];
-    let definition = &engine.program.definitions[index];
+    action_record(&engine.program, &mut engine.table, incoming)
+}
+
+pub(crate) fn action_record(
+    program: &crate::program::Program,
+    table: &mut InternTable,
+    incoming: &IncomingAction,
+) -> Result<Value, EvaluationFailure> {
+    let (index, arguments) = match incoming {
+        IncomingAction::Named {
+            definition,
+            arguments,
+        } => (*definition, arguments),
+        IncomingAction::Branch {
+            definition,
+            module,
+            start,
+            end,
+        } => {
+            let name = definition.map_or("UnnamedAction", |index| {
+                program.definitions[index].name.as_str()
+            });
+            let name = Value::String(table.intern(name));
+            let location = location(table, &program.module_names[*module], *start, *end)?;
+            return Ok(record(table, vec![("name", name), ("location", location)]));
+        }
+    };
+    let source = &program.action_sources[&index];
+    let definition = &program.definitions[index];
     let DefinitionBody::Expression(body) = &definition.body else {
         return Err(super::unsupported("Missing action expression"));
     };
-    let table = &mut engine.table;
-    let module = &engine.program.module_names[body.module];
+    let module = &program.module_names[body.module];
     let mut fields = vec![
         ("name", Value::String(table.intern(&definition.name))),
         (
@@ -56,8 +81,8 @@ pub(super) fn action(
     let bindings = source
         .parameters
         .iter()
-        .zip(&incoming.arguments)
-        .filter_map(|(name, value)| Some((name.as_str(), value.clone()?)))
+        .zip(arguments)
+        .map(|(name, value)| (name.as_str(), value.clone()))
         .collect::<Vec<_>>();
     if !bindings.is_empty() {
         let names = bindings
@@ -171,6 +196,82 @@ fn behavior<'a>(module: &'a Module, config: &'a Config) -> Option<(&'a [String],
         std::slice::from_ref(operator_name(initial)?),
         std::slice::from_ref(operator_name(action)?),
     ))
+}
+
+fn initial_expression<'a>(
+    module: &'a Module,
+    configuration: &'a Config,
+) -> Option<(&'a str, &'a Expression)> {
+    if let Some(name) = &configuration.init {
+        return Some((name, operator(module, name)?.1));
+    }
+    let mut node = operator(module, configuration.specification.as_ref()?)?.1;
+    loop {
+        node = match &node.kind {
+            ExpressionKind::Infix(symbol, left, _) if symbol.text == r"/\" => left,
+            ExpressionKind::Bullets(true, items) => items.first()?,
+            ExpressionKind::Parens(inner) => inner,
+            _ => break,
+        };
+    }
+    if let Some(name) = operator_name(node) {
+        Some((name, operator(module, name)?.1))
+    } else {
+        Some(("UnnamedAction", node))
+    }
+}
+
+pub(super) fn initialize_simulation(
+    evaluator: &mut SpecificationEvaluator,
+    source: &Specification,
+    configuration: &Config,
+) -> Result<(), EvaluationFailure> {
+    let module = &source.root;
+    let initial = initial_expression(module, configuration)
+        .and_then(|(name, body)| {
+            let end = module.spans.get(&body.place)?;
+            Some(descriptor(&mut evaluator.table, module, name, body.place, *end).map(Rc::new))
+        })
+        .transpose()?;
+    evaluator.runtime.simulation_trace = Some(crate::evaluate::SimulationTrace {
+        initial,
+        candidate: None,
+    });
+    Ok(())
+}
+
+impl SpecificationEvaluator {
+    pub(in crate::state) fn trace_action(
+        &mut self,
+        state: &super::State,
+        level: usize,
+    ) -> Result<Option<Rc<Value>>, EvaluationFailure> {
+        let Some(trace) = &self.runtime.simulation_trace else {
+            return Ok(None);
+        };
+        if level == 1 {
+            return Ok(trace.initial.clone());
+        }
+        state
+            .incoming
+            .as_ref()
+            .map(|incoming| action(self, incoming).map(Rc::new))
+            .transpose()
+    }
+
+    pub(super) fn set_candidate_action(
+        &mut self,
+        state: &super::State,
+        level: usize,
+    ) -> Result<(), EvaluationFailure> {
+        if self.runtime.simulation_trace.is_some() {
+            let candidate = self.trace_action(state, level)?;
+            if let Some(trace) = &mut self.runtime.simulation_trace {
+                trace.candidate = candidate;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn initialize(

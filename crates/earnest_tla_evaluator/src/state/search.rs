@@ -1,4 +1,5 @@
 mod metadata;
+pub(crate) use metadata::action_record;
 mod periodic;
 mod properties;
 mod statistics;
@@ -332,8 +333,12 @@ impl SearchOptions {
             trace_mode,
         } = self;
         let started = Instant::now();
-        let mut evaluator =
-            SpecificationEvaluator::with_polynomial(specification, configuration, polynomial)?;
+        let mut evaluator = SpecificationEvaluator::with_polynomial(
+            specification,
+            configuration,
+            polynomial,
+            limits.strategy,
+        )?;
         if let Some(seed) = seed {
             evaluator.runtime.seed(seed);
         }
@@ -348,6 +353,11 @@ impl SearchOptions {
             return Err(EvaluationFailure::Configuration(format!(
                 "The view function {view} cannot be a constant."
             )));
+        }
+        if limits.strategy.simulation().is_some()
+            && crate::program::uses_history(&evaluator.program, None)
+        {
+            metadata::initialize_simulation(&mut evaluator, specification, configuration)?;
         }
         metadata::initialize(&mut evaluator, specification, configuration)?;
         let mut normalized = configuration.clone();
@@ -708,6 +718,8 @@ impl Search<'_> {
         if parent.is_some() {
             self.report.generated += 1;
         }
+        self.evaluator
+            .set_candidate_action(&candidate, self.evaluator.runtime.level)?;
         self.check_safety(parent, &candidate)?;
         if self.report.failure.is_none() && self.admitted(parent, &candidate)? {
             if self.evaluator.runtime.memory.reserve(admitted) {
@@ -1264,6 +1276,11 @@ fn render(
         _ => None,
     };
     let saved = engine.runtime.history.take();
+    let previous = engine
+        .runtime
+        .simulation_trace
+        .as_mut()
+        .and_then(|trace| trace.candidate.take());
     if configuration.alias.is_some()
         && engine.program.definitions.iter().any(|definition| {
             matches!(
@@ -1287,6 +1304,7 @@ fn render(
             if let Some(history) = &mut engine.runtime.history {
                 history.tip = Some(index);
             }
+            engine.set_candidate_action(next, (index + 2).min(path.len()))?;
             alias_state(engine, name, state, next, index + 1)?
         } else {
             None
@@ -1314,5 +1332,8 @@ fn render(
         prior_alias = current;
     }
     engine.runtime.history = saved;
+    if let Some(trace) = &mut engine.runtime.simulation_trace {
+        trace.candidate = previous;
+    }
     Ok(rendered)
 }

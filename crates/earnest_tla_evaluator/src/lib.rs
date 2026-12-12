@@ -68,7 +68,7 @@ pub fn check_assumptions(
     config: &Config,
 ) -> Result<Vec<String>, Unsupported> {
     let mut table = InternTable::new();
-    let program = match lower::lower(specification, config, &mut table) {
+    let program = match lower::lower(specification, config, &mut table, Strategy::BreadthFirst) {
         Ok(lowered) => lowered,
         Err(Refusal::Tlc(lines)) => return Ok(lines),
         Err(Refusal::Unsupported(message)) => return Err(Unsupported { message }),

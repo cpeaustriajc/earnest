@@ -7,6 +7,7 @@ use crate::randomization::ActionChoice;
 
 struct Group<'program> {
     first: usize,
+    definition: Option<usize>,
     branches: Vec<&'program Node>,
     slots: Vec<Slot>,
     environment: Environment<'program>,
@@ -37,6 +38,7 @@ fn too_large() -> EvaluationError {
 #[derive(Default)]
 struct Actions<'program> {
     count: usize,
+    definition: Option<usize>,
     groups: Vec<Group<'program>>,
 }
 
@@ -76,7 +78,9 @@ impl<'program> Actions<'program> {
                     {
                         let scope =
                             Environment::with_substitutions(environment.substitutions.clone());
+                        let previous = self.definition.replace(resolved);
                         self.collect(evaluator, body, &scope, depth + 1)?;
+                        self.definition = previous;
                         continue;
                     }
                 }
@@ -120,6 +124,7 @@ impl<'program> Actions<'program> {
         evaluator.reserve_output(&mut self.groups)?;
         self.groups.push(Group {
             first: self.count,
+            definition: self.definition,
             slots,
             branches,
             environment: environment.clone(),
@@ -138,6 +143,9 @@ pub(super) fn sample<'program>(
     choice: ActionChoice,
 ) -> Result<ActionControl, EvaluationError> {
     let mut actions = Actions::default();
+    if let Some(super::IncomingAction::Named { definition, .. }) = state.incoming.as_deref() {
+        actions.definition = Some(*definition);
+    }
     actions.collect(evaluator, node, environment, 0)?;
     for index in choice.order(actions.count) {
         evaluator.check_deadline()?;
@@ -147,7 +155,18 @@ pub(super) fn sample<'program>(
         let branch = group.branches[offset % group.branches.len()];
         let values = Evaluator::choice_at(&group.slots, offset / group.branches.len());
         let bound = Evaluator::bind_choice(&group.slots, &values, &group.environment)?;
-        run_action(evaluator, branch, bound, rest.clone(), state)?;
+        if evaluator.simulation_trace() {
+            let incoming =
+                super::IncomingAction::branch(evaluator.program(), branch, group.definition);
+            let saved = evaluator.enter_action(incoming.as_deref())?;
+            let previous = std::mem::replace(&mut state.incoming, incoming);
+            let result = run_action(evaluator, branch, bound, rest.clone(), state);
+            state.incoming = previous;
+            evaluator.leave_action(saved);
+            result?;
+        } else {
+            run_action(evaluator, branch, bound, rest.clone(), state)?;
+        }
         if state.output.has_successor() {
             break;
         }

@@ -2781,3 +2781,130 @@ B == []([][x'=x]_x /\ <>(1 \div x = 0))
         assert!(error.to_string().contains("second argument"), "{error}");
     }
 }
+
+#[test]
+fn simulation_trace_carries_each_selected_action_and_its_arguments() {
+    let text = r#"---- MODULE Show ----
+EXTENDS TLC, TLCExt, Naturals, Sequences
+VARIABLE x
+Init == x=0
+Inc(n) == /\ x'=x+n
+          /\ PrintT(Trace'[Len(Trace')]._action.context.n)
+Next == \/ Inc(1)
+        \/ Inc(2)
+C == /\ Trace[1]._action.name = "Init"
+     /\ Trace[1]._action.location.beginLine = 4
+     /\ \A i \in 2..Len(Trace) :
+           /\ Trace[i]._action.name = "Inc"
+           /\ Trace[i]._action.location.beginLine = 5
+           /\ Trace[i]._action.location.endLine = 6
+           /\ Trace[i]._action.parameters = <<"n">>
+           /\ Trace[i].x = Trace[i-1].x + Trace[i]._action.context.n
+===="#;
+    let report = run(
+        text,
+        "INIT Init NEXT Next CONSTRAINT C",
+        Limits {
+            strategy: Strategy::Simulate { depth: 2, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(report.printed, ["2", "1"]);
+    assert_eq!(report.trace, ["x = 0", "x = 2", "x = 3"]);
+}
+
+#[test]
+fn simulation_metadata_does_not_force_an_unused_register_write() {
+    let source = r"---- MODULE Unused ----
+EXTENDS TLC, TLCExt, Sequences
+VARIABLE x
+ASSUME TLCSet(7,0)
+Init == x=0 /\ Len(Trace)=1
+Step(unused)==x'=1
+Next == (LET P == TLCSet(7,1) IN Step(P)) \/ FALSE
+Inv == TLCGet(7)=0
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            strategy: Strategy::Simulate { depth: 1, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+}
+
+#[test]
+fn simulation_metadata_retains_nested_branch_names_and_call_sites() {
+    let source = r#"---- MODULE Branch ----
+EXTENDS TLC, TLCExt, Naturals
+VARIABLE x
+Init == x=0
+Group == x'=1 \/ x'=2
+Step(a,b) == x'=1
+Nested == Group \/ FALSE
+Mixed == Step(x,42)
+Inline == /\ x=0
+          /\ [][x'=x+1]_x
+Names == x=0 \/ PrintT(<<Trace[2]._action.name, Trace[2]._action.location.beginLine,
+                         Trace[2]._action.location.endColumn, "context" \in DOMAIN Trace[2]._action>>)
+===="#;
+    for (specification, expected) in [
+        ("INIT Init NEXT Nested", r#"<<"Group", 5, 13, FALSE>>"#),
+        ("INIT Init NEXT Mixed", r#"<<"Step", 8, 19, FALSE>>"#),
+        (
+            "SPECIFICATION Inline",
+            r#"<<"UnnamedAction", 10, 22, FALSE>>"#,
+        ),
+    ] {
+        let report = run(
+            source,
+            &format!("{specification} CONSTRAINT Names"),
+            Limits {
+                strategy: Strategy::Simulate { depth: 1, seed: 1 },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(report.printed, [expected]);
+    }
+}
+
+#[test]
+fn primed_simulation_aliases_show_the_selected_successor_action() {
+    let text = r"---- MODULE AliasStep ----
+EXTENDS TLC, TLCExt, Naturals, Sequences
+VARIABLE x
+Init == x=0
+Inc(n) == x'=x+n
+Next == \/ Inc(1)
+        \/ Inc(2)
+Alias == [n |-> Trace'[Len(Trace')]._action.context.n]
+====";
+    let report = run(
+        text,
+        "INIT Init NEXT Next ALIAS Alias",
+        Limits {
+            strategy: Strategy::Simulate { depth: 2, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.trace, ["n = 2", "n = 1", "n = 1"]);
+}
+
+#[test]
+fn simulation_trace_retains_finite_stuttering_steps() {
+    let report = run(
+        include_str!("../../../tasks/tla/divergences/Repeated.tla"),
+        include_str!("../../../tasks/tla/divergences/Repeated.cfg"),
+        Limits {
+            strategy: Strategy::Simulate { depth: 2, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(report.trace, ["x = 0", "x = 0", "x = 0"]);
+}

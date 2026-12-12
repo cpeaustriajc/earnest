@@ -152,6 +152,7 @@ pub(crate) struct Program {
     pub(crate) action_sources: HashMap<usize, ActionSource>,
     pub(crate) module_names: Vec<String>,
     pub(crate) local_calls: HashMap<(usize, Place), String>,
+    pub(crate) action_ends: HashMap<(usize, Place), Place>,
     pub(crate) bound_ends: HashMap<(usize, Place), Place>,
     pub(crate) argument_levels: HashMap<Place, u8>,
     pub(crate) variables: Vec<String>,

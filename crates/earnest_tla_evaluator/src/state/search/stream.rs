@@ -33,6 +33,7 @@ impl Search<'_> {
             return Ok(());
         };
         let session = &mut self.evaluator;
+        session.set_candidate_action(next, parent + 2)?;
         if let Some(history) = &mut session.runtime.history {
             history.tip = Some(parent);
         }
