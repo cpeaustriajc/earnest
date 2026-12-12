@@ -35,6 +35,14 @@ compare different subsets as described in the README.
 | `1f82e7ed` | Sampling domains normalize overlapping union members. Interrupted searches can release long predicate lists iteratively. |
 | `7caf91f4` | MinimalSetOfNextStates generates 57 states by default and 71 under `-nowarning`. Both engines count seven distinct states in each mode. |
 | `2541a5f2`, `cacb3bde` | Cycle reconstruction retains a witness for eventualities pending at the loop anchor while avoiding an extra step in Github1389ViolatedC. |
+| `86591ecc` | Isolated temporal checks on partial graphs detect the fair 0–1 cycle in TESpecTest/TESpecLassoTest after 2,048 generated states and 1,025 distinct states. Both engines exit 13. Their counts differ. |
+| `78b0827b`, `36d16dec` | NormalizationAssume completes. AliasLasso checks the context of the action returning to a visited state. |
+| `125796ab`, `150b4f6c` | Simulating Count with three traces, depth 2 and seed 1 agrees on seven generated states. |
+| `e60d75d4` | pcal/Bakery generates 1,183 states and visits 668 at depth 41. The counts for InCS and ChooseNumber are 113 and 180. |
+| `bab29bc9` | Binding next-state variables inside an instance fixes suite/test55 and Github817c/d. The README derives the result for the new test57 disagreement independently. |
+| `b757e678`, `81a7d76a` | Validate constant predicates, levels and missing actions, including configuration overrides. |
+| `c457fdb6`, `453f2460` | FilteredMembership and InfiniteFunctions cover membership, DOMAIN and nested updates without enumerating infinite domains. suite/test3 completes all 22 assertions. |
+| `1e7552e2`, `8a640cad` | suite/test204 and test205 accept the operator spellings. Mutual recursion in test202 completes all three assertions. |
 
 ## Corpus scope
 
@@ -64,6 +72,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | Baseline, 6 seconds | 336 | 137 | 95 | 43 | 1 |
 | Intermediate, 12 seconds | 350 | 131 | 82 | 48 | 1 |
 | Follow-up, 6 seconds | 348 | 129 | 83 | 51 | 1 |
+| `bab29bc9`, 6 seconds | 360 | 133 | 67 | 51 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -76,12 +85,28 @@ counter and an immediate fair cycle between 0 and 1. Waiting for the entire
 reachable graph before checking liveness cannot discover it in finite time.
 
 The follow-up had five zero native exits against completed nonzero Java exits.
-They comprise Github742 and the four symmetry cases below. In the opposite
-direction, inspect NormalizationAssume, RandomElementXandY, pcal/Bakery,
-suite/test55 and symmetry/UnsymmetricMCB. The last case uses an invalid
-symmetry declaration. The README gives the independent counterexample.
-Investigate the remaining cases individually, including the two variables
-mapped to one state variable under ENABLED in test55.
+They comprise Github742 and the four symmetry cases below. Examples in the other direction
+include NormalizationAssume, RandomElementXandY, pcal/Bakery, suite/test55 and
+symmetry/UnsymmetricMCB. The last case uses an invalid symmetry declaration.
+The README gives the independent counterexample.
+
+At `bab29bc9`, the same three-job sweep retained 347 of 348 previous matches
+and added 13. Of the 360 matches, 218 had two zero exits. Both checkers reported
+the BusyLeadsToRdy violation in MCWriteThroughCache. Early cycle detection changed
+the native counts to 4,678 generated and 1,546 distinct at depth 8, compared with
+28,170 generated and 5,196 distinct at depth 18 for Java. This remains a difference.
+Java timed out 13 times and Earnest 32 times. Native processes aborted under
+the 1 GiB address-space limit on EWD840/MC, checkpoint/InfiniteStateSpace and
+examples/SpanningTree/SpanTreeTest5Nodes.
+
+Among rows classified as different, six had a zero native exit and a nonzero
+Java exit. These were Github742, the four symmetry cases and suite/test57.
+There were 32 differences with the opposite exit pattern. A nonzero exit can
+indicate an evaluation or configuration failure. The table records the diagnostics
+and counts separately. On that revision, all 87 selected comparisons and 26
+local comparisons matched. The four collision cases, 192 safety cases, 12,288
+three-state temporal cases with 8,880 checked traces and both independent symmetry
+suites (five and two cases) met their expectations.
 
 ## Independent checks and reference limits
 
@@ -190,7 +215,7 @@ No exported-model or general Earnest verifier benchmarks are included.
   metadata and loop closure, especially with instances, aliases and temporal formulas.
 - Extend coverage statistics and specification records, imported cache sites,
   configuration directives and standard modules. Multi-worker search, checkpoint
-  recovery and multi-trace simulation remain open.
+  recovery and matching the Java simulation choice sequence remain open.
 - Bound memory during generation. The checker still collects initial and successor
   batches before distinct-state admission. Universal actions build a list of predicates,
   and some lazy sets materialize. A time limit cannot interrupt every allocation.

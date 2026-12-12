@@ -40,15 +40,15 @@ target/debug/tlc -workers 1 -config small.cfg Counter
 target/debug/earnest tlc -workers 1 -config small.cfg Counter.tla
 ```
 
-Use `-simulate num=1 -depth 100 -seed 1` to sample one trace. The same seed can produce different choices in Java TLC.
+Use `-simulate num=3 -depth 100 -seed 1` to sample up to three traces. Set `num=1` for one trace. A violation can stop simulation early. The same seed can produce different choices in Java TLC.
 
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
-Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")`, `TLCGet("queue")` and the witness counts from `_Possible`.
+Earnest counts `_POSSIBLE` witnesses before removing duplicate states. It checks state witnesses after state constraints and action witnesses after action constraints. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")`, `TLCGet("queue")` and the witness counts from `_Possible`.
 
 By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant violations as it finds them and keeps exploring. A completed search can then exit 0 even if invariants failed. Deadlocks still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 indicates a temporal counterexample with a cycle.
 
-Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. For safety counterexamples, action records can include the source span, context and parameter bindings. Cycle edges can still have generic action records.
+Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records can include the source span, context and parameter bindings, including on transitions that close a cycle. Implicit stuttering steps can have generic records.
 
 With explicit `INIT` and `NEXT`, a postcondition can inspect `TLCGet("spec")` for simple root definitions. Coverage counters and some action shapes are unavailable. Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.
 

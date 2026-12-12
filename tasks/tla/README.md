@@ -202,9 +202,9 @@ value outside the goal.
 python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --regressions
 ```
 
-The 25 cases cover invalid predicates, boxed state properties, views, conditional
-temporal formulas, single-trace simulations, action metadata, specification records
-and cache keys. Run
+The cases cover invalid predicates, boxed state properties, views, conditional
+temporal formulas, seeded simulations with one or more traces, action metadata,
+specification records, cache keys, infinite domains and recursive functions. Run
 `tlc -simulate num=1 -seed 1 -depth 3 tasks/tla/models/Count` to see the invariant
 fail at the constraint boundary. Depth 2 stops before the failure. With the invariant
 removed, the same simulation reports a deadlock because no successor satisfies the
@@ -223,6 +223,24 @@ differences and exits with a nonzero status.
 
 ExitRequest stops exploration with one state still queued.
 The `tlc` command follows Java’s exit status. `earnest check` reports an incomplete search.
+
+### Check the scope of ENABLED inside an instance
+
+Run both engines on `BoundScope` in [divergences](divergences), using one worker.
+The invariant checks three expressions in order. Earnest finds two distinct
+states and exits 0. Java stops on the first state with exit 12. Upstream
+`suite/test57` exercises the same disagreement.
+
+In `PairScope`, expand `Can(Separate)` to `ENABLED Separate`. Both expressions
+bind the next values of `left` and `right` inside the module. The assignment
+`left' = FALSE`, `right' = TRUE` witnesses both. Substituting `flag` for the
+two free variables cannot change these bound values. Java gives TRUE for the
+direct expression and FALSE for the expansion through `Can`.
+
+In the third expression, the caller passes `Pair!Separate` to `Pair!Can`.
+The action has already been instantiated. It requires `flag'` to be both
+FALSE and TRUE, so both checkers give FALSE. The invariant requires the
+first two results to be true and the third to be false.
 
 ### Check fingerprint collisions independently
 
