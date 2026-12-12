@@ -2568,3 +2568,133 @@ Inv == F[x+1]=x+1
     assert_eq!(report.failure, None);
     assert_eq!(report.distinct, 2);
 }
+
+#[test]
+fn simulation_runs_only_the_chosen_transition_after_the_draw() {
+    let module = r#"---- MODULE OnStep ----
+EXTENDS Naturals, TLC, TLCExt
+VARIABLE x
+Init == x = 0 /\ TLCGet("config").mode # ""
+Next == /\ x' \in {1,2}
+        /\ TLCDefer(PrintT("superseded"))
+        /\ TLCDefer(PrintT(<<x,x',TLCGet("level")>>))
+===="#;
+    let configuration = "INIT Init NEXT Next";
+    let exhaustive = run(module, configuration, LIMITS);
+    assert!(exhaustive.failure.is_none());
+    assert_eq!(exhaustive.printed, Vec::<String>::new());
+    let report = run(
+        module,
+        configuration,
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 2,
+                depth: 3,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert!(report.failure.is_none());
+    assert_eq!(report.generated, 13);
+    assert_eq!(
+        report.printed,
+        [
+            "<<0, 2, 1>>",
+            "<<2, 2, 2>>",
+            "<<2, 1, 3>>",
+            "<<0, 1, 1>>",
+            "<<1, 1, 2>>",
+            "<<1, 2, 3>>"
+        ]
+    );
+}
+
+#[test]
+fn deferred_effects_keep_their_bindings_and_skip_rejected_states() {
+    let module = r"---- MODULE Pick ----
+EXTENDS Naturals, TLC, TLCExt
+VARIABLE x
+ASSUME TLCSet(42, 0)
+Init == x = 0
+Remember(i) == TLCDefer(TLCSet(42, i))
+Next == /\ TLCGet(42) = x
+        /\ \E i \in {1,2} : /\ Remember(i)
+                              /\ x' = i
+Allowed == x < 2
+====";
+    let report = run(
+        module,
+        "INIT Init NEXT Next CONSTRAINT Allowed",
+        Limits {
+            strategy: Strategy::Simulate { depth: 3, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert!(report.failure.is_none(), "{:?}", report.failure);
+    assert_eq!(report.generated, 7);
+    assert_eq!(report.trace, ["x = 0", "x = 1", "x = 1", "x = 1"]);
+}
+
+#[test]
+fn state_constraints_defer_in_the_context_of_the_selected_child() {
+    let module = r#"---- MODULE Child ----
+EXTENDS Naturals, TLC, TLCExt, Sequences
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+C == x=0 \/ TLCDefer(PrintT(<<x,TLCGet("level"),Len(Trace)>>))
+===="#;
+    let report = run(
+        module,
+        "INIT Init NEXT Next CONSTRAINT C",
+        Limits {
+            strategy: Strategy::Simulate { depth: 3, seed: 1 },
+            ..LIMITS
+        },
+    );
+    assert!(report.failure.is_none());
+    assert_eq!(
+        report.printed,
+        ["<<1, 2, 2>>", "<<2, 3, 3>>", "<<3, 4, 4>>"]
+    );
+}
+
+#[test]
+fn a_deferred_expression_before_the_branch_follows_the_selected_successor() {
+    let module = include_str!("../../../tasks/tla/divergences/Early.tla");
+    let configuration = include_str!("../../../tasks/tla/divergences/Early.cfg");
+    let limits = Limits {
+        strategy: Strategy::Simulate { depth: 1, seed: 1 },
+        ..LIMITS
+    };
+    let report = run(module, configuration, limits);
+    assert_eq!(report.printed, ["2"]);
+    assert_eq!(report.trace, ["x = 0", "x = 2"]);
+}
+
+#[test]
+fn rejected_and_disabled_branches_cannot_schedule_a_deferred_error() {
+    let module = r#"---- MODULE Reject ----
+EXTENDS TLC, TLCExt
+VARIABLE x
+Init == x=0
+Bad == TLCDefer(Assert(FALSE, "wrong branch"))
+Next == /\ ENABLED (Bad /\ x' = 1)
+        /\ ((Bad /\ FALSE) \/ (Bad /\ x'=1) \/ x'=2)
+Allowed == x # 1
+===="#;
+    let limits = Limits {
+        strategy: Strategy::Simulate { depth: 1, seed: 1 },
+        ..LIMITS
+    };
+    let configuration = "INIT Init NEXT Next CONSTRAINT Allowed";
+    let report = run(module, configuration, limits);
+    assert!(report.failure.is_none());
+    assert_eq!(report.trace, ["x = 0", "x = 2"]);
+    let selected = module.replace("x # 1", "x # 2");
+    let specification = read(&selected, &|_| None).expect("valid module");
+    let config = parse_config(configuration).expect("valid configuration");
+    let failure = check(&specification, &config, limits).expect_err("selected assertion must fail");
+    assert!(failure.to_string().contains("wrong branch"), "{failure}");
+}

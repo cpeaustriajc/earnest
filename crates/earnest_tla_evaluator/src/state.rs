@@ -4058,6 +4058,17 @@ fn step_action<'program>(
     items: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
+    let previous = evaluator.deferred_action();
+    let result = scoped_step_action(evaluator, items, state);
+    evaluator.restore_action(previous);
+    result
+}
+
+fn scoped_step_action<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    items: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
     evaluator.check_deadline()?;
     let Some(entry) = items else {
         if state.mode == ActionMode::Enabled {
@@ -4678,6 +4689,19 @@ fn evaluate_unchanged_expression<'program>(
 }
 
 fn run_action<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let previous = evaluator.deferred_action();
+    let result = scoped_run_action(evaluator, node, environment, rest, state);
+    evaluator.restore_action(previous);
+    result
+}
+
+fn scoped_run_action<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
     environment: Environment<'program>,

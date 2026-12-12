@@ -1,4 +1,5 @@
 mod deferred;
+pub(crate) use deferred::DeferredAction;
 mod membership;
 mod projection;
 
@@ -423,6 +424,8 @@ pub(crate) struct HistoryState {
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
+    pub(crate) collecting_actions: bool,
+    pub(crate) deferred_action: Option<Rc<DeferredAction>>,
     pub(crate) history: Option<History>,
     pub(crate) program: Option<Rc<Program>>,
     pub(crate) polynomial: earnest_tla_values::FingerprintPolynomial,
@@ -446,6 +449,8 @@ impl RuntimeState {
 
     pub(crate) fn new() -> Self {
         Self {
+            collecting_actions: false,
+            deferred_action: None,
             history: None,
             program: None,
             polynomial: earnest_tla_values::FingerprintPolynomial::default(),
@@ -766,6 +771,14 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             pending: None,
             override_depth: 0,
         }
+    }
+
+    pub(crate) fn deferred_action(&self) -> Option<Rc<DeferredAction>> {
+        self.runtime.deferred_action.clone()
+    }
+
+    pub(crate) fn restore_action(&mut self, action: Option<Rc<DeferredAction>>) {
+        self.runtime.deferred_action = action;
     }
 
     pub(crate) fn level(&self) -> usize {
@@ -1734,6 +1747,14 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         match (built_in, arguments) {
+            (BuiltIn::TlcDefer, [Argument::Value(body)]) => {
+                self.observed_runtime = true;
+                if self.runtime.collecting_actions && !states.current.is_none() {
+                    self.runtime.deferred_action =
+                        Some(Rc::new(DeferredAction::capture(body, environment, states)?));
+                }
+                Ok(Value::Boolean(true))
+            }
             (BuiltIn::Trace, []) => self.trace(states),
             (BuiltIn::SelectSeq, [sequence_argument, predicate_argument]) => {
                 let sequence =

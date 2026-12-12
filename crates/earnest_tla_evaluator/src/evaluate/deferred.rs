@@ -7,6 +7,105 @@ use earnest_tla_values::{Deferred, ValueError};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+#[derive(Debug)]
+enum Captured {
+    Value(Value),
+    Argument { body: Node, scope: usize },
+}
+
+#[derive(Debug)]
+pub(crate) struct DeferredAction {
+    body: Node,
+    scopes: Vec<Vec<Captured>>,
+    transition: bool,
+}
+
+impl DeferredAction {
+    pub(super) fn capture(
+        body: &Node,
+        environment: &Environment<'_>,
+        states: States<'_>,
+    ) -> Result<Self, EvaluationError> {
+        let mut scopes = Vec::new();
+        Self::capture_scope(environment, &mut scopes, &mut HashMap::new(), 0)?;
+        Ok(Self {
+            body: body.clone(),
+            scopes,
+            transition: !states.next.is_none(),
+        })
+    }
+
+    fn capture_scope<'program>(
+        environment: &Environment<'program>,
+        scopes: &mut Vec<Vec<Captured>>,
+        indices: &mut HashMap<Option<*const super::Frame<'program>>, usize>,
+        depth: usize,
+    ) -> Result<usize, EvaluationError> {
+        if environment.substitutions.is_some() || depth >= 64 {
+            return Err(EvaluationError::unsupported(
+                "Nested or substituted TLCDefer context".to_owned(),
+            ));
+        }
+        let key = environment.locals.as_ref().map(Rc::as_ptr);
+        if let Some(index) = indices.get(&key) {
+            return Ok(*index);
+        }
+        let mut locals = Vec::new();
+        let mut frame = environment.locals.as_deref();
+        while let Some(current) = frame {
+            locals.push(match &current.binding {
+                Binding::Value(value) => Captured::Value(value.clone()),
+                Binding::Lazy(argument) => Captured::Argument {
+                    body: argument.node.clone(),
+                    scope: Self::capture_scope(&argument.environment, scopes, indices, depth + 1)?,
+                },
+                _ => {
+                    return Err(EvaluationError::unsupported(
+                        "TLCDefer with operator bindings".to_owned(),
+                    ));
+                }
+            });
+            frame = current.parent.as_deref();
+        }
+        let index = scopes.len();
+        scopes.push(locals);
+        indices.insert(key, index);
+        Ok(index)
+    }
+
+    pub(crate) fn execute<'program>(
+        &'program self,
+        evaluator: &mut Evaluator<'program, '_>,
+        current: &[Value],
+        next: &[Value],
+    ) -> Result<(), EvaluationError> {
+        let mut scopes: Vec<Environment<'_>> = Vec::new();
+        for locals in &self.scopes {
+            let mut scope = Environment::empty();
+            for local in locals.iter().rev() {
+                let binding = match local {
+                    Captured::Value(value) => Binding::Value(value.clone()),
+                    Captured::Argument { body, scope } => Binding::Lazy(Rc::new(super::Lazy {
+                        node: body,
+                        environment: scopes[*scope].clone(),
+                        value: std::cell::OnceCell::new(),
+                    })),
+                };
+                scope = bind(&scope, binding);
+            }
+            scopes.push(scope);
+        }
+        let scope = scopes.pop().expect("captured TLCDefer environment");
+        let states = if self.transition {
+            States::full_transition(current, next)
+        } else {
+            evaluator.set_level(evaluator.level() + 1);
+            States::full_current(next)
+        };
+        evaluator.evaluate(&self.body, &scope, states).map(drop)
+    }
+}
+
 fn deferred_error(error: &EvaluationError) -> ValueError {
     if error.kind == ErrorKind::Unsupported {
         ValueError::unsupported(error.to_string())

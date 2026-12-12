@@ -217,6 +217,22 @@ target/release/tlc -workers 1 -fp 71 tasks/tla/divergences/Prefix
 cargo test --locked -p earnest_tla_evaluator --test search trace_is_the_sequence
 ```
 
+### Check deferred simulation effects
+
+In [Early](divergences/Early.tla), both assignments to x' extend the
+same prefix containing `TLCDefer(PrintT(x'))`. The constraint excludes 1,
+so every selected successor has x equal to 2. The contract in TLCExt
+schedules the expression when the simulator chooses the successor.
+Earnest prints 2. Java prints nothing in this ordering but prints 2 when
+the assignment comes first. The reference copies the successor after
+emitting the rejected candidate and loses its pending callback.
+This is a simulation extension. The TLA+ definition itself returns TRUE.
+
+```sh
+target/release/tlc -workers 1 -fp 71 -simulate num=1 -depth 1 -seed 1 tasks/tla/divergences/Early
+cargo test --locked -p earnest_tla_evaluator --test search deferred
+```
+
 ### Check every two-state safety model
 
 ```sh

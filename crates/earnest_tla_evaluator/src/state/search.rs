@@ -781,7 +781,9 @@ impl Search<'_> {
                     break;
                 }
                 let choice = choices.index(admitted.len());
-                self.visit(Some(step), vec![admitted.swap_remove(choice)])?;
+                let selected = admitted.swap_remove(choice);
+                self.execute_deferred(step, choice, &selected)?;
+                self.visit(Some(step), vec![selected])?;
             }
             if self.report.failure.is_some()
                 || self.evaluator.runtime.exit_requested

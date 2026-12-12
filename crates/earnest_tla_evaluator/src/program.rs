@@ -324,6 +324,7 @@ pub(crate) fn is_side_effect(built_in: BuiltIn) -> bool {
             | BuiltIn::PrintT
             | BuiltIn::Assert
             | BuiltIn::TlcGet
+            | BuiltIn::TlcDefer
             | BuiltIn::Trace
             | BuiltIn::TlcSet
             | BuiltIn::TlcGetOrDefault

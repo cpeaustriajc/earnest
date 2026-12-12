@@ -5,9 +5,15 @@ use super::{
 };
 use crate::evaluate::Slot;
 
+struct Branch<'program> {
+    entry: Rc<ActionEntry<'program>>,
+    depth: usize,
+    deferred: Option<Rc<crate::evaluate::DeferredAction>>,
+}
+
 pub(crate) struct Pending<'program> {
     unbound: usize,
-    stack: Vec<(Rc<ActionEntry<'program>>, usize)>,
+    stack: Vec<Branch<'program>>,
 }
 
 pub(super) fn unbound(slots: &[Option<Value>]) -> usize {
@@ -28,7 +34,11 @@ fn push<'program>(
     let mut pending = evaluator.pending.take().expect("active choice traversal");
     let result = evaluator.reserve_output(&mut pending.stack);
     if result.is_ok() {
-        pending.stack.push((entry, evaluator.override_depth));
+        pending.stack.push(Branch {
+            entry,
+            depth: evaluator.override_depth,
+            deferred: evaluator.deferred_action(),
+        });
     }
     evaluator.pending = Some(pending);
     result
@@ -73,17 +83,26 @@ pub(super) fn drive<'program, 'cache>(
     let override_depth = evaluator.override_depth;
     let outer = evaluator.pending.replace(Pending {
         unbound,
-        stack: vec![(entry, override_depth)],
+        stack: vec![Branch {
+            entry,
+            depth: override_depth,
+            deferred: evaluator.deferred_action(),
+        }],
     });
     evaluator.universal_depth += 1;
     let result = (|| {
-        while let Some((current, depth)) = evaluator
+        while let Some(Branch {
+            entry: current,
+            depth,
+            deferred,
+        }) = evaluator
             .pending
             .as_mut()
             .and_then(|pending| pending.stack.pop())
         {
             evaluator.check_deadline()?;
             evaluator.override_depth = depth;
+            evaluator.restore_action(deferred);
             let items = match &current.item {
                 ActionItem::Choices(choices) => choices.expand(evaluator, &current.rest)?,
                 _ => Some(current),
