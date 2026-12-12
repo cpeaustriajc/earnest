@@ -6,6 +6,7 @@ enum WitnessEnd {
     Target,
 }
 
+use super::properties::Cache;
 use super::{Search, invalid, unsupported};
 use crate::built_in::BuiltIn;
 use crate::evaluate::{Binding, Environment, Evaluator, StateFrame, States, frame};
@@ -148,7 +149,7 @@ impl Search<'_> {
                 &mut definitions,
                 &mut runtime,
             );
-            let result = graph.find(&mut probe);
+            let result = graph.find(&mut probe, Cache::Isolated);
             let observed_runtime = probe.observed_runtime;
             drop(probe);
             if observed_runtime
@@ -167,7 +168,7 @@ impl Search<'_> {
             &mut engine.definition_values,
             &mut engine.runtime,
         );
-        let witness = graph.find(&mut evaluator);
+        let witness = graph.find(&mut evaluator, Cache::Shared);
         drop(evaluator);
         engine.runtime.history = history;
         let witness = witness?;
@@ -218,11 +219,12 @@ impl<'search> TemporalGraph<'search> {
     fn find(
         &self,
         evaluator: &mut Evaluator<'_, '_>,
+        cache: Cache,
     ) -> Result<Option<Witness<'search>>, EvaluationFailure> {
         let program = evaluator.program();
         for property in self.properties {
             let name = &property.name;
-            let (body, environment) = property.resolve(program)?;
+            let (body, environment) = property.resolve_with_cache(program, cache)?;
             let mut formulas = Formulas {
                 remaining: super::properties::EXPANSION_BUDGET,
                 guarded: std::collections::HashMap::new(),

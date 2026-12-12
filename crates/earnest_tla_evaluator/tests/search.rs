@@ -2698,3 +2698,21 @@ Allowed == x # 1
     let failure = check(&specification, &config, limits).expect_err("selected assertion must fail");
     assert!(failure.to_string().contains("wrong branch"), "{failure}");
 }
+
+#[test]
+fn temporal_probes_keep_cached_strings_in_their_own_intern_table() {
+    let module = include_str!("../../../tasks/tla/regressions/PrefixCache.tla");
+    for limit in [0, 1025] {
+        let source = module.replace("1025", &limit.to_string());
+        let report = run(
+            &source,
+            "INIT Init NEXT Next PROPERTY P",
+            Limits {
+                max_states: 1100,
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure.as_deref(), Some("Property P is violated."));
+        assert!(report.loop_start.is_some());
+    }
+}

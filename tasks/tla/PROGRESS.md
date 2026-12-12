@@ -850,6 +850,37 @@ cases with 8,880 verified witnesses. Five-run medians including startup
 in seconds were 0.7593 Java and 0.0018 native for Count, 0.7929 and 0.0025
 for Fair, and 1.2996 and 1.1565 for Ring.
 
+## Deferred simulation effects and temporal cache isolation
+
+At `1776b9bf`, `TLCDefer` runs after the simulator chooses a successor.
+Tests cover superseded calls, rejected branches, state constraint levels,
+registers, ENABLED, and six seeded transitions across two traces. Both
+implementations agree on the six transitions. [Early](divergences/Early.tla)
+demonstrates a callback that Java loses when copying a branching state.
+The README records the derivation. Simulation still retains eligible
+callbacks until the draw. Capturing operator bindings or an instance
+substitution returns an unsupported result.
+
+All 218 focused tests and 17 CLI tests passed. Clippy, docs and `just check`
+passed. The four existing changelog links still fail the anchor audit.
+The selected 87/87, local 111/112, safety 192/192, DiffTrace 13/13, exact
+cycles 14/16, seeded 4/5 and ten extra CLI comparisons repeated. So did
+the 4 collision cases, 7 symmetry checks and 12,288 three-state cases
+with 8,880 verified witnesses. Five-run medians including startup in
+seconds were 0.8449 Java and 0.0024 native for Count, 0.8274 and 0.0020
+for Fair, and 1.6191 and 0.9354 for Ring. Other jobs overlapped part of
+the timing window, so use the earlier isolated run for comparisons.
+
+Review exposed a false pass in the prefix check at 1,024 expansions.
+[PrefixCache](regressions/PrefixCache.tla) compares the constant string
+"123457" with "765433" at every state. The eventual equality is false
+even on the initial stuttering behavior. Java returned 13, while the
+native release at `1776b9bf` returned 0. A speculative check populated
+a shared LET cache with a string from its private intern table. The real
+check reused that identifier for another string. Probes now copy the
+cached cells. The regression checks a single state and a path of 1,026
+states, and requires a cyclic counterexample in both.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

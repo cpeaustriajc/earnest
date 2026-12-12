@@ -38,6 +38,12 @@ enum Step {
     Conclusion,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Cache {
+    Shared,
+    Isolated,
+}
+
 impl Property {
     fn descend(&self, step: Step) -> Self {
         let mut child = self.clone();
@@ -93,6 +99,14 @@ impl Property {
         &self,
         program: &'program Program,
     ) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
+        self.resolve_with_cache(program, Cache::Shared)
+    }
+
+    pub(super) fn resolve_with_cache<'program>(
+        &self,
+        program: &'program Program,
+        cache: Cache,
+    ) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
         let mut node = program
             .property_body(self.root)
             .ok_or_else(|| unsupported(format!("Expected a formula for {}", self.name)))?;
@@ -115,7 +129,10 @@ impl Property {
                         &bounds[0].set,
                         &environment,
                         single.choice.as_ref(),
-                        &mut single.constants.iter().cloned(),
+                        &mut single.constants.iter().map(|cell| match cache {
+                            Cache::Shared => Rc::clone(cell),
+                            Cache::Isolated => Rc::new((**cell).clone()),
+                        }),
                     )?;
                     environment = bind(
                         &environment,
