@@ -113,6 +113,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `3b34414e`, 6 seconds | 424 | 84 | 50 | 53 | 1 |
 | `6c1e0319`, 6 seconds | 426 | 80 | 52 | 53 | 1 |
 | `a45b0682`, 6 seconds | 430 | 70 | 48 | 63 | 1 |
+| `f50cd067`, 6 seconds | 428 | 67 | 51 | 65 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -755,6 +756,38 @@ reported property.
 Five isolated release runs including startup gave Java and native median
 seconds of 0.7649 and 0.0022 for Count, 0.7478 and 0.0018 for Fair, and
 1.3642 and 1.2273 for the million-state Ring (1.11×).
+
+## Unfiltered recheck at `f50cd067`
+
+Of 612 cases, 428 matched, including 252 with two zero exits. The sweep
+retained 426 of 430 prior matches and added Github1394l and Github1445f.
+Java timed out in 20 rows and Earnest in 34. Repeating the four lost
+matches one at a time with 45 seconds per process recovered all four.
+These results do not replace the raw rows in [rechecks.tsv](rechecks.tsv).
+
+| Configuration | Generated | Distinct | Depth |
+| --- | ---: | ---: | ---: |
+| Github1445h | 32,776 | 16,392 | 2 |
+| pcal/TreeBarrier | 5,414 | 2,095 | 106 |
+| suite/test27 | 1,109,824 | 63,504 | 7 |
+| symmetry/NoSymmetryLivenessTableauMC | 5,492 | 1,272 | 10 |
+
+The completed differences with a native-only zero exit remain suite/test57
+and the four symmetry cases described above. ValueSemanticsAssume and
+symmetry/UnsymmetricMCB had Java-only zero exits among the differences.
+
+## Guarded temporal errors
+
+[Coverage](divergences/Coverage.tla) has two reachable states. At
+`0f7900d5` the fair version of Partial completed with three generated
+and two distinct states. Java refused its temporal CASE with exit 255.
+The focused run passed 205/205. Under Base, the behavior that stutters
+at zero leaves Partial undefined. A true sibling in Masked must not hide
+the missing branch. The same behavior selects a division by zero in Hidden.
+Both checks become well defined under Fair. A guarded predicate shares
+its observation with the error check within a product transition. The
+diagnostic still retains the first error per predicate, which can differ
+from the error text on a particular accepting path.
 
 ## Remaining work
 
