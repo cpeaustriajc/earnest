@@ -17,6 +17,13 @@ fn shown(value: &Value) -> Answer<String> {
     value.describe()
 }
 
+fn unlistable_filter<T>(filter: &crate::Deferred) -> Answer<T> {
+    Err(error(format!(
+        "Attempted to enumerate {{ x \\in S : p(x) }} when S:\n{}\nis not enumerable",
+        shown(filter.domain())?
+    )))
+}
+
 impl Value {
     /// Whether TLC can go through the value's elements: a listed set, an interval or a lazy set.
     /// Listing can still fail inside.
@@ -35,6 +42,7 @@ impl Value {
         match self {
             Value::Set(set) => Ok(set.normalized()?.elements.clone()),
             Value::Interval(interval) => Ok(interval.elements()),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => enumerate_lazy(lazy, self),
             _ => Err(error(format!(
                 "Attempted to enumerate a value that is not a finite set:\n{}",
@@ -52,6 +60,7 @@ impl Value {
         match self {
             Value::Set(set) => Ok(Some(set.normalized()?)),
             Value::Interval(interval) => Ok(Some(interval_as_set(*interval))),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => Ok(Some(listed_lazy(lazy, self)?)),
             _ => Ok(None),
         }
@@ -66,6 +75,7 @@ impl Value {
         match self {
             Value::Set(set) => Ok(set.normalized()?.elements.len()),
             Value::Interval(interval) => Ok(interval.size()),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => lazy_size(lazy, self),
             Value::Infinite(_) | Value::Sequences(_) => Err(error(format!(
                 "Attempted to compute the number of elements in the overridden value {}.",
@@ -91,6 +101,7 @@ impl Value {
                 Err(error("Shouldn't call isEmpty() on value ANY".to_owned()))
             }
             Value::Infinite(_) | Value::Sequences(_) => Ok(false),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => match lazy.as_ref() {
                 LazySet::Functions { domain, range } => {
                     Ok(!domain.is_empty_set()? && range.is_empty_set()?)
