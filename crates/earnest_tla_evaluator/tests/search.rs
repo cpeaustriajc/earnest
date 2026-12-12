@@ -711,3 +711,17 @@ Bad == TLCCache(position, Assert(FALSE, "bad key")) = position
         check(&specification, &configuration, LIMITS).expect_err("closure evaluation failed");
     assert!(failure.to_string().contains("bad key"));
 }
+
+#[test]
+fn interval_sampling_keeps_only_selected_elements() {
+    let source = r#"---- MODULE Sample ----
+EXTENDS Naturals, Randomization, FiniteSets
+VARIABLE sample
+Init == sample = RandomSubset(8, 1..2147483647)
+Next == UNCHANGED sample
+Inv == Cardinality(sample) = 8 /\ sample \subseteq 1..2147483647
+===="#;
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.distinct, 1);
+    assert_eq!(report.failure, None);
+}

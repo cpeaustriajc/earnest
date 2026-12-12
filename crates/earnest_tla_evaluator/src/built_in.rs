@@ -315,6 +315,7 @@ impl BuiltIn {
             BuiltIn::CombineFunctions => (value, "TLC", "CombineFcn", vec![value, value]),
             BuiltIn::ToString => (value, "TLC", "ToString", vec![value]),
             BuiltIn::TlcGet => (value, "TLCGetSet", "TLCGetEval", evaluation_parameters),
+            BuiltIn::RandomSubset => (value, "Randomization", "RandomSubset", vec![value, value]),
             BuiltIn::RandomElement => (value, "TLC", "RandomElement", vec![value]),
             BuiltIn::TlcEvalDefinition => (value, "TLCExt", "tlcDefByName", evaluation_parameters),
             BuiltIn::Cardinality => (integer, "FiniteSets", "Cardinality", vec![value]),

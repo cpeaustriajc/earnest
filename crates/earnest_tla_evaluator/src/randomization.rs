@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use earnest_tla_values::{SetValue, Value};
@@ -17,11 +18,27 @@ pub(crate) fn random_subset(
             shown(count_value)?
         )));
     };
-    if *count < 0 {
-        return Err(EvaluationError::evaluation(format!(
-            "The first argument of RandomSubset should be a nonnegative integer, but instead it is:\n{}",
-            shown(count_value)?
-        )));
+    let Ok(requested) = usize::try_from(*count) else {
+        return Err(EvaluationError::assertion(count.to_string()));
+    };
+    if let Value::Interval(interval) = set_value {
+        let size = interval.size();
+        let mut swaps = HashMap::new();
+        let mut selected = Vec::new();
+        for index in 0..requested.min(size) {
+            let position = index + surroundings.random_index(size - index);
+            let replacement = swaps.remove(&index).unwrap_or(index);
+            let chosen = if position == index {
+                replacement
+            } else {
+                swaps.insert(position, replacement).unwrap_or(position)
+            };
+            let integer = i32::try_from(interval.element(chosen)).map_err(|_| {
+                EvaluationError::evaluation("Interval element out of range".to_string())
+            })?;
+            selected.push(Value::Integer(integer));
+        }
+        return Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?));
     }
     let Some(listed) = set_value.enumerated()? else {
         return Err(EvaluationError::evaluation(format!(
@@ -30,7 +47,7 @@ pub(crate) fn random_subset(
         )));
     };
     let mut pool = listed.elements().to_vec();
-    let target = usize::try_from(*count).unwrap_or(0).min(pool.len());
+    let target = requested.min(pool.len());
     for i in 0..target {
         let offset = surroundings.random_index(pool.len() - i);
         pool.swap(i, i + offset);
