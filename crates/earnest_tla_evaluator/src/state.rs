@@ -5551,20 +5551,47 @@ fn action_arguments<'program>(
     if arguments.is_empty() {
         return Some(Vec::new());
     }
-    if caller.substitutions.is_some() || !arguments.iter().all(|argument| matches!(argument,Argument::Value(node) if evaluator.program().is_constant(node))) {
+    let constant = |argument: &Argument| match argument {
+        Argument::Value(node) => evaluator.program().is_constant(node),
+        Argument::Operator(_) => false,
+    };
+    if !arguments.iter().all(constant) {
         return None;
     }
-    let mut frame = caller.locals.as_deref();
-    while let Some(local) = frame {
-        match &local.binding {
-            Binding::Value(_) => {}
-            Binding::Lazy(argument)
-                if argument.environment.locals.is_none()
-                    && argument.environment.substitutions.is_none()
-                    && evaluator.program().is_constant(argument.node) => {}
-            _ => return None,
+    let mut scopes = Vec::new();
+    if arguments.iter().any(|argument| {
+        !matches!(
+            argument,
+            Argument::Value(Node {
+                kind: NodeKind::Number { .. } | NodeKind::Literal(_),
+                ..
+            })
+        )
+    }) {
+        scopes.push(caller);
+    }
+    let mut seen = std::collections::HashSet::new();
+    while let Some(scope) = scopes.pop() {
+        if scope.substitutions.is_some() {
+            return None;
         }
-        frame = local.parent.as_deref();
+        let mut frame = scope.locals.as_ref();
+        while let Some(local) = frame {
+            if !seen.insert(Rc::as_ptr(local)) {
+                break;
+            }
+            match &local.binding {
+                Binding::Value(_) => {}
+                Binding::Lazy(argument) if evaluator.program().is_constant(argument.node) => {
+                    scopes.push(&argument.environment);
+                }
+                Binding::Operator(operator) if evaluator.program().is_constant(operator.body) => {
+                    scopes.push(&operator.environment);
+                }
+                _ => return None,
+            }
+            frame = local.parent.as_ref();
+        }
     }
     arguments
         .iter()

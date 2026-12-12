@@ -2908,3 +2908,17 @@ fn simulation_trace_retains_finite_stuttering_steps() {
     assert_eq!(report.failure, None);
     assert_eq!(report.trace, ["x = 0", "x = 0", "x = 0"]);
 }
+
+#[test]
+fn captured_actions_follow_arguments_through_quantified_callers() {
+    let report = run(
+        include_str!("../../../tasks/tla/regressions/ActionContext.tla"),
+        include_str!("../../../tasks/tla/regressions/ActionContext.cfg"),
+        LIMITS,
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Invariant Inv is violated.")
+    );
+    assert_eq!(report.postcondition_errors, Vec::<String>::new());
+}
