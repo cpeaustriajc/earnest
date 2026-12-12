@@ -10,8 +10,11 @@ use earnest_tla_values::Value;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
+pub(super) const EXPANSION_BUDGET: usize = 4096;
+
 #[derive(Default)]
 pub(super) struct Properties {
+    requires_extension: bool,
     pub(super) invariants: Vec<Property>,
     pub(super) initial: Vec<Property>,
     pub(super) actions: Vec<Property>,
@@ -281,11 +284,53 @@ fn expand_universal<'program>(
     Ok(())
 }
 
+fn requires_extension(
+    engine: &SpecificationEvaluator,
+    configuration: &Config,
+) -> Result<bool, EvaluationFailure> {
+    let crate::state::SpecificationSource::Formula {
+        specification_definition,
+    } = engine.source
+    else {
+        return Ok(false);
+    };
+    let parts =
+        crate::state::extract_specification_parts(&engine.program, specification_definition)?;
+    if parts.temporal.is_empty() {
+        return Ok(false);
+    }
+    if !configuration.constraints.is_empty() || !configuration.action_constraints.is_empty() {
+        return Ok(true);
+    }
+    let Some((next, scope)) = parts.next_action else {
+        return Ok(true);
+    };
+    let Some((target, [])) = super::theorems::reference(next) else {
+        return Ok(true);
+    };
+    if scope.substitutions.is_some() {
+        return Ok(true);
+    }
+    for (node, environment) in parts.temporal {
+        let NodeKind::Fairness { action, .. } = &node.kind else {
+            return Ok(true);
+        };
+        if environment.substitutions.is_some()
+            || !matches!(super::theorems::reference(action), Some((index, [])) if index == target)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn extract(
     engine: &mut SpecificationEvaluator,
     specification: &Specification,
     configuration: &mut Config,
 ) -> Result<Properties, EvaluationFailure> {
+    let restricted =
+        !configuration.properties.is_empty() && requires_extension(engine, configuration)?;
     let program = &engine.program;
     let mut evaluator = Evaluator::new(
         program,
@@ -294,8 +339,11 @@ pub(super) fn extract(
         &mut engine.definition_values,
         &mut engine.runtime,
     );
-    let mut properties = Properties::default();
-    let mut remaining = 4096usize;
+    let mut properties = Properties {
+        requires_extension: restricted,
+        ..Properties::default()
+    };
+    let mut remaining = EXPANSION_BUDGET;
     for name in std::mem::take(&mut configuration.properties) {
         let root = resolve_configuration_definition(program, &name)
             .ok_or_else(|| unsupported(format!("Undefined property {name}")))?;
@@ -304,7 +352,8 @@ pub(super) fn extract(
             name: name.clone(),
             steps: Vec::new(),
         };
-        if specification.operator_level(&program.definitions[root].name) == Some(1)
+        if !restricted
+            && specification.operator_level(&program.definitions[root].name) == Some(1)
             && !program.property_bodies.contains_key(&root)
         {
             properties.initial.push(property);
@@ -324,6 +373,30 @@ pub(super) fn extract(
         }
     }
     Ok(properties)
+}
+
+fn constant_theorem<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+) -> Result<bool, EvaluationFailure> {
+    let program = evaluator.program();
+    if let Some((index, [])) = super::theorems::reference(node)
+        && program.definitions[index].constant
+        && program.constant_theorem_aliases.contains(&index)
+    {
+        let value = evaluator
+            .evaluate(node, environment, States::empty())
+            .map_err(|error| failure_from_evaluation_error(&error))?;
+        if !matches!(value, Value::Boolean(true)) {
+            let name = &program.definitions[index].name;
+            return Err(EvaluationFailure::Configuration(format!(
+                "The spec is trivially false because {name} is false."
+            )));
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn split(
@@ -349,19 +422,7 @@ fn split(
         }
         *remaining -= 1;
         let (node, environment) = part.resolve(program)?;
-        if let Some((index, [])) = super::theorems::reference(node)
-            && program.definitions[index].constant
-            && program.constant_theorem_aliases.contains(&index)
-        {
-            let value = evaluator
-                .evaluate(node, &environment, States::empty())
-                .map_err(|error| failure_from_evaluation_error(&error))?;
-            if !matches!(value, Value::Boolean(true)) {
-                let name = &program.definitions[index].name;
-                return Err(EvaluationFailure::Configuration(format!(
-                    "The spec is trivially false because {name} is false."
-                )));
-            }
+        if constant_theorem(evaluator, node, &environment)? {
             continue;
         }
         match &node.kind {
@@ -370,6 +431,14 @@ fn split(
                     && matches!(super::theorems::reference(left), Some((target, [])) if Some(target) == premise) =>
             {
                 pending.push(part.descend(Step::Conclusion));
+            }
+            _ if properties.requires_extension
+                && (matches!(node.kind, NodeKind::Always(_))
+                    || !contains_temporal_split(program, node, &environment, 0)) =>
+            {
+                let mut formula = part;
+                formula.name.clone_from(&configured_name);
+                properties.temporal.push(formula);
             }
             NodeKind::Always(inner) if matches!(inner.kind, NodeKind::Square { .. }) => {
                 properties.actions.push(part.descend(Step::Unbox));

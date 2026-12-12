@@ -599,6 +599,52 @@ the queue to suspend before running the check. Earnest now polls at
 breadth-first expansion boundaries. The same test with an unguarded
 universal quantifier exposed a separate stack overflow.
 
+## Universal actions at `6af8b168`
+
+The release build matched 87/87 selected cases, 109/109 regressions,
+192/192 safety cases and ten targeted upstream cases. All 12,288 independent
+temporal verdicts, 8,880 traces, four collision checks and seven symmetry
+checks passed. The seeded comparison remained at 4/5. All 188 focused Rust
+tests passed. Repository lint found a long CLI reporting function, split
+in `bc90b706`.
+
+A universal predicate over 30 million integers followed by FALSE used
+to abort with stack overflow. With deadlock checking off the new traversal
+finished with one generated and one distinct state. The reference also
+overflowed its stack. A smaller example that checks variable bindings is
+[UniversalActions](regressions/UniversalActions.tla). Review found guards
+that exceeded the first prototype's recursion limit, a malformed tuple
+missed by early termination and a deferred override that could loop.
+The Rust tests now exercise all three. Pending alternatives preserve the
+order of nested existential choices and repeated successor emissions.
+
+## Temporal premises and finite counterexamples
+
+[Restricted](divergences/Restricted.tla) leaves x unchanged forever.
+The eventuality in Spec requires x to reach 1. The only admissible behavior
+therefore starts and stays at 1. Java reports the initial candidate 0 as
+a counterexample to Safe and Start. It accepts Later, equivalent to Safe
+on these constant behaviors. The Fair variant requires weak fairness for
+a move that is enabled at 0 but cannot occur under Next, so it also
+excludes the constant 0 behavior. Removing the premise makes 0 a valid
+counterexample to all three properties.
+
+Earnest checks PROPERTY against the temporal premises before reporting
+a violation. When the only premises are fairness on the full next-state
+action without constraints, every prefix can be extended fairly. The
+checker can still test safety during generation in that case. Configured
+INVARIANT checks retain their reachability meaning. Temporal quantifier
+compilation shares a budget of 4,096 choices per product construction and
+polls the deadline. An expansion refusal is incomplete coverage.
+
+Independent two-state checks cover three nonempty initial sets, sixteen
+transition relations and four eventuality targets for each of three
+properties. All 576 verdicts passed. The 272 violating traces start in
+the initial set, follow allowed or stuttering steps, reach the required
+target and falsify the property. These include 80 initial failures, 108
+invariant failures and 84 action failures. The focused Rust run passed
+191 tests including the external fixtures.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

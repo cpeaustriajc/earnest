@@ -2109,3 +2109,112 @@ Next == \A i \in 1..100 : Step
     assert_eq!(report.failure, None);
     assert_eq!((report.generated, report.distinct), (2, 1));
 }
+
+#[test]
+fn a_safety_counterexample_must_extend_to_a_behavior_of_the_specification() {
+    let source = include_str!("../../../tasks/tla/divergences/Restricted.tla");
+    for specification in ["Spec", "Fair"] {
+        for property in ["Start", "Safe", "Later"] {
+            let configuration = format!("SPECIFICATION {specification} PROPERTY {property}");
+            let report = run(source, &configuration, LIMITS);
+            assert_eq!(report.failure, None, "{configuration}");
+            assert_eq!(report.distinct, 2);
+        }
+    }
+    for property in ["Start", "Safe", "Later"] {
+        let configuration = format!("SPECIFICATION Base PROPERTY {property}");
+        let report = run(source, &configuration, LIMITS);
+        assert!(report.failure.is_some());
+        assert_eq!(report.trace[0], "x = 0");
+    }
+}
+
+#[test]
+fn two_state_initial_invariant_and_action_properties_respect_eventuality_premises() {
+    let sets = ["{}", "{0}", "{1}", "{0,1}"];
+    for initial in 1..4 {
+        for left in 0..4 {
+            for right in 0..4 {
+                let reachable = initial
+                    | if initial & 1 != 0 { left } else { 0 }
+                    | if initial & 2 != 0 { right } else { 0 };
+                for goal in 0..4 {
+                    let source = format!(
+                        r"---- MODULE Future ----
+VARIABLE x
+Init == x \in {}
+Next == x' \in IF x=0 THEN {} ELSE {}
+Spec == Init /\ [][Next]_x /\ <>(x \in {})
+Start == x=1
+Safe == [](x=1)
+Stay == [][FALSE]_x
+====",
+                        sets[initial], sets[left], sets[right], sets[goal]
+                    );
+                    let starts_bad = initial & 1 != 0 && (left | 1) & goal != 0;
+                    let visits_bad =
+                        starts_bad || reachable & goal != 0 && reachable & 1 != 0 && right & 1 != 0;
+                    let changes = reachable & goal != 0
+                        && (initial & 1 != 0 && left & 2 != 0
+                            || initial & 2 != 0 && right & 1 != 0);
+                    for (property, violated) in [
+                        ("Start", starts_bad),
+                        ("Safe", visits_bad),
+                        ("Stay", changes),
+                    ] {
+                        let config =
+                            format!("SPECIFICATION Spec PROPERTY {property} CHECK_DEADLOCK FALSE");
+                        let report = run(&source, &config, LIMITS);
+                        assert_eq!(report.failure.is_some(), violated, "{source} {property}");
+                        if violated {
+                            assert!(matches!(
+                                report.violation,
+                                Some(earnest_tla_evaluator::Violation::Temporal(_))
+                            ));
+                            let trace: Vec<usize> = report
+                                .trace
+                                .iter()
+                                .map(|state| match state.as_str() {
+                                    "x = 0" => 1,
+                                    "x = 1" => 2,
+                                    _ => panic!("invalid state {state}"),
+                                })
+                                .collect();
+                            assert_ne!(initial & trace[0], 0);
+                            assert!(trace.iter().any(|state| state & goal != 0));
+                            for edge in trace.windows(2) {
+                                let successors = if edge[0] == 1 { left } else { right };
+                                assert_ne!((successors | edge[0]) & edge[1], 0);
+                            }
+                            match property {
+                                "Start" => assert_eq!(trace[0], 1),
+                                "Safe" => assert!(trace.contains(&1)),
+                                _ => assert!(trace.windows(2).any(|edge| edge[0] != edge[1])),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn temporal_assumptions_do_not_bypass_quantifier_expansion_limits() {
+    let text = r"---- MODULE LargePremise ----
+EXTENDS Naturals
+VARIABLE x
+Init == x=0
+Next == x'=x
+Spec == Init /\ [][Next]_x /\ <>(x=0)
+Wide == \A i \in 1..1000000000 : [](x # i)
+Nested == <>(\E i \in 1..100 : \A j \in 1..100 : [](x # i+j))
+====";
+    let specification = read(text, &|_| None).unwrap();
+    for property in ["Wide", "Nested"] {
+        let configuration =
+            parse_config(&format!("SPECIFICATION Spec PROPERTY {property}")).unwrap();
+        let error = check(&specification, &configuration, LIMITS).unwrap_err();
+        assert!(error.to_string().contains("Too many"), "{error}");
+    }
+}

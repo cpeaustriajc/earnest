@@ -215,6 +215,7 @@ impl<'search> TemporalGraph<'search> {
             let name = &property.name;
             let (body, environment) = property.resolve(program)?;
             let mut formulas = Formulas {
+                remaining: super::properties::EXPANSION_BUDGET,
                 program,
                 nodes: Vec::new(),
                 fairness: Vec::new(),
@@ -337,6 +338,7 @@ struct Fairness {
 }
 
 struct Formulas<'program> {
+    remaining: usize,
     fairness: Vec<Fairness>,
     program: &'program Program,
     nodes: Vec<Formula<'program>>,
@@ -487,6 +489,11 @@ impl<'program> Formulas<'program> {
             .map_err(failure)?;
         let mut items = Vec::new();
         for choice in Evaluator::choices(&slots) {
+            self.remaining = self
+                .remaining
+                .checked_sub(1)
+                .ok_or_else(|| unsupported("Too many temporal quantifier choices"))?;
+            evaluator.reserve_output(&mut items).map_err(failure)?;
             let bound = Evaluator::bind_choice(&slots, &choice, environment).map_err(failure)?;
             items.push(self.compile(evaluator, body, &bound, polarity, depth + 1)?);
         }
@@ -564,6 +571,9 @@ impl<'program> Formulas<'program> {
         polarity: Polarity,
         depth: usize,
     ) -> Result<usize, EvaluationFailure> {
+        let failure = |error| failure_from_evaluation_error(&error);
+        evaluator.check_deadline().map_err(failure)?;
+        evaluator.reserve_output(&mut self.nodes).map_err(failure)?;
         if depth >= super::super::EXPANSION_LIMIT {
             return Err(unsupported("Recursive or deeply nested temporal formula"));
         }
