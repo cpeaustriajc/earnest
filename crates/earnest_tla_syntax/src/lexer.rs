@@ -38,6 +38,8 @@ const SYMBOLS: &[&str] = &[
 const NAMED: &[(&str, &str)] = &[
     ("A", "\\A"),
     ("E", "\\E"),
+    ("forall", "\\A"),
+    ("exists", "\\E"),
     ("AA", "\\AA"),
     ("EE", "\\EE"),
     ("in", "\\in"),

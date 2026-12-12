@@ -2167,7 +2167,7 @@ impl Lowerer<'_> {
                 if operator.text == "'" {
                     NodeKind::Prime(self.boxed(scope, operand)?)
                 } else {
-                    return unsupported(&format!("the operator {}", operator.text), place);
+                    return self.operator_call(scope, &operator.text, &[operand], place);
                 }
             }
             ExpressionKind::Square(action, subscript) => NodeKind::Square {

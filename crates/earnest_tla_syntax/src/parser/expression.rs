@@ -292,7 +292,7 @@ impl Parser {
                 self.expect_operator(")")?;
                 ExpressionKind::Parens(boxed(inner))
             }
-            Kind::Operator(symbol) if self.infix_called_like_a_function(symbol) => {
+            Kind::Operator(symbol) if self.operator_called_like_a_function(symbol) => {
                 return self.name_or_label(Calls::Allowed);
             }
             Kind::Operator("{") => return self.braces(),
@@ -322,9 +322,10 @@ impl Parser {
         Ok(Expression { kind, place })
     }
 
-    fn infix_called_like_a_function(&self, symbol: &'static str) -> bool {
+    fn operator_called_like_a_function(&self, symbol: &'static str) -> bool {
         let infix = operators::infix(operators::canonical(symbol)).is_some();
-        infix && self.is_operator_at(1, "(")
+        let postfix = symbol != "'" && operators::POSTFIX.contains(&symbol);
+        (infix || postfix) && self.is_operator_at(1, "(")
     }
 
     fn quantified(&mut self, symbol: &str) -> Parse<ExpressionKind> {
