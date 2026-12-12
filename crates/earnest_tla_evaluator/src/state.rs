@@ -411,6 +411,20 @@ impl SpecificationEvaluator {
         std::mem::take(&mut self.printed)
     }
 
+    fn evaluate_at_level(
+        &mut self,
+        name: &str,
+        source: &State,
+        target: &State,
+        level: usize,
+    ) -> Result<Value, EvaluationFailure> {
+        let previous = self.runtime.level;
+        self.runtime.level = level;
+        let result = self.evaluate_in_transition(name, source, target);
+        self.runtime.level = previous;
+        result
+    }
+
     fn evaluate_boxed_predicate(
         &mut self,
         index: usize,

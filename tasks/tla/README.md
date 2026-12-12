@@ -148,7 +148,7 @@ python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
 
 The runner copies the top-level modules and configurations to a temporary directory.
 It fixes Java TLC’s fingerprint polynomial at index 71 for repeatable trace selection.
-It runs 61 selected cases with one worker and a 15-second timeout per process.
+It runs 87 selected cases with one worker and a 15-second timeout per process.
 Use `--case DieHard` or `--case Continue/continue` to repeat one case or `--timeout 60` to allow more time.
 Differences and timeouts produce a nonzero exit. Each difference lists Java first.
 
@@ -198,10 +198,37 @@ Both checkers exit 255. Java reports a stack overflow. Earnest rejects the recur
 state-dependent guard and bounds recursive expansion. The runner reports both
 differences and exits with a nonzero status.
 
-Collision demonstrates a limitation shared with Java TLC. The strings `"A"` and `"Ł"`
-have the same fingerprint in this model. Both checkers report one distinct state and
-miss the invariant violation. ExitRequest stops exploration with one state still queued.
+ExitRequest stops exploration with one state still queued.
 The `tlc` command follows Java’s exit status. `earnest check` reports an incomplete search.
+
+### Check fingerprint collisions independently
+
+```sh
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --collisions \
+  --models /path/to/tlaplus/tlatools/org.lamport.tlatools/test-model
+```
+
+This command runs both checkers and grades Earnest against the states specified in
+each model. The four checks are separate from the differential match count.
+
+- In Collision, the only transition from `"A"` leads to `"Ł"`. The invariant requires
+  `"A"`, so the checker must report both states in order and exit 12.
+- UnicodeStringFingerprint, UnicodeFunctionFingerprint and UnicodeRecordFingerprint
+  each specify two initial states. Each state has one self-loop. A complete run
+  generates four states and visits two distinct states.
+
+The reference build above visits one distinct state in each case. Earnest retains
+TLC’s FP64 values and compares state values whenever fingerprints match.
+With `VIEW` or `SYMMETRY`, the comparison uses the projected or canonical values
+for the reduced count. Liveness exploration still distinguishes concrete states.
+
+### Additional upstream differences
+
+`TLCGetLevel` reaches the same deadlock, but the postcondition reads
+`TLCGet("spec")`, which Earnest does not implement. `ViewMap` expects source
+locations and parameter bindings in counterexample actions. `TLCGetNamedUndefined`
+exposes a difference in when constant substitutions are validated.
+Run these with `--module` and the upstream model directory to see the differences.
 
 ### Time the native checker against TLC
 

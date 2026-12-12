@@ -48,8 +48,12 @@ impl Search<'_> {
             let name = &possibility.name;
             let value = if possibility.level == 2 {
                 let Some(index) = parent else { continue };
-                self.evaluator
-                    .evaluate_in_transition(name, &self.states[index], state)?
+                self.evaluator.evaluate_at_level(
+                    name,
+                    &self.states[index],
+                    state,
+                    self.evaluator.runtime.level - 1,
+                )?
             } else {
                 self.evaluator.evaluate_in_state(name, state)?
             };
@@ -62,10 +66,12 @@ impl Search<'_> {
 
     pub(super) fn finish(&mut self) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
+        engine.runtime.level = 0;
         for (name, count) in [
             ("generated", self.report.generated),
             ("distinct", self.report.distinct),
             ("diameter", self.report.depth),
+            ("queue", self.report.remaining),
         ] {
             engine.runtime.set_statistic(name, integer(count)?);
         }

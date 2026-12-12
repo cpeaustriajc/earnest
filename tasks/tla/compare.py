@@ -9,8 +9,16 @@ import time
 import tempfile
 
 
+COLLISIONS = ["Collision", "UnicodeStringFingerprint", "UnicodeFunctionFingerprint", "UnicodeRecordFingerprint"]
+
+
 CASES = """
 DiffTrace DiffTraceAlias DiffTraceTypeChange DepthFirstErrorTrace
+Test2a Test2PostCondition SetPredValue DieHardAliasSub DieHardAliasSub2 DieHardAliasSup
+DiffTraceThreeStates DiffTraceTwoStates DiffTraceMixedAlias DiffTraceFailingAlias
+DiffTraceLasso DiffTraceAliasLasso DiffTraceMixedAliasLasso DiffTraceTypeChangeLasso
+DiffTraceSafetyProp DiffTraceAliasSafetyProp AliasSafetyProp TLCSetInit
+Github725 Github725b Github725c Github725d Github725e Github725f Github725g Github725h
 Github1389 Github1389Violated Github1389ViolatedB Github1389Counting Github1389ViolatedC
 DieHard DieHardTLA DieHardTLAPA PossibleTest PossibleCountsTest
 PossibleFailActionTest PossibleFailStateTest PossibleFailMixedTest PossibleFailNoTransTest
@@ -31,13 +39,25 @@ NoFairnessButLivePropG NoFairnessButLivePropH NoFairnessButLivePropO NoFairnessB
 def arguments(case):
     name, _, mode = case.partition("/")
     module = {
+        "AliasSafetyProp": "Alias",
+        "Github725h": "Github725g",
+        "Test2PostCondition": "Test2",
+        "DiffTraceThreeStates": "DiffTrace",
+        "DiffTraceTwoStates": "DiffTrace",
+        "DiffTraceTypeChangeLasso": "DiffTraceTypeChange",
         "DieHardTLAPA": "DieHardTLA",
         "PostConditionsFailTest": "PostConditionsTest",
     }.get(name, name)
-    for prefix in ("ActionLevelProp", "PossibleFail", "NoFairnessButLiveProp"):
+    if name.startswith("DiffTrace") and module == name and name not in ("DiffTrace", "DiffTraceTypeChange"):
+        module = "DiffTraceAlias"
+    for prefix in ("DieHardAlias", "ActionLevelProp", "PossibleFail", "NoFairnessButLiveProp"):
         if name.startswith(prefix):
             module = prefix
     flags = ["-workers", "1", "-noGenerateSpecTE"]
+    if name.startswith("DiffTrace") and name.endswith(("Lasso", "SafetyProp")):
+        flags.append("-deadlock")
+    if name == "TLCSetInit":
+        flags.append("-deadlock")
     if mode == "continue":
         flags.extend(["-continue", "-metadir", "states"])
     if name.startswith(("PostConditions", "ActionLevelProp", "PossibleFailNoTrans")):
@@ -57,7 +77,7 @@ def outcome(process):
         "recursion": r"^Error: (This was a Java StackOverflowError[^\n]*|Recursive temporal guard[^\n]*|Recursive or deeply nested temporal formula)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
-        "prints": r'^"ARG-EVALUATED"',
+        "prints": r'^"(?:ARG-EVALUATED|TLCSet works\.)"',
     }.items():
         result[field] = re.findall(pattern, output, re.MULTILINE)
     if process.returncode == 75:
@@ -103,6 +123,8 @@ def regression_cases(directory):
     root = Path(__file__).resolve().parent
     flags = ["-workers", "1", "-noGenerateSpecTE"]
     for source in sorted((root / "regressions").glob("*.tla")):
+        if source.stem in COLLISIONS:
+            continue
         shutil.copyfile(source, directory / source.name)
         config = source.with_suffix(".cfg")
         if config.exists():
@@ -140,6 +162,16 @@ def regression_cases(directory):
         ], status
 
 
+def collision_expectation(name):
+    if name == "Collision":
+        return {
+            "exit": 12, "errors": ["Invariant Inv"], "counts": [("2", "2", "0")],
+            "trace": [['x = "A"'], ['x = "Ł"']], "success": [],
+        }
+    return {"exit": 0, "errors": [], "counts": [("4", "2", "0")],
+            "success": ["Model checking completed. No error has been found"]}
+
+
 def compare(name, flags, commands, directory, options, status):
     durations = {checker: [] for checker in commands}
     for trial in range(options.runs):
@@ -154,19 +186,27 @@ def compare(name, flags, commands, directory, options, status):
             results[checker] = outcome(process)
         expected = results["java"]
         actual = results["native"]
+        if options.collisions:
+            if not expected["counts"] or expected["exit"] not in (0, 12):
+                print(name, "invalid reference run", expected, flush=True)
+                return False
+            print(name, "java", expected["exit"], expected["counts"],
+                  "native", actual["exit"], actual["counts"], flush=True)
+            expected = collision_expectation(name)
+            actual = {key: actual.get(key) for key in expected}
         differences = {
             key: (expected.get(key), actual.get(key)) for key in sorted(expected.keys() | actual.keys())
             if expected.get(key) != actual.get(key)
         }
         if status is not None and expected["exit"] != status:
             differences["expected exit status"] = (status, expected["exit"])
-        if differences or not (expected["success"] or expected["simulation"] or expected["errors"] or expected.get("evaluation")):
+        if differences or not (expected["success"] or expected.get("simulation") or expected["errors"] or expected.get("evaluation")):
             print(name, differences or "unclassified reference result", flush=True)
             return False
     medians = " ".join(
         f"{checker}={statistics.median(times):.4f}s" for checker, times in durations.items()
     )
-    print(name, "match", actual["exit"], medians, flush=True)
+    print(name, "oracle" if options.collisions else "match", actual["exit"], medians, flush=True)
     return True
 
 
@@ -181,13 +221,14 @@ def main():
     selection.add_argument("--case", action="append", choices=CASES)
     selection.add_argument("--module", action="append")
     selection.add_argument("--regressions", action="store_true")
+    selection.add_argument("--collisions", action="store_true")
     selection.add_argument("--two-state", action="store_true")
     options = parser.parse_args()
     if not (options.two_state or options.regressions or options.models):
         parser.error("--models is required unless --two-state or --regressions is specified")
     if options.runs < 1:
         parser.error("--runs must be positive")
-    cases = options.module or options.case or CASES
+    cases = COLLISIONS if options.collisions else options.module or options.case or CASES
     reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC", "-fp", "71"]
     native = [str(options.binary.resolve())]
     matched = 0
@@ -200,6 +241,9 @@ def main():
             for pattern in ("*.tla", "*.cfg"):
                 for source in options.models.glob(pattern):
                     shutil.copyfile(source, Path(directory) / source.name)
+            if options.collisions:
+                for source in (Path(__file__).resolve().parent / "regressions").glob("Collision.*"):
+                    shutil.copyfile(source, Path(directory) / source.name)
             checks = [
                 (name, ["-workers", "1", "-noGenerateSpecTE", name] if options.module else arguments(name), None)
                 for name in cases
@@ -210,7 +254,8 @@ def main():
                     matched += 1
             except subprocess.TimeoutExpired as error:
                 print(name, "timeout", error.cmd[0], flush=True)
-    print(f"{matched}/{len(checks)} matched")
+    label = "met independent expectations" if options.collisions else "matched"
+    print(f"{matched}/{len(checks)} {label}")
     return int(matched != len(checks))
 
 

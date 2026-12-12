@@ -236,6 +236,7 @@ pub(crate) struct RuntimeState {
     integer_registers: HashMap<i32, Value>,
     named_registers: HashMap<String, Value>,
     pub(crate) exit_requested: bool,
+    pub(crate) level: usize,
     random_state: u64,
 }
 
@@ -245,6 +246,7 @@ impl RuntimeState {
             integer_registers: HashMap::new(),
             named_registers: HashMap::new(),
             exit_requested: false,
+            level: 0,
             random_state: 0x9E37_79B9_7F4A_7C15,
         }
     }
@@ -319,6 +321,9 @@ impl Surroundings for Evaluator<'_, '_> {
     }
 
     fn register_get_named(&self, key: &str) -> Option<Value> {
+        if key == "level" {
+            return i32::try_from(self.runtime.level).ok().map(Value::Integer);
+        }
         self.runtime.named_registers.get(key).cloned()
     }
 
@@ -406,6 +411,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             runtime,
             materialize_guard: MaterializeGuard::Idle,
         }
+    }
+
+    pub(crate) fn set_level(&mut self, level: usize) {
+        self.runtime.level = level;
     }
 
     pub(crate) fn program(&self) -> &'program Program {
@@ -566,7 +575,13 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 environment.substitutions.as_ref().map(Rc::clone),
                 states,
             ),
-            NodeKind::Prime(inner) => self.evaluate(inner, environment, states.primed()),
+            NodeKind::Prime(inner) => {
+                let source = self.runtime.level;
+                self.runtime.level = source + 1;
+                let result = self.evaluate(inner, environment, states.primed());
+                self.runtime.level = source;
+                result
+            }
             NodeKind::Unchanged(_)
             | NodeKind::Angle { .. }
             | NodeKind::Square { .. }

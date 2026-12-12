@@ -18,9 +18,9 @@ The first command reads `Counter.cfg` beside `Counter.tla`. Earnest looks beside
 
 Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earnest checks assumptions, then explores states breadth first. It checks each `INVARIANT` and reports deadlocks unless the configuration sets `CHECK_DEADLOCK FALSE`. A violation includes the path from an initial state. Use `ALIAS` to choose what each trace step displays.
 
-The result counts generated states before filtering and distinct states after constraints and fingerprinting. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
+The result counts generated states before filtering and distinct states after constraints and reductions. When two fingerprints match, Earnest compares the values before merging states. This can reveal violations missed by a fingerprint-only search. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
 
-With `PROPERTY`, Earnest keeps the full graph for liveness and applies the state limit to that graph. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `_PERIODIC` remain unsupported.
+For liveness properties, Earnest keeps the full graph and applies the state limit to that graph. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `_PERIODIC` remain unsupported.
 
 By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time between states. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
 
@@ -40,11 +40,13 @@ target/debug/tlc -workers 1 -config small.cfg Counter
 target/debug/earnest tlc -workers 1 -config small.cfg Counter.tla
 ```
 
+Use `-simulate num=1 -depth 100 -seed 1` to sample one trace. The same seed can produce different choices in Java TLC.
+
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
-Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")` and the witness counts from `_Possible`.
+Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")`, `TLCGet("queue")` and the witness counts from `_Possible`.
 
-By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant violations as it finds them and keeps exploring. A completed search can then exit 0 even if invariants failed. Deadlocks still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exits 11, 12 and 13 indicate deadlock, invariant violation and temporal violation respectively.
+By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant violations as it finds them and keeps exploring. A completed search can then exit 0 even if invariants failed. Deadlocks still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 indicates a temporal counterexample with a cycle.
 
 Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records have a name but lack source locations. In-memory exploration accepts `-metadir` without writing a checkpoint. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module.
 

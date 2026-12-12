@@ -2,7 +2,7 @@ mod product;
 
 use super::{Search, invalid, unsupported};
 use crate::built_in::BuiltIn;
-use crate::evaluate::{Binding, Environment, Evaluator, States, frame};
+use crate::evaluate::{Binding, Environment, Evaluator, StateFrame, States, frame};
 use crate::program::{
     Argument, Callee, DefinitionBody, FairnessKind, InstanceTarget, Node, NodeKind, OverrideStatus,
     Program,
@@ -54,6 +54,7 @@ impl Search<'_> {
             let mut current = 0;
             while current < graph.len() && !graph.expired() {
                 let source = graph.state(current);
+                evaluator.set_level(self.levels[source]);
                 for target in self.edges[source]
                     .iter()
                     .copied()
@@ -608,6 +609,12 @@ impl<'program> Test<'program> {
                 Some(subscript),
             )
             .map_err(failure),
+            Self::Taken(_, _)
+                if matches!((states.current, states.next),
+                (StateFrame::Full(before), StateFrame::Full(after)) if std::ptr::eq(before, after)) =>
+            {
+                Ok(false)
+            }
             Self::Predicate(node) | Self::Taken(node, _) => {
                 let holds = evaluator
                     .boolean(node, environment, states)

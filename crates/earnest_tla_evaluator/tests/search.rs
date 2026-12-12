@@ -547,3 +547,53 @@ Dependent == Reach(x)
         assert!(failure.unsupported().is_some(), "{failure}");
     }
 }
+
+#[test]
+fn colliding_fingerprints_preserve_states_and_edges() {
+    let module = r#"---- MODULE Collision ----
+VARIABLE x
+Init == x = "A"
+Next == x' = CASE x = "A" -> "Ł" [] x = "Ł" -> "Ɂ" [] OTHER -> "Ł"
+First == x = "A"
+Projection == <<x>>
+ConstantView == x = x
+Returns == []<>First
+===="#;
+    for view in ["", "VIEW Projection"] {
+        let config = format!("INIT Init NEXT Next {view}");
+        let report = run(module, &config, LIMITS);
+        assert_eq!((report.generated, report.distinct), (4, 3));
+        let failed = run(module, &format!("{config} INVARIANT First"), LIMITS);
+        assert_eq!(failed.trace, [r#"x = "A""#, r#"x = "Ł""#]);
+        let limited = run(
+            module,
+            &config,
+            Limits {
+                max_states: 2,
+                ..LIMITS
+            },
+        );
+        assert_eq!(
+            limited.failure.as_deref(),
+            Some("Incomplete: state limit reached")
+        );
+        let temporal = run(module, &format!("{config} PROPERTY Returns"), LIMITS);
+        assert_eq!(temporal.distinct, 3);
+        assert!(temporal.trace.contains(&r#"x = "Ł""#.to_owned()));
+    }
+    let collapsed = run(module, "INIT Init NEXT Next VIEW ConstantView", LIMITS);
+    assert_eq!(collapsed.distinct, 1);
+}
+
+#[test]
+fn colliding_initial_states_are_checked_individually() {
+    let module = r#"---- MODULE InitialCollision ----
+VARIABLE x
+Init == x \in {"A", "Ł"}
+Next == UNCHANGED x
+First == x = "A"
+===="#;
+    let report = run(module, "INIT Init NEXT Next INVARIANT First", LIMITS);
+    assert_eq!(report.trace, [r#"x = "Ł""#]);
+    assert_eq!(report.distinct, 2);
+}

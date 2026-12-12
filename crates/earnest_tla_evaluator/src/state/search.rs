@@ -1,12 +1,15 @@
 mod statistics;
 mod symmetry;
 mod temporal;
+mod visited;
 
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use visited::{Admission, Visited};
+
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use earnest_tla_syntax::{Config, Specification};
-use earnest_tla_values::{Fingerprint, Value, ValueError};
+use earnest_tla_values::{Value, ValueError};
 
 use super::{
     EvaluationFailure, Evaluator, SpecificationEvaluator, State, Unsupported,
@@ -83,7 +86,7 @@ pub struct Report {
     pub violation: Option<Violation>,
     /// Number of initial and successor states before filtering or deduplication.
     pub generated: usize,
-    /// Number of different fingerprints admitted by the constraints.
+    /// Number of distinct admitted states after reductions.
     pub distinct: usize,
     /// Reason the check failed or stopped early. A successful simulation covers one path only.
     pub failure: Option<String>,
@@ -123,11 +126,13 @@ struct Search<'configuration> {
     started: Instant,
     report: Report,
     permutations: Vec<symmetry::Permutation>,
-    seen: HashMap<Fingerprint, usize>,
-    reduced: Option<HashSet<Fingerprint>>,
+    seen: Visited,
+    reduced: Option<Visited>,
+    projections: Vec<State>,
     states: Vec<State>,
     possibilities: Vec<statistics::Possibility>,
     parents: Vec<Option<usize>>,
+    levels: Vec<usize>,
     edges: Vec<Vec<usize>>,
 }
 
@@ -216,11 +221,13 @@ pub fn check_with_progress(
         started: Instant::now(),
         report: Report::default(),
         permutations: Vec::new(),
-        seen: HashMap::new(),
-        reduced: full_graph.then(HashSet::new),
+        seen: Visited::default(),
+        reduced: full_graph.then(Visited::default),
+        projections: Vec::new(),
         states: Vec::new(),
         possibilities: statistics::possibilities(specification, configuration)?,
         parents: Vec::new(),
+        levels: Vec::new(),
         edges: Vec::new(),
     };
     if let Strategy::Simulate { seed, .. } = limits.strategy {
@@ -239,7 +246,7 @@ pub fn check_with_progress(
     search.report.distinct = search
         .reduced
         .as_ref()
-        .map_or(search.seen.len(), HashSet::len);
+        .map_or(search.seen.len(), Visited::len);
     if (search.report.failure.is_none()
         && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty()))
         || (!search.report.trace.is_empty()
@@ -365,6 +372,7 @@ impl Search<'_> {
             }
             return self.simulate(initial, depth);
         }
+        self.evaluator.runtime.level = 1;
         self.visit(None, initial)?;
         if self.report.failure.is_none() && !self.evaluator.has_next() {
             return Err(EvaluationFailure::Tlc(vec![
@@ -387,7 +395,7 @@ impl Search<'_> {
                 frontier = self.states.len();
             }
             self.report.remaining = self.states.len() - current - 1;
-            if let Err(error) = self.expand(current) {
+            if let Err(error) = self.expand(current, level) {
                 self.report.failure =
                     Some(error.to_string().trim_start_matches("Error: ").to_owned());
                 self.report.evaluation_error = Some(error);
@@ -408,13 +416,15 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn expand(&mut self, current: usize) -> Result<(), EvaluationFailure> {
+    fn expand(&mut self, current: usize, level: usize) -> Result<(), EvaluationFailure> {
+        self.evaluator.runtime.level = level;
         let successors = self.evaluator.next_states(&self.states[current])?;
         if successors.is_empty() && self.configuration.check_deadlock.unwrap_or(true) {
             self.report.violation = Some(Violation::Deadlock);
             self.report.failure = Some("Deadlock reached".to_owned());
             return self.path(Some(current), None);
         }
+        self.evaluator.runtime.level = level + 1;
         self.visit(Some(current), successors)
     }
 
@@ -440,7 +450,7 @@ impl Search<'_> {
                 shortest.insert(current, depth);
                 self.parents[current] = parent;
                 self.edges[current].clear();
-                self.expand(current)?;
+                self.expand(current, depth + 1)?;
                 for &child in self.edges[current].iter().rev() {
                     stack.push((child, depth + 1, Some(current)));
                 }
@@ -465,6 +475,7 @@ impl Search<'_> {
             if self.expired() {
                 return Ok(());
             }
+            self.evaluator.runtime.level = step + 1;
             let mut admitted = Vec::new();
             for candidate in candidates {
                 if self.expired() {
@@ -540,6 +551,40 @@ impl Search<'_> {
         Ok(())
     }
 
+    fn admit_state(&mut self, state: &State) -> Result<Admission, EvaluationFailure> {
+        let limit = self.limits.max_states;
+        if self.configuration.view.is_none()
+            && self.permutations.is_empty()
+            && self.reduced.is_none()
+        {
+            return self.seen.admit(state, &self.states, limit);
+        }
+        let representative = symmetry::representative(state, &self.permutations)?;
+        let projection = if let Some(view) = &self.configuration.view {
+            State {
+                values: vec![self.evaluator.evaluate_in_state(view, &representative)?],
+            }
+        } else {
+            representative
+        };
+        let admission = if let Some(reduced) = &mut self.reduced {
+            let concrete = self.seen.admit(state, &self.states, limit)?;
+            if matches!(concrete, Admission::New) {
+                reduced.admit(&projection, &self.projections, usize::MAX)?;
+            }
+            concrete
+        } else {
+            self.seen.admit(&projection, &self.projections, limit)?
+        };
+        if matches!(admission, Admission::New)
+            || (matches!(self.limits.strategy, Strategy::Simulate { .. })
+                && matches!(admission, Admission::Known(_)))
+        {
+            self.projections.push(projection);
+        }
+        Ok(admission)
+    }
+
     fn visit(
         &mut self,
         parent: Option<usize>,
@@ -557,51 +602,19 @@ impl Search<'_> {
                 self.witness(parent, &state)?;
                 self.admitted(parent, &state)?
             };
-            let slot = if admitted {
-                let representative;
-                let canonical = if self.permutations.is_empty() {
-                    &state
-                } else {
-                    representative = symmetry::representative(&state, &self.permutations)?;
-                    &representative
-                };
-                let key = if let Some(view) = &self.configuration.view {
-                    self.evaluator
-                        .evaluate_in_state(view, canonical)?
-                        .fingerprint()
-                } else {
-                    canonical.fingerprint()
-                }
-                .map_err(|error| invalid(&error))?;
-                let key = if let Some(reduced) = &mut self.reduced {
-                    let concrete = state.fingerprint().map_err(|error| invalid(&error))?;
-                    if self.seen.len() < self.limits.max_states {
-                        reduced.insert(key);
-                    }
-                    concrete
-                } else {
-                    key
-                };
-                let full = self.seen.len() >= self.limits.max_states;
-                let entry = self.seen.entry(key);
-                match &entry {
-                    Entry::Occupied(existing) if !sampled => {
-                        let index = *existing.get();
-                        self.connect(parent, index);
+            let index = self.states.len();
+            if admitted {
+                match self.admit_state(&state)? {
+                    Admission::Known(existing) if !sampled => {
+                        self.connect(parent, existing);
                         continue;
                     }
-                    Entry::Vacant(_) if full => {
+                    Admission::Full => {
                         self.report.failure = Some("Incomplete: state limit reached".to_owned());
                         break;
                     }
-                    _ => Some(entry),
+                    Admission::New | Admission::Known(_) => {}
                 }
-            } else {
-                None
-            };
-            let index = self.states.len();
-            if let Some(entry) = slot {
-                entry.insert_entry(index);
             }
             if !sampled {
                 self.check_invariants(parent, &state)?;
@@ -614,6 +627,9 @@ impl Search<'_> {
                 }
                 self.states.push(state);
                 self.parents.push(parent);
+                if !self.configuration.properties.is_empty() {
+                    self.levels.push(self.evaluator.runtime.level);
+                }
                 if self.needs_edges() {
                     self.edges.push(Vec::new());
                 }
@@ -696,9 +712,12 @@ impl Search<'_> {
             for name in &self.configuration.action_constraints {
                 if !predicate(
                     name,
-                    &self
-                        .evaluator
-                        .evaluate_in_transition(name, &self.states[index], state)?,
+                    &self.evaluator.evaluate_at_level(
+                        name,
+                        &self.states[index],
+                        state,
+                        self.evaluator.runtime.level - 1,
+                    )?,
                 )? {
                     return Ok(false);
                 }
@@ -731,7 +750,19 @@ fn render(
                     .get(index + 1)
                     .or_else(|| loop_start.map(|start| &path[start]))
                     .unwrap_or(state);
-                let view = engine.evaluate_in_transition(alias, state, next)?;
+                let view = match engine.evaluate_at_level(alias, state, next, index + 1) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let message = error.to_string();
+                        let mut names = engine.variables().to_vec();
+                        names.push("_ALIASEvalError".to_owned());
+                        let mut fallback = (*state).clone();
+                        fallback.values.push(Value::String(
+                            engine.table.intern(message.trim_start_matches("Error: ")),
+                        ));
+                        return fallback.print(&names).map_err(|error| invalid(&error));
+                    }
+                };
                 if let Some(record) = view.as_record().map_err(|error| invalid(&error))? {
                     let names = record
                         .names()
@@ -744,7 +775,6 @@ fn render(
                     .print(&names)
                     .map_err(|error| invalid(&error));
                 }
-                return view.print_pretty().map_err(|error| invalid(&error));
             }
             state
                 .print(engine.variables())
