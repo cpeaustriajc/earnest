@@ -5,6 +5,20 @@ use crate::state;
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::Value;
 
+pub(super) fn view(
+    specification: &Specification,
+    configuration: &Config,
+) -> Result<(), EvaluationFailure> {
+    if let Some(view) = &configuration.view
+        && specification.operator_level(view) == Some(0)
+    {
+        return Err(EvaluationFailure::Configuration(format!(
+            "The view function {view} cannot be a constant."
+        )));
+    }
+    Ok(())
+}
+
 fn configured_operator(
     program: &state::Program,
     kind: &str,

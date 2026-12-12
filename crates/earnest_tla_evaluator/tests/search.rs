@@ -3646,3 +3646,80 @@ fn specification_domains_use_the_local_infix_definition() {
     assert_eq!(report.failure, None);
     assert_eq!((report.generated, report.distinct), (13, 4));
 }
+
+#[test]
+fn non_boolean_constraints_keep_the_candidate_out_of_the_state_graph() {
+    use earnest_tla_evaluator::{EvaluationFailure, InvariantPolicy, check_with_progress};
+    let source = include_str!("../../../tasks/tla/regressions/PredicateValues.tla");
+    let specification = read(source, &|_| None).unwrap();
+    for (directive, generated, distinct, remaining) in [
+        ("CONSTRAINT AlwaysBad", 1, 0, 0),
+        ("INVARIANT AlwaysBad", 1, 1, 1),
+        ("CONSTRAINT Later", 2, 1, 0),
+        ("ACTION_CONSTRAINT Edge", 2, 1, 0),
+        ("INVARIANT Later", 2, 2, 0),
+    ] {
+        let configuration = parse_config(&format!("INIT Init NEXT Next {directive}")).unwrap();
+        let report = check_with_progress(
+            &specification,
+            &configuration,
+            InvariantPolicy::Stop,
+            LIMITS,
+        )
+        .unwrap();
+        assert!(matches!(
+            report.evaluation_error,
+            Some(EvaluationFailure::ExpectedBoolean(_))
+        ));
+        assert_eq!(report.trace, &["x = 0", "x = 1"][..generated]);
+        assert_eq!(
+            (report.generated, report.distinct, report.remaining),
+            (generated, distinct, remaining)
+        );
+        assert_eq!(
+            report.evaluation_error,
+            check(&specification, &configuration, LIMITS).err()
+        );
+    }
+}
+
+#[test]
+fn simulation_keeps_diagnostics_for_non_boolean_predicates() {
+    use earnest_tla_evaluator::{EvaluationFailure, InvariantPolicy, check_with_progress};
+    let source = include_str!("../../../tasks/tla/regressions/PredicateValues.tla");
+    let specification = read(source, &|_| None).unwrap();
+    for (directive, generated, states) in [
+        ("CONSTRAINT AlwaysBad", 1, 1),
+        ("INVARIANT AlwaysBad", 1, 1),
+        ("CONSTRAINT Later", 2, 1),
+        ("ACTION_CONSTRAINT Edge", 2, 1),
+        ("INVARIANT Later", 2, 2),
+    ] {
+        let configuration = parse_config(&format!("INIT Init NEXT Next {directive}")).unwrap();
+        let limits = Limits {
+            strategy: Strategy::SimulateTraces {
+                depth: 5,
+                seed: 1,
+                traces: 1,
+            },
+            ..LIMITS
+        };
+        let report = check_with_progress(
+            &specification,
+            &configuration,
+            InvariantPolicy::Stop,
+            limits,
+        )
+        .unwrap();
+        assert!(matches!(
+            report.evaluation_error,
+            Some(EvaluationFailure::ExpectedBoolean(_))
+        ));
+        assert_eq!(report.trace, &["x = 0", "x = 1"][..states]);
+        assert_eq!(report.generated, generated);
+        assert_eq!(
+            report.evaluation_error,
+            check(&specification, &configuration, limits).err()
+        );
+    }
+}

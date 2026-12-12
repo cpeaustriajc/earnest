@@ -714,3 +714,53 @@ fn negative_one_depth_reports_the_standalone_simulation_error_state() {
     run("2147483648").code(1);
     run("-2").code(1);
 }
+
+#[test]
+fn predicate_type_errors_include_nested_tool_messages_and_the_candidate() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("PredicateValues.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/PredicateValues.tla"),
+    )
+    .unwrap();
+    for (directive, code, location, state, status) in [
+        (
+            "CONSTRAINT AlwaysBad",
+            2102,
+            "line 6, col 14 to line 6, col 37",
+            "While working on the initial state:\nx = 0",
+            75,
+        ),
+        (
+            "INVARIANT Later",
+            2111,
+            "line 7, col 10 to line 7, col 33",
+            "x = 1",
+            76,
+        ),
+        (
+            "ACTION_CONSTRAINT Edge",
+            1000,
+            "line 8, col 9 to line 8, col 32",
+            "x = 1",
+            75,
+        ),
+    ] {
+        fs::write(
+            module.with_extension("cfg"),
+            format!("INIT Init NEXT Next {directive}"),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg("-tool")
+            .arg(&module)
+            .assert()
+            .code(status)
+            .stdout(contains(format!("@!@!@STARTMSG {code}:1 @!@!@")))
+            .stdout(contains(format!(
+                "@!@!@STARTMSG 2215:0 @!@!@\nTLC expected a boolean value, but did not find one. {location} of module PredicateValues\n@!@!@ENDMSG 2215 @!@!@"
+            )))
+            .stdout(contains(state));
+    }
+}

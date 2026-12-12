@@ -107,6 +107,20 @@ def outcome(process):
         "prints": r'^"(?:ARG-EVALUATED|TLCSet works\.)"',
     }.items():
         result[field] = re.findall(pattern, output, re.MULTILINE)
+    boolean = re.findall(
+        r"^(?:Error: |: )?(TLC expected a boolean value, but did not find one\. "
+        r"line \d+, col \d+ to line \d+, col \d+ of module [\w!]+)$",
+        output, re.MULTILINE,
+    )
+    if boolean:
+        result["errors"].extend(boolean)
+        result["initial candidate"] = [
+            sorted(state.splitlines()) for state in re.findall(
+                r"^While working on the initial state:\n((?:(?:/\\ )?\w+ = [^\n]+\n)+)",
+                output, re.MULTILINE,
+            )
+        ]
+        result["exception"] = re.findall(r"^Error: TLC threw an unexpected exception\.", output, re.MULTILINE)
     if process.returncode == 151:
         initial = re.findall(
             r"^Error: (In evaluation, the identifier [^\n]+ is either undefined or not an operator\.)\n"
@@ -198,6 +212,19 @@ def regression_cases(directory):
             yield name, [
                 *flags, "-simulate", "num=1", "-seed", "5", "-config", config.name, "PartialActions",
             ], 75
+    for directive, predicate, status in (
+        ("CONSTRAINT", "AlwaysBad", 75),
+        ("INVARIANT", "AlwaysBad", 75),
+        ("CONSTRAINT", "Later", 75),
+        ("INVARIANT", "Later", 76),
+        ("ACTION_CONSTRAINT", "Edge", 75),
+    ):
+        config = directory / f"PredicateValues{directive}{predicate}.cfg"
+        config.write_text(f"INIT Init NEXT Next {directive} {predicate}\n")
+        yield config.stem, [*flags, "-config", config.name, "PredicateValues"], status
+        yield f"{config.stem}/simulation", [
+            *flags, "-simulate", "num=1", "-seed", "1", "-config", config.name, "PredicateValues",
+        ], status
     for name, options in [
         ("InitialAssertion", "INIT Bad NEXT Next"),
         ("InitialInvariantError", "INIT Init NEXT Next INVARIANT Invalid"),

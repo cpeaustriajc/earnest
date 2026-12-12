@@ -33,6 +33,22 @@ impl Output {
         }
     }
 
+    fn detail(&self, report: &Report, reason: &str) -> String {
+        let (code, lines) = match (self, &report.evaluation_error) {
+            (Self::Tool, Some(EvaluationFailure::UndefinedTemporalIdentifier(lines))) => {
+                (2280, lines)
+            }
+            (Self::Tool, Some(EvaluationFailure::ExpectedBoolean(lines))) => (2215, lines),
+            _ => return reason.to_owned(),
+        };
+        let message = lines.join("\n");
+        let detail = message.trim_start_matches("Error: ");
+        let Some(prefix) = reason.strip_suffix(detail) else {
+            return reason.to_owned();
+        };
+        format!("{prefix}@!@!@STARTMSG {code}:0 @!@!@\n{detail}\n@!@!@ENDMSG {code} @!@!@")
+    }
+
     fn trace(&self, report: &Report) {
         if report.trace.is_empty() {
             return;
@@ -140,13 +156,7 @@ impl Output {
                     let status = if undefined { 151 } else { 75 };
                     match report.trace.first() {
                         Some(state) => {
-                            let detail = if undefined && matches!(self, Self::Tool) {
-                                format!(
-                                    "@!@!@STARTMSG 2280:0 @!@!@\n{reason}\n@!@!@ENDMSG 2280 @!@!@"
-                                )
-                            } else {
-                                reason.clone()
-                            };
+                            let detail = self.detail(report, reason);
                             (
                                 2102,
                                 status,
@@ -158,7 +168,7 @@ impl Output {
                 }
                 Some(Violation::Periodic) => (2104, 10, reason.clone()),
                 Some(Violation::IncompleteSuccessor) => (2109, 75, reason.clone()),
-                Some(Violation::InvariantError) => (2111, 76, reason.clone()),
+                Some(Violation::InvariantError) => (2111, 76, self.detail(report, reason)),
                 Some(Violation::ActionPropertyError) => (2113, 75, reason.clone()),
                 Some(Violation::Deadlock) => (2114, 11, "Deadlock reached.".to_owned()),
                 Some(Violation::Temporal(name)) => (
@@ -176,7 +186,7 @@ impl Output {
                 {
                     (2132, 14, reason.clone())
                 }
-                _ => (1000, 75, reason.clone()),
+                _ => (1000, 75, self.detail(report, reason)),
             };
             self.message(code, 1, &message);
             if !matches!(report.violation, Some(Violation::InitialEvaluationError)) {

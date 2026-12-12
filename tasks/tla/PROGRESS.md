@@ -1110,6 +1110,26 @@ the documentation build and `just check`. Isolated five-run medians for
 Java and Earnest were 0.9069 and 0.0029 seconds for Count, 0.8107 and
 0.0022 for Fair, and 1.5357 and 0.9740 for Ring.
 
+## Specification metadata and predicate errors
+
+At `01545017` the specification record includes parameter bindings over
+intervals, products and tuple bounds and locations for named specifications
+with fairness. A local definition of the interval operator takes precedence.
+SpecOperators uses three nonconsecutive members and checks 13 generated and
+four distinct states. The selected comparisons matched 87/87 and the local
+suite 163/165. Restrict aborted in Java and ProjectedSimulation generated
+seven states in Java and six in Earnest. The 256 focused tests, 22 CLI tests,
+Clippy, documentation and `just check` passed.
+
+The next change retains initial candidates on non-Boolean predicates and
+reports the predicate span. DoInitFunctorEvalException now matches on the
+diagnostic, initial x=1 and counts. DoInitFunctorMinimalErrorStack remains
+unclassified. Java names the first argument of > and the source uses >=.
+Four of ten new PredicateValues comparisons match. Two differ in Java's
+exception wrapper and four simulation runs exit 255 in Java. Native tests
+also check the error state and counts independently. All 258 focused tests,
+23 CLI tests and focused Clippy passed.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

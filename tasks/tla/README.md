@@ -315,6 +315,13 @@ the first error and starts another trace before the controller interrupts it.
 Earnest stops on the first violation without `-continue`. Both detect it
 at level six. Keep differences in the generated counts in the comparison.
 
+PredicateValues returns a number where a constraint or invariant requires a
+Boolean. The initial errors include the candidate state and the predicate's
+source span. For successor constraints Java wraps the type error in an
+unexpected exception. Earnest reports the type error directly. The comparison
+retains that difference. Java exits 255 in four of the five simulation probes.
+The later invariant is the only simulation probe with a comparable verdict.
+
 PartialSuccessor and PartialInline check exit 75 on an incomplete successor.
 The comparison checks the action name where applicable, each missing variable,
 the parent trace, the partial assignment and the generated, distinct and

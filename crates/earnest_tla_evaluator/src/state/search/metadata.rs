@@ -138,6 +138,27 @@ fn set(values: Vec<Value>) -> Value {
     Value::Set(Rc::new(SetValue::new(values)))
 }
 
+pub(super) fn predicate_location(
+    specification: &Specification,
+    program: &crate::program::Program,
+    name: &str,
+) -> Option<String> {
+    let resolved = crate::state::resolve_configuration_definition(program, name)?;
+    let DefinitionBody::Expression(node) = &program.definitions[resolved].body else {
+        return None;
+    };
+    let module_name = &program.module_names[node.module];
+    let module = std::iter::once(&specification.root)
+        .chain(&specification.modules)
+        .find(|module| module.name.text == *module_name)?;
+    let start = node.place;
+    let end = module.spans.get(&start)?;
+    Some(format!(
+        "line {}, col {} to line {}, col {} of module {module_name}",
+        start.line, start.column, end.line, end.column
+    ))
+}
+
 fn definition<'module>(
     module: &'module Module,
     name: &str,

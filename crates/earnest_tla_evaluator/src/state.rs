@@ -149,6 +149,8 @@ pub enum EvaluationFailure {
     Tlc(Vec<String>),
     /// A temporal predicate read an unassigned variable.
     UndefinedTemporalIdentifier(Vec<String>),
+    /// A configured predicate produced a value other than TRUE or FALSE.
+    ExpectedBoolean(Vec<String>),
     /// The TLC module’s Assert operator failed.
     FailedAssert(Vec<String>),
     /// A configuration directive cannot be applied to the specified module.
@@ -169,6 +171,7 @@ impl EvaluationFailure {
         match self {
             EvaluationFailure::Tlc(lines)
             | EvaluationFailure::UndefinedTemporalIdentifier(lines)
+            | EvaluationFailure::ExpectedBoolean(lines)
             | EvaluationFailure::FailedAssert(lines) => Some(lines),
             EvaluationFailure::Unsupported(_)
             | EvaluationFailure::InvalidInvariant(_)
@@ -183,6 +186,7 @@ impl EvaluationFailure {
         match self {
             EvaluationFailure::Tlc(_)
             | EvaluationFailure::UndefinedTemporalIdentifier(_)
+            | EvaluationFailure::ExpectedBoolean(_)
             | EvaluationFailure::FailedAssert(_)
             | EvaluationFailure::InvalidInvariant(_)
             | EvaluationFailure::Configuration(_)
@@ -197,6 +201,7 @@ impl fmt::Display for EvaluationFailure {
         match self {
             EvaluationFailure::Tlc(lines)
             | EvaluationFailure::UndefinedTemporalIdentifier(lines)
+            | EvaluationFailure::ExpectedBoolean(lines)
             | EvaluationFailure::FailedAssert(lines) => formatter.write_str(&lines.join("\n")),
             EvaluationFailure::TemporalTautology => formatter
                 .write_str("Temporal formula is a tautology (its negation is unsatisfiable)."),

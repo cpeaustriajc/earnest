@@ -190,6 +190,7 @@ impl Parent {
 }
 
 struct Search<'configuration> {
+    specification: &'configuration Specification,
     trace_mode: TraceMode,
     invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
@@ -379,13 +380,7 @@ impl SearchOptions {
             .and_then(|limit| started.checked_add(limit));
         evaluator.successor_policy = policy;
         evaluator.runtime.memory = crate::memory::MemoryLimit::detect();
-        if let Some(view) = &configuration.view
-            && specification.operator_level(view) == Some(0)
-        {
-            return Err(EvaluationFailure::Configuration(format!(
-                "The view function {view} cannot be a constant."
-            )));
-        }
+        validation::view(specification, configuration)?;
         if limits.strategy.simulation().is_some()
             && evaluator.program.simulation_actions != crate::program::SimulationActions::None
         {
@@ -412,6 +407,7 @@ impl SearchOptions {
                 || !properties.initial.is_empty())
             && (configuration.symmetry.is_some() || configuration.view.is_some());
         let mut search = Search {
+            specification,
             trace_mode,
             invariant_policy,
             configuration,
@@ -757,8 +753,29 @@ impl Search<'_> {
         }
         self.evaluator
             .set_candidate_action(&candidate, self.evaluator.runtime.level)?;
-        self.check_safety(parent, &candidate)?;
-        if self.report.failure.is_none() && self.admitted(parent, &candidate)? {
+        let result = self.check_safety(parent, &candidate).and_then(|()| {
+            if self.report.failure.is_some() {
+                Ok(false)
+            } else {
+                self.admitted(parent, &candidate)
+            }
+        });
+        let eligible = match result {
+            Err(error @ EvaluationFailure::ExpectedBoolean(_)) => {
+                self.record_candidate_error(parent, &candidate, &error);
+                self.report.failure =
+                    Some(error.to_string().trim_start_matches("Error: ").to_owned());
+                self.report.evaluation_error = Some(error);
+                if parent.is_none() {
+                    self.report.violation = Some(Violation::InitialEvaluationError);
+                } else {
+                    self.path(parent, None)?;
+                }
+                return Ok(());
+            }
+            other => other?,
+        };
+        if eligible {
             if self.evaluator.runtime.memory.reserve(admitted) {
                 admitted.push(candidate);
             } else {
@@ -995,6 +1012,34 @@ impl Search<'_> {
         Ok(admission)
     }
 
+    fn check_candidate(
+        &mut self,
+        parent: Option<usize>,
+        state: &State,
+    ) -> Result<Option<bool>, EvaluationFailure> {
+        self.report.generated += 1;
+        if let Some(statistics) = &mut self.evaluator.runtime.statistics {
+            statistics.generated = self.report.generated;
+            statistics.initial += usize::from(parent.is_none());
+        }
+        match self.admitted(parent, state) {
+            Ok(admitted) => Ok(Some(admitted)),
+            Err(error @ EvaluationFailure::ExpectedBoolean(_)) if parent.is_some() => {
+                self.report.failure =
+                    Some(error.to_string().trim_start_matches("Error: ").to_owned());
+                self.report.evaluation_error = Some(error);
+                self.path(parent, Some(state))?;
+                Ok(None)
+            }
+            Err(error) => {
+                if matches!(error, EvaluationFailure::ExpectedBoolean(_)) {
+                    self.record_candidate_error(parent, state, &error);
+                }
+                Err(error)
+            }
+        }
+    }
+
     fn visit(
         &mut self,
         parent: Option<usize>,
@@ -1008,12 +1053,10 @@ impl Search<'_> {
             let admitted = if sampled {
                 true
             } else {
-                self.report.generated += 1;
-                if let Some(statistics) = &mut self.evaluator.runtime.statistics {
-                    statistics.generated = self.report.generated;
-                    statistics.initial += usize::from(parent.is_none());
-                }
-                self.admitted(parent, &state)?
+                let Some(admitted) = self.check_candidate(parent, &state)? else {
+                    break;
+                };
+                admitted
             };
             let index = self.states.len();
             let memory = &self.evaluator.runtime.memory;
@@ -1123,7 +1166,7 @@ impl Search<'_> {
             let result = self
                 .evaluator
                 .evaluate_in_state(name, state)
-                .and_then(|value| predicate(name, &value));
+                .and_then(|value| self.configured_predicate(name, &value));
             if self.invariant_result(parent, state, name, result)? {
                 return Ok(());
             }
@@ -1254,28 +1297,41 @@ impl Search<'_> {
         }
     }
 
+    fn configured_predicate(&self, name: &str, value: &Value) -> Result<bool, EvaluationFailure> {
+        let Value::Boolean(holds) = value else {
+            let Some(location) =
+                metadata::predicate_location(self.specification, &self.evaluator.program, name)
+            else {
+                return predicate(name, value);
+            };
+            return Err(EvaluationFailure::ExpectedBoolean(vec![format!(
+                "Error: TLC expected a boolean value, but did not find one. {location}"
+            )]));
+        };
+        Ok(*holds)
+    }
+
     fn admitted(
         &mut self,
         parent: Option<usize>,
         state: &State,
     ) -> Result<bool, EvaluationFailure> {
         for name in &self.configuration.constraints {
-            if !predicate(name, &self.evaluator.evaluate_in_state(name, state)?)? {
+            let value = self.evaluator.evaluate_in_state(name, state)?;
+            if !self.configured_predicate(name, &value)? {
                 return Ok(false);
             }
         }
         self.witness(None, state)?;
         if let Some(index) = parent {
             for name in &self.configuration.action_constraints {
-                if !predicate(
+                let value = self.evaluator.evaluate_at_level(
                     name,
-                    &self.evaluator.evaluate_at_level(
-                        name,
-                        &self.states[index],
-                        state,
-                        self.evaluator.runtime.level - 1,
-                    )?,
-                )? {
+                    &self.states[index],
+                    state,
+                    self.evaluator.runtime.level - 1,
+                )?;
+                if !self.configured_predicate(name, &value)? {
                     return Ok(false);
                 }
             }
