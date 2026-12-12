@@ -117,6 +117,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `ebf5becc`, 6 seconds | 429 | 68 | 50 | 64 | 1 |
 | `1776b9bf`, 6 seconds | 431 | 66 | 49 | 65 | 1 |
 | `2f703cfd`, 6 seconds | 431 | 64 | 51 | 65 | 1 |
+| `15288671`, 6 seconds | 437 | 61 | 48 | 65 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -1014,6 +1015,43 @@ comparisons matched 124/125 local cases. Focused tests passed 243/243 and
 CLI tests 20/20. Both Clippy runs passed. Rendering a partial state does
 not supply a total TLA+ state to counterexample postconditions. Iterative
 deepening and simulation still have different error paths.
+
+## Simulation offsets and terminal traces
+
+At `acfe02c2` the simulation worker advances the seeded generator by
+`-aril` draws in logarithmic time. All five OffsetTrace runs agreed with
+Java. At `15288671` simulation with `-depth -1` retains only the current
+state unless the specification needs trace history. VIEW no longer indexes
+an expired path after compaction or a restart. ProjectedSimulation with
+one trace generated six states in both tools. With two traces and unlimited
+depth Java generated eleven before stopping and Earnest stopped at six
+on the same error. With two traces of depth four both generated nine.
+
+For the two-state toggle `Init == x=FALSE`, `Next == x'=~x` and invariant
+`TLCGet("level") < 500001`, both runs at `15288671` exited 12 with
+`-simulate num=1 -seed 1`. Linux wait4 reported 75,904 KiB peak RSS at
+depth 500000 and 3,204 KiB at depth −1. Other work ran concurrently.
+
+The release matched 87/87 selected cases, 132/134 regressions (Restrict and
+the two-trace count above differed), 192/192 safety cases and 4/5 seeded
+cases. RandomElementXandY failed internally in Java. Independent checks
+passed for 4/4 collisions, 12,288/12,288 three-state cases including 8,880
+validated witnesses, and both symmetry sets (5/5 and 2/2). Reduced traces
+matched 13/13 and exact cycles 14/16. Github1389ViolatedC and Test3 chose
+different cycles. All 247 focused tests, 22 CLI tests and `just check`
+passed. Five-run medians in seconds for Java and Earnest were 0.7667 and
+0.0019 for Count, 0.7621 and 0.0020 for Fair, and 1.4462 and 0.9104 for Ring.
+
+The [unfiltered sweep](rechecks.tsv) at `15288671` matched 437/612
+configurations, including 255 pairs of zero exits. All 431 previous
+matches repeated. IncompleteNext, IncompleteNextMultipleActions and
+simulation/BasicMultiTrace/MCUnderspecNext now match after the partial
+successor fix. Github1445f, Github1445k and RandomElementXandY also
+matched on this run. The time limit and random choices can affect those
+rows. With three jobs and a six-second timeout per engine, Java timed
+out on 13 inputs and Earnest on 32. Among completed differences, native-only
+zero exits remain suite/test57 and the four symmetry cases. Java alone
+exited zero on ValueSemanticsAssume and symmetry/UnsymmetricMCB.
 
 ## Remaining work
 
