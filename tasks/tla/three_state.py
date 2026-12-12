@@ -61,16 +61,35 @@ def possible_cycles(edges, enabled, specification):
 
 
 def valid_trace(output, edges, enabled, specification, goal):
-    states = [int(value) for value in re.findall(r"^x = (\d+)$", output, re.MULTILINE)]
-    loop = re.findall(r"^Back to state (\d+)$", output, re.MULTILINE)
-    stutter = re.findall(r"^State (\d+): Stuttering$", output, re.MULTILINE)
-    if not states or states[0] != 0 or not set(states) <= STATES:
+    lines = [line for line in output.splitlines() if line.strip()]
+    first = next((i for i, line in enumerate(lines) if line.startswith("State ")), None)
+    if first is None:
         return False
-    if len(loop) + len(stutter) != 1:
+    states = []
+    index = first
+    while index < len(lines):
+        number = len(states) + 1
+        line = lines[index]
+        loop = re.fullmatch(r"Back to state (\d+)", line)
+        if loop:
+            start = int(loop[1]) - 1
+            break
+        if line == f"State {number}: Stuttering":
+            start = len(states) - 1
+            break
+        if not re.fullmatch(rf"State {number}: <.+>", line) or index + 1 >= len(lines):
+            return False
+        value = re.fullmatch(r"x = ([012])", lines[index + 1])
+        if not value:
+            return False
+        states.append(int(value[1]))
+        index += 2
+    else:
         return False
-    if stutter and int(stutter[0]) != len(states) + 1:
+    if not states or states[0] != 0:
         return False
-    start = int(loop[0]) - 1 if loop else len(states) - 1
+    if any(line.startswith(("State ", "Back to state ", "x = ")) for line in lines[index + 1:]):
+        return False
     if not 0 <= start < len(states):
         return False
     steps = list(zip(states, [*states[1:], states[start]], strict=True))
