@@ -298,6 +298,7 @@ pub(crate) struct Evaluator<'program, 'cache> {
     runtime: &'cache mut RuntimeState,
     materialize_guard: MaterializeGuard,
     active_constants: Vec<usize>,
+    override_depth: usize,
 }
 
 impl Surroundings for Evaluator<'_, '_> {
@@ -412,6 +413,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             runtime,
             materialize_guard: MaterializeGuard::Idle,
             active_constants: Vec::new(),
+            override_depth: 0,
         }
     }
 
@@ -1148,6 +1150,23 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
     }
 
+    pub(crate) fn expand_override<Output>(
+        &mut self,
+        target: usize,
+        expand: impl FnOnce(&mut Self) -> Result<Output, EvaluationError>,
+    ) -> Result<Output, EvaluationError> {
+        if self.override_depth >= crate::state::EXPANSION_LIMIT {
+            return Err(EvaluationError::unsupported(format!(
+                "Recursive or deeply nested configuration override of {}",
+                self.program.definitions[target].name
+            )));
+        }
+        self.override_depth += 1;
+        let result = expand(self);
+        self.override_depth -= 1;
+        result
+    }
+
     pub(crate) fn call_definition(
         &mut self,
         index: usize,
@@ -1157,10 +1176,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let (index, resolution) = self.program.resolve_definition_index(index);
-        let body_substitutions = match resolution {
-            OverrideStatus::Original => callee_substitutions,
-            OverrideStatus::Overridden => None,
-        };
+        if resolution == OverrideStatus::Overridden {
+            return self.expand_override(index, |evaluator| {
+                evaluator.call_definition(index, arguments, caller_environment, None, states)
+            });
+        }
+        let body_substitutions = callee_substitutions;
         let program = self.program;
         let definition = &program.definitions[index];
         match &definition.body {
@@ -1599,10 +1620,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let (resolved, resolution) = self.program.resolve_definition_index(index);
-        let body_substitutions = match resolution {
-            OverrideStatus::Original => substitutions,
-            OverrideStatus::Overridden => None,
-        };
+        if resolution == OverrideStatus::Overridden {
+            return self.expand_override(resolved, |evaluator| {
+                evaluator.apply_definition_values(resolved, values, None, states)
+            });
+        }
+        let body_substitutions = substitutions;
         let definition = &self.program.definitions[resolved];
         match &definition.body {
             DefinitionBody::BuiltIn(built_in) => built_in::apply(*built_in, values, self),

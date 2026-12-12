@@ -295,6 +295,15 @@ pub(crate) fn lower(
     lowerer.module_template(root_name, ModuleMode::RootOrExtended)?;
     lowerer.populate_root_symbols();
     lowerer.apply_config_and_overrides()?;
+    for &source in lowerer.program.definition_overrides.keys() {
+        let (target, _) = lowerer.program.resolve_definition_index(source);
+        if lowerer.program.definition_overrides.contains_key(&target) {
+            return Err(Refusal::Unsupported(format!(
+                "Circular configuration override of {}",
+                lowerer.program.definitions[source].name
+            )));
+        }
+    }
     lowerer.program.compute_constancy();
     lowerer.program.prepare_range_checks();
     Ok(lowerer.program)

@@ -646,3 +646,46 @@ First == x = "A"
     assert_eq!(report.trace, [r#"x = "Ł""#]);
     assert_eq!(report.distinct, 2);
 }
+
+#[test]
+fn recursive_overrides_stop_in_setup_initial_and_successor_evaluation() {
+    let specification = read(
+        r"---- MODULE Overrides ----
+VARIABLE position
+Init == position = 0
+Step == position' = 1
+ReInit == position = 0 /\ Init
+ReStep == position = 0 /\ Step
+Again == Step
+Next == Step \/ Step
+====",
+        &|_| None,
+    )
+    .expect("valid module");
+    for substitution in [
+        "Init <- ReInit",
+        "Step <- ReStep",
+        "Step <- Again Again <- Step",
+    ] {
+        let configuration = parse_config(&format!("INIT Init NEXT Next CONSTANT {substitution}"))
+            .expect("valid configuration");
+        let failure = check(&specification, &configuration, LIMITS).expect_err("cyclic override");
+        assert!(failure.to_string().contains("override"));
+    }
+}
+
+#[test]
+fn unused_constant_parameters_still_require_assignments() {
+    for declaration in ["Limit", "Limit(_)"] {
+        let specification = read(
+            &format!("---- MODULE Missing ----\nCONSTANT {declaration}\nASSUME TRUE\n===="),
+            &|_| None,
+        )
+        .expect("valid module");
+        let configuration = parse_config("").expect("empty configuration");
+        let result = check(&specification, &configuration, LIMITS);
+        assert!(
+            matches!(result, Err(earnest_tla_evaluator::EvaluationFailure::Configuration(message)) if message.contains("constant parameter Limit is not assigned"))
+        );
+    }
+}

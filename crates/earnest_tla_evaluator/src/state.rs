@@ -20,7 +20,7 @@ use crate::program::{
 };
 use crate::sets;
 
-const EXPANSION_LIMIT: usize = 64;
+pub(crate) const EXPANSION_LIMIT: usize = 64;
 
 #[derive(Clone, Debug)]
 struct IncomingAction {
@@ -664,6 +664,14 @@ fn validate_substitutions(
     let mut runtime = RuntimeState::new();
     let mut evaluator =
         Evaluator::new(program, table, &mut printed, &mut definitions, &mut runtime);
+    for constant in &program.constants {
+        if constant.assignment.is_none() && constant.override_definition.is_none() {
+            return Err(EvaluationFailure::Configuration(format!(
+                "The constant parameter {} is not assigned a value by the configuration file.",
+                constant.name
+            )));
+        }
+    }
     for (index, constant) in program.constants.iter().enumerate() {
         let Some(target) = constant.override_definition else {
             continue;
@@ -3592,10 +3600,21 @@ fn run_initial_definition<'program>(
     state: &mut InitialState<'_, '_>,
 ) -> Result<(), EvaluationError> {
     let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
-    let body_substitutions = match status {
-        OverrideStatus::Original => call.substitutions,
-        OverrideStatus::Overridden => None,
-    };
+    if status == OverrideStatus::Overridden {
+        return evaluator.expand_override(resolved, |engine| {
+            run_initial_definition(
+                engine,
+                InitialDefinitionCall {
+                    index: resolved,
+                    substitutions: None,
+                    ..call
+                },
+                rest,
+                state,
+            )
+        });
+    }
+    let body_substitutions = call.substitutions;
     match &evaluator.program().definitions[resolved].body {
         DefinitionBody::Expression(body) => {
             let target_environment = Environment::with_substitutions(body_substitutions);
@@ -5055,10 +5074,21 @@ fn run_action_definition<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
-    let body_substitutions = match status {
-        OverrideStatus::Original => call.substitutions,
-        OverrideStatus::Overridden => None,
-    };
+    if status == OverrideStatus::Overridden {
+        return evaluator.expand_override(resolved, |engine| {
+            run_action_definition(
+                engine,
+                ActionDefinitionCall {
+                    index: resolved,
+                    substitutions: None,
+                    ..call
+                },
+                rest,
+                state,
+            )
+        });
+    }
+    let body_substitutions = call.substitutions;
     match &evaluator.program().definitions[resolved].body {
         DefinitionBody::Expression(body) => {
             let target_environment = Environment::with_substitutions(body_substitutions);
