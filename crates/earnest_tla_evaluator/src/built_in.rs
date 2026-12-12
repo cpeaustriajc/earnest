@@ -317,6 +317,8 @@ impl BuiltIn {
             BuiltIn::TlcGet => (value, "TLCGetSet", "TLCGetEval", evaluation_parameters),
             BuiltIn::RandomSubset => (value, "Randomization", "RandomSubset", vec![value, value]),
             BuiltIn::RandomElement => (value, "TLC", "RandomElement", vec![value]),
+            BuiltIn::SelectSeq => (value, "Sequences", "SelectSeq", vec![value, value]),
+            BuiltIn::TlcEval => (value, "TLCEval", "tlcEval", evaluation_parameters),
             BuiltIn::TlcEvalDefinition => (value, "TLCExt", "tlcDefByName", evaluation_parameters),
             BuiltIn::Cardinality => (integer, "FiniteSets", "Cardinality", vec![value]),
             BuiltIn::IsFiniteSet => (boolean, "FiniteSets", "IsFiniteSet", vec![value]),

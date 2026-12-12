@@ -1047,6 +1047,20 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
     }
 
+    fn is_evaluation_identity(&self, binding: &Binding<'program>) -> bool {
+        match binding {
+            Binding::BuiltIn(BuiltIn::TlcEval) => true,
+            Binding::Definition { index, .. } => {
+                let (resolved, _) = self.program.resolve_definition_index(*index);
+                matches!(
+                    self.program.definitions[resolved].body,
+                    DefinitionBody::BuiltIn(BuiltIn::TlcEval)
+                )
+            }
+            _ => false,
+        }
+    }
+
     fn call_binding(
         &mut self,
         binding: &Binding<'program>,
@@ -1055,6 +1069,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
+        if let [argument] = arguments
+            && self.is_evaluation_identity(binding)
+        {
+            return self.evaluate_value_argument(argument, caller_environment, states);
+        }
         match binding {
             Binding::Operator(closure) => {
                 let bound =
@@ -1271,7 +1290,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     ) -> Evaluated {
         match (built_in, arguments) {
             (BuiltIn::SelectSeq, [sequence_argument, predicate_argument]) => {
-                self.select_sequence(sequence_argument, predicate_argument, environment, states)
+                let sequence =
+                    self.evaluate_value_argument(sequence_argument, environment, states)?;
+                built_in::wrap_java_method(
+                    built_in,
+                    self.select_sequence(&sequence, predicate_argument, environment, states),
+                )
             }
             (BuiltIn::SortSeq, [sequence_argument, comparator_argument]) => {
                 self.sort_sequence(sequence_argument, comparator_argument, environment, states)
@@ -1286,9 +1310,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 BuiltIn::TlcEvalDefinition,
                 self.tlc_eval_definition(name_argument, environment, states),
             ),
-            (BuiltIn::TlcEval, [Argument::Value(node)]) => {
-                self.cached_argument(node, None, environment, states)
-            }
+            (BuiltIn::TlcEval, [Argument::Value(node)]) => built_in::wrap_java_method(
+                built_in,
+                self.cached_argument(node, None, environment, states),
+            ),
             (BuiltIn::TlcCache, [Argument::Value(node), key]) => {
                 self.observe_runtime();
                 self.cached_argument(node, Some(key), environment, states)
@@ -1393,16 +1418,15 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
 
     fn select_sequence(
         &mut self,
-        sequence_argument: &'program Argument,
+        sequence: &Value,
         predicate_argument: &'program Argument,
         environment: &Environment<'program>,
         states: States<'_>,
     ) -> Evaluated {
-        let sequence = self.evaluate_value_argument(sequence_argument, environment, states)?;
         let Some(elements) = sequence.as_tuple() else {
             return Err(EvaluationError::evaluation(format!(
                 "The first argument of SelectSeq should be a sequence, but instead it is:\n{}",
-                shown(&sequence)?
+                shown(sequence)?
             )));
         };
         if elements.is_empty() {
