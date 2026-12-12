@@ -2,7 +2,7 @@ use super::{
     EvaluationFailure, Evaluator, SpecificationEvaluator, failure_from_evaluation_error, temporal,
     unsupported,
 };
-use crate::evaluate::{Environment, Slot, States};
+use crate::evaluate::{Binding, Environment, Lazy, Slot, States, bind};
 use crate::program::{BoundNode, Callee, InstanceTarget, Junction, Node, NodeKind, Program};
 use crate::state::{EXPANSION_LIMIT, contains_temporal_split, resolve_configuration_definition};
 use earnest_tla_syntax::{Config, Specification};
@@ -27,6 +27,7 @@ pub(super) struct Property {
 #[derive(Clone)]
 enum Step {
     Choice(Rc<[Slot]>, Rc<[Value]>),
+    Singleton(Option<Rc<Choice>>),
     Expand,
     Conjunct(usize),
     Unbox,
@@ -96,6 +97,19 @@ impl Property {
                     node = if *index == 0 { left } else { right }
                 }
                 (Step::Conjunct(index), NodeKind::ConjunctionList(items)) => node = &items[*index],
+                (Step::Singleton(choice), NodeKind::Quantified { bounds, body, .. }) => {
+                    let (value, scope) =
+                        singleton(&bounds[0].set, &environment, choice.as_deref())?;
+                    environment = bind(
+                        &environment,
+                        Binding::Lazy(Rc::new(Lazy {
+                            node: value,
+                            environment: scope,
+                            value: std::cell::OnceCell::new(),
+                        })),
+                    );
+                    node = body;
+                }
                 (Step::Choice(slots, values), NodeKind::Quantified { body, .. }) => {
                     environment = Evaluator::bind_choice(slots, values, &environment)
                         .map_err(|error| failure_from_evaluation_error(&error))?;
@@ -127,6 +141,82 @@ impl Property {
     }
 }
 
+struct Choice {
+    slots: Vec<Slot>,
+    values: Vec<Value>,
+}
+
+fn singleton<'program>(
+    set: &'program Node,
+    environment: &Environment<'program>,
+    choice: Option<&Choice>,
+) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
+    let (mut node, mut scope) = match (&set.kind, choice) {
+        (NodeKind::SetOf(items), None) => (&items[0], environment.clone()),
+        (NodeKind::Image { body, .. }, Some(choice)) => {
+            let scope = Evaluator::bind_choice(&choice.slots, &choice.values, environment)
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+            (body.as_ref(), scope)
+        }
+        _ => unreachable!("singleton follows a constant set expression"),
+    };
+    while let NodeKind::Let { definitions, body } = &node.kind {
+        scope = Evaluator::let_environment(definitions, &scope);
+        node = body;
+    }
+    Ok((node, scope))
+}
+
+fn deferred_singleton<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    bounds: &'program [BoundNode],
+    environment: &Environment<'program>,
+) -> Result<Option<Step>, EvaluationFailure> {
+    let [bound] = bounds else { return Ok(None) };
+    if bound.tuple
+        || bound.names.len() != 1
+        || environment.locals.is_some()
+        || environment.substitutions.is_some()
+        || !evaluator.program().is_constant(&bound.set)
+    {
+        return Ok(None);
+    }
+    let failure = |error| failure_from_evaluation_error(&error);
+    let choice = match &bound.set.kind {
+        NodeKind::SetOf(items) if items.len() == 1 => None,
+        NodeKind::Image { bounds, .. } => {
+            let slots = evaluator
+                .slots(bounds, environment, States::empty())
+                .map_err(failure)?;
+            let values = {
+                let mut choices = Evaluator::choices(&slots);
+                let Some(values) = choices.next() else {
+                    return Ok(None);
+                };
+                if choices.next().is_some() {
+                    return Ok(None);
+                }
+                values
+            };
+            Some(Rc::new(Choice { slots, values }))
+        }
+        _ => return Ok(None),
+    };
+    let (node, scope) = singleton(&bound.set, environment, choice.as_deref())?;
+    let domain = match &node.kind {
+        NodeKind::Function { bounds, .. } if bounds.len() == 1 => &bounds[0].set,
+        NodeKind::Filter { bound, .. } => &bound.set,
+        _ => return Ok(None),
+    };
+    let value = evaluator
+        .evaluate(domain, &scope, States::empty())
+        .map_err(failure)?;
+    Ok(
+        matches!(value, Value::Infinite(_) | Value::Sequences(_))
+            .then_some(Step::Singleton(choice)),
+    )
+}
+
 fn expand_universal<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     property: &Property,
@@ -135,6 +225,10 @@ fn expand_universal<'program>(
     pending: &mut Vec<Property>,
     remaining: usize,
 ) -> Result<(), EvaluationFailure> {
+    if let Some(step) = deferred_singleton(evaluator, bounds, environment)? {
+        pending.push(property.descend(step));
+        return Ok(());
+    }
     let slots: Rc<[Slot]> = evaluator
         .slots(bounds, environment, States::empty())
         .map_err(|error| failure_from_evaluation_error(&error))?

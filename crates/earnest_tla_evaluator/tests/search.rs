@@ -1329,3 +1329,20 @@ fn domain_as_an_instance_substitution_returns_the_original_keys() {
     assert!(report.failure.is_none());
     assert_eq!((report.generated, report.distinct), (2, 1));
 }
+
+#[test]
+fn universal_properties_observe_the_captured_infinite_function_and_filter() {
+    let module = include_str!("../../../tasks/tla/regressions/InfiniteQuantifier.tla");
+    let config = include_str!("../../../tasks/tla/regressions/InfiniteQuantifier.cfg");
+    for (source, name) in [
+        (module.replace("{{0, 1}}", "{{0}}"), "Function"),
+        (module.replace("K == {0,1}", "K == {0}"), "Predicate"),
+    ] {
+        let report = run(&source, config, LIMITS);
+        assert_eq!(
+            report.failure,
+            Some(format!("Invariant {name} is violated."))
+        );
+        assert_eq!(report.trace, ["x = 0", "x = 1"]);
+    }
+}
