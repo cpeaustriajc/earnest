@@ -188,6 +188,15 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    for initial, invariant in [("Init", "MixedInv"), ("Rounded", "RoundedInv")]:
+        config = f"{invariant}.cfg"
+        (directory / config).write_text(f"INIT {initial} NEXT Next INVARIANT {invariant}\n")
+        yield invariant, [*flags, "-seed", "0", "-config", config, "MixedDraw"], 12
+    (directory / "Seeded.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+    for index, seed in product((0, 71), (1, -5, 417)):
+        yield f"SeededFP{index}Seed{seed}", [
+            *flags, "-fp", str(index), "-seed", str(seed), "Seeded"
+        ], 12
     yield "CountIterative", [*flags, "-dfid", "4", "Count"], 12
     yield "CountNegativeSeed", [
         *flags, "-simulate", "num=3", "-seed", "-9223372036854775808", "-depth", "2", "Count"
@@ -208,6 +217,8 @@ def collision_expectation(name):
 
 
 def compare(name, flags, commands, directory, options, status):
+    if "-fp" not in flags:
+        flags = ["-fp", "71", *flags]
     durations = {checker: [] for checker in commands}
     for trial in range(options.runs):
         results = {}
@@ -264,8 +275,8 @@ def main():
     if options.runs < 1:
         parser.error("--runs must be positive")
     cases = COLLISIONS if options.collisions else options.module or options.case or CASES
-    reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC", "-fp", "71"]
-    native = [str(options.binary.resolve()), "-fp", "71"]
+    reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC"]
+    native = [str(options.binary.resolve())]
     matched = 0
     with tempfile.TemporaryDirectory() as directory:
         if options.regressions:

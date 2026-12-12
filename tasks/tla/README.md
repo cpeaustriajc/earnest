@@ -220,6 +220,13 @@ removed, the same simulation reports a deadlock because no successor satisfies t
 constraint. Add `-deadlock` to disable that check. Seeds do not guarantee identical
 choices across engines.
 
+For breadth-first search, `Seeded` compares traces at seeds 1, −5 and 417
+with polynomials 0 and 71. `MixedDraw` checks binary64 rounding at an interval
+boundary and a shared random stream for `RandomSubset` and `RandomElement`.
+Seeded subset sampling follows TLC's index sequence for intervals and listed
+sets of up to 2,147,483,647 elements. Composite subset sampling and simulation
+path selection still use different algorithms.
+
 The upstream suite includes two models that inspect counterexamples in postconditions.
 `Github1389Counting` requires a finite trace of ten states. `Github1389ViolatedC`
 requires a two-state cycle that returns to the initial state.

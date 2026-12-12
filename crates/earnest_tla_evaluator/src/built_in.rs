@@ -366,6 +366,8 @@ pub(crate) trait Surroundings {
     fn request_exit(&mut self);
     fn register_set_named(&mut self, key: &str, value: Value);
     fn reserve_draw(&mut self, values: &mut Vec<Value>) -> Result<(), EvaluationError>;
+    fn element_random(&mut self) -> Option<&mut crate::randomization::ElementRandom>;
+    fn element_index(&mut self, bound: usize) -> usize;
     fn random_index(&mut self, bound: usize) -> usize;
     fn random_unit_float(&mut self) -> f64;
 }

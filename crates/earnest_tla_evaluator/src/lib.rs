@@ -25,7 +25,7 @@ use earnest_tla_values::InternTable;
 
 pub use earnest_tla_values::FingerprintPolynomial;
 pub use state::search::{
-    InvariantPolicy, Limits, Report, Strategy, Violation, check, check_with_polynomial,
+    InvariantPolicy, Limits, Report, Strategy, Violation, check, check_with_options,
     check_with_progress, check_with_successor_policy,
 };
 pub use state::{EvaluationFailure, SpecificationEvaluator, State, SuccessorPolicy};

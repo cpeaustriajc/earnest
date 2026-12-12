@@ -173,7 +173,26 @@ fn behavior<'a>(module: &'a Module, config: &'a Config) -> Option<(&'a [String],
     ))
 }
 
-pub(super) fn specification(
+pub(super) fn initialize(
+    evaluator: &mut SpecificationEvaluator,
+    source: &Specification,
+    configuration: &Config,
+) -> Result<(), EvaluationFailure> {
+    if evaluator.program.definitions.iter().any(|definition| {
+        matches!(
+            definition.body,
+            DefinitionBody::BuiltIn(
+                crate::built_in::BuiltIn::TlcGet | crate::built_in::BuiltIn::TlcGetOrDefault
+            )
+        )
+    }) && let Some(value) = specification(&mut evaluator.table, source, configuration)?
+    {
+        evaluator.runtime.set_statistic("spec", value);
+    }
+    Ok(())
+}
+
+fn specification(
     table: &mut InternTable,
     specification: &Specification,
     configuration: &Config,

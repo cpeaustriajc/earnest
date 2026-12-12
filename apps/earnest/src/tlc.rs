@@ -1,6 +1,6 @@
 use earnest_tla_evaluator::{
     EvaluationFailure, InvariantPolicy, Limits, Report, Strategy, SuccessorPolicy, Violation,
-    check_with_polynomial,
+    check_with_options,
 };
 use earnest_tla_syntax::{parse_config, read};
 use std::fs;
@@ -283,7 +283,7 @@ fn search_strategy(
     dfid: Option<usize>,
 ) -> Result<Strategy, (u8, String)> {
     if let Some(level) = dfid {
-        if traces.is_some() || depth.is_some() || seed.is_some() {
+        if traces.is_some() || depth.is_some() {
             return Err((1, "Cannot combine -dfid with simulation options".to_owned()));
         }
         return Ok(Strategy::IterativeDeepening(level.saturating_sub(1)));
@@ -294,8 +294,8 @@ fn search_strategy(
             depth: depth.unwrap_or(100),
             seed: seed.unwrap_or_default(),
         })
-    } else if depth.is_some() || seed.is_some() {
-        Err((1, "Use -simulate num=N with -depth or -seed".to_owned()))
+    } else if depth.is_some() {
+        Err((1, "Use -simulate num=N with -depth".to_owned()))
     } else {
         Ok(Strategy::BreadthFirst)
     }
@@ -362,7 +362,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
                     value()?
                         .parse::<i64>()
                         .map(i64::cast_unsigned)
-                        .map_err(|_| (1, "Invalid simulation seed".to_owned()))?,
+                        .map_err(|_| (1, "Invalid random seed".to_owned()))?,
                 );
             }
             "-config" => configuration = Some(extension(value()?, ".cfg")),
@@ -389,7 +389,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         module.ok_or_else(|| (1, "Missing module. Use tlc -help for usage.".to_owned()))?;
     let (specification, mut configuration) = load_model(&module, configuration)?;
     configuration.check_deadlock = deadlock.or(configuration.check_deadlock);
-    check_with_polynomial(
+    check_with_options(
         &specification,
         &configuration,
         policy,
@@ -400,6 +400,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         },
         successor_policy,
         polynomial,
+        seed,
     )
     .map(|report| (report, strategy))
     .map_err(|error| {
@@ -424,7 +425,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-simulate num=N [-depth n] [-seed n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-simulate num=N [-depth n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");

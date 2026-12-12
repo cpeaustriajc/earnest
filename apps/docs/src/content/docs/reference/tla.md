@@ -46,6 +46,8 @@ target/debug/earnest tlc -workers 1 -config small.cfg Counter.tla
 
 Use `-simulate num=3 -depth 100 -seed 1` to sample up to three traces. Set `num=1` for one trace. The `-seed` argument accepts a signed 64-bit integer. A violation can stop simulation early. The same seed can produce different choices in Java TLC.
 
+You can also pass `-seed` during model checking. For example, `tlc -seed 1 -fp 71 Counter` fixes the starting seed and the fingerprint polynomial. During breadth-first search, the predecessor fingerprint affects the sequence of `RandomElement` draws. A model that samples successors checks only the sampled choices.
+
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
 Use `-dfid <level>` for iterative deepening. Level one is the initial state. If the checker reaches the bound before completing the search, it reports an incomplete result and exits 75. Temporal checks require breadth-first search.

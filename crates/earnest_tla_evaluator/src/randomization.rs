@@ -8,6 +8,64 @@ use crate::error::EvaluationError;
 use crate::evaluate::{Evaluated, shown};
 use crate::sets::Domain;
 
+#[derive(Debug)]
+pub(crate) struct ElementRandom {
+    pub(crate) seed: u64,
+    state: u64,
+}
+
+impl ElementRandom {
+    const MULTIPLIER: u64 = 0x5DEE_CE66D;
+    const MASK: u64 = (1 << 48) - 1;
+    pub(crate) fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            state: (seed ^ Self::MULTIPLIER) & Self::MASK,
+        }
+    }
+
+    pub(crate) fn begin_state(&mut self, word: u64) {
+        self.state = (self.seed ^ word ^ Self::MULTIPLIER) & Self::MASK;
+    }
+
+    fn next(&mut self, bits: u32) -> u64 {
+        self.state = self.state.wrapping_mul(Self::MULTIPLIER).wrapping_add(11) & Self::MASK;
+        self.state >> (48 - bits)
+    }
+
+    pub(crate) fn index(&mut self, length: usize) -> usize {
+        let fraction = (self.next(26) << 27) + self.next(27);
+        let product = u128::from(fraction) * u128::try_from(length).expect("length fits u128");
+        let discarded = (128 - product.leading_zeros()).saturating_sub(53);
+        let rounded = if discarded == 0 {
+            product
+        } else {
+            let half = 1_u128 << (discarded - 1);
+            let odd = (product >> discarded) & 1;
+            (product + half - 1 + odd) >> discarded << discarded
+        };
+        usize::try_from(rounded >> 53)
+            .expect("draw fits the domain")
+            .min(length.saturating_sub(1))
+    }
+
+    fn bounded(&mut self, bound: u64) -> u64 {
+        if bound.is_power_of_two() {
+            return (self.next(31) * bound) >> 31;
+        }
+        loop {
+            let bits = self.next(31);
+            let index = bits % bound;
+            if bits - index + bound <= 1 << 31 {
+                return index;
+            }
+        }
+    }
+}
+
+mod subset_indices;
+use subset_indices::SubsetIndices;
+
 fn indexed(set: &Value) -> bool {
     matches!(set, Value::Interval(_))
         || matches!(set, Value::Lazy(lazy) if matches!(lazy.as_ref(),LazySet::PowerSet(_)))
@@ -60,7 +118,7 @@ pub(crate) fn random_element(set: &Value, surroundings: &mut dyn Surroundings) -
             "Index 0 out of bounds for length 0".to_owned(),
         ));
     }
-    Ok(domain.at(surroundings.random_index(domain.len())))
+    Ok(domain.at(surroundings.element_index(domain.len())))
 }
 
 fn draw_fields(
@@ -102,6 +160,22 @@ pub(crate) fn random_subset(
     let Ok(requested) = usize::try_from(*count) else {
         return Err(EvaluationError::assertion(count.to_string()));
     };
+    if let Some(generator) = surroundings.element_random()
+        && matches!(set_value, Value::Interval(_) | Value::Set(_))
+    {
+        let domain = sampling_domain(set_value)?;
+        if let Ok(size) = i32::try_from(domain.len())
+            && size > 0
+        {
+            let mut indices = SubsetIndices::new(generator, size.unsigned_abs().into());
+            let mut selected = Vec::new();
+            for _ in 0..requested.min(domain.len()) {
+                surroundings.reserve_draw(&mut selected)?;
+                selected.push(domain.at(indices.draw()));
+            }
+            return Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?));
+        }
+    }
     if requested == 0 {
         return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
     }

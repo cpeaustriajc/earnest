@@ -234,13 +234,14 @@ pub fn check_with_successor_policy(
     limits: Limits,
     policy: super::SuccessorPolicy,
 ) -> Result<Report, EvaluationFailure> {
-    check_with_polynomial(
+    check_with_options(
         specification,
         configuration,
         invariant_policy,
         limits,
         policy,
         crate::FingerprintPolynomial::default(),
+        None,
     )
 }
 
@@ -249,17 +250,21 @@ pub fn check_with_successor_policy(
 /// # Errors
 ///
 /// Returns the same diagnostics as [`check_with_progress`].
-pub fn check_with_polynomial(
+pub fn check_with_options(
     specification: &Specification,
     configuration: &Config,
     invariant_policy: InvariantPolicy<'_>,
     limits: Limits,
     policy: super::SuccessorPolicy,
     polynomial: crate::FingerprintPolynomial,
+    seed: Option<u64>,
 ) -> Result<Report, EvaluationFailure> {
     let started = Instant::now();
     let mut evaluator =
         SpecificationEvaluator::with_polynomial(specification, configuration, polynomial)?;
+    if let Some(seed) = seed {
+        evaluator.runtime.seed(seed);
+    }
     evaluator.runtime.deadline = limits
         .time_limit
         .and_then(|limit| started.checked_add(limit));
@@ -272,18 +277,7 @@ pub fn check_with_polynomial(
             "The view function {view} cannot be a constant."
         )));
     }
-    if evaluator.program.definitions.iter().any(|definition| {
-        matches!(
-            definition.body,
-            super::DefinitionBody::BuiltIn(
-                crate::built_in::BuiltIn::TlcGet | crate::built_in::BuiltIn::TlcGetOrDefault
-            )
-        )
-    }) && let Some(value) =
-        metadata::specification(&mut evaluator.table, specification, configuration)?
-    {
-        evaluator.runtime.set_statistic("spec", value);
-    }
+    metadata::initialize(&mut evaluator, specification, configuration)?;
     let mut normalized = configuration.clone();
     theorems::prepare(&mut evaluator, configuration)?;
     let properties = validation::predicates(&mut evaluator, specification, &mut normalized)
@@ -527,6 +521,25 @@ impl Search<'_> {
         level: usize,
     ) -> Result<(), EvaluationFailure> {
         self.evaluator.runtime.level = level;
+        if matches!(self.limits.strategy, Strategy::BreadthFirst)
+            && self.evaluator.runtime.elements.is_some()
+        {
+            let state = self
+                .projections
+                .get(current)
+                .unwrap_or(&self.states[current]);
+            let runtime = &mut self.evaluator.runtime;
+            let word = state
+                .values()
+                .iter()
+                .try_fold(runtime.polynomial.start(), |previous, value| {
+                    runtime.extend_fingerprint(previous, value)
+                })
+                .map_err(|error| invalid(&error))?;
+            if let Some(generator) = &mut runtime.elements {
+                generator.begin_state(word.raw());
+            }
+        }
         let before = self.report.generated;
         self.generate(generator, Some(current), level + 1)?;
         if self.report.generated == before

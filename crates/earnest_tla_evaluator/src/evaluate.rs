@@ -421,6 +421,7 @@ pub(crate) struct RuntimeState {
     pub(crate) timed_out: bool,
     pub(crate) configuration: Option<(crate::Strategy, bool)>,
     random_state: u64,
+    pub(crate) elements: Option<crate::randomization::ElementRandom>,
 }
 
 impl RuntimeState {
@@ -440,6 +441,7 @@ impl RuntimeState {
             timed_out: false,
             configuration: None,
             random_state: Self::DEFAULT_SEED,
+            elements: None,
         }
     }
 
@@ -458,7 +460,14 @@ impl RuntimeState {
                 ("worker", Value::Integer(1)),
                 (
                     "seed",
-                    string(&Self::DEFAULT_SEED.cast_signed().to_string()),
+                    string(
+                        &self
+                            .elements
+                            .as_ref()
+                            .map_or(Self::DEFAULT_SEED, |generator| generator.seed)
+                            .cast_signed()
+                            .to_string(),
+                    ),
                 ),
                 (
                     "fingerprint",
@@ -515,6 +524,7 @@ impl RuntimeState {
 
     pub(crate) fn seed(&mut self, seed: u64) {
         self.random_state = seed;
+        self.elements = Some(crate::randomization::ElementRandom::new(seed));
     }
 
     pub(crate) fn set_statistic(&mut self, name: &str, value: Value) {
@@ -656,6 +666,18 @@ impl Surroundings for Evaluator<'_, '_> {
     fn reserve_draw(&mut self, values: &mut Vec<Value>) -> Result<(), EvaluationError> {
         self.check_deadline()?;
         self.runtime.memory.grow(values)
+    }
+
+    fn element_random(&mut self) -> Option<&mut crate::randomization::ElementRandom> {
+        self.runtime.elements.as_mut()
+    }
+
+    fn element_index(&mut self, bound: usize) -> usize {
+        if let Some(generator) = &mut self.runtime.elements {
+            generator.index(bound)
+        } else {
+            self.runtime.random_index(bound)
+        }
     }
 
     fn random_index(&mut self, bound: usize) -> usize {
