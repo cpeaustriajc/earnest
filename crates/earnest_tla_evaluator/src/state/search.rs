@@ -248,19 +248,7 @@ pub fn check_with_successor_policy(
     validation?;
     let boxed_predicates = extract_invariants(&evaluator.program, specification, &mut normalized);
     let configuration = &normalized;
-    if !evaluator.has_next()
-        && (!configuration.invariants.is_empty()
-            || !boxed_predicates.is_empty()
-            || configuration
-                .properties
-                .iter()
-                .any(|name| specification.operator_level(name) == Some(3)))
-    {
-        return Err(EvaluationFailure::Configuration(
-            "The configuration file did not specify the next-state relation.".to_owned(),
-        ));
-    }
-    validate_strategy(specification, configuration, limits.strategy)?;
+    validate_strategy(configuration, limits.strategy)?;
     let full_graph = !configuration.properties.is_empty()
         && (configuration.symmetry.is_some() || configuration.view.is_some());
     let mut search = Search {
@@ -324,11 +312,7 @@ pub fn check_with_successor_policy(
     Ok(search.report)
 }
 
-fn validate_strategy(
-    specification: &Specification,
-    configuration: &Config,
-    strategy: Strategy,
-) -> Result<(), EvaluationFailure> {
+fn validate_strategy(configuration: &Config, strategy: Strategy) -> Result<(), EvaluationFailure> {
     if !matches!(strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
         return Err(unsupported(
             "Temporal properties require breadth-first exploration",
@@ -338,13 +322,6 @@ fn validate_strategy(
         return Err(unsupported(
             "Unsupported configuration directive (_PERIODIC or _RL_REWARD)",
         ));
-    }
-    for name in &configuration.properties {
-        if specification.operator_level(name) == Some(2) {
-            return Err(EvaluationFailure::Configuration(format!(
-                "The formula {name} is an action-level formula. Use a temporal formula such as [][A]_vars."
-            )));
-        }
     }
     if !matches!(strategy, Strategy::BreadthFirst)
         && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty())

@@ -1105,6 +1105,7 @@ Empty == FALSE /\ x = 0
 Valid == Empty /\ [][Next]_x
 Inv == x = 0
 Number == 42
+Action == x' = 1
 Invalid == Init /\ Number /\ [][Next]_x
 ====";
     assert_eq!(run(model, "SPECIFICATION Valid", LIMITS).failure, None);
@@ -1114,6 +1115,7 @@ Invalid == Init /\ Number /\ [][Next]_x
     let specification = read(model, &|_| None).expect("valid module");
     for configuration in [
         "INIT Init INVARIANT Inv",
+        "INIT Init NEXT Next CONSTANT Inv <- Action PROPERTY Inv",
         "SPECIFICATION Invalid",
         "INIT No NEXT Next",
         "INIT Init NEXT No",

@@ -31,6 +31,11 @@ pub(super) fn predicates(
                 )));
             }
             let level = specification.operator_level(&definition.name);
+            if kind == "property" && level == Some(2) {
+                return Err(EvaluationFailure::Configuration(format!(
+                    "The formula {name} is an action-level formula. Use a temporal formula such as [][A]_vars."
+                )));
+            }
             if kind == "invariant" && matches!(level, Some(2..)) {
                 return Err(EvaluationFailure::InvalidInvariant(format!(
                     "The invariant {name} is not a state predicate (one with no primes or temporal operators)."
@@ -45,6 +50,14 @@ pub(super) fn predicates(
                     )));
                 }
             } else {
+                if !evaluator.has_next()
+                    && (kind == "invariant" || (kind == "property" && level == Some(3)))
+                {
+                    return Err(EvaluationFailure::Configuration(
+                        "The configuration file did not specify the next-state relation."
+                            .to_owned(),
+                    ));
+                }
                 active.push(name);
             }
         }
