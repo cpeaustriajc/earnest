@@ -3159,6 +3159,19 @@ fn run_initial_leaf<'program>(
         | NodeKind::Except { .. } => {
             Err(evaluator.located(RelationKind::Initial.not_boolean_message(), node))
         }
+        NodeKind::Apply {
+            function,
+            arguments,
+        } => {
+            let states = States::partial_current(state.partial);
+            if let Some((body, scope)) =
+                evaluator.relation_application(function, arguments, environment, states)?
+            {
+                run_initial(evaluator, body, scope, rest, state)
+            } else {
+                evaluate_initial_boolean(evaluator, node, environment, rest, state)
+            }
+        }
         _ => evaluate_initial_boolean(evaluator, node, environment, rest, state),
     }
 }
@@ -4728,6 +4741,19 @@ fn run_action_leaf<'program>(
         | NodeKind::Product(_)
         | NodeKind::Except { .. } => {
             Err(evaluator.located(RelationKind::Next.not_boolean_message(), node))
+        }
+        NodeKind::Apply {
+            function,
+            arguments,
+        } => {
+            let states = States::transition(state.current, state.next, state.scope);
+            if let Some((body, scope)) =
+                evaluator.relation_application(function, arguments, environment, states)?
+            {
+                run_action(evaluator, body, scope, rest, state)
+            } else {
+                evaluate_action_boolean(evaluator, node, environment, rest, state)
+            }
         }
         _ => evaluate_action_boolean(evaluator, node, environment, rest, state),
     }

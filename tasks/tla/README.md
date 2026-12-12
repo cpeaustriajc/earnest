@@ -268,6 +268,16 @@ invariant and the only transition preserves it. Earnest generates two states
 and visits one. SANY accepts the modules, then TLC 1.8.0 exits 255 with a
 `NullPointerException`. This case is outside the Java match count.
 
+### Index an initial predicate
+
+[IndexedAction](divergences/IndexedAction.tla) defines `Start[i \in 0..1] == x = i`.
+Function application gives `Start[0] = (x = 0)`. The initial state is therefore
+`x = 0`, and selecting `Step[1]` produces `x = 1`, violating the invariant.
+Earnest prints this two-state trace. Java TLC reports an undefined `x` while
+evaluating the initial predicate and exits 75. In the
+[IndexedNext](regressions/IndexedNext.tla) control, replacing `Start[0]`
+with its body makes both engines produce the same counterexample.
+
 ### Check fingerprint collisions independently
 
 ```sh

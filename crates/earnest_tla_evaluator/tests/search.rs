@@ -1366,3 +1366,18 @@ Inv == \A F \in {LET Bad == 1 \div 0
     assert!(report.failure.is_none());
     assert_eq!(report.distinct, 2);
 }
+
+#[test]
+fn indexed_initial_and_next_relations_bind_their_selected_arguments() {
+    let module = include_str!("../../../tasks/tla/divergences/IndexedAction.tla");
+    let configuration = include_str!("../../../tasks/tla/divergences/IndexedAction.cfg");
+    let report = run(module, configuration, LIMITS);
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+    assert_eq!((report.generated, report.distinct), (3, 2));
+    let other = run(
+        &module.replace("Start[0]", "Start[1]"),
+        configuration,
+        LIMITS,
+    );
+    assert_eq!(other.trace, ["x = 1"]);
+}

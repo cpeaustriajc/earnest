@@ -2995,6 +2995,54 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         self.apply_value(&function_value, values, argument, node)
     }
 
+    pub(crate) fn relation_application(
+        &mut self,
+        function: &'program Node,
+        arguments: &'program [Node],
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Result<Option<(&'program Node, Environment<'program>)>, EvaluationError> {
+        let (bounds, body, scope) = match &function.kind {
+            NodeKind::Function { bounds, body } => (bounds, body.as_ref(), environment.clone()),
+            NodeKind::DefinedFunction(index)
+            | NodeKind::Instance {
+                target: InstanceTarget::DefinedFunction(index),
+                ..
+            } => {
+                let (resolved, resolution) = self.program.resolve_definition_index(*index);
+                let definition = &self.program.definitions[resolved];
+                let DefinitionBody::Function {
+                    kind: FunctionKind::Plain,
+                    bounds,
+                    body,
+                } = &definition.body
+                else {
+                    return Ok(None);
+                };
+                let scope = match (&function.kind, resolution) {
+                    (_, OverrideStatus::Overridden) => Environment::empty(),
+                    (NodeKind::Instance { steps, .. }, _) => {
+                        Self::enter_instance_steps(self.program, steps, environment)?
+                    }
+                    _ => Environment::with_substitutions(environment.substitutions.clone()),
+                };
+                if definition.constant && scope.substitutions.is_none() {
+                    return Ok(None);
+                }
+                (bounds, body, scope)
+            }
+            _ => return Ok(None),
+        };
+        let values = self.evaluate_all(arguments, environment, states)?;
+        let argument = if let [single] = values.as_slice() {
+            single.clone()
+        } else {
+            Value::Tuple(values.into())
+        };
+        let bound = self.bind_function_argument(bounds, body, &scope, &argument, states)?;
+        Ok(Some((body, bound)))
+    }
+
     fn apply_direct(
         &mut self,
         function: &'program Node,
