@@ -112,7 +112,15 @@ impl Output {
         } else if let Some(reason) = &report.failure {
             let (code, exit, message) = match &report.violation {
                 Some(Violation::Assumption) => {
-                    self.message(2104, 1, reason);
+                    self.message(
+                        if report.evaluation_error.is_some() {
+                            2105
+                        } else {
+                            2104
+                        },
+                        1,
+                        reason,
+                    );
                     return 10;
                 }
                 Some(Violation::InvariantError) => (2111, 76, reason.clone()),

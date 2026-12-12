@@ -494,3 +494,24 @@ fn iterative_deepening_counts_the_initial_state_as_level_one() {
         .success()
         .stdout(contains("Model checking completed"));
 }
+
+#[test]
+fn distinguishes_false_assumptions_from_evaluation_failures() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("AssumptionError.tla");
+    fs::write(module.with_extension("cfg"), "").expect("write configuration");
+    let source = include_str!("../../../tasks/tla/regressions/AssumptionError.tla");
+    for (expression, code, detail) in [
+        (r"1 \div 0 = 0", 2105, r"The second argument of \div is 0"),
+        ("FALSE", 2104, "is false."),
+    ] {
+        fs::write(&module, source.replace(r"1 \div 0 = 0", expression)).expect("write module");
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .arg("-tool")
+            .arg(&module)
+            .assert()
+            .code(10)
+            .stdout(contains(format!("STARTMSG {code}:1")))
+            .stdout(contains(detail));
+    }
+}

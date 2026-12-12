@@ -74,7 +74,7 @@ def outcome(process):
         "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (The first argument of Assert evaluated to FALSE|The configuration file substitutes constant \w+ with non-constant \w+|Property \w+ is violated by the initial state|Action property \w+|Evaluating (?:action property|invariant) [\w!]+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The (?:invariant|property) [\w!]+ is a theorem that TLC cannot check|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "errors": r"^Error: (The first argument of Assert evaluated to FALSE|The configuration file substitutes constant \w+ with non-constant \w+|Property \w+ is violated by the initial state|Action property \w+|Evaluating (?:action property|invariant) [\w!]+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Evaluating assumption line [^\n]+ failed\.|Assumption|The formula|The (?:invariant|property) [\w!]+ is a theorem that TLC cannot check|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
         "recursion": r"^Error: (This was a Java StackOverflowError[^\n]*|Recursive temporal guard[^\n]*|Recursive or deeply nested temporal formula)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
@@ -87,6 +87,8 @@ def outcome(process):
         )))
     if any(error.startswith("Evaluating invariant ") for error in result["errors"]):
         result["cause"] = re.findall(r"^Error: Evaluating invariant [\w!]+ failed\.\n([^\n]+)", output, re.MULTILINE)
+    if any(error.startswith("Evaluating assumption ") for error in result["errors"]):
+        result["cause"] = re.findall(r"^Error: Evaluating assumption [^\n]+ failed\.\n([^\n]+)", output, re.MULTILINE)
     if process.returncode == 14:
         result["assertion"] = re.findall(r"^Error: The first argument of Assert evaluated to FALSE; the second argument was:\n([^\n]+)", output, re.MULTILINE)
     if process.returncode in (11, 12, 14, 75) or any(error.startswith(("Invariant ", "Property ", "Action property ", "Evaluating invariant ")) for error in result["errors"]):

@@ -403,17 +403,24 @@ impl Search<'_> {
             &mut engine.runtime,
         );
         for assumption in &engine.program.assumptions {
-            if !evaluator
-                .assumption(&assumption.body)
-                .map_err(|error| failure_from_evaluation_error(&error))?
-            {
-                self.report.violation = Some(Violation::Assumption);
-                self.report.failure = Some(format!(
-                    "Assumption {} is false.",
-                    evaluator.location_span(&assumption.body, assumption.end)
-                ));
-                return Ok(());
+            let result = evaluator.assumption(&assumption.body);
+            if matches!(result, Ok(true)) {
+                continue;
             }
+            let location = evaluator.location_span(&assumption.body, assumption.end);
+            self.report.failure = Some(match result {
+                Ok(_) => format!("Assumption {location} is false."),
+                Err(error) => {
+                    let failure = failure_from_evaluation_error(&error);
+                    if matches!(failure, EvaluationFailure::Unsupported(_)) {
+                        return Err(failure);
+                    }
+                    self.report.evaluation_error = Some(failure);
+                    format!("Evaluating assumption {location} failed.\n{error}")
+                }
+            });
+            self.report.violation = Some(Violation::Assumption);
+            return Ok(());
         }
         if self.expired() || self.evaluator.runtime.exit_requested {
             return Ok(());
