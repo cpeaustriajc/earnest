@@ -184,7 +184,7 @@ impl Graph {
             if members.len() == 1 && !self.vertices[root].outgoing.contains(&root) {
                 continue;
             }
-            let mut witnesses = Vec::new();
+            let mut witnesses = vec![root];
             for obligation in self.required(root) {
                 if matches!(formulas[*obligation], Formula::Eventually(_)) {
                     let Some(&witness) = members

@@ -840,3 +840,24 @@ Next == x' = 0 /\ (TRUE \/ TRUE)
     .expect("enumerate both branches");
     assert_eq!(enumerated.generated, 3);
 }
+
+#[test]
+fn fair_counterexamples_keep_the_recurring_violation_on_the_loop() {
+    let source = r"---- MODULE Triple ----
+VARIABLE x
+Next == x' \in IF x = 0 THEN {1} ELSE IF x = 1 THEN {2} ELSE {0, 1}
+Progress == Next /\ x' = 2
+Base == x = 0 /\ [][Next]_x
+Weak == Base /\ WF_x(Progress)
+Strong == Base /\ SF_x(Progress)
+Stable == <>[](x \in {1, 2})
+====";
+    for specification in ["Weak", "Strong"] {
+        let configuration = format!("SPECIFICATION {specification} PROPERTY Stable");
+        let report = run(source, &configuration, LIMITS);
+        let start = report.loop_start.expect("a liveness counterexample");
+        let cycle = &report.trace[start..];
+        assert!(cycle.iter().any(|state| state == "x = 0"), "{cycle:?}");
+        assert!(cycle.iter().any(|state| state == "x = 2"), "{cycle:?}");
+    }
+}

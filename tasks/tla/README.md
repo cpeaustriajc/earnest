@@ -174,6 +174,28 @@ fairness, weak fairness and strong fairness on Next. It uses an independent calc
 Without fairness a behavior can stutter forever. With either fairness condition, a state
 with an outgoing edge to the other state must eventually take that edge if it stays enabled.
 
+### Check three-state stability and counterexamples
+
+```sh
+python3 -I tasks/tla/three_state.py --binary target/release/tlc
+```
+
+The test checks all 512 directed graphs on three labeled states, starting at
+state 0. It combines each graph with eight goal sets and three specifications
+without fairness, with weak fairness or with strong fairness for steps into 2.
+It checks whether every behavior eventually stays in the goal set. Each
+specification allows stuttering and disables deadlock checks.
+
+A violation requires a reachable, strongly connected set of recurring states
+containing a state outside the goal. Any such set can be visited repeatedly by
+a closed walk, with stuttering allowed for a singleton. If a non-stuttering
+progress edge lies inside the set, the walk can include it. Otherwise weak
+fairness requires a disabled state in the set and strong fairness requires
+every state in the set to disable progress. The script enumerates those sets
+directly. For each native violation it also checks the initial value, every
+transition, the loop target, fairness on the actual loop and the recurring
+value outside the goal.
+
 ### Reproduce TLC compatibility cases
 
 ```sh
