@@ -1563,7 +1563,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     ) -> Evaluated {
         let level = (node.module == 0 && environment.substitutions.is_none())
             .then(|| self.program.argument_levels.get(&node.place).copied())
-            .flatten();
+            .flatten()
+            .filter(|_| {
+                self.program.definition_overrides.is_empty()
+                    || (environment.locals.is_none() && self.program.is_constant(node))
+            });
         let key = match (level, closure) {
             (Some(0), None) if environment.locals.is_none() => Some(Value::Boolean(false)),
             (Some(0), Some(argument)) => {
