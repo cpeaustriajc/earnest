@@ -140,6 +140,7 @@ pub(crate) struct Lazy<'program> {
 
 /// A LAMBDA, or an operator a LET defines, with the names bound where it was written.
 pub(crate) struct Closure<'program> {
+    constant: Option<Rc<OnceCell<Value>>>,
     pub(crate) body: &'program Node,
     pub(crate) environment: Environment<'program>,
 }
@@ -1074,7 +1075,16 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         match binding {
             Binding::Value(value) => Ok(value.clone()),
             Binding::Lazy(lazy) => self.force(lazy, states),
-            Binding::Operator(closure) => self.evaluate(closure.body, &closure.environment, states),
+            Binding::Operator(closure) => {
+                if let Some(value) = closure.constant.as_ref().and_then(|cache| cache.get()) {
+                    return Ok(value.clone());
+                }
+                let value = self.evaluate(closure.body, &closure.environment, states)?;
+                if let Some(cache) = &closure.constant {
+                    let _ = cache.set(value.clone());
+                }
+                Ok(value)
+            }
             Binding::Definition {
                 index,
                 substitutions,
@@ -2230,6 +2240,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 frame(caller, *depth)?.binding.clone()
             }
             OperatorReference::Lambda(body) => Binding::Operator(Rc::new(Closure {
+                constant: None,
                 body,
                 environment: caller.clone(),
             })),
@@ -2485,10 +2496,19 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         definitions: &'program [crate::program::LetDefinition],
         environment: &Environment<'program>,
     ) -> Environment<'program> {
+        Self::let_with_constants(definitions, environment, &mut std::iter::empty())
+    }
+
+    pub(crate) fn let_with_constants(
+        definitions: &'program [crate::program::LetDefinition],
+        environment: &Environment<'program>,
+        constants: &mut impl Iterator<Item = Rc<OnceCell<Value>>>,
+    ) -> Environment<'program> {
         let mut inner = environment.clone();
         for definition in definitions {
             let binding = match &definition.body {
                 LetBody::Expression(expression) => Binding::Operator(Rc::new(Closure {
+                    constant: constants.next(),
                     body: expression,
                     environment: inner.clone(),
                 })),

@@ -1346,3 +1346,19 @@ fn universal_properties_observe_the_captured_infinite_function_and_filter() {
         assert_eq!(report.trace, ["x = 0", "x = 1"]);
     }
 }
+
+#[test]
+fn deferred_property_bindings_leave_unused_let_definitions_unevaluated() {
+    let module = r"---- MODULE LazyScope ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = 1
+Inv == \A F \in {LET Bad == 1 \div 0
+                       Good(n) == n + 1
+                   IN [n \in Nat |-> Good(n)]} : [](F[x] = x + 1)
+====";
+    let report = run(module, "INIT Init NEXT Next PROPERTY Inv", LIMITS);
+    assert!(report.failure.is_none());
+    assert_eq!(report.distinct, 2);
+}

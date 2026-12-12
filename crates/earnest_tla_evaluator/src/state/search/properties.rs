@@ -7,6 +7,7 @@ use crate::program::{BoundNode, Callee, InstanceTarget, Junction, Node, NodeKind
 use crate::state::{EXPANSION_LIMIT, contains_temporal_split, resolve_configuration_definition};
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::Value;
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -27,7 +28,7 @@ pub(super) struct Property {
 #[derive(Clone)]
 enum Step {
     Choice(Rc<[Slot]>, Rc<[Value]>),
-    Singleton(Option<Rc<Choice>>),
+    Singleton(Rc<Singleton>),
     Expand,
     Conjunct(usize),
     Unbox,
@@ -97,9 +98,13 @@ impl Property {
                     node = if *index == 0 { left } else { right }
                 }
                 (Step::Conjunct(index), NodeKind::ConjunctionList(items)) => node = &items[*index],
-                (Step::Singleton(choice), NodeKind::Quantified { bounds, body, .. }) => {
-                    let (value, scope) =
-                        singleton(&bounds[0].set, &environment, choice.as_deref())?;
+                (Step::Singleton(single), NodeKind::Quantified { bounds, body, .. }) => {
+                    let (value, scope) = singleton(
+                        &bounds[0].set,
+                        &environment,
+                        single.choice.as_ref(),
+                        &mut single.constants.iter().cloned(),
+                    )?;
                     environment = bind(
                         &environment,
                         Binding::Lazy(Rc::new(Lazy {
@@ -141,6 +146,11 @@ impl Property {
     }
 }
 
+struct Singleton {
+    choice: Option<Choice>,
+    constants: Vec<Rc<OnceCell<Value>>>,
+}
+
 struct Choice {
     slots: Vec<Slot>,
     values: Vec<Value>,
@@ -150,6 +160,7 @@ fn singleton<'program>(
     set: &'program Node,
     environment: &Environment<'program>,
     choice: Option<&Choice>,
+    constants: &mut impl Iterator<Item = Rc<OnceCell<Value>>>,
 ) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
     let (mut node, mut scope) = match (&set.kind, choice) {
         (NodeKind::SetOf(items), None) => (&items[0], environment.clone()),
@@ -161,7 +172,7 @@ fn singleton<'program>(
         _ => unreachable!("singleton follows a constant set expression"),
     };
     while let NodeKind::Let { definitions, body } = &node.kind {
-        scope = Evaluator::let_environment(definitions, &scope);
+        scope = Evaluator::let_with_constants(definitions, &scope, constants);
         node = body;
     }
     Ok((node, scope))
@@ -198,11 +209,21 @@ fn deferred_singleton<'program>(
                 }
                 values
             };
-            Some(Rc::new(Choice { slots, values }))
+            Some(Choice { slots, values })
         }
         _ => return Ok(None),
     };
-    let (node, scope) = singleton(&bound.set, environment, choice.as_deref())?;
+    let mut constants = Vec::new();
+    let (node, scope) = singleton(
+        &bound.set,
+        environment,
+        choice.as_ref(),
+        &mut std::iter::repeat_with(|| {
+            let cell = Rc::new(OnceCell::new());
+            constants.push(Rc::clone(&cell));
+            cell
+        }),
+    )?;
     let domain = match &node.kind {
         NodeKind::Function { bounds, .. } if bounds.len() == 1 => &bounds[0].set,
         NodeKind::Filter { bound, .. } => &bound.set,
@@ -211,10 +232,8 @@ fn deferred_singleton<'program>(
     let value = evaluator
         .evaluate(domain, &scope, States::empty())
         .map_err(failure)?;
-    Ok(
-        matches!(value, Value::Infinite(_) | Value::Sequences(_))
-            .then_some(Step::Singleton(choice)),
-    )
+    Ok(matches!(value, Value::Infinite(_) | Value::Sequences(_))
+        .then(|| Step::Singleton(Rc::new(Singleton { choice, constants }))))
 }
 
 fn expand_universal<'program>(
