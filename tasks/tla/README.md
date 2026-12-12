@@ -375,6 +375,17 @@ TLC’s FP64 values and compares state values whenever fingerprints match.
 With `VIEW` or `SYMMETRY`, the comparison uses the projected or canonical values
 for the reduced count. Liveness exploration still distinguishes concrete states.
 
+### Exercise universal action generation
+
+UniversalActions checks bindings inside initial and next-state universal
+quantifiers. Java and Earnest generate three states and visit two.
+The native checker walks the choices in order and stores pending alternatives
+on an explicit stack. A guard without alternatives needs only its current
+position. Tuple domains are checked for binding errors before evaluation.
+Nested searches that introduce new assignments can still hit the expansion
+limit. A universal quantifier with many successful disjunctions can produce
+exponentially many successors, including duplicates.
+
 ### Schedule configuration checks
 
 The checker validates the operators named by `_PERIODIC` and `_RL_REWARD`.

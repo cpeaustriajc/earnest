@@ -1,8 +1,11 @@
 pub(crate) mod search;
 mod simulation;
+mod universal;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
+use universal::Choices;
+pub(crate) use universal::Pending;
 
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::{Fingerprint, InternTable, Value, ValueError};
@@ -2177,6 +2180,7 @@ impl Drop for ActionEntry<'_> {
 }
 
 enum ActionItem<'program> {
+    Choices(Box<Choices<'program>>),
     Predicate {
         node: &'program Node,
         environment: Environment<'program>,
@@ -2976,6 +2980,28 @@ fn evaluate_predicate<'program>(
     }
 }
 
+fn emit_initial(
+    evaluator: &mut Evaluator<'_, '_>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let values = state
+        .partial
+        .iter()
+        .map(|slot| {
+            slot.clone().ok_or_else(|| {
+                EvaluationError::evaluation("current state is not a legal state".to_owned())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    state.output.emit(
+        evaluator,
+        State {
+            values: values.into_boxed_slice(),
+            incoming: None,
+        },
+    )
+}
+
 fn step_initial<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     items: ActionList<'program>,
@@ -2983,28 +3009,16 @@ fn step_initial<'program>(
 ) -> Result<(), EvaluationError> {
     evaluator.check_deadline()?;
     let Some(entry) = items else {
-        let values = state
-            .partial
-            .iter()
-            .map(|slot| {
-                slot.clone().ok_or_else(|| {
-                    EvaluationError::evaluation("current state is not a legal state".to_owned())
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        return state.output.emit(
-            evaluator,
-            State {
-                values: values.into_boxed_slice(),
-                incoming: None,
-            },
-        );
+        return emit_initial(evaluator, state);
     };
     if state.partial.iter().all(Option::is_some) {
         let mut cursor = Some(entry.as_ref());
         while let Some(current_entry) = cursor {
             let states = States::partial_current(state.partial);
             let holds = match &current_entry.item {
+                ActionItem::Choices(choices) => {
+                    choices.test(evaluator, states, RelationKind::Initial)?
+                }
                 ActionItem::Predicate { node, environment } => {
                     evaluate_predicate(evaluator, node, environment, states, RelationKind::Initial)?
                 }
@@ -3032,24 +3046,19 @@ fn step_initial<'program>(
             }
             cursor = current_entry.rest.as_deref();
         }
-        let values = state
-            .partial
-            .iter()
-            .map(|slot| {
-                slot.clone().ok_or_else(|| {
-                    EvaluationError::evaluation("current state is not a legal state".to_owned())
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        return state.output.emit(
-            evaluator,
-            State {
-                values: values.into_boxed_slice(),
-                incoming: None,
-            },
-        );
+        return emit_initial(evaluator, state);
     }
     match &entry.item {
+        ActionItem::Choices(_) => universal::drive(
+            evaluator,
+            universal::unbound(state.partial),
+            entry,
+            |engine, items| {
+                step_initial(engine, items, state)?;
+                Ok(ActionControl::Continue)
+            },
+        )
+        .map(|_| ()),
         ActionItem::Predicate { node, environment } => run_initial(
             evaluator,
             node,
@@ -3116,10 +3125,34 @@ fn run_initial<'program>(
             run_initial(evaluator, first, environment, extended, state)
         }
         NodeKind::Or(left, right) => {
+            if universal::active(evaluator, state.partial) {
+                universal::defer(
+                    evaluator,
+                    ActionItem::Predicate {
+                        node: right,
+                        environment: environment.clone(),
+                    },
+                    &rest,
+                )?;
+                return run_initial(evaluator, left, environment, rest, state);
+            }
             run_initial(evaluator, left, environment.clone(), rest.clone(), state)?;
             run_initial(evaluator, right, environment, rest, state)
         }
         NodeKind::DisjunctionList(items) => {
+            if universal::active(evaluator, state.partial) {
+                for item in items.iter().rev() {
+                    universal::defer(
+                        evaluator,
+                        ActionItem::Predicate {
+                            node: item,
+                            environment: environment.clone(),
+                        },
+                        &rest,
+                    )?;
+                }
+                return Ok(());
+            }
             for item in items {
                 run_initial(evaluator, item, environment.clone(), rest.clone(), state)?;
             }
@@ -3391,27 +3424,19 @@ fn run_initial_quantified<'program>(
 ) -> Result<(), EvaluationError> {
     let slots = evaluator.slots(bounds, environment, States::partial_current(state.partial))?;
     match junction {
-        Junction::Disjunction => {
+        Junction::Disjunction if !universal::active(evaluator, state.partial) => {
             for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 run_initial(evaluator, body, bound, rest.clone(), state)?;
             }
             Ok(())
         }
-        Junction::Conjunction => {
-            let mut list = rest;
-            for choice in Evaluator::reversed_choices(&slots) {
-                evaluator.check_deadline()?;
-                let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
-                push_item(
-                    &mut list,
-                    ActionItem::Predicate {
-                        node: body,
-                        environment: bound,
-                    },
-                );
+        _ => {
+            if junction == Junction::Disjunction && !Evaluator::has_choices(&slots) {
+                return Ok(());
             }
-            step_initial(evaluator, list, state)
+            let items = Choices::schedule(evaluator, junction, slots, body, environment, rest)?;
+            step_initial(evaluator, items, state)
         }
     }
 }
@@ -3935,7 +3960,9 @@ fn enabled_with_change<'program>(
         incoming: None,
         output: &mut unused_output,
     };
+    let pending = evaluator.pending.take();
     let control = run_action(evaluator, action, environment.clone(), rest, &mut state);
+    evaluator.pending = pending;
     Ok(control? == ActionControl::FoundWitness)
 }
 
@@ -3978,6 +4005,22 @@ fn step_action<'program>(
         };
     };
     match &entry.item {
+        ActionItem::Choices(choices)
+            if state.mode == ActionMode::Next(SuccessorPolicy::Evaluate)
+                && state.next.iter().all(Option::is_some) =>
+        {
+            let states = States::transition(state.current, state.next, state.scope);
+            if choices.test(evaluator, states, RelationKind::Next)? == ActionControl::Continue {
+                return Ok(ActionControl::Continue);
+            }
+            step_action(evaluator, entry.rest.clone(), state)
+        }
+        ActionItem::Choices(_) => universal::drive(
+            evaluator,
+            universal::unbound(state.next),
+            entry,
+            |engine, items| step_action(engine, items, state),
+        ),
         ActionItem::Predicate { node, environment }
             if state.mode == ActionMode::Next(SuccessorPolicy::Evaluate)
                 && state.next.iter().all(Option::is_some) =>
@@ -4602,6 +4645,79 @@ fn run_action<'program>(
     result
 }
 
+fn run_action_alternatives<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    match &node.kind {
+        NodeKind::Or(left, right) => {
+            if universal::active(evaluator, state.next) {
+                universal::defer(
+                    evaluator,
+                    ActionItem::Predicate {
+                        node: right,
+                        environment: environment.clone(),
+                    },
+                    &rest,
+                )?;
+                return run_action(evaluator, left, environment, rest, state);
+            }
+            if run_action(evaluator, left, environment.clone(), rest.clone(), state)?
+                == ActionControl::FoundWitness
+            {
+                return Ok(ActionControl::FoundWitness);
+            }
+            run_action(evaluator, right, environment, rest, state)
+        }
+        NodeKind::DisjunctionList(items) => {
+            if universal::active(evaluator, state.next) {
+                for item in items.iter().rev() {
+                    universal::defer(
+                        evaluator,
+                        ActionItem::Predicate {
+                            node: item,
+                            environment: environment.clone(),
+                        },
+                        &rest,
+                    )?;
+                }
+                return Ok(ActionControl::Continue);
+            }
+            for item in items {
+                if run_action(evaluator, item, environment.clone(), rest.clone(), state)?
+                    == ActionControl::FoundWitness
+                {
+                    return Ok(ActionControl::FoundWitness);
+                }
+            }
+            Ok(ActionControl::Continue)
+        }
+        NodeKind::Square { action, subscript } => {
+            if universal::active(evaluator, state.next) {
+                universal::defer(
+                    evaluator,
+                    ActionItem::Unchanged {
+                        node: subscript,
+                        environment: environment.clone(),
+                    },
+                    &rest,
+                )?;
+                return run_action(evaluator, action, environment, rest, state);
+            }
+            if run_action(evaluator, action, environment.clone(), rest.clone(), state)?
+                == ActionControl::FoundWitness
+            {
+                return Ok(ActionControl::FoundWitness);
+            }
+            process_unchanged(evaluator, subscript, &environment, rest, state, 0)
+        }
+        _ => unreachable!("action alternatives"),
+    }
+}
+
 fn run_action_inner<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
@@ -4637,23 +4753,8 @@ fn run_action_inner<'program>(
             }
             run_action(evaluator, first, environment, extended, state)
         }
-        NodeKind::Or(left, right) => {
-            if run_action(evaluator, left, environment.clone(), rest.clone(), state)?
-                == ActionControl::FoundWitness
-            {
-                return Ok(ActionControl::FoundWitness);
-            }
-            run_action(evaluator, right, environment, rest, state)
-        }
-        NodeKind::DisjunctionList(items) => {
-            for item in items {
-                if run_action(evaluator, item, environment.clone(), rest.clone(), state)?
-                    == ActionControl::FoundWitness
-                {
-                    return Ok(ActionControl::FoundWitness);
-                }
-            }
-            Ok(ActionControl::Continue)
+        NodeKind::Or(..) | NodeKind::DisjunctionList(_) | NodeKind::Square { .. } => {
+            run_action_alternatives(evaluator, node, environment, rest, state)
         }
         NodeKind::Implies(..) | NodeKind::If { .. } | NodeKind::Case { .. } => {
             run_action_conditional(evaluator, node, environment, rest, state)
@@ -4677,14 +4778,6 @@ fn run_action_inner<'program>(
         ),
         NodeKind::Unchanged(inner) => {
             process_unchanged(evaluator, inner, &environment, rest, state, 0)
-        }
-        NodeKind::Square { action, subscript } => {
-            if run_action(evaluator, action, environment.clone(), rest.clone(), state)?
-                == ActionControl::FoundWitness
-            {
-                return Ok(ActionControl::FoundWitness);
-            }
-            process_unchanged(evaluator, subscript, &environment, rest, state, 0)
         }
         NodeKind::Angle { action, subscript } => {
             let mut with_changed = rest;
@@ -4960,7 +5053,7 @@ fn run_action_quantified<'program>(
     let states = States::transition(state.current, state.next, state.scope);
     let slots = evaluator.slots(bounds, environment, states)?;
     match junction {
-        Junction::Disjunction => {
+        Junction::Disjunction if !universal::active(evaluator, state.next) => {
             for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 if run_action(evaluator, body, bound, rest.clone(), state)?
@@ -4971,20 +5064,12 @@ fn run_action_quantified<'program>(
             }
             Ok(ActionControl::Continue)
         }
-        Junction::Conjunction => {
-            let mut list = rest;
-            for choice in Evaluator::reversed_choices(&slots) {
-                evaluator.check_deadline()?;
-                let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
-                push_item(
-                    &mut list,
-                    ActionItem::Predicate {
-                        node: body,
-                        environment: bound,
-                    },
-                );
+        _ => {
+            if junction == Junction::Disjunction && !Evaluator::has_choices(&slots) {
+                return Ok(ActionControl::Continue);
             }
-            step_action(evaluator, list, state)
+            let items = Choices::schedule(evaluator, junction, slots, body, environment, rest)?;
+            step_action(evaluator, items, state)
         }
     }
 }

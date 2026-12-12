@@ -609,5 +609,5 @@ universal quantifier exposed a separate stack overflow.
   configuration directives and standard modules. Multi-worker search, checkpoint
   recovery and matching the Java simulation choice sequence remain open.
 - Bound memory during generation. Simulation checks successors as they arrive but retains
-  eligible candidates for a draw and still batches initial states. Universal actions build a list of predicates,
+  eligible candidates for a draw and still batches initial states. Pending alternatives can grow with a universal domain,
   and some lazy sets materialize. A time limit cannot interrupt every allocation.

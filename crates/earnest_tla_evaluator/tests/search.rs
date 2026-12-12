@@ -1989,3 +1989,123 @@ fn initial_errors_keep_the_counts_at_the_failing_stage() {
         );
     }
 }
+
+#[test]
+fn universal_actions_resume_each_binding_in_order() {
+    let report = run(
+        include_str!("../../../tasks/tla/regressions/UniversalActions.tla"),
+        include_str!("../../../tasks/tla/regressions/UniversalActions.cfg"),
+        LIMITS,
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (3, 2));
+}
+
+#[test]
+fn universal_predicates_stream_and_short_circuit_before_binding_a_variable() {
+    let report = run(
+        r"---- MODULE Stream ----
+EXTENDS Naturals
+VARIABLE x
+Init == (\A i \in 1..100000 : i > 0) /\ x = 0
+Next == (\A i \in 1..100000 : i = i) /\ (\A j \in 1..1000000000 : j = 0) /\ x' = x
+====",
+        "INIT Init NEXT Next CHECK_DEADLOCK FALSE",
+        LIMITS,
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (1, 1));
+}
+
+#[test]
+fn flat_and_nested_guards_resume_without_growing_the_stack() {
+    let report = run(
+        r"---- MODULE Guards ----
+EXTENDS Naturals
+VARIABLE x
+Init == /\ \A i \in 1..100 : LET P == i>0 IN P
+        /\ \A i,j \in 1..100 : IF i+j>0 THEN TRUE ELSE x=1
+        /\ x=0
+Next == /\ \A i \in 1..100 : i=0 \/ i>0
+        /\ \A i \in 1..100 : \A j \in 1..100 : i+j > 0
+        /\ \A i \in 1..100 : i>0 \/ i=0
+        /\ \A i \in 1..100 : \E j \in {0,1} : j=0
+        /\ \A i \in 1..100 : i=100 => x'=x
+====",
+        "INIT Init NEXT Next",
+        LIMITS,
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (2, 1));
+}
+
+#[test]
+fn universal_actions_keep_each_alternative_and_reject_invalid_tuple_domains() {
+    let specification = r"---- MODULE Choices ----
+EXTENDS Naturals
+VARIABLE x
+Init == x=0
+Next == (\A i \in 1..3 : i>0 \/ i<4) /\ x'=x
+Bad == (\A <<a,b>> \in {<<1,2>>, <<1,2,3>>} : FALSE) /\ x'=x
+====";
+    let report = run(specification, "INIT Init NEXT Next", LIMITS);
+    assert_eq!((report.generated, report.distinct), (9, 1));
+    let parsed = read(specification, &|_| None).unwrap();
+    let config = parse_config("INIT Init NEXT Bad CHECK_DEADLOCK FALSE").unwrap();
+    assert!(
+        check(&parsed, &config, LIMITS)
+            .unwrap_err()
+            .to_string()
+            .contains("tuple of 2 names")
+    );
+}
+
+#[test]
+fn universal_branch_order_and_enabled_searches_are_independent() {
+    let report = run(
+        r"---- MODULE BranchOrder ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x=0
+Guard == ENABLED ((\A k \in 1..2 : k>0) /\ x'=x)
+Next == (\A i \in 1..2 : \E j \in 1..2 : PrintT(<<i,j>>) /\ Guard) /\ x'=x
+====",
+        "INIT Init NEXT Next",
+        LIMITS,
+    );
+    assert_eq!((report.generated, report.distinct), (5, 1));
+    assert_eq!(
+        report.printed,
+        [
+            "<<1, 1>>", "<<2, 1>>", "<<2, 2>>", "<<1, 2>>", "<<2, 1>>", "<<2, 2>>"
+        ]
+    );
+}
+
+#[test]
+fn deferred_choices_keep_recursive_overrides_bounded_and_siblings_independent() {
+    let specification = read(
+        r"---- MODULE OverrideChoices ----
+EXTENDS Naturals
+VARIABLE x
+Init == x=0
+Step == x'=1
+ReStep == FALSE \/ Step
+Stay == x'=x
+Next == \A i \in 1..100 : Step
+====",
+        &|_| None,
+    )
+    .unwrap();
+    let limits = Limits {
+        time_limit: Some(Duration::from_secs(1)),
+        ..LIMITS
+    };
+    let configuration = parse_config("INIT Init NEXT Next CONSTANT Step <- ReStep").unwrap();
+    let failure = check(&specification, &configuration, limits).unwrap_err();
+    assert!(failure.to_string().contains("override"));
+    let configuration = parse_config("INIT Init NEXT Next CONSTANT Step <- Stay").unwrap();
+    let report = check(&specification, &configuration, limits).unwrap();
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (2, 1));
+}

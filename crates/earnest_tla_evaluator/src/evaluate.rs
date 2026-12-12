@@ -577,7 +577,9 @@ pub(crate) struct Evaluator<'program, 'cache> {
     materialize_guard: MaterializeGuard,
     active_constants: Vec<usize>,
     state_arguments: ArgumentCache,
-    override_depth: usize,
+    pub(crate) universal_depth: usize,
+    pub(crate) pending: Option<crate::state::Pending<'program>>,
+    pub(crate) override_depth: usize,
 }
 
 impl Surroundings for Evaluator<'_, '_> {
@@ -743,6 +745,8 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             materialize_guard: MaterializeGuard::Idle,
             active_constants: Vec::new(),
             state_arguments: HashMap::new(),
+            universal_depth: 0,
+            pending: None,
             override_depth: 0,
         }
     }
@@ -2708,13 +2712,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         match parts {
             None => bound = bind(&bound, Binding::Value(element.clone())),
             Some(count) => {
-                let parts = element.as_tuple().filter(|parts| parts.len() == count);
-                let Some(parts) = parts else {
-                    return Err(EvaluationError::evaluation(format!(
-                        "Attempted to bind the value\n{}\nto a tuple of {count} names.",
-                        shown(element)?
-                    )));
-                };
+                let parts = Self::tuple_parts(element, count)?;
                 for part in parts.iter() {
                     bound = bind(&bound, Binding::Value(part.clone()));
                 }
@@ -2750,32 +2748,66 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         values
     }
 
-    pub(crate) fn reversed_choices(slots: &[Slot]) -> impl Iterator<Item = Vec<Value>> {
-        Self::positions(slots).map(move |positions| {
-            slots
-                .iter()
-                .zip(positions)
-                .map(|(slot, index)| slot.elements.at(slot.elements.len() - 1 - index))
-                .collect()
+    fn positions(slots: &[Slot]) -> impl Iterator<Item = Vec<usize>> {
+        std::iter::successors(Self::first_position(slots), move |previous| {
+            Self::advance_position(slots, previous.clone())
         })
     }
 
-    fn positions(slots: &[Slot]) -> impl Iterator<Item = Vec<usize>> {
-        let first = slots
-            .iter()
-            .all(|slot| slot.elements.len() > 0)
-            .then(|| vec![0; slots.len()]);
-        std::iter::successors(first, move |previous| {
-            let mut positions = previous.clone();
-            for (position, slot) in positions.iter_mut().zip(slots).rev() {
-                *position += 1;
-                if *position < slot.elements.len() {
-                    return Some(positions);
+    fn tuple_parts(element: &Value, count: usize) -> Result<Rc<[Value]>, EvaluationError> {
+        if let Some(tuple) = element.as_tuple().filter(|tuple| tuple.len() == count) {
+            return Ok(tuple);
+        }
+        Err(EvaluationError::evaluation(format!(
+            "Attempted to bind the value\n{}\nto a tuple of {count} names.",
+            shown(element)?
+        )))
+    }
+
+    pub(crate) fn validate_patterns(&mut self, slots: &[Slot]) -> Result<(), EvaluationError> {
+        for slot in slots {
+            if let Some(count) = slot.parts {
+                for element in slot.elements.iter() {
+                    self.check_deadline()?;
+                    Self::tuple_parts(&element, count)?;
                 }
-                *position = 0;
             }
-            None
-        })
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_choices(slots: &[Slot]) -> bool {
+        slots.iter().all(|slot| slot.elements.len() > 0)
+    }
+
+    pub(crate) fn first_position(slots: &[Slot]) -> Option<Vec<usize>> {
+        Self::has_choices(slots).then(|| vec![0; slots.len()])
+    }
+
+    pub(crate) fn advance_position(
+        slots: &[Slot],
+        mut positions: Vec<usize>,
+    ) -> Option<Vec<usize>> {
+        for (position, slot) in positions.iter_mut().zip(slots).rev() {
+            *position += 1;
+            if *position < slot.elements.len() {
+                return Some(positions);
+            }
+            *position = 0;
+        }
+        None
+    }
+
+    pub(crate) fn bind_position(
+        slots: &[Slot],
+        positions: &[usize],
+        environment: &Environment<'program>,
+    ) -> Result<Environment<'program>, EvaluationError> {
+        let mut bound = environment.clone();
+        for (slot, &index) in slots.iter().zip(positions) {
+            bound = Self::bind_element(bound, slot.parts, &slot.elements.at(index))?;
+        }
+        Ok(bound)
     }
 
     fn quantified(

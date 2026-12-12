@@ -444,6 +444,7 @@ impl Search<'_> {
             self.report.violation = Some(Violation::Assumption);
             return Ok(());
         }
+        drop(evaluator);
         if self.interrupted()? || self.evaluator.runtime.exit_requested {
             return Ok(());
         }

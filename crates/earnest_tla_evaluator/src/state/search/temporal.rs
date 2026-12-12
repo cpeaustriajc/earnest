@@ -149,7 +149,9 @@ impl Search<'_> {
                 &mut runtime,
             );
             let result = graph.find(&mut probe);
-            if probe.observed_runtime
+            let observed_runtime = probe.observed_runtime;
+            drop(probe);
+            if observed_runtime
                 || table.len() != engine.table.len()
                 || !matches!(result, Ok(Some(_)))
             {
@@ -164,7 +166,9 @@ impl Search<'_> {
             &mut engine.definition_values,
             &mut engine.runtime,
         );
-        if let Some(Witness { name, path, start }) = graph.find(&mut evaluator)? {
+        let witness = graph.find(&mut evaluator)?;
+        drop(evaluator);
+        if let Some(Witness { name, path, start }) = witness {
             self.report.violation = Some(super::Violation::Temporal(name.to_owned()));
             self.report.failure = Some(format!("Property {name} is violated."));
             self.report.loop_start = start;
