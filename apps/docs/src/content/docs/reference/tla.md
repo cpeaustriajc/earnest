@@ -48,7 +48,11 @@ Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After exp
 
 By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant violations as it finds them and keeps exploring. A completed search can then exit 0 even if invariants failed. Deadlocks still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 indicates a temporal counterexample with a cycle.
 
-Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records have a name but lack source locations. In-memory exploration accepts `-metadir` without writing a checkpoint. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module.
+Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. For safety counterexamples, action records can include the source span, context and parameter bindings. Cycle edges can still have generic action records.
+
+With explicit `INIT` and `NEXT`, a postcondition can inspect `TLCGet("spec")` for simple root definitions. Coverage counters and some action shapes are unavailable. Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.
+
+In-memory exploration accepts `-metadir` without writing a checkpoint. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module.
 
 ## Export TLA+
 

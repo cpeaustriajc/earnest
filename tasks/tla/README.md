@@ -180,8 +180,9 @@ with an outgoing edge to the other state must eventually take that edge if it st
 python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --regressions
 ```
 
-The 22 cases cover invalid predicates, boxed state properties, views, conditional
-temporal formulas and single-trace simulations. Run
+The 25 cases cover invalid predicates, boxed state properties, views, conditional
+temporal formulas, single-trace simulations, action metadata, specification records
+and cache keys. Run
 `tlc -simulate num=1 -seed 1 -depth 3 tasks/tla/models/Count` to see the invariant
 fail at the constraint boundary. Depth 2 stops before the failure. With the invariant
 removed, the same simulation reports a deadlock because no successor satisfies the
@@ -222,13 +223,61 @@ TLC’s FP64 values and compares state values whenever fingerprints match.
 With `VIEW` or `SYMMETRY`, the comparison uses the projected or canonical values
 for the reduced count. Liveness exploration still distinguishes concrete states.
 
-### Additional upstream differences
+### Check the upstream configurations
 
-`TLCGetLevel` reaches the same deadlock, but the postcondition reads
-`TLCGet("spec")`, which Earnest does not implement. `ViewMap` expects source
-locations and parameter bindings in counterexample actions. `TLCGetNamedUndefined`
-exposes a difference in when constant substitutions are validated.
-Run these with `--module` and the upstream model directory to see the differences.
+Run on Linux with Java 21 and `prlimit`. The pinned JAR has SHA-256
+`f2f243b0a8207e164e7291ef14d0c1fae7be9c7ff00f3b613a72fc407ac4e22a`.
+
+```sh
+models=/path/to/tlaplus/tlatools/org.lamport.tlatools/test-model
+jar=/path/to/tla2tools.jar
+python3 -I tasks/tla/corpus.py --models "$models" --inventory > inventory.tsv
+python3 -I tasks/tla/corpus.py --models "$models" --jar "$jar" \
+  --binary target/release/tlc --timeout 12 --jobs 2 > results.tsv
+```
+
+The runner inventories every standalone `.cfg` under the supplied directory. It copies
+sibling modules and configurations into a fresh directory per engine. Each row records
+the chosen module, CLI flags, direct imports, Java test constructor hints, status and
+first diagnostic from each engine, and the fields that differ. Imports and constructor
+hints come from source scans. Check the upstream test before relying on inferred
+module names or flags. The run does not reproduce JUnit setup, generated dependencies,
+all flag combinations or configurations embedded in modules.
+
+The runner sets Java's heap to 512 MiB and limits compilation to tier 1. It caps native
+address space at 1 GiB and individual output files at 16 MiB. Both engines use one
+worker. A nonzero runner status means at least one comparison needs attention.
+Keep incomplete runs, unresolved modules and unclassified outcomes in the denominator.
+See [the progress record](PROGRESS.md) for snapshots and limitations.
+
+Repeat individual rows with one or more `--configuration` arguments, for example
+`--configuration ViewMap.cfg --configuration TLCGetLevel.cfg`. Inspect the
+postconditions as well as the exit codes. With coverage off, both engines report
+the deadlock and a false postcondition in `TLCGetLevel`.
+
+### Check symmetry and fairness independently
+
+```sh
+python3 -I tasks/tla/verify_symmetry.py --models "$models" --jar "$jar" \
+  --binary target/release/tlc
+```
+
+The runner checks the minimal [FairPair](divergences/FairPair.tla) model and four
+upstream cases with and without symmetry. It checks verdicts, distinct counts and
+empty queues. The reference build reports temporal violations only with symmetry.
+The following arguments establish the expected properties independently.
+
+- In FairPair and April22MC a change to the other value is always enabled. Weak
+  fairness requires infinitely many changes, so both values recur. Merging the two
+  states can turn a change into a self-loop and lose that distinction.
+- In April29dMC fairness forces progress to `y = 1` and then repeated changes of
+  `x`. In May09dMC the counter repeatedly advances to five and the reset switches
+  `x`. Stuttering cannot satisfy the weak fairness condition indefinitely.
+- In NQ/MC a pending enqueue of a `v2` item must finish by weak fairness. Later
+  insertions then follow it. There are only two identifiers, so at most one other
+  item can precede it or remain unordered with it. The single weakly fair dequeuer
+  keeps removing minimal items while the queue is nonempty, eventually removing
+  the `v2` item.
 
 ### Time the native checker against TLC
 
