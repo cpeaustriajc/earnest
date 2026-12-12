@@ -42,6 +42,32 @@ impl<'program> Environment<'program> {
         }
     }
 
+    pub(crate) fn enabled_slot(
+        &self,
+        program: &Program,
+        identity: usize,
+        scope: &[Rc<()>],
+    ) -> Option<usize> {
+        if scope.is_empty() || !program.parameters[identity].variable {
+            return None;
+        }
+        let mut cursor = self.substitutions.as_deref();
+        while let Some(current) = cursor {
+            if current
+                .entries
+                .iter()
+                .any(|(parameter, _)| *parameter == identity)
+            {
+                return scope
+                    .iter()
+                    .any(|token| Rc::ptr_eq(token, &current.token))
+                    .then_some(program.variables.len() + identity);
+            }
+            cursor = current.parent.as_deref();
+        }
+        None
+    }
+
     pub(crate) fn substitution(&self, identity: usize) -> Option<&Binding<'program>> {
         let mut cursor = self.substitutions.as_deref();
         while let Some(current) = cursor {
@@ -62,6 +88,7 @@ pub(crate) struct Frame<'program> {
 }
 
 pub(crate) struct SubstitutionFrame<'program> {
+    pub(crate) token: Rc<()>,
     pub(crate) entries: Vec<(usize, Binding<'program>)>,
     pub(crate) parent: Option<Rc<SubstitutionFrame<'program>>>,
 }
@@ -153,6 +180,7 @@ pub(crate) enum StateFrame<'state> {
     None,
     Full(&'state [Value]),
     Partial(&'state [Option<Value>]),
+    Successor(&'state [Option<Value>], &'state [Rc<()>]),
 }
 
 impl<'state> StateFrame<'state> {
@@ -160,7 +188,9 @@ impl<'state> StateFrame<'state> {
         match self {
             StateFrame::None => None,
             StateFrame::Full(values) => values.get(index),
-            StateFrame::Partial(values) => values.get(index).and_then(Option::as_ref),
+            StateFrame::Partial(values) | StateFrame::Successor(values, _) => {
+                values.get(index).and_then(Option::as_ref)
+            }
         }
     }
 
@@ -201,10 +231,14 @@ impl<'state> States<'state> {
         }
     }
 
-    pub(crate) fn transition(current: StateFrame<'state>, next: &'state [Option<Value>]) -> Self {
+    pub(crate) fn transition(
+        current: StateFrame<'state>,
+        next: &'state [Option<Value>],
+        scope: &'state [Rc<()>],
+    ) -> Self {
         Self {
             current,
-            next: StateFrame::Partial(next),
+            next: StateFrame::Successor(next, scope),
         }
     }
 
@@ -532,10 +566,13 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     }
 
     fn missing_state(&self, index: usize, node: &Node) -> EvaluationError {
+        self.missing_variable(&self.program.variables[index], node)
+    }
+
+    fn missing_variable(&self, name: &str, node: &Node) -> EvaluationError {
         let mut error = self.located(
             &format!(
-                "In evaluation, the identifier {} is either undefined or not an operator.",
-                self.program.variables[index]
+                "In evaluation, the identifier {name} is either undefined or not an operator."
             ),
             node,
         );
@@ -612,6 +649,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 entries.push((*identity, binding));
             }
             current_substitutions = Some(Rc::new(SubstitutionFrame {
+                token: Rc::new(()),
                 entries,
                 parent: parent_substitutions,
             }));
@@ -945,13 +983,21 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         }
     }
 
-    fn parameter(
+    pub(crate) fn parameter(
         &mut self,
         identity: usize,
         environment: &Environment<'program>,
         node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
+        if let StateFrame::Successor(next, scope) = states.current
+            && let Some(index) = environment.enabled_slot(self.program, identity, scope)
+            && let Some(slot) = next.get(index)
+        {
+            return slot.clone().ok_or_else(|| {
+                self.missing_variable(&self.program.parameters[identity].name, node)
+            });
+        }
         if let Some(binding) = environment.substitution(identity).cloned() {
             return self.evaluate_binding(
                 &binding,

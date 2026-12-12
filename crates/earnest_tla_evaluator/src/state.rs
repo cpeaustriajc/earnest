@@ -368,6 +368,7 @@ impl SpecificationEvaluator {
                 let mut action_state = ActionState {
                     current,
                     next: &mut next,
+                    scope: &[],
                     mode: ActionMode::Next(self.successor_policy),
                     capture: !self.program.action_sources.is_empty(),
                     output: &mut output,
@@ -597,6 +598,7 @@ impl SpecificationEvaluator {
         let mut action_state = ActionState {
             current,
             next,
+            scope: &[],
             mode: ActionMode::Next(self.successor_policy),
             capture: !self.program.action_sources.is_empty(),
             output,
@@ -2126,10 +2128,10 @@ fn push_item<'program>(list: &mut ActionList<'program>, item: ActionItem<'progra
     }));
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PrimeContext {
-    Unprimed,
-    Primed,
+#[derive(Clone, Copy)]
+enum PrimeContext<'scope> {
+    Unprimed(&'scope [Rc<()>]),
+    Primed(&'scope [Rc<()>]),
 }
 
 /// How to process predicates left after assigning all successor variables.
@@ -2184,6 +2186,7 @@ struct InitialState<'state, 'output> {
 struct ActionState<'state, 'output> {
     current: StateFrame<'state>,
     next: &'state mut [Option<Value>],
+    scope: &'state [Rc<()>],
     mode: ActionMode,
     capture: bool,
     output: &'output mut Vec<State>,
@@ -2504,7 +2507,7 @@ fn resolve_primed_variable<'program>(
     program: &'program Program,
     node: &'program Node,
     environment: &Environment<'program>,
-    prime_context: PrimeContext,
+    prime_context: PrimeContext<'_>,
     depth: usize,
 ) -> Option<usize> {
     if depth >= EXPANSION_LIMIT {
@@ -2512,18 +2515,18 @@ fn resolve_primed_variable<'program>(
     }
     match &node.kind {
         NodeKind::Prime(inner) => match prime_context {
-            PrimeContext::Unprimed => resolve_primed_variable(
+            PrimeContext::Unprimed(scope) => resolve_primed_variable(
                 program,
                 inner,
                 environment,
-                PrimeContext::Primed,
+                PrimeContext::Primed(scope),
                 depth + 1,
             ),
-            PrimeContext::Primed => None,
+            PrimeContext::Primed(_) => None,
         },
         NodeKind::Variable(index) => match prime_context {
-            PrimeContext::Primed => Some(*index),
-            PrimeContext::Unprimed => None,
+            PrimeContext::Primed(_) => Some(*index),
+            PrimeContext::Unprimed(_) => None,
         },
         NodeKind::Local(local_depth) => {
             let found = frame(environment, *local_depth).ok()?;
@@ -2612,7 +2615,7 @@ fn resolve_primed_variable<'program>(
 fn resolve_primed_call<'program>(
     program: &'program Program,
     call: ResolveCall<'program, '_>,
-    prime_context: PrimeContext,
+    prime_context: PrimeContext<'_>,
     depth: usize,
 ) -> Option<usize> {
     match call.callee {
@@ -2663,11 +2666,16 @@ fn resolve_primed_parameter<'program>(
     program: &'program Program,
     identity: usize,
     call: ResolveCall<'program, '_>,
-    prime_context: PrimeContext,
+    prime_context: PrimeContext<'_>,
     depth: usize,
 ) -> Option<usize> {
     if depth >= EXPANSION_LIMIT {
         return None;
+    }
+    if let PrimeContext::Primed(scope) = prime_context
+        && let Some(slot) = call.target.enabled_slot(program, identity, scope)
+    {
+        return Some(slot);
     }
     if let Some(binding) = call.target.substitution(identity).cloned() {
         return resolve_primed_binding(
@@ -2682,8 +2690,8 @@ fn resolve_primed_parameter<'program>(
     let parameter = &program.parameters[identity];
     match parameter.root_fallback {
         Some(RootFallback::Variable(index)) if call.arguments.is_empty() => match prime_context {
-            PrimeContext::Primed => Some(index),
-            PrimeContext::Unprimed => None,
+            PrimeContext::Primed(_) => Some(index),
+            PrimeContext::Unprimed(_) => None,
         },
         Some(RootFallback::Constant(index)) => {
             let target = program.constants[index].override_definition?;
@@ -2708,7 +2716,7 @@ fn resolve_primed_binding<'program>(
     binding: &Binding<'program>,
     arguments: &'program [Argument],
     caller: &Environment<'program>,
-    prime_context: PrimeContext,
+    prime_context: PrimeContext<'_>,
     depth: usize,
 ) -> Option<usize> {
     if depth >= EXPANSION_LIMIT {
@@ -2798,7 +2806,7 @@ fn resolve_primed_operator_reference<'program>(
     program: &'program Program,
     reference: &'program OperatorReference,
     call: ResolveCall<'program, '_>,
-    prime_context: PrimeContext,
+    prime_context: PrimeContext<'_>,
     depth: usize,
 ) -> Option<usize> {
     if depth >= EXPANSION_LIMIT {
@@ -2842,7 +2850,7 @@ fn resolve_primed_operator_reference<'program>(
 fn resolve_primed_definition<'program>(
     program: &'program Program,
     call: ResolveDefinition<'program, '_>,
-    prime_context: PrimeContext,
+    prime_context: PrimeContext<'_>,
     depth: usize,
 ) -> Option<usize> {
     let (resolved, status) = program.resolve_definition_index(call.index);
@@ -3809,17 +3817,30 @@ fn enabled_with_change<'program>(
             },
         );
     }
-    let mut next = vec![None; evaluator.program().variables.len()];
+    let program = evaluator.program();
+    let mut frames = Vec::new();
+    let mut cursor = environment.substitutions.as_deref();
+    while let Some(current) = cursor {
+        frames.push(Rc::clone(&current.token));
+        cursor = current.parent.as_deref();
+    }
+    let slots = if frames.is_empty() {
+        0
+    } else {
+        program.parameters.len()
+    };
+    let mut next = vec![None; program.variables.len() + slots];
     let mut unused_output = Vec::new();
     let mut state = ActionState {
         current,
         next: &mut next,
+        scope: &frames,
         mode: ActionMode::Enabled,
         capture: false,
         output: &mut unused_output,
     };
-    let control = run_action(evaluator, action, environment.clone(), rest, &mut state)?;
-    Ok(control == ActionControl::FoundWitness)
+    let control = run_action(evaluator, action, environment.clone(), rest, &mut state);
+    Ok(control? == ActionControl::FoundWitness)
 }
 
 fn step_action<'program>(
@@ -3875,7 +3896,7 @@ fn step_action<'program>(
             process_unchanged(evaluator, node, environment, entry.rest.clone(), state, 0)
         }
         ActionItem::Changed { node, environment } => {
-            let states = States::transition(state.current, state.next);
+            let states = States::transition(state.current, state.next, state.scope);
             let before = evaluator.evaluate(node, environment, states.unprimed())?;
             let after = evaluator.evaluate(node, environment, states.primed())?;
             if before.equals(&after)? {
@@ -3911,6 +3932,16 @@ fn process_unchanged_variable<'program>(
             node,
         )
     })?;
+    assign_unchanged(evaluator, index, expected, rest, state)
+}
+
+fn assign_unchanged<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    index: usize,
+    expected: Value,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
     if let Some(existing) = &state.next[index] {
         if !existing.equals(&expected)? {
             return Ok(ActionControl::Continue);
@@ -4177,6 +4208,18 @@ fn process_unchanged_parameter<'program>(
     if depth >= EXPANSION_LIMIT {
         return evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state);
     }
+    if let Some(index) = context
+        .target
+        .enabled_slot(evaluator.program(), identity, state.scope)
+    {
+        let expected = evaluator.parameter(
+            identity,
+            context.target,
+            context.node,
+            States::transition(state.current, state.next, state.scope).unprimed(),
+        )?;
+        return assign_unchanged(evaluator, index, expected, rest, state);
+    }
     if let Some(binding) = context.target.substitution(identity).cloned() {
         return process_unchanged_binding(evaluator, &binding, context, rest, state, depth + 1);
     }
@@ -4392,7 +4435,7 @@ fn evaluate_unchanged_expression<'program>(
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
-    let states = States::transition(state.current, state.next);
+    let states = States::transition(state.current, state.next, state.scope);
     let before = evaluator.evaluate(node, environment, states.unprimed())?;
     let after = evaluator.evaluate(node, environment, states.primed())?;
     if before.equals(&after)? {
@@ -4695,7 +4738,7 @@ fn run_action_conditional<'program>(
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
-    let states = States::transition(state.current, state.next);
+    let states = States::transition(state.current, state.next, state.scope);
     match &node.kind {
         NodeKind::Implies(left, right) => match evaluator.boolean(left, &environment, states)? {
             Err(value) => Err(evaluator.connective("P => Q", "P", &value, node)),
@@ -4750,7 +4793,7 @@ fn evaluate_action_boolean<'program>(
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
-    let states = States::transition(state.current, state.next);
+    let states = States::transition(state.current, state.next, state.scope);
     if evaluate_predicate(evaluator, node, environment, states, RelationKind::Next)?
         == ActionControl::FoundWitness
     {
@@ -4769,7 +4812,7 @@ fn run_action_quantified<'program>(
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
-    let states = States::transition(state.current, state.next);
+    let states = States::transition(state.current, state.next, state.scope);
     let slots = evaluator.slots(bounds, environment, states)?;
     match junction {
         Junction::Disjunction => {
@@ -5222,11 +5265,11 @@ fn run_action_built_in<'program>(
                 evaluator.program(),
                 left,
                 environment,
-                PrimeContext::Unprimed,
+                PrimeContext::Unprimed(state.scope),
                 0,
             ) && state.next[index].is_none()
             {
-                let states = States::transition(state.current, state.next);
+                let states = States::transition(state.current, state.next, state.scope);
                 let value = evaluator.evaluate(right, environment, states)?;
                 state.next[index] = Some(value);
                 let control = step_action(evaluator, rest, state);
@@ -5240,11 +5283,11 @@ fn run_action_built_in<'program>(
                 evaluator.program(),
                 left,
                 environment,
-                PrimeContext::Unprimed,
+                PrimeContext::Unprimed(state.scope),
                 0,
             ) && state.next[index].is_none()
             {
-                let states = States::transition(state.current, state.next);
+                let states = States::transition(state.current, state.next, state.scope);
                 let set = evaluator.evaluate(right, environment, states)?;
                 if !set.is_enumerable() {
                     return Err(evaluator.located(
@@ -5269,11 +5312,11 @@ fn run_action_built_in<'program>(
                 evaluator.program(),
                 left,
                 environment,
-                PrimeContext::Unprimed,
+                PrimeContext::Unprimed(state.scope),
                 0,
             ) && state.next[index].is_none()
             {
-                let states = States::transition(state.current, state.next);
+                let states = States::transition(state.current, state.next, state.scope);
                 let set = evaluator.evaluate(right, environment, states)?;
                 let power_set = set.power_set();
                 let _ = power_set.size()?;

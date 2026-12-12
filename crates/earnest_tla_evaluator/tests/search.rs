@@ -1028,3 +1028,66 @@ Zero == x = 0
     assert_eq!(report.generated, 3);
     assert_eq!(report.trace, ["x = 1"]);
 }
+
+#[test]
+fn enabled_binds_instance_variables_before_applying_outer_substitutions() {
+    let library = r"---- MODULE Pair ----
+VARIABLES left, right
+Separate == left' = FALSE /\ right' = TRUE
+Can(step) == ENABLED step
+Retain == ENABLED UNCHANGED left
+Nested == ENABLED (left' = TRUE /\ Retain')
+Direct == ENABLED Separate
+Indirect == Can(Separate)
+Keep == ENABLED (UNCHANGED left /\ right' = ~left /\ left' # right')
+Conflict == ENABLED (left' = TRUE /\ left' = FALSE)
+Equal == ENABLED (left = right /\ Separate)
+====";
+    let module = r"---- MODULE Bound ----
+VARIABLE flag
+Pairing == INSTANCE Pair WITH left <- flag, right <- flag
+Init == flag = FALSE
+Next == flag' = ~flag /\ Pairing!Retain'
+Inv == /\ Pairing!Nested /\ ENABLED (flag' = flag /\ Pairing!Retain')
+       /\ Pairing!Direct /\ Pairing!Indirect /\ Pairing!Keep /\ Pairing!Equal
+       /\ ~Pairing!Conflict /\ ~Pairing!Can(Pairing!Separate)
+       /\ ~ENABLED Pairing!Separate
+====";
+    let specification =
+        read(module, &|name| (name == "Pair").then(|| library.to_owned())).expect("valid module");
+    let configuration =
+        parse_config("INIT Init NEXT Next INVARIANT Inv").expect("valid configuration");
+    let report = check(&specification, &configuration, LIMITS).expect("check instance");
+    assert_eq!(report.failure, None);
+    assert_eq!(report.distinct, 2);
+}
+
+#[test]
+fn fairness_observes_the_scope_of_the_enabled_action() {
+    let library = r"---- MODULE Pair ----
+VARIABLES left, right
+Separate == left' = FALSE /\ right' = TRUE
+Fair == WF_<<left,right>>(Separate)
+====";
+    let module = r"---- MODULE Bound ----
+VARIABLE flag
+Pairing == INSTANCE Pair WITH left <- flag, right <- flag
+Init == flag = FALSE
+Next == flag' = ~flag
+Base == Init /\ [][Next]_flag
+Inside == Base /\ Pairing!Fair
+Outside == Base /\ WF_flag(Pairing!Separate)
+Reach == <>flag
+====";
+    let specification =
+        read(module, &|name| (name == "Pair").then(|| library.to_owned())).expect("valid module");
+    for (name, failure) in [
+        ("Inside", None),
+        ("Outside", Some("Property Reach is violated.")),
+    ] {
+        let configuration = parse_config(&format!("SPECIFICATION {name} PROPERTY Reach"))
+            .expect("valid configuration");
+        let report = check(&specification, &configuration, LIMITS).expect("check instance");
+        assert_eq!(report.failure.as_deref(), failure);
+    }
+}

@@ -852,8 +852,14 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    fn allocate_parameter(&mut self, name: &str, root_fallback: Option<RootFallback>) -> usize {
+    fn allocate_parameter(
+        &mut self,
+        name: &str,
+        kind: ParameterKind,
+        root_fallback: Option<RootFallback>,
+    ) -> usize {
         self.program.parameters.push(ModuleParameter {
+            variable: kind == ParameterKind::Variable,
             name: name.to_owned(),
             root_fallback,
         });
@@ -1570,7 +1576,8 @@ impl Lowerer<'_> {
                 ModuleMode::Instanced => None,
             };
             let fallback = constant_index.map(RootFallback::Constant);
-            let identity = self.allocate_parameter(&constant.name.text, fallback);
+            let identity =
+                self.allocate_parameter(&constant.name.text, ParameterKind::Constant, fallback);
             builder.record_parameter(
                 &constant.name.text,
                 constant.arity,
@@ -1601,7 +1608,7 @@ impl Lowerer<'_> {
                 ModuleMode::Instanced => None,
             };
             let fallback = variable_index.map(RootFallback::Variable);
-            let identity = self.allocate_parameter(&name.text, fallback);
+            let identity = self.allocate_parameter(&name.text, ParameterKind::Variable, fallback);
             builder.record_parameter(&name.text, 0, ParameterKind::Variable, &[identity]);
             let symbol = match (builder.root_flag, variable_index) {
                 (RootFlag::Root, Some(index)) => Symbol::Variable(index),

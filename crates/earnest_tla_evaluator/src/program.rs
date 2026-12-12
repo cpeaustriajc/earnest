@@ -99,6 +99,7 @@ pub(crate) enum ConstantAssignment {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ModuleParameter {
+    pub(crate) variable: bool,
     pub(crate) name: String,
     pub(crate) root_fallback: Option<RootFallback>,
 }
