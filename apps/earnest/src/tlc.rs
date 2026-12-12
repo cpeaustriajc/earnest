@@ -213,6 +213,19 @@ fn load_model(
     Ok((specification, configuration))
 }
 
+fn trace_count(argument: &str) -> Result<usize, (u8, String)> {
+    argument
+        .strip_prefix("num=")
+        .and_then(|count| count.parse::<usize>().ok())
+        .filter(|&count| count > 0 && i32::try_from(count).is_ok())
+        .ok_or_else(|| {
+            (
+                1,
+                "Expected -simulate num=N with a positive trace count".to_owned(),
+            )
+        })
+}
+
 fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), (u8, String)> {
     let successor_policy = if arguments.iter().any(|argument| argument == "-nowarning") {
         SuccessorPolicy::Enumerate
@@ -239,20 +252,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
                 .ok_or_else(|| (1, format!("Missing value for {argument}")))
         };
         match argument.as_str() {
-            "-simulate" => {
-                simulation_traces = Some(
-                    value()?
-                        .strip_prefix("num=")
-                        .and_then(|count| count.parse::<usize>().ok())
-                        .filter(|&count| count > 0 && i32::try_from(count).is_ok())
-                        .ok_or_else(|| {
-                            (
-                                1,
-                                "Expected -simulate num=N with a positive trace count".to_owned(),
-                            )
-                        })?,
-                );
-            }
+            "-simulate" => simulation_traces = Some(trace_count(value()?)?),
             "-depth" => {
                 depth = Some(
                     value()?
