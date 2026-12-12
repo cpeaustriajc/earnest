@@ -17,6 +17,7 @@ pub(crate) struct Parser {
     at: usize,
     fences: Vec<usize>,
     depth: usize,
+    spans: Vec<(Place, Place)>,
 }
 
 impl Parser {
@@ -26,6 +27,7 @@ impl Parser {
             at: 0,
             fences: Vec::new(),
             depth: 0,
+            spans: Vec::new(),
         }
     }
 

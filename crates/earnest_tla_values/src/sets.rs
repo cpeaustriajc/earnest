@@ -17,6 +17,13 @@ fn shown(value: &Value) -> Answer<String> {
     value.describe()
 }
 
+fn unlistable_filter<T>(filter: &crate::Deferred) -> Answer<T> {
+    Err(error(format!(
+        "Attempted to enumerate {{ x \\in S : p(x) }} when S:\n{}\nis not enumerable",
+        shown(filter.domain())?
+    )))
+}
+
 impl Value {
     /// Whether TLC can go through the value's elements: a listed set, an interval or a lazy set.
     /// Listing can still fail inside.
@@ -35,6 +42,7 @@ impl Value {
         match self {
             Value::Set(set) => Ok(set.normalized()?.elements.clone()),
             Value::Interval(interval) => Ok(interval.elements()),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => enumerate_lazy(lazy, self),
             _ => Err(error(format!(
                 "Attempted to enumerate a value that is not a finite set:\n{}",
@@ -52,6 +60,7 @@ impl Value {
         match self {
             Value::Set(set) => Ok(Some(set.normalized()?)),
             Value::Interval(interval) => Ok(Some(interval_as_set(*interval))),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => Ok(Some(listed_lazy(lazy, self)?)),
             _ => Ok(None),
         }
@@ -66,6 +75,7 @@ impl Value {
         match self {
             Value::Set(set) => Ok(set.normalized()?.elements.len()),
             Value::Interval(interval) => Ok(interval.size()),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => lazy_size(lazy, self),
             Value::Infinite(_) | Value::Sequences(_) => Err(error(format!(
                 "Attempted to compute the number of elements in the overridden value {}.",
@@ -87,7 +97,11 @@ impl Value {
         match self {
             Value::Set(set) => Ok(set.elements.is_empty()),
             Value::Interval(interval) => Ok(interval.size() == 0),
+            Value::Infinite(InfiniteSet::Any) => {
+                Err(error("Shouldn't call isEmpty() on value ANY".to_owned()))
+            }
             Value::Infinite(_) | Value::Sequences(_) => Ok(false),
+            Value::DeferredFilter(filter) => unlistable_filter(filter),
             Value::Lazy(lazy) => match lazy.as_ref() {
                 LazySet::Functions { domain, range } => {
                     Ok(!domain.is_empty_set()? && range.is_empty_set()?)
@@ -103,7 +117,10 @@ impl Value {
                 LazySet::PowerSet(_) => Ok(false),
                 _ => Ok(enumerate_lazy(lazy, self)?.is_empty()),
             },
-            _ => Ok(self.size()? == 0),
+            _ => Err(error(format!(
+                "Shouldn't call isEmpty() on value {}",
+                shown(self)?
+            ))),
         }
     }
 
@@ -120,6 +137,9 @@ impl Value {
             | Value::Tuple(_)
             | Value::Record(_)
             | Value::Function(_) => Ok(true),
+            Value::DeferredFunction(_) | Value::DeferredFilter(_) => Err(error(
+                "Cannot determine finiteness without enumerating the domain".to_owned(),
+            )),
             Value::Infinite(_) => Ok(false),
             Value::Sequences(range) => Ok(range.is_finite()? && range.is_empty_set()?),
             Value::Lazy(lazy) => is_finite_lazy(lazy, self),
@@ -165,6 +185,13 @@ impl Value {
                 }
                 Ok(false)
             }
+            Value::DeferredFilter(filter) => match filter.select(element)? {
+                None => Ok(false),
+                Some(Value::Boolean(member)) => Ok(member),
+                Some(_) => Err(error(
+                    "Set predicate did not evaluate to a Boolean".to_owned(),
+                )),
+            },
             Value::Infinite(infinite) => contains_infinite(*infinite, self, element),
             Value::Sequences(range) => contains_sequence(range, self, element),
             Value::Lazy(lazy) => contains_lazy(lazy, self, element),
@@ -248,7 +275,14 @@ fn is_finite_lazy(lazy: &LazySet, set: &Value) -> Answer<bool> {
 
 /// The lazy set as a normalized set given by its elements.
 pub(crate) fn listed_lazy(lazy: &LazySet, set: &Value) -> Answer<Rc<SetValue>> {
-    let elements = enumerate_lazy(lazy, set)?;
+    let elements = match lazy {
+        LazySet::Functions { domain, .. } if domain.is_empty_set()? => {
+            vec![Value::Tuple(Vec::new().into())]
+        }
+        LazySet::Functions { range, .. } if range.is_empty_set()? => Vec::new(),
+        LazySet::Records { .. } | LazySet::Product(_) if set.is_empty_set()? => Vec::new(),
+        _ => enumerate_lazy(lazy, set)?,
+    };
     Rc::new(SetValue::new(elements)).normalized()
 }
 
@@ -617,6 +651,23 @@ fn tuples(sets: &[Value]) -> Answer<Vec<Value>> {
 /// The subsets of a set by size, then in TLC's order of their elements: the normalized order of
 /// a set of sets.
 fn power_set(base: &Value) -> Answer<Vec<Value>> {
+    let mut subsets = Vec::new();
+    visit_subsets(base, |elements, indices| {
+        let chosen = indices.iter().map(|&i| elements[i].clone()).collect();
+        subsets.push(Value::Set(Rc::new(SetValue {
+            elements: chosen,
+            normalized: true,
+        })));
+        Ok(())
+    })?;
+    Ok(subsets)
+}
+
+pub(crate) fn visit_subsets(
+    base: &Value,
+    mut visit: impl FnMut(&[Value], &[usize]) -> Answer<()>,
+) -> Answer<()> {
+    let _ = base.size()?;
     let Some(listed) = base.enumerated()? else {
         return Err(error(format!(
             "Attempted to compute the value of an expression of form\nSUBSET S, but S is a non-enumerable value:\n{}",
@@ -625,15 +676,10 @@ fn power_set(base: &Value) -> Answer<Vec<Value>> {
     };
     let elements = &listed.elements;
     let count = elements.len();
-    let mut subsets = Vec::new();
     for size in 0..=count {
         let mut indices: Vec<usize> = (0..size).collect();
         loop {
-            let chosen = indices.iter().map(|&i| elements[i].clone()).collect();
-            subsets.push(Value::Set(Rc::new(SetValue {
-                elements: chosen,
-                normalized: true,
-            })));
+            visit(elements, &indices)?;
             let Some(position) = (0..size).rev().find(|&i| indices[i] != i + count - size) else {
                 break;
             };
@@ -643,7 +689,7 @@ fn power_set(base: &Value) -> Answer<Vec<Value>> {
             }
         }
     }
-    Ok(subsets)
+    Ok(())
 }
 
 fn functions(domain: &Value, range: &Value) -> Answer<Vec<Value>> {
@@ -724,6 +770,22 @@ fn lazy_size(lazy: &LazySet, set: &Value) -> Answer<usize> {
                 }
             }
             Ok(usize::try_from(size).unwrap_or(usize::MAX))
+        }
+        LazySet::Records { sets, .. } | LazySet::Product(sets) => {
+            if set.is_empty_set()? {
+                return Ok(0);
+            }
+            let mut count = 1usize;
+            for component in sets {
+                count = count.saturating_mul(component.size()?);
+                if i32::try_from(count).is_err() {
+                    return Err(error(format!(
+                        "Overflow when computing the number of elements in {}",
+                        shown(set)?
+                    )));
+                }
+            }
+            Ok(count)
         }
         _ => Ok(set.enumerated()?.map_or(0, |listed| listed.elements.len())),
     }

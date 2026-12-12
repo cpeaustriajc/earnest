@@ -327,3 +327,24 @@ fn infinite_and_sequence_sets_refuse_fingerprinting_with_tlc_messages() {
         "ANY fingerprinting error matches TLC"
     );
 }
+
+#[test]
+fn streamed_power_sets_match_normalized_enumeration() {
+    let mut table = InternTable::new();
+    let base = Value::Set(Rc::new(SetValue::new(vec![
+        Value::String(table.intern("Ł")),
+        Value::String(table.intern("A")),
+        Value::String(table.intern("Ł")),
+    ])));
+    for base in (0..=10)
+        .map(|high| Value::Interval(Interval { low: 1, high }))
+        .chain([base])
+    {
+        let power = base.power_set();
+        let listed = Value::Set(power.enumerated().expect("enumerate").expect("finite set"));
+        let initial = Fingerprint::new()
+            .extend(&Value::Integer(17))
+            .expect("prefix");
+        assert_eq!(initial.extend(&power), initial.extend(&listed));
+    }
+}

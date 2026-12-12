@@ -376,3 +376,19 @@ fn deep_nesting_is_refused_before_the_stack_runs_out() {
     let expression = format!("{}1{}", "(".repeat(depth), ")".repeat(depth));
     module(&format!("Op == {expression}"));
 }
+
+#[test]
+fn unary_substitutions_stop_before_the_next_unit() {
+    for following in [
+        "",
+        "ASSUME TRUE",
+        "F(x) == x",
+        "G == TRUE",
+        "----\nCONSTANT k",
+    ] {
+        module(&format!(
+            "M == INSTANCE Inner WITH Op <- DOMAIN\n{following}"
+        ));
+    }
+    module("M == INSTANCE Inner WITH k <- DOMAIN [i \\in BOOLEAN |-> i]");
+}

@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 38 of module DomainAnonymousFinite failed.
+In applying the function
+<<1, 2, 3>>,
+the first argument is:
+5
+which is not in its domain.

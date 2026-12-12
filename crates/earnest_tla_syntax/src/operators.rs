@@ -115,6 +115,7 @@ const PREFIX: &[(&str, Precedence)] = &[
     ("[]", range(4, 15)),
     ("<>", range(4, 15)),
     ("-", range(12, 12)),
+    ("-.", range(12, 12)),
 ];
 
 const PREFIX_WORDS: &[(&str, Precedence)] = &[

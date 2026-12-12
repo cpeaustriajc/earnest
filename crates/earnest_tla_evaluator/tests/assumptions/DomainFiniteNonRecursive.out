@@ -1,0 +1,4 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 19 of module DomainFiniteNonRecursive failed.
+Attempted to apply function:
+<<1, 2, 3>>
+to argument 5, which is not in the domain of the function.

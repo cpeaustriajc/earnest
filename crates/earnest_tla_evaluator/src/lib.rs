@@ -11,6 +11,7 @@ mod error;
 mod evaluate;
 mod json;
 mod lower;
+mod memory;
 mod program;
 mod randomization;
 mod sets;
@@ -22,7 +23,12 @@ use std::fmt;
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::InternTable;
 
-pub use state::{EvaluationFailure, SpecificationEvaluator, State};
+pub use earnest_tla_values::FingerprintPolynomial;
+pub use state::search::{
+    InvariantPolicy, Limits, Report, SearchOptions, Strategy, TraceMode, Violation, check,
+    check_with_options, check_with_progress, check_with_successor_policy,
+};
+pub use state::{EvaluationFailure, SpecificationEvaluator, State, SuccessorPolicy};
 
 use crate::error::ErrorKind;
 use crate::evaluate::{Evaluator, RuntimeState};
@@ -69,7 +75,7 @@ pub fn check_assumptions(
     };
     let mut printed = Vec::new();
     let mut definition_values = HashMap::new();
-    let mut runtime = RuntimeState::new();
+    let mut runtime = Box::new(RuntimeState::new());
     let mut evaluator = Evaluator::new(
         &program,
         &mut table,
@@ -83,7 +89,7 @@ pub fn check_assumptions(
         for printed in evaluator.take_printed() {
             lines.extend(printed.lines().map(str::to_owned));
         }
-        let location = evaluator.location(&assumption.body);
+        let location = evaluator.location_span(&assumption.body, assumption.end);
         match outcome {
             Ok(true) => {}
             Ok(false) => {

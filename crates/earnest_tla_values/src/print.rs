@@ -15,6 +15,7 @@ const POWER_SET_BOUND: usize = 7;
 /// Whether a listing error stops printing (`PrintT`) or shows the lazy set's expression.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
+    Trace,
     Propagate,
     Swallow,
 }
@@ -70,6 +71,60 @@ impl Value {
         Ok(crate::pretty(&self.print()?))
     }
 
+    /// Formats state diagnostics with a bounded expansion of shared deferred values.
+    ///
+    /// # Errors
+    ///
+    /// Reports failures to normalize a value before printing.
+    pub fn trace_text(&self) -> Result<String, ValueError> {
+        let mut output = String::new();
+        self.write_to(&mut output, Check::Trace)?;
+        Ok(crate::pretty(&output))
+    }
+
+    fn write_deferred(
+        &self,
+        value: &crate::Deferred,
+        output: &mut String,
+        check: Check,
+    ) -> Result<(), ValueError> {
+        if output.len() >= 16_384 {
+            if check == Check::Trace {
+                output.push_str("<deferred value omitted>");
+                return Ok(());
+            }
+            return Err(ValueError::unsupported(
+                "Deferred value expansion exceeds the output limit".to_owned(),
+            ));
+        }
+        if !value.changes.is_empty() {
+            output.push('[');
+        }
+        let (open, separator, close) = match self {
+            Value::DeferredFunction(_) => ('[', " |-> ", "]"),
+            _ => ('{', " : ", " }"),
+        };
+        output.push(open);
+        output.push_str(&value.binder);
+        output.push_str(" \\in ");
+        value.domain().write_to(output, check)?;
+        output.push_str(separator);
+        output.push_str("<expression ");
+        output.push_str(&value.location);
+        output.push('>');
+        output.push_str(close);
+        for (index, (key, result)) in value.changes.iter().enumerate() {
+            output.push_str(if index == 0 { " EXCEPT ![" } else { ", ![" });
+            key.write_to(output, check)?;
+            output.push_str("] = ");
+            result.write_to(output, check)?;
+        }
+        if !value.changes.is_empty() {
+            output.push(']');
+        }
+        Ok(())
+    }
+
     fn write_to(&self, output: &mut String, check: Check) -> Result<(), ValueError> {
         match self {
             Value::Boolean(true) => output.push_str("TRUE"),
@@ -110,6 +165,9 @@ impl Value {
                 output.push(']');
             }
             Value::Function(function) => write_function(function, output, check)?,
+            Value::DeferredFunction(value) | Value::DeferredFilter(value) => {
+                self.write_deferred(value, output, check)?;
+            }
             Value::Infinite(set) => output.push_str(set.name()),
             Value::Sequences(range) => {
                 output.push_str("Seq(");

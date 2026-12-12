@@ -25,6 +25,8 @@ pub struct Module {
     pub extends: Vec<Name>,
     /// Every unit of the module in the order it is written, with the separator lines left out.
     pub units: Vec<Unit>,
+    /// Inclusive end positions of complete expressions, keyed by their first token.
+    pub spans: std::collections::HashMap<Place, Place>,
 }
 
 /// One unit of a module.
@@ -112,6 +114,8 @@ pub struct Instance {
 /// `ASSUME e`, `ASSUME A == e`, and the same with `ASSUMPTION` or `AXIOM`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assumption {
+    /// Whether the author declares an axiom for proofs.
+    pub axiom: bool,
     /// The name, when it has one.
     pub name: Option<Name>,
     /// What it assumes.
@@ -178,6 +182,8 @@ pub enum Proof {
 /// The facts and definitions of a `BY`, `USE` or `HIDE`.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Usage {
+    /// Whether this removes facts from the proof context with `HIDE`.
+    pub hide: bool,
     /// Whether it says `ONLY`.
     pub only: bool,
     /// The facts, in order: expressions, steps and `MODULE M`.
@@ -326,6 +332,8 @@ pub enum ExpressionKind {
         level: Level,
         /// Its name.
         name: String,
+        /// Subexpression selectors following the step name.
+        selectors: Vec<Segment>,
     },
     /// `MODULE M` named as a fact.
     ModuleName(Name),

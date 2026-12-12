@@ -24,6 +24,7 @@ pub(crate) struct Step {
 pub(crate) struct Token {
     pub(crate) kind: Kind,
     pub(crate) place: Place,
+    pub(crate) end: Place,
 }
 
 const SYMBOLS: &[&str] = &[
@@ -37,6 +38,8 @@ const SYMBOLS: &[&str] = &[
 const NAMED: &[(&str, &str)] = &[
     ("A", "\\A"),
     ("E", "\\E"),
+    ("forall", "\\A"),
+    ("exists", "\\E"),
     ("AA", "\\AA"),
     ("EE", "\\EE"),
     ("in", "\\in"),
@@ -265,6 +268,7 @@ pub(crate) fn tokens(text: &str) -> Vec<Token> {
             out.push(Token {
                 kind: Kind::End,
                 place,
+                end: place,
             });
             return out;
         };
@@ -273,7 +277,14 @@ pub(crate) fn tokens(text: &str) -> Vec<Token> {
         let after_dashes = out.last().is_some_and(|last| last.kind == Kind::Dashes);
         let opens = is_module_word && after_dashes;
         let closes = kind == Kind::ModuleEnd;
-        out.push(Token { kind, place });
+        out.push(Token {
+            kind,
+            place,
+            end: Place {
+                line: cursor.line,
+                column: cursor.column.saturating_sub(1),
+            },
+        });
         if opens {
             depth += 1;
         } else if closes && depth > 0 {
@@ -524,10 +535,18 @@ pub(crate) fn config_tokens(text: &str) -> Vec<Token> {
             out.push(Token {
                 kind: Kind::End,
                 place,
+                end: place,
             });
             return out;
         };
         let kind = next_kind(&mut cursor, first);
-        out.push(Token { kind, place });
+        out.push(Token {
+            kind,
+            place,
+            end: Place {
+                line: cursor.line,
+                column: cursor.column.saturating_sub(1),
+            },
+        });
     }
 }

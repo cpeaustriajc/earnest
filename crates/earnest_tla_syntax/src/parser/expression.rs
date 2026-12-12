@@ -8,6 +8,12 @@ use crate::{
 type Outer = Option<(Precedence, &'static str)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ArgumentContext {
+    List,
+    Substitution,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Calls {
     Allowed,
     Forbidden,
@@ -25,7 +31,10 @@ fn boxed(expression: Expression) -> Box<Expression> {
 
 impl Parser {
     pub(crate) fn expression(&mut self) -> Parse<Expression> {
-        self.expression_within(None)
+        let start = self.place();
+        let expression = self.expression_within(None)?;
+        self.spans.push((start, self.tokens[self.at - 1].end));
+        Ok(expression)
     }
 
     fn infix_here(&self) -> Option<(&'static str, Precedence)> {
@@ -210,15 +219,16 @@ impl Parser {
     }
 
     pub(crate) fn comma_list(&mut self, close: &str) -> Parse<Vec<Expression>> {
-        let mut items = vec![self.argument()?];
+        let mut items = vec![self.argument(ArgumentContext::List)?];
         while self.eat_operator(",") {
-            items.push(self.argument()?);
+            items.push(self.argument(ArgumentContext::List)?);
         }
         self.expect_operator(close)?;
         Ok(items)
     }
 
-    pub(crate) fn argument(&mut self) -> Parse<Expression> {
+    pub(super) fn argument(&mut self, context: ArgumentContext) -> Parse<Expression> {
+        let boundary = context == ArgumentContext::Substitution && self.ends_substitution();
         let operand_follows = matches!(
             self.kind_at(1),
             Kind::Word(_)
@@ -226,14 +236,22 @@ impl Parser {
                 | Kind::Text(_)
                 | Kind::Operator("(" | "{" | "[" | "<<")
         );
-        if let Some(symbol) = self.operator_symbol_at(0)
-            && !operand_follows
-        {
+        let operator = match self.kind() {
+            Kind::Word(word)
+                if operators::prefix_word(word).is_some()
+                    && (boundary || matches!(self.kind_at(1), Kind::Operator("," | ")"))) =>
+            {
+                Some(word.clone())
+            }
+            _ if boundary || !operand_follows => self.operator_symbol_at(0).map(str::to_owned),
+            _ => None,
+        };
+        if let Some(symbol) = operator {
             let place = self.bump().place;
             return Ok(Expression {
                 kind: ExpressionKind::Name(vec![Segment {
                     name: Name {
-                        text: symbol.to_owned(),
+                        text: symbol,
                         place,
                     },
                     arguments: Vec::new(),
@@ -277,6 +295,11 @@ impl Parser {
                 ExpressionKind::StepName {
                     level: step.level,
                     name: step.name,
+                    selectors: if self.eat_operator("!") {
+                        self.segments(Calls::Allowed)?
+                    } else {
+                        Vec::new()
+                    },
                 }
             }
             Kind::Operator("@") => {
@@ -289,7 +312,7 @@ impl Parser {
                 self.expect_operator(")")?;
                 ExpressionKind::Parens(boxed(inner))
             }
-            Kind::Operator(symbol) if self.infix_called_like_a_function(symbol) => {
+            Kind::Operator(symbol) if self.operator_called_like_a_function(symbol) => {
                 return self.name_or_label(Calls::Allowed);
             }
             Kind::Operator("{") => return self.braces(),
@@ -319,9 +342,10 @@ impl Parser {
         Ok(Expression { kind, place })
     }
 
-    fn infix_called_like_a_function(&self, symbol: &'static str) -> bool {
+    fn operator_called_like_a_function(&self, symbol: &'static str) -> bool {
         let infix = operators::infix(operators::canonical(symbol)).is_some();
-        infix && self.is_operator_at(1, "(")
+        let postfix = symbol != "'" && operators::POSTFIX.contains(&symbol);
+        (infix || postfix) && self.is_operator_at(1, "(")
     }
 
     fn quantified(&mut self, symbol: &str) -> Parse<ExpressionKind> {
@@ -418,8 +442,7 @@ impl Parser {
         })
     }
 
-    fn name_or_label(&mut self, calls: Calls) -> Parse<Expression> {
-        let place = self.place();
+    fn segments(&mut self, calls: Calls) -> Parse<Vec<Segment>> {
         let mut segments = Vec::new();
         loop {
             let name = self.segment_name()?;
@@ -434,6 +457,12 @@ impl Parser {
                 break;
             }
         }
+        Ok(segments)
+    }
+
+    fn name_or_label(&mut self, calls: Calls) -> Parse<Expression> {
+        let place = self.place();
+        let mut segments = self.segments(calls)?;
         if segments.len() == 1 && self.is_operator("::") {
             self.bump();
             let Segment { name, arguments } = segments.remove(0);

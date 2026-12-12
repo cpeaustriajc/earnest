@@ -1,0 +1,6 @@
+Error: Evaluating assumption line 4, col 8 to line 4, col 23 of module DomainInfiniteMultiRecursive failed.
+In applying the function
+[a \in Nat, b \in Nat |-> <expression line 3, col 28 to line 3, col 55 of module DomainInfiniteMultiRecursive>],
+the argument number 2 is:
+-1
+which is not in the function's domain (Nat \X Nat).

@@ -1,9 +1,82 @@
 ---
-title: TLA+ export and confirmation
-description: Export models to TLA+ modules and confirm earnest's state counts and verdicts against TLC, tla-rs or Quint.
+title: TLA+ checking, export and confirmation
+description: Check a TLA+ module directly or export a model and confirm earnest's state counts and verdicts against TLC, tla-rs or Quint.
 ---
 
 Every earnest model can be exported as TLA+ so an independent TLA+ checker can confirm the distinct state count and every rule verdict.
+
+## Check a TLA+ module
+
+Run a finite model with its TLC configuration. Earnest reads both files directly without Java.
+
+```sh
+earnest check Counter.tla
+earnest check Counter.tla --config small.cfg --max-states 10000 --time-limit 30
+```
+
+The first command reads `Counter.cfg` beside `Counter.tla`. Earnest looks beside the module for imports. Repeat `--library DIR` to search additional directories in order. Earnest includes the standard modules.
+
+Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earnest checks assumptions, then explores states breadth first. It checks each `INVARIANT` and reports deadlocks unless the configuration sets `CHECK_DEADLOCK FALSE`. A violation includes the path from an initial state. Use `ALIAS` to choose what each trace step displays.
+
+The result counts generated states before filtering and distinct states after constraints and reductions. When two fingerprints match, Earnest compares the values before merging states. This can reveal violations missed by a fingerprint-only search. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
+
+A state predicate listed under `PROPERTY` applies only to initial states. To check it in every state, list it under `INVARIANT` or use `[]` in the property. Earnest checks action properties of the form `[][A]_vars` on generated transitions, including transitions to known states and successors outside the constraints. A conjunction can combine these checks with liveness properties.
+
+To check a named theorem with `PROPERTY`, use a formula of the form `Spec => P` and configure `SPECIFICATION Spec`. Earnest checks `P` on behaviors of that specification. A theorem cannot serve as the initial predicate or next-state action. Some combinations of nested instances and theorem properties remain unsupported.
+
+For initial, action and liveness properties, Earnest retains concrete states even when a reduction maps them to the same value. The state limit applies to those concrete states. Liveness checks also keep the transitions between them. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `_PERIODIC` remain unsupported.
+
+By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time during expression evaluation and state generation. On Linux with a finite process address-space limit, Earnest also checks virtual memory use during exploration. It can stop early to leave room for error reporting. A large allocation can still fail between checks. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
+
+For safety checks, you can also choose one of these modes.
+
+| Command | What it checks |
+|---|---|
+| `earnest check Counter.tla --dfid 20` | Repeats depth-first search up to 20 transitions. A pass requires exploring the entire reachable graph. |
+| `earnest check Counter.tla --simulate --depth 100 --seed 0` | Samples one path and prints it. The defaults are 100 transitions and seed 0. Exit 0 covers only that sample. |
+
+## Run with TLC arguments
+
+Build both commands with `cargo build -p earnest-cli --bins`. These invocations run the same native breadth-first search.
+
+```sh
+target/debug/tlc -workers 1 -config small.cfg Counter
+target/debug/earnest tlc -workers 1 -config small.cfg Counter.tla
+```
+
+Use `-simulate num=3 -depth 100 -seed 1` to sample up to three traces. Set `num=1` for one trace. The `-seed` argument accepts a signed 64-bit integer. A violation can stop simulation early. The same seed can produce different choices in Java TLC.
+
+You can also pass `-seed` during model checking. For example, `tlc -seed 1 -fp 71 Counter` fixes the starting seed and the fingerprint polynomial. During breadth-first search, the predecessor fingerprint affects the sequence of `RandomElement` draws. A model that samples successors checks only the sampled choices.
+
+Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
+
+Use `-difftrace` to show only changed assignments after the first state. Breadth-first safety traces also print the final state in full. When an `ALIAS` returns a record, the checker compares its fields by name. It always shows alias evaluation errors.
+
+Use `-dfid <level>` for iterative deepening. Level one is the initial state. If the checker reaches the bound before completing the search, it reports an incomplete result and exits 75. Temporal checks require breadth-first search.
+
+Use `-fp <index>` to select one of TLC’s 131 fingerprint polynomials (0 through 130). The native default is 0. The choice affects state fingerprints, `TLCFP`, `TLCCache` and `TLCGet("config").fingerprint`. Earnest compares values when fingerprints collide.
+
+Earnest checks `ASSUME` and `ASSUMPTION` before exploring states. Like TLC, it trusts declarations marked `AXIOM` without evaluating them. Use `ASSUME` for conditions the checker must verify.
+
+A recursive `LET` group can refer to its enclosing arguments and the current transition. Define the operators immediately after `RECURSIVE` in declaration order. Earnest reports unsupported recursion when a call chain reaches 64 expansions.
+
+For strings, `Len`, `Tail` and `SubSeq` count UTF-16 code units. A slice that splits a surrogate pair is unsupported.
+
+Earnest counts `_POSSIBLE` witnesses before removing duplicate states. It checks state witnesses after state constraints and action witnesses after action constraints. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")`, `TLCGet("queue")` and the witness counts from `_Possible`.
+
+By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant and action property violations as it finds them and keeps exploring. A completed search can then exit 0 even if those checks failed. Deadlocks and failed initial properties still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 covers initial and action property violations and temporal counterexamples with a cycle. A failed `Assert` during successor generation exits 14. An error evaluating an invariant on a successor exits 76 and includes the failing state in the trace.
+
+`TLCExt!Trace` returns a sequence of state records ending at the current state. In a breadth-first search, a stored state has one predecessor path. If a property must distinguish every history reaching the same state, put the relevant history in model variables. Temporal checks that need `Trace` without a concrete path report an unsupported evaluation.
+
+Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records can include the source span, context and parameter bindings, including on transitions that close a cycle. Implicit stuttering steps can have generic records.
+
+Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. Coverage counters and some action shapes are unavailable.
+
+For breadth-first search, `TLCGet("stats")` includes `worker`, `duration`, `initial`, `generated`, `distinct`, `diameter` and `queue`. Duration is in seconds. Earnest checks each candidate before generating the next one. A later branch of the same action can read counts that include its earlier siblings.
+
+Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.
+
+In-memory exploration accepts `-metadir` without writing a checkpoint. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module.
 
 ## Export TLA+
 

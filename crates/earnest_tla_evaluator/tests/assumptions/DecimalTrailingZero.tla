@@ -1,0 +1,3 @@
+---- MODULE DecimalTrailingZero ----
+ASSUME 1.50 = 1.50
+====

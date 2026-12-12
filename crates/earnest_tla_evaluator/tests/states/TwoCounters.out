@@ -1,0 +1,19 @@
+generated=8 distinct=6 depth=4
+state 17e25f7c55c6ef92
+/\ a = 0
+/\ b = 0
+state 3120f23bfe5ff2a2
+/\ a = 0
+/\ b = 1
+state 5a6705f302f4d5f2
+/\ a = 0
+/\ b = 2
+state 60e07fd6de574b3c
+/\ a = 1
+/\ b = 0
+state 4622d29175ce560c
+/\ a = 1
+/\ b = 1
+state 2d6525598965715c
+/\ a = 1
+/\ b = 2

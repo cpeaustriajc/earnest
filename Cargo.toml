@@ -23,6 +23,7 @@ earnest_quint = { path = "crates/earnest_quint", version = "=0.4.1" }
 earnest_quint_syntax = { path = "crates/earnest_quint_syntax", version = "=0.4.1" }
 earnest_semantic = { path = "crates/earnest_semantic", version = "=0.4.1" }
 earnest_tla = { path = "crates/earnest_tla", version = "=0.4.1" }
+earnest_tla_evaluator = { path = "crates/earnest_tla_evaluator", version = "=0.4.1" }
 earnest_tla_syntax = { path = "crates/earnest_tla_syntax", version = "=0.4.1" }
 earnest_tla_values = { path = "crates/earnest_tla_values", version = "=0.4.1" }
 earnest_threads = { path = "crates/earnest_threads", version = "=0.4.1" }
@@ -43,7 +44,7 @@ rustc-hash = "2.1.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 syn = { version = "3.0.10", features = ["full", "extra-traits"] }
-vstd = "=0.0.0-2026-11-29-0413"
+vstd = "=0.0.0-2026-12-06-0432"
 
 assert_cmd = "2.2.2"
 predicates = "3.1.4"

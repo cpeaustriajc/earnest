@@ -86,7 +86,7 @@ impl Parser {
         if self.eat_word("OMITTED") {
             return Ok(Some(Proof::Omitted));
         }
-        if self.eat_word("BY") {
+        if self.is_word("BY") {
             return Ok(Some(Proof::By(self.usage()?)));
         }
         let starts_steps = match self.kind() {
@@ -200,10 +200,7 @@ impl Parser {
                 }
                 StepBody::Witness(witnesses)
             }
-            "USE" | "HIDE" => {
-                self.bump();
-                StepBody::Use(self.usage()?)
-            }
+            "USE" | "HIDE" => StepBody::Use(self.usage()?),
             "INSTANCE" => StepBody::Instance(self.instance()?),
             "DEFINE" => {
                 self.bump();
@@ -227,6 +224,7 @@ impl Parser {
 
     pub(crate) fn usage(&mut self) -> Parse<Usage> {
         let mut usage = Usage {
+            hide: matches!(self.bump().kind, Kind::Word(keyword) if keyword == "HIDE"),
             only: self.eat_word("ONLY"),
             ..Usage::default()
         };

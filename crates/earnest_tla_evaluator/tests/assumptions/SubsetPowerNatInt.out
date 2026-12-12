@@ -1,0 +1,2 @@
+Error: Evaluating assumption line 3, col 8 to line 3, col 42 of module SubsetPowerNatInt failed.
+Attempted to compute the number of elements in the overridden value Nat.

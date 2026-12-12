@@ -1,0 +1,156 @@
+use super::{
+    ActionControl, ActionList, ActionState, Callee, DefinitionBody, Environment, EvaluationError,
+    Evaluator, Junction, Node, NodeKind, OverrideStatus, States, run_action,
+};
+use crate::evaluate::Slot;
+use crate::randomization::ActionChoice;
+
+struct Group<'program> {
+    first: usize,
+    branches: Vec<&'program Node>,
+    slots: Vec<Slot>,
+    environment: Environment<'program>,
+}
+
+fn alternatives(node: &Node) -> Vec<&Node> {
+    let mut pending = vec![node];
+    let mut branches = Vec::new();
+    while let Some(current) = pending.pop() {
+        match &current.kind {
+            NodeKind::Or(left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            NodeKind::DisjunctionList(items) => pending.extend(items.iter().rev()),
+            _ => branches.push(current),
+        }
+    }
+    branches
+}
+
+fn too_large() -> EvaluationError {
+    EvaluationError::unsupported(
+        "Simulation action count exceeds platform index capacity".to_owned(),
+    )
+}
+
+#[derive(Default)]
+struct Actions<'program> {
+    count: usize,
+    groups: Vec<Group<'program>>,
+}
+
+impl<'program> Actions<'program> {
+    fn collect(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        node: &'program Node,
+        environment: &Environment<'program>,
+        depth: usize,
+    ) -> Result<(), EvaluationError> {
+        if depth >= super::EXPANSION_LIMIT {
+            return Err(EvaluationError::unsupported(
+                "Recursive or deeply nested simulation actions".to_owned(),
+            ));
+        }
+        for branch in alternatives(node) {
+            evaluator.check_deadline()?;
+            match &branch.kind {
+                NodeKind::Call {
+                    callee: Callee::Definition(index),
+                    arguments,
+                } if arguments.is_empty() => {
+                    let (resolved, status) = evaluator.program().resolve_definition_index(*index);
+                    if status == OverrideStatus::Original
+                        && let DefinitionBody::Expression(body) =
+                            &evaluator.program().definitions[resolved].body
+                        && matches!(
+                            body.kind,
+                            NodeKind::DisjunctionList(_)
+                                | NodeKind::Or(..)
+                                | NodeKind::Quantified {
+                                    junction: Junction::Disjunction,
+                                    ..
+                                }
+                        )
+                    {
+                        let scope =
+                            Environment::with_substitutions(environment.substitutions.clone());
+                        self.collect(evaluator, body, &scope, depth + 1)?;
+                        continue;
+                    }
+                }
+                NodeKind::Let { definitions, body } => {
+                    let scope = Evaluator::let_environment(definitions, environment);
+                    self.collect(evaluator, body, &scope, depth + 1)?;
+                    continue;
+                }
+                NodeKind::Quantified {
+                    junction: Junction::Disjunction,
+                    bounds,
+                    body,
+                } if bounds
+                    .iter()
+                    .all(|bound| evaluator.program().is_constant(&bound.set)) =>
+                {
+                    if let Ok(slots) = evaluator.slots(bounds, environment, States::empty()) {
+                        let count = Evaluator::choice_count(&slots).ok_or_else(too_large)?;
+                        if count > 0 {
+                            self.push(evaluator, environment, slots, alternatives(body), count)?;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.push(evaluator, environment, Vec::new(), vec![branch], 1)?;
+        }
+        Ok(())
+    }
+
+    fn push(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        environment: &Environment<'program>,
+        slots: Vec<Slot>,
+        branches: Vec<&'program Node>,
+        count: usize,
+    ) -> Result<(), EvaluationError> {
+        let size = count.checked_mul(branches.len()).ok_or_else(too_large)?;
+        evaluator.reserve_output(&mut self.groups)?;
+        self.groups.push(Group {
+            first: self.count,
+            slots,
+            branches,
+            environment: environment.clone(),
+        });
+        self.count = self.count.checked_add(size).ok_or_else(too_large)?;
+        Ok(())
+    }
+}
+
+pub(super) fn sample<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: &ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    choice: ActionChoice,
+) -> Result<ActionControl, EvaluationError> {
+    let mut actions = Actions::default();
+    actions.collect(evaluator, node, environment, 0)?;
+    for index in choice.order(actions.count) {
+        evaluator.check_deadline()?;
+        let group =
+            &actions.groups[actions.groups.partition_point(|group| group.first <= index) - 1];
+        let offset = index - group.first;
+        let branch = group.branches[offset % group.branches.len()];
+        let values = Evaluator::choice_at(&group.slots, offset / group.branches.len());
+        let bound = Evaluator::bind_choice(&group.slots, &values, &group.environment)?;
+        run_action(evaluator, branch, bound, rest.clone(), state)?;
+        if state.output.has_successor() {
+            break;
+        }
+    }
+    Ok(ActionControl::Continue)
+}
