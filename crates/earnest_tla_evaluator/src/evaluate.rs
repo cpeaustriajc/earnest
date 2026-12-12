@@ -344,7 +344,6 @@ type ArgumentCache = HashMap<(earnest_tla_syntax::Place, Fingerprint), Vec<(Valu
 
 #[derive(Debug)]
 pub(crate) struct SearchStatistics {
-    pub(crate) pending: bool,
     pub(crate) started: std::time::Instant,
     pub(crate) initial: usize,
     pub(crate) generated: usize,
@@ -356,7 +355,6 @@ pub(crate) struct SearchStatistics {
 impl SearchStatistics {
     pub(crate) fn new(started: std::time::Instant) -> Self {
         Self {
-            pending: false,
             started,
             initial: 0,
             generated: 0,
@@ -558,7 +556,7 @@ pub(crate) struct Evaluator<'program, 'cache> {
     table: &'cache mut InternTable,
     printed: &'cache mut Vec<String>,
     definition_values: &'cache mut HashMap<usize, Value>,
-    runtime: &'cache mut RuntimeState,
+    runtime: &'cache mut Box<RuntimeState>,
     pub(crate) observed_runtime: bool,
     materialize_guard: MaterializeGuard,
     active_constants: Vec<usize>,
@@ -589,23 +587,6 @@ impl Surroundings for Evaluator<'_, '_> {
 
     fn register_set_integer(&mut self, key: i32, value: Value) {
         self.runtime.integer_registers.insert(key, value);
-    }
-
-    fn check_statistic(&self, key: &str) -> Result<(), EvaluationError> {
-        if matches!(
-            key,
-            "stats" | "generated" | "diameter" | "distinct" | "queue"
-        ) && self
-            .runtime
-            .statistics
-            .as_ref()
-            .is_some_and(|statistics| statistics.pending)
-        {
-            return Err(EvaluationError::unsupported(
-                "Live statistics between candidates in a single generation batch".to_owned(),
-            ));
-        }
-        Ok(())
     }
 
     fn register_get_named(&mut self, key: &str) -> Option<Value> {
@@ -711,7 +692,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         table: &'cache mut InternTable,
         printed: &'cache mut Vec<String>,
         definition_values: &'cache mut HashMap<usize, Value>,
-        runtime: &'cache mut RuntimeState,
+        runtime: &'cache mut Box<RuntimeState>,
     ) -> Self {
         Self {
             program,
@@ -873,7 +854,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         table: &mut InternTable,
         printed: &mut Vec<String>,
         definitions: &mut HashMap<usize, Value>,
-        runtime: &mut RuntimeState,
+        runtime: &mut Box<RuntimeState>,
     ) {
         std::mem::swap(self.table, table);
         std::mem::swap(self.printed, printed);
@@ -885,11 +866,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         &mut self,
         output: &mut Vec<crate::State>,
     ) -> Result<(), EvaluationError> {
-        self.runtime.memory.grow(output)?;
-        if let Some(statistics) = &mut self.runtime.statistics {
-            statistics.pending = true;
-        }
-        Ok(())
+        self.runtime.memory.grow(output)
     }
 
     pub(crate) fn check_deadline(&mut self) -> Result<(), EvaluationError> {

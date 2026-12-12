@@ -106,7 +106,7 @@ impl Search<'_> {
             states: &self.states,
         };
         if expanded < self.states.len() {
-            let mut runtime = crate::evaluate::RuntimeState::new();
+            let mut runtime = Box::new(crate::evaluate::RuntimeState::new());
             runtime.deadline = engine.runtime.deadline;
             let mut table = engine.table.clone();
             let mut definitions = engine.definition_values.clone();

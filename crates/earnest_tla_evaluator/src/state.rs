@@ -170,7 +170,7 @@ pub struct SpecificationEvaluator {
     table: InternTable,
     printed: Vec<String>,
     definition_values: HashMap<usize, Value>,
-    runtime: RuntimeState,
+    runtime: Box<RuntimeState>,
     source: SpecificationSource,
     has_next: bool,
     successor_policy: SuccessorPolicy,
@@ -203,7 +203,7 @@ impl SpecificationEvaluator {
             table,
             printed: Vec::new(),
             definition_values: HashMap::new(),
-            runtime: RuntimeState::new(),
+            runtime: Box::new(RuntimeState::new()),
             source,
             has_next,
             successor_policy: SuccessorPolicy::Enumerate,
@@ -216,7 +216,7 @@ impl SpecificationEvaluator {
             table: InternTable::new(),
             printed: Vec::new(),
             definition_values: HashMap::new(),
-            runtime: RuntimeState::new(),
+            runtime: Box::new(RuntimeState::new()),
             source: self.source,
             has_next: self.has_next,
             successor_policy: self.successor_policy,
@@ -336,9 +336,6 @@ impl SpecificationEvaluator {
                 .map_err(|error| failure_from_evaluation_error(&error))?;
             }
         }
-        if let Some(statistics) = &mut self.runtime.statistics {
-            statistics.pending = false;
-        }
         Ok(())
     }
 
@@ -415,9 +412,6 @@ impl SpecificationEvaluator {
                 )
                 .map_err(|error| failure_from_evaluation_error(&error))?;
             }
-        }
-        if let Some(statistics) = &mut self.runtime.statistics {
-            statistics.pending = false;
         }
         Ok(())
     }
@@ -685,7 +679,7 @@ fn validate_substitutions(
 ) -> Result<(), EvaluationFailure> {
     let mut printed = Vec::new();
     let mut definitions = HashMap::new();
-    let mut runtime = RuntimeState::new();
+    let mut runtime = Box::new(RuntimeState::new());
     let mut evaluator =
         Evaluator::new(program, table, &mut printed, &mut definitions, &mut runtime);
     for constant in &program.constants {

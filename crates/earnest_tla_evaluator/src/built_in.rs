@@ -356,7 +356,6 @@ pub(crate) trait Surroundings {
     fn model_value(&mut self, name: &str) -> Value;
     fn register_get_integer(&self, key: i32) -> Option<Value>;
     fn register_set_integer(&mut self, key: i32, value: Value);
-    fn check_statistic(&self, key: &str) -> Result<(), EvaluationError>;
     fn register_get_named(&mut self, key: &str) -> Option<Value>;
     fn all_integer(&self) -> Value;
     fn all_named(&mut self) -> Value;
@@ -782,7 +781,6 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
                         | "queue"
                 ) =>
         {
-            surroundings.check_statistic(text.content())?;
             if let Some(value) = surroundings.register_get_named(text.content()) {
                 return Ok(value);
             }

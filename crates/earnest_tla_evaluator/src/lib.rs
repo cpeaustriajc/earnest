@@ -74,7 +74,7 @@ pub fn check_assumptions(
     };
     let mut printed = Vec::new();
     let mut definition_values = HashMap::new();
-    let mut runtime = RuntimeState::new();
+    let mut runtime = Box::new(RuntimeState::new());
     let mut evaluator = Evaluator::new(
         &program,
         &mut table,
