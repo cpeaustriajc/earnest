@@ -375,6 +375,44 @@ The CLI tests check Unicode collisions at 0, 1, 71 and 130. Five alternating
 release runs at `ef5fdf7a` measured Java/native medians in seconds of
 0.7705/0.0022 for Count, 0.8483/0.0023 for Fair and 1.6464/1.2294 for Ring.
 
+## Seeded search, simulation and temporal witnesses
+
+At `1ec979e0`, 87 selected upstream and 78 local comparisons matched. The
+two-state safety sweep matched 192/192, the three-state run met 12,288/12,288
+expectations and checked 8,880 traces, and the independent checks passed for
+four collisions and both symmetry groups of five and two models. Six local
+seeded traces used two different FP64 indices. Two additional tests force
+violations on the first draw. At seed 0 the initial value is 131,625,186
+after binary64 rounding and the mixed draw gives `<<{6}, 60>>`.
+
+At `aa149e55`, assumption evaluation failures retained the cause while
+reporting exit 10 and message 2105. Isolated retries agreed on status and
+source span for Github179a and suite/etest12 through etest15. Comparing
+the first line of the cause left differences for Github179a and etest15.
+The three other retries matched. These retries do not change the snapshot.
+
+The reviewer found that simulation could skip a violation when checking the
+first candidate changed a register used to generate the second. In SimRegister
+the original trace ended successfully with two generated states. At `12761e3a`
+the invariant on state 1 updates register 0, enabling state 2, which violates
+the invariant. Java and Earnest both report three generated states and exit 12.
+The level-dependent conditional in LevelGuard previously passed. At `892c1ebc`
+it fails on the stuttering behavior at the initial state, matching Java.
+
+The `9e2940c5` release build matched 87/87 selected upstream and 81/81 local
+cases. Five alternating runs measured Java/native medians of 0.9232/0.0022
+seconds for Count, 0.7516/0.0018 for Fair and 1.4045/0.9083 for Ring. Ring
+was 1.55 times as fast natively on this run. The focused Rust run passed
+167 tests including three external fixtures. The CLI integration run passed
+16 tests. Separate checks cover subset cardinality and the final target of
+a finite temporal action violation. See [the reproducers](README.md#check-a-finite-action-witness).
+
+At the same revision 192/192 two-state models matched. All 12,288
+three-state expectations held with 8,880 witnesses checked. The four
+collision expectations and both symmetry groups (5/5 and 2/2) passed.
+The full repository check passed at `9e2940c5`, including dependency
+policy, verifier, model and documentation checks.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
