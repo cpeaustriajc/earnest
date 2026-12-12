@@ -100,6 +100,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `ef5fdf7a`, 6 seconds | 415 | 87 | 57 | 52 | 1 |
 | `3b34414e`, 6 seconds | 424 | 84 | 50 | 53 | 1 |
 | `6c1e0319`, 6 seconds | 426 | 80 | 52 | 53 | 1 |
+| `a45b0682`, 6 seconds | 430 | 70 | 48 | 63 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -644,6 +645,61 @@ the initial set, follow allowed or stuttering steps, reach the required
 target and falsify the property. These include 80 initial failures, 108
 invariant failures and 84 action failures. The focused Rust run passed
 191 tests including the external fixtures.
+
+## Sweep and timing at `a45b0682`
+
+The 612-case sweep retained 425 of the previous 426 CLI matches. Four
+previous timeouts completed (Github1445h, i, j and EnvironmentController)
+and Github696 matched. Among 430 matches, 255 had two zero exits. Java
+timed out in 14 rows and Earnest in 31. Eleven prior differences in
+counts and depth moved to unclassified after initial error handling changed.
+The table does not count an unrecognized diagnostic as a match.
+
+The five native-only successful exits among differences were suite/test57
+and the same four symmetry cases. Java alone exited successfully for
+RandomElementXandY, ValueSemanticsAssume and symmetry/UnsymmetricMCB.
+The prior match lost on Github1394l reported the same violating state but
+checked it as a temporal property one expansion later. The instance
+renaming check in `5c557286` restores the initial safety classification
+for an unchanged next-state action with shared substitutions.
+
+`just check` passed. The selected suite matched 87/87, regressions 109/109
+and two-state safety 192/192. Collision checks passed 4/4, the independent
+three-state suite passed 12,288/12,288 with 8,880 verified traces and the
+symmetry suites passed 5/5 and 2/2. The five-run release medians in seconds
+including startup were Count 0.7497 Java and 0.0021 native, Fair 0.8383
+and 0.0023, Ring 1.4186 and 0.9881.
+
+## Temporal branches and specification guards
+
+At `d6c09c8a` [Branches](divergences/Branches.tla) checks a conditional
+under a temporal box. Weak fairness forces a move from 0 to 1. At 0 the
+first branch requires eventual 1. At 1 every suffix stays at 1 and the
+second branch divides 1 by 1. Java reported division by zero evaluating
+the unreachable state branch. Earnest accepts Lazy and Switch, reports
+a loop at 1 for Wrong and diagnoses the missing case at 1 for Partial.
+Java rejects the temporal CASE formulas. The independent temporal guard
+suite passed 768 combinations of two-state relations, nonempty initial
+sets, targets and four properties. TemporalCondition separately checks
+Java's stuttering trace for the failing temporal IF.
+
+At `5c557286` [StateGuard](divergences/StateGuard.tla) restricts both
+initial and successor states to 0 and 1. All four transitions are legal
+between them. The run generates six states including the two initial
+ones and visits two. A specification guard can exclude the only step
+that would satisfy fairness, so the presence of such a guard disables
+the early safety check under fairness. In Github525 Java rejects the
+boxed state formula. Earnest finds a deadlock at 2 because Next requires
+3 there and the specification requires x below 3. With deadlock checking
+off, fairness makes a suffix staying at 2 impossible.
+
+At `1def37aa` the focused Rust tests passed 198/198. Review exposed a
+division by zero on a branch excluded only by a future fairness obligation.
+The temporal product now carries the error of a guarded state predicate
+until it finds an accepting continuation. Removing fairness in the test
+makes the error observable again. Nested identity guards avoid compiling
+both polarities at every level. Temporal CASE guards still need OTHER.
+Unselected branches can still incur compilation work and resource limits.
 
 ## Remaining work
 
