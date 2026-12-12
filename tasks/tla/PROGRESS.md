@@ -146,6 +146,21 @@ The final focused Rust runs passed 117 ordinary checker tests and the three
 external fixture tests. All ten CLI integration tests passed. The two-state
 liveness calculation runs inside the Rust tests.
 
+The stricter trace parser at `80dcb62e` also passed all 12,288 cases, including
+8,880 checked traces. It requires consecutive state numbers and a single valid
+assignment for each state.
+
+## Repository validation
+
+`just check` passed at `98da388f`, including the locked dependency checks,
+Clippy, tests, docs, Verus and `earnest verify --no-cache tasks/models`.
+Verus reported two verified and zero errors. With the earlier November 29
+`vstd`, the December 6 verifier failed on the specification for
+`Eq::assert_fields_are_eq` in the library. Matching `vstd` and its macros to
+`0.0.0-2026-12-06-0432` resolved that failure without adding proof assumptions
+or changing dependency policies. These verification results apply to the
+repository's existing proofs. They establish no general proof of TLA+ parity.
+
 ## Native TLA+ benchmarks
 
 The README timing command launched each engine five times per model in
