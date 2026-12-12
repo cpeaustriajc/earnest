@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use earnest_tla_values::{SetValue, Value};
+use earnest_tla_values::{FunctionValue, LazySet, SetValue, Value};
 
 use crate::built_in::Surroundings;
 use crate::error::EvaluationError;
 use crate::evaluate::{Evaluated, shown};
+use crate::sets::Domain;
 
 pub(crate) fn random_subset(
     count_value: &Value,
@@ -27,24 +28,50 @@ pub(crate) fn random_subset(
     let Ok(requested) = usize::try_from(*count) else {
         return Err(EvaluationError::assertion(count.to_string()));
     };
-    if let Value::Interval(interval) = set_value {
-        let size = crate::sets::Domain::new(set_value)?.len();
-        let mut swaps = HashMap::new();
-        let mut selected = Vec::new();
-        for index in 0..requested.min(size) {
-            let position = index + surroundings.random_index(size - index);
-            let replacement = swaps.remove(&index).unwrap_or(index);
-            let chosen = if position == index {
-                replacement
-            } else {
-                swaps.insert(position, replacement).unwrap_or(position)
-            };
-            let integer = i32::try_from(interval.element(chosen)).map_err(|_| {
-                EvaluationError::evaluation("Interval element out of range".to_string())
-            })?;
-            selected.push(Value::Integer(integer));
+    if requested == 0 {
+        return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
+    }
+    if let Value::Lazy(lazy) = set_value {
+        match lazy.as_ref() {
+            LazySet::Product(factors) => {
+                if set_value.is_empty_set()? {
+                    return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
+                }
+                let domains = factors
+                    .iter()
+                    .map(Domain::new)
+                    .collect::<Result<Vec<_>, _>>()?;
+                return sample_product(requested, &domains, surroundings, |values| {
+                    Value::Tuple(values.into())
+                });
+            }
+            LazySet::Functions { domain, range } if !domain.is_empty_set()? => {
+                if range.is_empty_set()? {
+                    return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
+                }
+                let keys = Domain::new(domain)?;
+                let targets = Domain::new(range)?;
+                let count = keys.len();
+                if targets.len() > 1 && u32::try_from(count).unwrap_or(u32::MAX) >= usize::BITS {
+                    return Err(product_too_large());
+                }
+                return sample_product(requested, &vec![targets; count], surroundings, |values| {
+                    let function = if let Value::Interval(interval) = domain {
+                        FunctionValue::over_interval(*interval, values)
+                    } else {
+                        FunctionValue::over_listed(keys.iter().collect(), values)
+                    };
+                    Value::Function(Rc::new(function))
+                });
+            }
+            _ => {}
         }
-        return Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?));
+    }
+    if matches!(set_value, Value::Interval(_)) {
+        let domain = Domain::new(set_value)?;
+        return sample_indices(requested, domain.len(), surroundings, |index| {
+            domain.at(index)
+        });
     }
     let Some(listed) = set_value.enumerated()? else {
         return Err(EvaluationError::evaluation(format!(
@@ -60,6 +87,51 @@ pub(crate) fn random_subset(
     }
     pool.truncate(target);
     Ok(Value::Set(Rc::new(SetValue::new(pool)).normalized()?))
+}
+
+fn product_too_large() -> EvaluationError {
+    EvaluationError::unsupported("RandomSubset product exceeds platform index capacity".to_owned())
+}
+
+fn sample_product(
+    requested: usize,
+    domains: &[Domain],
+    surroundings: &mut dyn Surroundings,
+    construct: impl Fn(Vec<Value>) -> Value,
+) -> Evaluated {
+    let size = domains.iter().try_fold(1_usize, |size, domain| {
+        size.checked_mul(domain.len()).ok_or_else(product_too_large)
+    })?;
+    sample_indices(requested, size, surroundings, |mut index| {
+        let mut values = Vec::with_capacity(domains.len());
+        for domain in domains.iter().rev() {
+            values.push(domain.at(index % domain.len()));
+            index /= domain.len();
+        }
+        values.reverse();
+        construct(values)
+    })
+}
+
+fn sample_indices(
+    requested: usize,
+    size: usize,
+    surroundings: &mut dyn Surroundings,
+    element: impl Fn(usize) -> Value,
+) -> Evaluated {
+    let mut swaps = HashMap::new();
+    let mut selected = Vec::new();
+    for index in 0..requested.min(size) {
+        let position = index + surroundings.random_index(size - index);
+        let replacement = swaps.remove(&index).unwrap_or(index);
+        let chosen = if position == index {
+            replacement
+        } else {
+            swaps.insert(position, replacement).unwrap_or(position)
+        };
+        selected.push(element(chosen));
+    }
+    Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?))
 }
 
 pub(crate) fn random_set_of_subsets(

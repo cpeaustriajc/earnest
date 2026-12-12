@@ -769,3 +769,21 @@ Next == x' \in 1..2147483647
         assert!(report.evaluation_error.is_none());
     }
 }
+
+#[test]
+fn sparse_samples_preserve_product_and_function_domains() {
+    let source = r"---- MODULE SampleProduct ----
+EXTENDS Naturals, Randomization, FiniteSets
+VARIABLE x
+Large == (1..100000) \X (1..20000)
+Functions == [{2, 4, 6} -> 1..1000]
+Valid(S, T) == Cardinality(S) = 10 /\ S \subseteq T
+Init == x = 0
+Next == UNCHANGED x
+Inv == /\ Valid(RandomSubset(10, Large), Large)
+       /\ Valid(RandomSubset(10, Functions), Functions)
+       /\ RandomSubset(8, {1,2} \X {3,4}) = {1,2} \X {3,4}
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.failure, None);
+}
