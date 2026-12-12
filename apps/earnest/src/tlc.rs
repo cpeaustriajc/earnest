@@ -1,4 +1,6 @@
-use earnest_tla_evaluator::{EvaluationFailure, Limits, Report, Strategy, Violation, check};
+use earnest_tla_evaluator::{
+    EvaluationFailure, Limits, Report, Strategy, Violation, check_with_progress,
+};
 use earnest_tla_syntax::{parse_config, read};
 use std::fs;
 use std::io::{self, Write};
@@ -91,6 +93,9 @@ impl Output {
             };
             self.message(code, 1, &message);
             self.trace(report);
+            for name in &report.failed_postconditions {
+                self.message(2404, 1, &format!("Postcondition {name} is false."));
+            }
             exit
         } else {
             self.message(
@@ -182,7 +187,7 @@ fn execute(arguments: &[String]) -> Result<Report, (u8, String)> {
     let mut configuration =
         parse_config(&source(&configuration, 151)?).map_err(|error| (151, error.to_string()))?;
     configuration.check_deadlock = deadlock.or(configuration.check_deadlock);
-    check(
+    check_with_progress(
         &specification,
         &configuration,
         Limits {

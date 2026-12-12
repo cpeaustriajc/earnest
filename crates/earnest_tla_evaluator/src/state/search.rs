@@ -67,6 +67,10 @@ pub struct Report {
     pub depth: usize,
     /// States still awaiting expansion when breadth-first search stopped.
     pub remaining: usize,
+    /// Evaluation error encountered during exploration, with the partial graph retained.
+    pub evaluation_error: Option<EvaluationFailure>,
+    /// Postconditions that also failed after a counterexample was found.
+    pub failed_postconditions: Vec<String>,
     /// The model violation, if any. Resource limits are reported separately in failure.
     pub violation: Option<Violation>,
     /// Number of initial and successor states before filtering or deduplication.
@@ -114,6 +118,23 @@ fn invalid(error: &ValueError) -> EvaluationFailure {
 ///
 /// Returns a diagnostic if the configuration cannot be checked or evaluation fails.
 pub fn check(
+    specification: &Specification,
+    configuration: &Config,
+    limits: Limits,
+) -> Result<Report, EvaluationFailure> {
+    let mut report = check_with_progress(specification, configuration, limits)?;
+    if let Some(error) = report.evaluation_error.take() {
+        return Err(error);
+    }
+    Ok(report)
+}
+
+/// Retains partial counts and the path to a failing transition when evaluation stops.
+///
+/// # Errors
+///
+/// Returns a diagnostic for setup errors and failures outside transition exploration.
+pub fn check_with_progress(
     specification: &Specification,
     configuration: &Config,
     limits: Limits,
@@ -172,8 +193,11 @@ pub fn check(
         .reduced
         .as_ref()
         .map_or(search.seen.len(), HashSet::len);
-    if search.report.failure.is_none()
-        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty())
+    if (search.report.failure.is_none()
+        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty()))
+        || (!search.report.trace.is_empty()
+            && search.report.violation.is_some()
+            && !configuration.postconditions.is_empty())
     {
         search.finish()?;
     }
@@ -251,7 +275,12 @@ impl Search<'_> {
                 frontier = self.states.len();
             }
             self.report.remaining = self.states.len() - current - 1;
-            self.expand(current)?;
+            if let Err(error) = self.expand(current) {
+                self.report.failure =
+                    Some(error.to_string().trim_start_matches("Error: ").to_owned());
+                self.report.evaluation_error = Some(error);
+                self.path(Some(current), None)?;
+            }
             if self.states.len() > frontier {
                 self.report.depth = level + 1;
             }
@@ -375,6 +404,9 @@ impl Search<'_> {
         }
         path.reverse();
         path.extend(last);
+        if !self.configuration.postconditions.is_empty() {
+            statistics::counterexample(&mut self.evaluator, &path, None, self.configuration)?;
+        }
         self.report.trace = render(&mut self.evaluator, self.configuration, &path, None)?;
         Ok(())
     }

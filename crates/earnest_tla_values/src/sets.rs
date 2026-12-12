@@ -87,6 +87,9 @@ impl Value {
         match self {
             Value::Set(set) => Ok(set.elements.is_empty()),
             Value::Interval(interval) => Ok(interval.size() == 0),
+            Value::Infinite(InfiniteSet::Any) => {
+                Err(error("Shouldn't call isEmpty() on value ANY".to_owned()))
+            }
             Value::Infinite(_) | Value::Sequences(_) => Ok(false),
             Value::Lazy(lazy) => match lazy.as_ref() {
                 LazySet::Functions { domain, range } => {
@@ -103,7 +106,10 @@ impl Value {
                 LazySet::PowerSet(_) => Ok(false),
                 _ => Ok(enumerate_lazy(lazy, self)?.is_empty()),
             },
-            _ => Ok(self.size()? == 0),
+            _ => Err(error(format!(
+                "Shouldn't call isEmpty() on value {}",
+                shown(self)?
+            ))),
         }
     }
 
@@ -248,7 +254,14 @@ fn is_finite_lazy(lazy: &LazySet, set: &Value) -> Answer<bool> {
 
 /// The lazy set as a normalized set given by its elements.
 pub(crate) fn listed_lazy(lazy: &LazySet, set: &Value) -> Answer<Rc<SetValue>> {
-    let elements = enumerate_lazy(lazy, set)?;
+    let elements = match lazy {
+        LazySet::Functions { domain, .. } if domain.is_empty_set()? => {
+            vec![Value::Tuple(Vec::new().into())]
+        }
+        LazySet::Functions { range, .. } if range.is_empty_set()? => Vec::new(),
+        LazySet::Records { .. } | LazySet::Product(_) if set.is_empty_set()? => Vec::new(),
+        _ => enumerate_lazy(lazy, set)?,
+    };
     Rc::new(SetValue::new(elements)).normalized()
 }
 
@@ -725,6 +738,22 @@ fn lazy_size(lazy: &LazySet, set: &Value) -> Answer<usize> {
                 }
             }
             Ok(usize::try_from(size).unwrap_or(usize::MAX))
+        }
+        LazySet::Records { sets, .. } | LazySet::Product(sets) => {
+            if set.is_empty_set()? {
+                return Ok(0);
+            }
+            let mut count = 1usize;
+            for component in sets {
+                count = count.saturating_mul(component.size()?);
+                if i32::try_from(count).is_err() {
+                    return Err(error(format!(
+                        "Overflow when computing the number of elements in {}",
+                        shown(set)?
+                    )));
+                }
+            }
+            Ok(count)
         }
         _ => Ok(set.enumerated()?.map_or(0, |listed| listed.elements.len())),
     }

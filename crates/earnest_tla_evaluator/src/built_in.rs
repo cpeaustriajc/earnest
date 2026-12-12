@@ -78,6 +78,8 @@ pub(crate) enum BuiltIn {
     RandomElement,
     JavaTime,
     AssertError,
+    CounterExample,
+    ToTrace,
     TlcGetOrDefault,
     TlcNoOp,
     TlcModelValue,
@@ -149,6 +151,8 @@ impl BuiltIn {
             ("TLC", "RandomElement") => BuiltIn::RandomElement,
             ("TLC", "JavaTime") => BuiltIn::JavaTime,
             ("TLCExt", "AssertError") => BuiltIn::AssertError,
+            ("TLCExt", "CounterExample") => BuiltIn::CounterExample,
+            ("TLCExt", "ToTrace") => BuiltIn::ToTrace,
             ("TLCExt", "TLCGetOrDefault") => BuiltIn::TlcGetOrDefault,
             ("TLCExt", "TLCNoOp") => BuiltIn::TlcNoOp,
             ("TLCExt", "TLCModelValue") => BuiltIn::TlcModelValue,
@@ -256,6 +260,8 @@ impl BuiltIn {
             BuiltIn::RandomElement => "RandomElement",
             BuiltIn::JavaTime => "JavaTime",
             BuiltIn::AssertError => "AssertError",
+            BuiltIn::CounterExample => "CounterExample",
+            BuiltIn::ToTrace => "ToTrace",
             BuiltIn::TlcGetOrDefault => "TLCGetOrDefault",
             BuiltIn::TlcNoOp => "TLCNoOp",
             BuiltIn::TlcModelValue => "TLCModelValue",
@@ -638,6 +644,12 @@ fn apply_extended_values(
         (BuiltIn::TlcSet, [key, value]) => tlc_set(key, value, surroundings),
         (BuiltIn::RandomElement, [set]) => random_element(set, surroundings),
         (BuiltIn::JavaTime, []) => Ok(java_time()),
+        (BuiltIn::CounterExample, []) => surroundings
+            .register_get_named("CounterExample")
+            .ok_or_else(|| {
+                EvaluationError::evaluation("CounterExample requires a postcondition".to_owned())
+            }),
+        (BuiltIn::ToTrace, [graph]) => to_trace(graph),
         (BuiltIn::TlcGetOrDefault, [key, default]) => {
             Ok(tlc_get_or_default(key, default, surroundings))
         }
@@ -867,4 +879,31 @@ pub(crate) fn function_domain_values(function: &FunctionValue) -> Vec<Value> {
         FunctionDomain::Listed(domain) => domain.clone(),
         _ => Vec::new(),
     }
+}
+
+fn to_trace(graph: &Value) -> Result<Value, EvaluationError> {
+    let invalid = || {
+        EvaluationError::evaluation(
+            "ToTrace expects a counterexample with numbered states".to_owned(),
+        )
+    };
+    let record = graph.as_record()?.ok_or_else(invalid)?;
+    let index = record
+        .names()
+        .iter()
+        .position(|name| name.content() == "state")
+        .ok_or_else(invalid)?;
+    let states = record.values()[index].enumerate()?;
+    let mut trace = Vec::with_capacity(states.len());
+    for state in states {
+        let pair = state.as_tuple().ok_or_else(invalid)?;
+        let [Value::Integer(number), value] = pair.as_ref() else {
+            return Err(invalid());
+        };
+        if usize::try_from(*number).ok() != Some(trace.len() + 1) {
+            return Err(invalid());
+        }
+        trace.push(value.clone());
+    }
+    Ok(Value::Tuple(trace.into()))
 }

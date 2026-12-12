@@ -375,9 +375,11 @@ fn any_contains_every_value_and_refuses_comparison() {
             .expect("typed model in ANY"),
         "ANY contains typed model values"
     );
-    assert!(
-        !any.is_empty_set().expect("ANY is non-empty"),
-        "ANY is not empty"
+    assert_eq!(
+        any.is_empty_set()
+            .expect_err("TLC refuses to decide emptiness of ANY")
+            .to_string(),
+        "Shouldn't call isEmpty() on value ANY"
     );
     assert_eq!(
         equality_error(&any, &naturals),

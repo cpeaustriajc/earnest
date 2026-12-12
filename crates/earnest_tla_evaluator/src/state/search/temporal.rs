@@ -93,6 +93,14 @@ impl Search<'_> {
                     .iter()
                     .map(|&index| &self.states[index])
                     .collect::<Vec<_>>();
+                if !self.configuration.postconditions.is_empty() {
+                    super::statistics::counterexample(
+                        engine,
+                        &trace,
+                        Some(start),
+                        self.configuration,
+                    )?;
+                }
                 self.report.trace = super::render(engine, self.configuration, &trace, Some(start))?;
                 return Ok(());
             }

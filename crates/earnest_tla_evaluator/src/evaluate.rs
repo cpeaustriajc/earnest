@@ -2181,6 +2181,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let set = self.evaluate(&bound.set, environment, states)?;
+        if !set.is_enumerable() {
+            return Err(EvaluationError::evaluation(format!(
+                "Attempted to enumerate {{ x \\in S : p(x) }} when S:\n{}\nis not enumerable",
+                set.describe()?
+            )));
+        }
         let slots = [Slot {
             elements: sets::elements(&set)?,
             parts: bound.tuple.then_some(bound.names.len()),

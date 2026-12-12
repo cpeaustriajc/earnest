@@ -1,7 +1,7 @@
-use super::super::States;
+use super::super::{SpecificationEvaluator, States};
 use super::{EvaluationFailure, Search, State, Violation, invalid, predicate, unsupported};
 use earnest_tla_syntax::{Config, Specification};
-use earnest_tla_values::{RecordValue, Value};
+use earnest_tla_values::{RecordValue, SetValue, Value};
 use std::rc::Rc;
 
 pub(super) struct Possibility {
@@ -80,7 +80,9 @@ impl Search<'_> {
             .map(|item| integer(item.count))
             .collect::<Result<Vec<_>, _>>()?;
         let record = Value::Record(Rc::new(RecordValue::new(names, counts)));
-        if let Some(item) = self.possibilities.iter().find(|item| item.count == 0) {
+        if self.report.failure.is_none()
+            && let Some(item) = self.possibilities.iter().find(|item| item.count == 0)
+        {
             self.report
                 .printed
                 .push(record.print_pretty().map_err(|error| invalid(&error))?);
@@ -100,8 +102,15 @@ impl Search<'_> {
             vec![possible],
         )));
         engine.runtime.set_statistic("all:named", registers);
+        if self.report.trace.is_empty() {
+            counterexample(engine, &[], None, self.configuration)?;
+        }
         for name in &self.configuration.postconditions {
             if !predicate(name, &engine.evaluate_operator(name, States::empty())?)? {
+                if self.report.failure.is_some() {
+                    self.report.failed_postconditions.push(name.clone());
+                    continue;
+                }
                 self.report.violation = Some(Violation::Postcondition(name.clone()));
                 self.report.failure = Some(format!("Postcondition {name} is false."));
                 break;
@@ -110,4 +119,54 @@ impl Search<'_> {
         self.report.printed.extend(engine.take_printed());
         Ok(())
     }
+}
+
+pub(super) fn counterexample(
+    engine: &mut SpecificationEvaluator,
+    path: &[&State],
+    loop_start: Option<usize>,
+    configuration: &Config,
+) -> Result<(), EvaluationFailure> {
+    let names: Vec<_> = engine
+        .program
+        .variables
+        .iter()
+        .map(|name| engine.table.intern(name))
+        .collect();
+    let mut states = Vec::with_capacity(path.len());
+    for (index, state) in path.iter().enumerate() {
+        let record = Value::Record(Rc::new(RecordValue::new(
+            names.clone(),
+            state.values().to_vec(),
+        )));
+        states.push(Value::Tuple(vec![integer(index + 1)?, record].into()));
+    }
+    let action = Value::Record(Rc::new(RecordValue::new(
+        vec![engine.table.intern("name")],
+        vec![Value::String(
+            engine
+                .table
+                .intern(configuration.next.as_deref().unwrap_or("Next")),
+        )],
+    )));
+    let mut actions = Vec::new();
+    for (source, target) in states.iter().zip(
+        states
+            .iter()
+            .skip(1)
+            .chain(loop_start.map(|index| &states[index])),
+    ) {
+        actions.push(Value::Tuple(
+            vec![source.clone(), action.clone(), target.clone()].into(),
+        ));
+    }
+    let graph = Value::Record(Rc::new(RecordValue::new(
+        vec![engine.table.intern("state"), engine.table.intern("action")],
+        vec![
+            Value::Set(Rc::new(SetValue::new(states))),
+            Value::Set(Rc::new(SetValue::new(actions))),
+        ],
+    )));
+    engine.runtime.set_statistic("CounterExample", graph);
+    Ok(())
 }

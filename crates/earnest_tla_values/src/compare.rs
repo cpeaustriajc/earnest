@@ -283,6 +283,11 @@ fn compare_record(
     value: &Value,
     other: &Value,
 ) -> Result<Ordering, ValueError> {
+    if let Value::Tuple(elements) = other
+        && record.names.len() != elements.len()
+    {
+        return Ok(record.names.len().cmp(&elements.len()));
+    }
     let Some(other_record) = other.as_record()? else {
         if let Value::Model(model) = other {
             return model_compared_by_other(model, value);
@@ -311,6 +316,11 @@ fn equals_record(
     value: &Value,
     other: &Value,
 ) -> Result<bool, ValueError> {
+    if let Value::Tuple(elements) = other
+        && record.names.len() != elements.len()
+    {
+        return Ok(false);
+    }
     let Some(other_record) = other.as_record()? else {
         if let Value::Model(model) = other {
             return model_equaled_by_other(model, value);
@@ -581,6 +591,12 @@ fn equals_lazy(lazy: &LazySet, value: &Value, other: &Value) -> Result<bool, Val
                 return Ok(false);
             }
             equals_each(sets, other_sets)
+        }
+        (LazySet::Records { names, .. }, LazySet::Product(sets))
+        | (LazySet::Product(sets), LazySet::Records { names, .. })
+            if !names.is_empty() || !sets.is_empty() =>
+        {
+            Ok(value.is_empty_set()? && other.is_empty_set()?)
         }
         _ => listed(lazy, value)?.equals(other),
     }

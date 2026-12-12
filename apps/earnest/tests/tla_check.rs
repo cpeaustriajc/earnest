@@ -144,3 +144,57 @@ Correct == Mapping[2] = 3 /\ Mapping[4] = 4
         .assert()
         .success();
 }
+
+#[test]
+fn native_tlc_counts_products_without_materializing_them() {
+    let directory = tempfile::tempdir().expect("test folder");
+    fs::write(
+        directory.path().join("Products.tla"),
+        r"---- MODULE Products ----
+EXTENDS Naturals, FiniteSets
+ASSUME Cardinality((1..50000) \X (1..50000) \X {}) = 0
+ASSUME Cardinality([1..50000 -> {1}]) = 1
+ASSUME [Nat -> {}] = {}
+ASSUME {<<>>} = [[first : Nat, second : {}] -> {1}]
+====",
+    )
+    .expect("write module");
+    fs::write(directory.path().join("Products.cfg"), "").expect("write configuration");
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .current_dir(directory.path())
+        .arg("Products")
+        .assert()
+        .success()
+        .stdout(contains("0 states generated"));
+}
+
+#[test]
+fn counterexample_postconditions_preserve_the_primary_violation() {
+    let directory = tempfile::tempdir().expect("test folder");
+    fs::write(
+        directory.path().join("TraceCheck.tla"),
+        r"---- MODULE TraceCheck ----
+EXTENDS TLCExt
+VARIABLE flag
+Init == flag = FALSE
+Next == flag' = ~flag
+Off == ~flag
+TraceMatches == ToTrace(CounterExample) = <<[flag |-> FALSE], [flag |-> TRUE]>>
+Wrong == ~TraceMatches
+====",
+    )
+    .expect("write module");
+    fs::write(
+        directory.path().join("TraceCheck.cfg"),
+        "INIT Init NEXT Next INVARIANT Off POSTCONDITION TraceMatches Wrong",
+    )
+    .expect("write configuration");
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .current_dir(directory.path())
+        .arg("TraceCheck")
+        .assert()
+        .code(12)
+        .stdout(contains("Invariant Off is violated."))
+        .stdout(contains("Postcondition Wrong is false."))
+        .stdout(contains("Postcondition ").count(1));
+}

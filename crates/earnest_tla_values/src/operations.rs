@@ -104,6 +104,15 @@ impl Value {
         {
             return base.is_subset_of(other_base);
         }
+        if let Value::Lazy(lazy) = self
+            && matches!(
+                lazy.as_ref(),
+                LazySet::Functions { .. } | LazySet::Product(_) | LazySet::Records { .. }
+            )
+            && self.is_empty_set()?
+        {
+            return Ok(true);
+        }
         for element in self.enumerate()? {
             if !other.contains(&element)? {
                 return Ok(false);
