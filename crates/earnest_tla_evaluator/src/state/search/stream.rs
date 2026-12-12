@@ -6,6 +6,7 @@ struct AdmissionStream<'search, 'configuration> {
     search: &'search mut Search<'configuration>,
     parent: Option<usize>,
     level: usize,
+    sampled: Vec<State>,
     stopped: Option<Result<(), EvaluationFailure>>,
 }
 
@@ -15,7 +16,7 @@ impl Search<'_> {
         generator: &mut SpecificationEvaluator,
         parent: Option<usize>,
         level: usize,
-    ) -> Result<(), EvaluationFailure> {
+    ) -> Result<Vec<State>, EvaluationFailure> {
         let current = parent.map(|index| self.states[index].clone());
         std::mem::swap(generator, &mut self.evaluator);
         let mut stream = AdmissionStream {
@@ -23,12 +24,13 @@ impl Search<'_> {
             parent,
             level,
             stopped: None,
+            sampled: Vec::new(),
         };
         let result = match current {
             None => generator.generate_initial(&mut stream),
             Some(state) => generator.generate_next(&state, &mut stream),
         };
-        let result = stream.stopped.unwrap_or(result);
+        let result = stream.stopped.unwrap_or(result).map(|()| stream.sampled);
         std::mem::swap(generator, &mut self.evaluator);
         result
     }
@@ -49,7 +51,11 @@ impl Candidates for AdmissionStream<'_, '_> {
             &mut session.runtime,
         );
         let previous = std::mem::replace(&mut session.runtime.level, self.level);
-        let result = search.visit(self.parent, [state]);
+        let result = if search.limits.strategy.simulation().is_some() {
+            search.simulation_candidate(self.parent, state, &mut self.sampled)
+        } else {
+            search.visit(self.parent, [state])
+        };
         let session = &mut search.evaluator;
         session.runtime.level = previous;
         let exiting = session.runtime.exit_requested;

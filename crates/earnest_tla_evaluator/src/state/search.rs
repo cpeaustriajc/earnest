@@ -602,28 +602,27 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn simulation_candidates(
+    fn simulation_candidate(
         &mut self,
         parent: Option<usize>,
-        candidates: Vec<State>,
-    ) -> Result<Vec<State>, EvaluationFailure> {
-        let mut admitted = Vec::new();
-        for candidate in candidates {
-            if self.expired() {
-                break;
-            }
-            if parent.is_some() {
-                self.report.generated += 1;
-            }
-            self.check_safety(parent, &candidate)?;
-            if self.report.failure.is_some() {
-                break;
-            }
-            if self.admitted(parent, &candidate)? {
+        candidate: State,
+        admitted: &mut Vec<State>,
+    ) -> Result<(), EvaluationFailure> {
+        if self.expired() {
+            return Ok(());
+        }
+        if parent.is_some() {
+            self.report.generated += 1;
+        }
+        self.check_safety(parent, &candidate)?;
+        if self.report.failure.is_none() && self.admitted(parent, &candidate)? {
+            if self.evaluator.runtime.memory.reserve(admitted) {
                 admitted.push(candidate);
+            } else {
+                self.report.failure = Some(crate::memory::INCOMPLETE.to_owned());
             }
         }
-        Ok(admitted)
+        Ok(())
     }
 
     fn simulate(
@@ -634,7 +633,14 @@ impl Search<'_> {
     ) -> Result<(), EvaluationFailure> {
         self.evaluator.runtime.level = 1;
         self.report.generated = initial.len();
-        let initial = self.simulation_candidates(None, initial)?;
+        let mut candidates = Vec::new();
+        for state in initial {
+            self.simulation_candidate(None, state, &mut candidates)?;
+            if self.report.failure.is_some() || self.evaluator.runtime.exit_requested {
+                return Ok(());
+            }
+        }
+        let initial = candidates;
         if self.report.failure.is_some() {
             return Ok(());
         }
@@ -642,6 +648,7 @@ impl Search<'_> {
             self.report.failure = Some("No initial state inside the constraints".to_owned());
             return Ok(());
         }
+        let mut generator = self.evaluator.empty_session();
         for trace in 0..traces {
             if self.expired() {
                 return Ok(());
@@ -658,10 +665,9 @@ impl Search<'_> {
                 {
                     break;
                 }
-                let candidates = self.evaluator.next_states(&self.states[step])?;
+                let mut admitted = self.generate(&mut generator, Some(step), step + 2)?;
                 self.evaluator.runtime.level = step + 2;
-                let mut admitted = self.simulation_candidates(Some(step), candidates)?;
-                if self.report.failure.is_some() {
+                if self.report.failure.is_some() || self.evaluator.runtime.exit_requested {
                     return Ok(());
                 }
                 if admitted.is_empty() {

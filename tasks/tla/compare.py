@@ -190,6 +190,10 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    (directory / "SimRegister.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+    yield "SimRegister", [
+        *flags, "-simulate", "num=1", "-depth", "1", "-seed", "0", "SimRegister"
+    ], 12
     for initial, invariant in [("Init", "MixedInv"), ("Rounded", "RoundedInv")]:
         config = f"{invariant}.cfg"
         (directory / config).write_text(f"INIT {initial} NEXT Next INVARIANT {invariant}\n")
