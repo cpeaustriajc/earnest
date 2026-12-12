@@ -34,6 +34,7 @@ pub(crate) enum IncomingAction {
     },
     Branch {
         definition: Option<usize>,
+        arguments: Vec<Value>,
         module: usize,
         start: earnest_tla_syntax::Place,
         end: earnest_tla_syntax::Place,
@@ -41,10 +42,16 @@ pub(crate) enum IncomingAction {
 }
 
 impl IncomingAction {
-    fn branch(program: &Program, node: &Node, definition: Option<usize>) -> Option<Rc<Self>> {
+    fn branch(
+        program: &Program,
+        node: &Node,
+        definition: Option<usize>,
+        arguments: Vec<Value>,
+    ) -> Option<Rc<Self>> {
         let end = *program.action_ends.get(&(node.module, node.place))?;
         Some(Rc::new(Self::Branch {
             definition,
+            arguments,
             module: node.module,
             start: node.place,
             end,
@@ -490,7 +497,7 @@ impl SpecificationEvaluator {
                 evaluator.state_guards = parts.guards;
                 let incoming = evaluator
                     .simulation_trace()
-                    .then(|| IncomingAction::branch(&self.program, action_node, None))
+                    .then(|| IncomingAction::branch(&self.program, action_node, None, Vec::new()))
                     .flatten();
                 evaluator
                     .enter_action(incoming.as_deref())
@@ -4787,6 +4794,7 @@ fn scoped_run_action<'program>(
             NodeKind::Or(..)
                 | NodeKind::DisjunctionList(_)
                 | NodeKind::Call { .. }
+                | NodeKind::Let { .. }
                 | NodeKind::Quantified {
                     junction: Junction::Disjunction,
                     ..
@@ -5546,42 +5554,12 @@ impl Candidates for Vec<State> {
     }
 }
 
-fn action_arguments<'program>(
-    evaluator: &mut Evaluator<'program, '_>,
-    arguments: &'program [Argument],
-    caller: &Environment<'program>,
-) -> Option<Vec<Value>> {
-    if arguments.is_empty() {
-        return Some(Vec::new());
-    }
-    let constant = |argument: &Argument| match argument {
-        Argument::Value(node) => evaluator.program().is_constant(node),
-        Argument::Operator(_) => false,
-    };
-    if !arguments.iter().all(constant) {
-        return None;
-    }
-    if evaluator.simulation_trace()
-        && evaluator.program().simulation_actions == crate::program::SimulationActions::Names
-    {
-        return Some(Vec::new());
-    }
-    let mut scopes = Vec::new();
-    if arguments.iter().any(|argument| {
-        !matches!(
-            argument,
-            Argument::Value(Node {
-                kind: NodeKind::Number { .. } | NodeKind::Literal(_),
-                ..
-            })
-        )
-    }) {
-        scopes.push(caller);
-    }
+fn constant_scope(program: &Program, caller: &Environment<'_>) -> bool {
+    let mut scopes = vec![caller];
     let mut seen = std::collections::HashSet::new();
     while let Some(scope) = scopes.pop() {
         if scope.substitutions.is_some() {
-            return None;
+            return false;
         }
         let mut frame = scope.locals.as_ref();
         while let Some(local) = frame {
@@ -5590,16 +5568,83 @@ fn action_arguments<'program>(
             }
             match &local.binding {
                 Binding::Value(_) => {}
-                Binding::Lazy(argument) if evaluator.program().is_constant(argument.node) => {
+                Binding::Lazy(argument) if program.is_constant(argument.node) => {
                     scopes.push(&argument.environment);
                 }
-                Binding::Operator(operator) if evaluator.program().is_constant(operator.body) => {
+                Binding::Operator(operator) if program.is_constant(operator.body) => {
                     scopes.push(&operator.environment);
                 }
-                _ => return None,
+                _ => return false,
             }
             frame = local.parent.as_ref();
         }
+    }
+    true
+}
+
+fn constant_operand(program: &Program, node: &Node, caller: &Environment<'_>) -> bool {
+    if !program.is_constant(node) {
+        return false;
+    }
+    if caller.locals.is_none() && caller.substitutions.is_none() {
+        return true;
+    }
+    let mut pending = vec![node];
+    while let Some(operand) = pending.pop() {
+        match &operand.kind {
+            NodeKind::Number { .. } | NodeKind::Literal(_) => {}
+            NodeKind::Call {
+                callee: Callee::BuiltIn(_) | Callee::Definition(_),
+                arguments,
+            } if caller.substitutions.is_none() => {
+                for argument in arguments {
+                    let Argument::Value(value) = argument else {
+                        return constant_scope(program, caller);
+                    };
+                    pending.push(value);
+                }
+            }
+            NodeKind::SetOf(items) | NodeKind::Tuple(items) | NodeKind::Product(items) => {
+                pending.extend(items);
+            }
+            NodeKind::Local(depth) if caller.substitutions.is_none() => {
+                let Ok(local) = frame(caller, *depth) else {
+                    return false;
+                };
+                match &local.binding {
+                    Binding::Value(_) => {}
+                    Binding::Lazy(value)
+                        if program.is_constant(value.node)
+                            && constant_scope(program, &value.environment) => {}
+                    Binding::Operator(value)
+                        if program.is_constant(value.body)
+                            && constant_scope(program, &value.environment) => {}
+                    _ => return false,
+                }
+            }
+            _ => return constant_scope(program, caller),
+        }
+    }
+    true
+}
+
+fn constant_arguments(program: &Program, arguments: &[Argument], caller: &Environment<'_>) -> bool {
+    arguments.iter().all(|argument| matches!(argument, Argument::Value(node) if constant_operand(program, node, caller)))
+}
+
+fn action_arguments<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+) -> Option<Vec<Value>> {
+    if !constant_arguments(evaluator.program(), arguments, caller) {
+        return None;
+    }
+    if arguments.is_empty()
+        || (evaluator.simulation_trace()
+            && evaluator.program().simulation_actions == crate::program::SimulationActions::Names)
+    {
+        return Some(Vec::new());
     }
     arguments
         .iter()
@@ -5637,13 +5682,18 @@ fn run_action_definition<'program>(
             let target_environment = Environment::with_substitutions(body_substitutions);
             let bound =
                 Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)?;
+            if state.choice.is_some()
+                && !constant_arguments(evaluator.program(), call.arguments, call.caller)
+            {
+                state.choice = None;
+            }
             if !state.capture || !evaluator.program().action_sources.contains_key(&resolved) {
                 return run_action(evaluator, body, bound, rest, state);
             }
             let arguments = action_arguments(evaluator, call.arguments, call.caller);
             state.capture = arguments.is_some();
             let incoming = if arguments.is_none() && evaluator.simulation_trace() {
-                IncomingAction::branch(evaluator.program(), call.node, Some(resolved))
+                IncomingAction::branch(evaluator.program(), call.node, Some(resolved), Vec::new())
             } else {
                 Some(Rc::new(IncomingAction::Named {
                     definition: resolved,

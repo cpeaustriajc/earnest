@@ -54,38 +54,44 @@ pub(crate) fn action_record(
     table: &mut InternTable,
     incoming: &IncomingAction,
 ) -> Result<Value, EvaluationFailure> {
-    let (index, arguments) = match incoming {
+    let (definition, arguments, module, start, end) = match incoming {
         IncomingAction::Named {
             definition,
             arguments,
-        } => (*definition, arguments),
+        } => {
+            let source = &program.action_sources[definition];
+            let DefinitionBody::Expression(body) = &program.definitions[*definition].body else {
+                return Err(super::unsupported("Missing action expression"));
+            };
+            (
+                Some(*definition),
+                arguments,
+                body.module,
+                source.start,
+                source.end,
+            )
+        }
         IncomingAction::Branch {
             definition,
+            arguments,
             module,
             start,
             end,
-        } => {
-            let name = definition.map_or("UnnamedAction", |index| {
-                program.definitions[index].name.as_str()
-            });
-            let name = Value::String(table.intern(name));
-            let location = location(table, &program.module_names[*module], *start, *end)?;
-            return Ok(record(table, vec![("name", name), ("location", location)]));
-        }
+        } => (*definition, arguments, *module, *start, *end),
     };
-    let source = &program.action_sources[&index];
-    let definition = &program.definitions[index];
-    let DefinitionBody::Expression(body) = &definition.body else {
-        return Err(super::unsupported("Missing action expression"));
-    };
-    let module = &program.module_names[body.module];
+    let name = definition.map_or("UnnamedAction", |index| {
+        program.definitions[index].name.as_str()
+    });
     let mut fields = vec![
-        ("name", Value::String(table.intern(&definition.name))),
+        ("name", Value::String(table.intern(name))),
         (
             "location",
-            location(table, module, source.start, source.end)?,
+            location(table, &program.module_names[module], start, end)?,
         ),
     ];
+    let Some(source) = definition.and_then(|index| program.action_sources.get(&index)) else {
+        return Ok(record(table, fields));
+    };
     let bindings = source
         .parameters
         .iter()

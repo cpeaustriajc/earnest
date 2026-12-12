@@ -240,14 +240,17 @@ def regression_cases(directory):
     yield "Unbounded", [
         *flags, "-simulate", "-depth", "3", "-seed", "1", "Unbounded"
     ], 0
-    (directory / "SimMetrics.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
-    yield "SimMetrics", [
-        *flags, "-simulate", "num=2", "-depth", "3", "-seed", "1", "SimMetrics"
-    ], 0
-    (directory / "SimHistory.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
-    yield "SimHistory", [
-        *flags, "-simulate", "num=2", "-depth", "4", "-seed", "1", "SimHistory"
-    ], 0
+    for name, depth in (
+        ("SimMetrics", 3),
+        ("SimHistory", 4),
+        ("SimBranches", 3),
+        ("SimQuantifiedBranches", 3),
+        ("SimDynamic", 3),
+    ):
+        (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+        yield name, [
+            *flags, "-simulate", "num=2", "-depth", str(depth), "-seed", "1", name
+        ], 0
     for name in ("SimChoice", "SimBound"):
         (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
         for seed in (1, -5, 417):

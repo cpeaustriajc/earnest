@@ -3067,3 +3067,130 @@ Same == UNCHANGED TLCGet("action").name
     );
     assert_eq!(report.failure.as_deref(), Some("Deadlock reached"));
 }
+
+#[test]
+fn simulation_samples_each_constant_action_branch_with_its_parameters() {
+    let source = r#"---- MODULE Multiple ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x=0
+Pair(n) == x'=n \/ x'=n+1
+Forward(n) == Pair(n)
+Next == Forward(1) \/ Pair(2)
+A == TLCGet("action")
+C == IF x=0 THEN TRUE ELSE PrintT(<<x,A.name,A.context.n,A.location.beginColumn>>)
+===="#;
+    for action in [r"Forward(1) \/ Pair(2)", r"\E i \in {1,2}: Forward(i)"] {
+        let report = run(
+            &source.replace(r"Forward(1) \/ Pair(2)", action),
+            "INIT Init NEXT Next CONSTRAINT C",
+            Limits {
+                strategy: Strategy::SimulateTraces {
+                    traces: 2,
+                    depth: 3,
+                    seed: 1,
+                },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(report.generated, 7);
+        assert_eq!(
+            report.printed,
+            [
+                r#"<<3, "Pair", 2, 20>>"#,
+                r#"<<1, "Pair", 1, 12>>"#,
+                r#"<<1, "Pair", 1, 12>>"#,
+                r#"<<2, "Pair", 1, 20>>"#,
+                r#"<<1, "Pair", 1, 12>>"#,
+                r#"<<1, "Pair", 1, 12>>"#,
+            ]
+        );
+    }
+}
+
+#[test]
+fn simulation_keeps_state_dependent_calls_as_one_action() {
+    let source = r#"---- MODULE Dynamic ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x=0
+Pair(n) == x'=n \/ x'=n+1
+Next == Pair(x)
+Inv == TLCGet("level")=1 \/ TLCGet("action").name="Pair"
+===="#;
+    for config in ["INIT Init NEXT Next", "INIT Init NEXT Next INVARIANT Inv"] {
+        let report = run(
+            source,
+            config,
+            Limits {
+                strategy: Strategy::SimulateTraces {
+                    traces: 1,
+                    depth: 1,
+                    seed: 1,
+                },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(report.generated, 3);
+    }
+}
+
+#[test]
+fn simulation_leaves_unselected_lazy_domains_unevaluated() {
+    let source = r"---- MODULE Lazy ----
+EXTENDS TLC
+VARIABLE x
+Init == x=0
+Pick(s) == \E i \in s : x'=i
+Next == (LET S == Print(777,{1}) IN Pick(S)) \/ x'=2
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 1,
+                depth: 1,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(report.printed, Vec::<String>::new());
+    assert_eq!(report.generated, 2);
+}
+
+#[test]
+fn simulation_ignores_unrelated_bindings_when_sampling_a_local_action() {
+    let source = r#"---- MODULE Scope ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x=0
+Pair(n) == x'=n \/ x'=n+1
+Next == LET k == 1 IN Pair(k)
+Inv == TLCGet("level") = 1 \/ TLCGet("action").context.n \in {1,2}
+===="#;
+    for action in [
+        "LET k == 1 IN Pair(k)",
+        "LET Unused == x IN Pair(1+0)",
+        r"LET Unused == x IN (\E i \in {1,2}: Pair(i))",
+    ] {
+        let report = run(
+            &source.replace("LET k == 1 IN Pair(k)", action),
+            "INIT Init NEXT Next INVARIANT Inv",
+            Limits {
+                strategy: Strategy::SimulateTraces {
+                    traces: 1,
+                    depth: 1,
+                    seed: 1,
+                },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(report.generated, 2);
+    }
+}

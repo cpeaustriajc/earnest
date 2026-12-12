@@ -305,6 +305,22 @@ a separate random stream for choosing a starting state, trying top-level
 disjuncts and selecting a successor of the first enabled action. Nested action
 groups and quantifiers can still change the choices.
 
+SimBranches and SimQuantifiedBranches define two choices for each of two
+constant arguments. A seed of 1 selects one branch per step. At depth three
+over two traces the initial state and six successors give a generated count
+of seven. The invariants also check the formal parameter and the source span
+of the selected disjunct. In SimDynamic the argument is the current state.
+The simulator checks both successors before selecting one, for 13 generated
+states. The action location covers the call.
+
+The simulator can index a flat quantified domain without enumerating it.
+Nested alternatives may require separate groups for each binding. More
+than 65,536 groups cause an explicit refusal. A branch with a side effect
+in its domain must not run that effect just to determine its size. The
+Rust test `simulation_leaves_unselected_lazy_domains_unevaluated` uses
+`Print(777,{1})` in an unselected LET binding. Java prints 777 during
+action discovery. Earnest leaves the unused binding unevaluated.
+
 Run the upstream seeded variants separately with
 `python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --models /path/to/test-model --seeded --timeout 45`.
 These use one worker and polynomial 71. The reference trace failure in
