@@ -173,6 +173,17 @@ impl Scalar {
     }
 }
 
+struct Binding<'a> {
+    name: &'a str,
+    values: Rc<[Scalar]>,
+    stride: usize,
+}
+
+struct Bindings<'a> {
+    variables: Vec<Binding<'a>>,
+    count: usize,
+}
+
 struct ActionSet<'a> {
     table: &'a mut InternTable,
     module: &'a Module,
@@ -183,10 +194,19 @@ struct ActionSet<'a> {
 
 impl ActionSet<'_> {
     fn scalar(&mut self, expression: &Expression, locals: &[(&str, Scalar)]) -> Option<Scalar> {
+        self.remaining = self.remaining.checked_sub(1)?;
         match &expression.kind {
             ExpressionKind::Number(text) => crate::lower::number(text).ok().map(Scalar::Integer),
             ExpressionKind::Text(text) => Some(Scalar::String(self.table.intern(text))),
             ExpressionKind::Parens(inner) => self.scalar(inner, locals),
+            ExpressionKind::Prefix(symbol, inner)
+                if symbol.text == "-." && definition(self.module, &symbol.text).is_none() =>
+            {
+                let Scalar::Integer(number) = self.scalar(inner, locals)? else {
+                    return None;
+                };
+                number.checked_neg().map(Scalar::Integer)
+            }
             _ => match operator_name(expression)?.as_str() {
                 "TRUE" => Some(Scalar::Boolean(true)),
                 "FALSE" => Some(Scalar::Boolean(false)),
@@ -197,6 +217,125 @@ impl ActionSet<'_> {
                     .map(|(_, value)| value.clone()),
             },
         }
+    }
+
+    fn domain(
+        &mut self,
+        expression: &Expression,
+        locals: &[(&str, Scalar)],
+        depth: usize,
+    ) -> Option<Vec<Scalar>> {
+        if depth >= crate::state::EXPANSION_LIMIT {
+            return None;
+        }
+        self.remaining = self.remaining.checked_sub(1)?;
+        match &unwrapped(expression).kind {
+            ExpressionKind::SetOf(items) if items.len() <= self.remaining => {
+                items.iter().map(|item| self.scalar(item, locals)).collect()
+            }
+            ExpressionKind::Name(segments) => {
+                let [segment] = segments.as_slice() else {
+                    return None;
+                };
+                self.domain_call(&segment.name.text, segment.arguments.iter(), locals, depth)
+            }
+            ExpressionKind::Infix(symbol, first, last)
+                if definition(self.module, &symbol.text).is_some() =>
+            {
+                self.domain_call(
+                    &symbol.text,
+                    [first.as_ref(), last.as_ref()].into_iter(),
+                    locals,
+                    depth,
+                )
+            }
+            ExpressionKind::Infix(symbol, first, last) if symbol.text == ".." => {
+                let Scalar::Integer(low) = self.scalar(first, locals)? else {
+                    return None;
+                };
+                let Scalar::Integer(high) = self.scalar(last, locals)? else {
+                    return None;
+                };
+                self.remaining = self.remaining.checked_sub((low..=high).size_hint().1?)?;
+                Some((low..=high).map(Scalar::Integer).collect())
+            }
+            _ => None,
+        }
+    }
+
+    fn domain_call<'a>(
+        &mut self,
+        name: &str,
+        arguments: impl ExactSizeIterator<Item = &'a Expression>,
+        locals: &[(&str, Scalar)],
+        depth: usize,
+    ) -> Option<Vec<Scalar>> {
+        let Defined::Operator { parameters, body } = &definition(self.module, name)?.body else {
+            return None;
+        };
+        if parameters.len() != arguments.len() {
+            return None;
+        }
+        let mut bindings = Vec::new();
+        for (parameter, argument) in parameters.iter().zip(arguments) {
+            bindings.push((parameter.name.text.as_str(), self.scalar(argument, locals)?));
+        }
+        self.domain(body, &bindings, depth + 1)
+    }
+
+    fn bindings<'a>(
+        &mut self,
+        bounds: &'a [earnest_tla_syntax::Bound],
+        locals: &[(&str, Scalar)],
+    ) -> Option<Bindings<'a>> {
+        let mut bindings = Bindings {
+            variables: Vec::new(),
+            count: 1,
+        };
+        for bound in bounds.iter().rev() {
+            let set = bound.set.as_ref()?;
+            if bound.tuple {
+                let ExpressionKind::SetOf(items) = &set.kind else {
+                    return None;
+                };
+                let stride = bindings.count;
+                bindings.count = bindings.count.checked_mul(items.len())?;
+                for (index, variable) in bound.names.iter().enumerate() {
+                    let mut values = Vec::new();
+                    for item in items {
+                        let ExpressionKind::Tuple(fields) = &item.kind else {
+                            return None;
+                        };
+                        if fields.len() != bound.names.len() {
+                            return None;
+                        }
+                        values.push(self.scalar(&fields[index], locals)?);
+                    }
+                    bindings.variables.push(Binding {
+                        name: &variable.text,
+                        values: values.into(),
+                        stride,
+                    });
+                }
+            } else {
+                let values: Rc<[Scalar]> = self.domain(set, locals, 0)?.into();
+                for variable in bound.names.iter().rev() {
+                    bindings.variables.push(Binding {
+                        name: &variable.text,
+                        values: Rc::clone(&values),
+                        stride: bindings.count,
+                    });
+                    bindings.count = bindings.count.checked_mul(values.len())?;
+                }
+            }
+            if bindings.count == 0 {
+                break;
+            }
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(bindings.count.checked_mul(bindings.variables.len())?)?;
+        Some(bindings)
     }
 
     fn state_argument(&self, expression: &Expression) -> bool {
@@ -289,33 +428,21 @@ impl ActionSet<'_> {
                 return self.call(expression, call, locals, next);
             }
             ExpressionKind::Quantified(earnest_tla_syntax::Quantifier::Exists, bounds, body) => {
-                let [bound] = bounds.as_slice() else {
+                let Some(bindings) = self.bindings(bounds, locals) else {
                     return Ok(false);
                 };
-                let [variable] = bound.names.as_slice() else {
-                    return Ok(false);
-                };
-                let Some(Expression {
-                    kind: ExpressionKind::SetOf(items),
-                    ..
-                }) = &bound.set
-                else {
-                    return Ok(false);
-                };
-                if bound.tuple {
-                    return Ok(false);
-                }
-                if !items.is_empty() {
+                if bindings.count > 0 {
                     let mut scope = locals.to_vec();
-                    for item in items {
-                        let Some(value) = self.scalar(item, locals) else {
-                            return Ok(false);
-                        };
-                        scope.push((&variable.text, value));
+                    for index in 0..bindings.count {
+                        scope.truncate(locals.len());
+                        for binding in &bindings.variables {
+                            let value =
+                                &binding.values[(index / binding.stride) % binding.values.len()];
+                            scope.push((binding.name, value.clone()));
+                        }
                         if !self.visit(body, name, parameters, &scope, next)? {
                             return Ok(false);
                         }
-                        scope.pop();
                     }
                     return Ok(true);
                 }
@@ -405,34 +532,85 @@ fn operator_name(expression: &Expression) -> Option<&String> {
     }
 }
 
-fn behavior<'a>(module: &'a Module, config: &'a Config) -> Option<(&'a [String], &'a [String])> {
-    let Some(name) = &config.specification else {
-        return Some((config.init.as_slice(), config.next.as_slice()));
-    };
-    let (_, body) = operator(module, name)?;
-    let (initial, always) = match &body.kind {
-        ExpressionKind::Infix(symbol, left, right) if symbol.text == r"/\" => {
-            (left.as_ref(), right.as_ref())
+#[derive(Default)]
+struct Behavior<'a> {
+    initial: &'a [String],
+    next: &'a [String],
+    fairness: Vec<(Place, Place)>,
+}
+
+impl<'a> Behavior<'a> {
+    fn collect(
+        &mut self,
+        specification: &'a Specification,
+        expression: &'a Expression,
+        depth: usize,
+        remaining: &mut usize,
+    ) -> Option<()> {
+        if depth >= crate::state::EXPANSION_LIMIT {
+            return None;
         }
-        ExpressionKind::Bullets(true, items) => match items.as_slice() {
-            [left, right] => (left, right),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let ExpressionKind::Prefix(symbol, operand) = &always.kind else {
-        return None;
-    };
-    if symbol.text != "[]" {
-        return None;
+        *remaining = remaining.checked_sub(1)?;
+        let module = &specification.root;
+        let next = depth + 1;
+        match &expression.kind {
+            ExpressionKind::Infix(symbol, left, right) if symbol.text == r"/\" => {
+                self.collect(specification, left, next, remaining)?;
+                self.collect(specification, right, next, remaining)?;
+            }
+            ExpressionKind::Bullets(true, items) => {
+                for item in items {
+                    self.collect(specification, item, next, remaining)?;
+                }
+            }
+            ExpressionKind::Parens(inner) => self.collect(specification, inner, next, remaining)?,
+            ExpressionKind::Prefix(symbol, operand)
+                if symbol.text == "[]" && self.next.is_empty() =>
+            {
+                let ExpressionKind::Square(action, _) = &operand.kind else {
+                    return None;
+                };
+                self.next = std::slice::from_ref(operator_name(action)?);
+            }
+            ExpressionKind::Fair(..) => {
+                self.fairness.push((
+                    expression.place,
+                    *module.fairness_ends.get(&expression.place)?,
+                ));
+            }
+            _ => {
+                let name = operator_name(expression)?;
+                match specification.operator_level(name)? {
+                    0 | 1 if self.initial.is_empty() => self.initial = std::slice::from_ref(name),
+                    3 => self.collect(specification, operator(module, name)?.1, next, remaining)?,
+                    _ => return None,
+                }
+            }
+        }
+        Some(())
     }
-    let ExpressionKind::Square(action, _) = &operand.kind else {
-        return None;
+}
+
+fn behavior<'a>(specification: &'a Specification, config: &'a Config) -> Option<Behavior<'a>> {
+    let Some(name) = &config.specification else {
+        return Some(Behavior {
+            initial: config.init.as_slice(),
+            next: config.next.as_slice(),
+            fairness: Vec::new(),
+        });
     };
-    Some((
-        std::slice::from_ref(operator_name(initial)?),
-        std::slice::from_ref(operator_name(action)?),
-    ))
+    let (_, body) = operator(&specification.root, name)?;
+    let mut result = Behavior::default();
+    let mut remaining = 65_536;
+    result.collect(specification, body, 0, &mut remaining)?;
+    (!result.initial.is_empty() && !result.next.is_empty()).then_some(result)
+}
+
+fn unwrapped(mut expression: &Expression) -> &Expression {
+    while let ExpressionKind::Parens(inner) = &expression.kind {
+        expression = inner;
+    }
+    expression
 }
 
 fn initial_expression<'a>(
@@ -465,8 +643,12 @@ pub(super) fn initialize_simulation(
     started: std::time::Instant,
 ) -> Result<(), EvaluationFailure> {
     let module = &source.root;
-    let initial = initial_expression(module, configuration)
+    let initial = behavior(source, configuration)
+        .and_then(|behavior| behavior.initial.first())
+        .and_then(|name| Some((name.as_str(), operator(module, name)?.1)))
+        .or_else(|| initial_expression(module, configuration))
         .and_then(|(name, body)| {
+            let body = unwrapped(body);
             let end = module.spans.get(&body.place)?;
             Some(descriptor(&mut evaluator.table, module, name, body.place, *end).map(Rc::new))
         })
@@ -523,13 +705,32 @@ pub(super) fn initialize(
     Ok(())
 }
 
+fn variables(table: &mut InternTable, module: &Module) -> Result<Value, EvaluationFailure> {
+    let mut variables = Vec::new();
+    for unit in &module.units {
+        if let Unit::Variables(names) = unit {
+            for name in names {
+                let mut end = name.place;
+                end.column += name.text.chars().count() - 1;
+                variables.push(descriptor(table, module, &name.text, name.place, end)?);
+            }
+        }
+    }
+    Ok(set(variables))
+}
+
 fn specification(
     table: &mut InternTable,
     specification: &Specification,
     configuration: &Config,
 ) -> Result<Option<Value>, EvaluationFailure> {
     let module = &specification.root;
-    let Some((initial, next)) = behavior(module, configuration) else {
+    let Some(Behavior {
+        initial,
+        next,
+        fairness,
+    }) = behavior(specification, configuration)
+    else {
         return Ok(None);
     };
     if !configuration.overrides.is_empty()
@@ -541,17 +742,7 @@ fn specification(
         return Ok(None);
     }
     let mut fields = Vec::new();
-    let mut variables = Vec::new();
-    for unit in &module.units {
-        if let Unit::Variables(names) = unit {
-            for name in names {
-                let mut end = name.place;
-                end.column += name.text.chars().count() - 1;
-                variables.push(descriptor(table, module, &name.text, name.place, end)?);
-            }
-        }
-    }
-    fields.push(("variables", set(variables)));
+    fields.push(("variables", variables(table, module)?));
     for (key, names, declaration) in [
         ("inits", initial, false),
         ("actions", next, false),
@@ -581,6 +772,11 @@ fn specification(
                 }
                 continue;
             }
+            let body = if key == "inits" {
+                unwrapped(body)
+            } else {
+                body
+            };
             let Some(&end) = module.spans.get(&body.place) else {
                 return Ok(None);
             };
@@ -610,11 +806,15 @@ fn specification(
             return Ok(None);
         }
     }
+    let premises = fairness
+        .into_iter()
+        .map(|(start, end)| descriptor(table, module, "UnnamedAction", start, end))
+        .collect::<Result<Vec<_>, _>>()?;
     fields.extend([
         ("impliedinits", set(initial)),
         ("impliedactions", set(actions)),
         ("impliedtemporals", set(temporals)),
-        ("temporals", set(Vec::new())),
+        ("temporals", set(premises)),
     ]);
     Ok(Some(record(table, fields)))
 }

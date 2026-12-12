@@ -411,12 +411,15 @@ impl Parser {
     }
 
     fn fairness(&mut self) -> Parse<ExpressionKind> {
+        let start = self.place();
         let strong = self.is_word("SF_");
         self.bump();
         let subscript = self.subscript()?;
         self.expect_operator("(")?;
         let action = self.expression()?;
         self.expect_operator(")")?;
+        self.fairness_ends
+            .push((start, self.tokens[self.at - 1].end));
         Ok(ExpressionKind::Fair(
             strong,
             boxed(subscript),

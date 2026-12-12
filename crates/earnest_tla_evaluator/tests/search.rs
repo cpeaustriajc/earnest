@@ -3595,3 +3595,54 @@ Inv == RandomSetOfSubsets(3,1,1..2147483647) # {}
         Some("Incomplete: time limit reached")
     );
 }
+
+#[test]
+fn specification_metadata_separates_fairness_premises_from_properties() {
+    let source = include_str!("../../../tasks/tla/regressions/SpecBounds.tla");
+    for (specification, predicate) in [("Spec", "One"), ("Direct", "Two"), ("Named", "AliasCheck")]
+    {
+        let report = run(
+            source,
+            &format!("SPECIFICATION {specification} POSTCONDITION {predicate}"),
+            LIMITS,
+        );
+        assert_eq!(report.failure, None);
+        assert_eq!(report.failed_postconditions, Vec::<String>::new());
+        assert_eq!(report.postcondition_errors, Vec::<String>::new());
+        assert_eq!((report.generated, report.distinct), (21, 5));
+    }
+}
+
+#[test]
+fn specification_actions_keep_correlated_tuple_bindings() {
+    let source = include_str!("../../../tasks/tla/regressions/SpecBindings.tla");
+    for (action, count) in [
+        ("Shared", 4),
+        ("Negative", 3),
+        ("Tup", 3),
+        ("Ranges", 4),
+        ("Empty", 1),
+    ] {
+        let report = run(
+            source,
+            &format!("INIT Init NEXT {action} POSTCONDITION Check{action}"),
+            LIMITS,
+        );
+        assert_eq!(
+            report.failure.as_deref(),
+            (action == "Empty").then_some("Deadlock reached")
+        );
+        assert_eq!(report.failed_postconditions, Vec::<String>::new());
+        assert_eq!(report.postcondition_errors, Vec::<String>::new());
+        assert_eq!(report.distinct, count);
+    }
+}
+
+#[test]
+fn specification_domains_use_the_local_infix_definition() {
+    let source = include_str!("../../../tasks/tla/regressions/SpecOperators.tla");
+    let config = include_str!("../../../tasks/tla/regressions/SpecOperators.cfg");
+    let report = run(source, config, LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (13, 4));
+}

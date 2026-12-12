@@ -330,6 +330,15 @@ state. PartialActions checks indirect, quantified and grouped actions with
 and without an alias that reads both action names. State headings still
 differ. The comparison uses the assignments and diagnostic text.
 
+SpecBindings compares action contexts for shared bounds, negative ranges,
+tuple patterns, dependent nested ranges and an empty interval. The empty
+case reports a deadlock and keeps a descriptor for the quantified action.
+SpecOperators defines its own `..` operator. Its domain `1..3` has members
+1, 3 and 7. SpecBounds checks all four contexts from two independent domains and the
+source spans of the initial predicate and fairness premises. Three variants
+use a named behavior, direct weak and strong fairness, and a named fairness
+operator. The comparison checks the postconditions on each run.
+
 SimBranches and SimQuantifiedBranches define two choices for each of two
 constant arguments. A seed of 1 selects one branch per step. At depth three
 over two traces the initial state and six successors give a generated count

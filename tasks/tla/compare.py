@@ -275,6 +275,15 @@ def regression_cases(directory):
         yield name, [
             *flags, "-simulate", "num=2", "-depth", str(depth), "-seed", "1", name
         ], 0
+    for spec, predicate in (("Spec", "One"), ("Direct", "Two"), ("Named", "AliasCheck")):
+        config = directory / f"SpecBounds{spec}.cfg"
+        config.write_text(f"SPECIFICATION {spec} POSTCONDITION {predicate}\n")
+        yield config.stem, [*flags, "-config", config.name, "SpecBounds"], 0
+    for action in ("Shared", "Negative", "Tup", "Ranges", "Empty"):
+        config = directory / f"SpecBindings{action}.cfg"
+        config.write_text(f"INIT Init NEXT {action} POSTCONDITION Check{action}\n")
+        status = 11 if action == "Empty" else 0
+        yield config.stem, [*flags, "-config", config.name, "SpecBindings"], status
     for name in ("ProductDraws", "EmptyFunctionDraws", "PowerDraws", "SetDraws"):
         (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
         yield name, [*flags, "-seed", "1", name], 0

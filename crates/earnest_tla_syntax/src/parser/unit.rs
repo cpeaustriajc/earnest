@@ -36,6 +36,7 @@ impl Parser {
             }
         }
         let span_start = self.spans.len();
+        let fairness_start = self.fairness_ends.len();
         let disjunct_start = self.disjunct_ends.len();
         let mut units = Vec::new();
         loop {
@@ -47,6 +48,11 @@ impl Parser {
                         extends,
                         units,
                         spans: self.spans.split_off(span_start).into_iter().collect(),
+                        fairness_ends: self
+                            .fairness_ends
+                            .split_off(fairness_start)
+                            .into_iter()
+                            .collect(),
                         disjunct_ends: self
                             .disjunct_ends
                             .split_off(disjunct_start)

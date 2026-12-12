@@ -29,6 +29,8 @@ pub struct Module {
     pub spans: std::collections::HashMap<Place, Place>,
     /// Inclusive ends of individual disjuncts that can share a start with their enclosing expression.
     pub disjunct_ends: std::collections::HashMap<Place, Place>,
+    /// Inclusive ends of weak and strong fairness expressions inside temporal formulas.
+    pub fairness_ends: std::collections::HashMap<Place, Place>,
 }
 
 /// One unit of a module.

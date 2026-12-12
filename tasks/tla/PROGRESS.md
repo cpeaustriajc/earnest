@@ -1092,6 +1092,24 @@ matched the five single-successor exits and counts. All five branching cases
 differed in distinct counts and four in exit status. See the README for the
 reproducer and the independent count check.
 
+## Power-set and union sampling at `19702846`
+
+PowerDraws and SetDraws check the sampled values and the next random
+integer. The seeded suite matched 35/37. Both RandomElementXandY reference
+aborts remain. The two regression differences were Restrict and the
+two-trace ProjectedSimulation count (154/156). The release again matched
+87/87 selected, 192/192 two-state safety, 13/13 reduced and 14/16 exact
+cycle comparisons. Both recursive diagnostics and Github525 remained
+incomplete in the seven-case selection. The other four matched. Ten extra
+CLI comparisons matched and the print comparison had no differences.
+
+Independent checks passed for 4/4 collisions, 12,288/12,288 three-state
+cases with 8,880 witnesses, and both symmetry sets (5/5 and 2/2).
+All 253 focused tests and 22 CLI tests passed, as did focused Clippy,
+the documentation build and `just check`. Isolated five-run medians for
+Java and Earnest were 0.9069 and 0.0029 seconds for Count, 0.8107 and
+0.0022 for Fair, and 1.5357 and 0.9740 for Ring.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
