@@ -358,6 +358,7 @@ pub(crate) trait Surroundings {
     fn register_set_integer(&mut self, key: i32, value: Value);
     fn check_statistic(&self, key: &str) -> Result<(), EvaluationError>;
     fn register_get_named(&mut self, key: &str) -> Option<Value>;
+    fn all_integer(&self) -> Value;
     fn all_named(&mut self) -> Value;
     fn request_exit(&mut self);
     fn register_set_named(&mut self, key: &str, value: Value);
@@ -762,6 +763,7 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
                 "TLCGet({index}) was undefined."
             )))
         }
+        Value::String(text) if text.content() == "all" => Ok(surroundings.all_integer()),
         Value::String(text) if text.content() == "all:named" => Ok(surroundings.all_named()),
         Value::String(text)
             if text.content().starts_with("s:")

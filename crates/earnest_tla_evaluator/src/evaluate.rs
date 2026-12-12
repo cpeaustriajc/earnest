@@ -531,6 +531,21 @@ impl Surroundings for Evaluator<'_, '_> {
             .or_else(|| self.runtime.statistics.as_ref()?.get(key, self.table))
     }
 
+    fn all_integer(&self) -> Value {
+        let mut registers = self.runtime.integer_registers.iter().collect::<Vec<_>>();
+        registers.sort_unstable_by_key(|(key, _)| **key);
+        let (keys, values) = registers
+            .into_iter()
+            .map(|(&key, value)| {
+                (
+                    Value::Integer(key),
+                    Value::Tuple(vec![value.clone()].into()),
+                )
+            })
+            .unzip();
+        Value::Function(Rc::new(FunctionValue::over_listed(keys, values)))
+    }
+
     fn all_named(&mut self) -> Value {
         let mut registers = self
             .runtime
