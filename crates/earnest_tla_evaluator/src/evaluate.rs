@@ -409,6 +409,7 @@ impl SearchStatistics {
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
+    pub(crate) polynomial: earnest_tla_values::FingerprintPolynomial,
     pub(crate) memory: crate::memory::MemoryLimit,
     pub(crate) statistics: Option<SearchStatistics>,
     integer_registers: HashMap<i32, Value>,
@@ -427,6 +428,7 @@ impl RuntimeState {
 
     pub(crate) fn new() -> Self {
         Self {
+            polynomial: earnest_tla_values::FingerprintPolynomial::default(),
             memory: crate::memory::MemoryLimit::default(),
             statistics: None,
             integer_registers: HashMap::new(),
@@ -460,7 +462,7 @@ impl RuntimeState {
                 ),
                 (
                     "fingerprint",
-                    string(&Fingerprint::new().raw().cast_signed().to_string()),
+                    string(&self.polynomial.start().raw().cast_signed().to_string()),
                 ),
                 ("install", string(&installation)),
             ],
@@ -499,10 +501,10 @@ impl RuntimeState {
         value: &Value,
     ) -> Result<Fingerprint, earnest_tla_values::ValueError> {
         let Some(end) = self.deadline else {
-            return fingerprint.extend(value);
+            return self.polynomial.extend_while(fingerprint, value, || true);
         };
         let mut traversed = 0u16;
-        fingerprint.extend_while(value, || {
+        self.polynomial.extend_while(fingerprint, value, || {
             traversed = traversed.wrapping_add(1);
             if traversed.is_multiple_of(1024) && std::time::Instant::now() >= end {
                 self.timed_out = true;
@@ -565,6 +567,12 @@ pub(crate) struct Evaluator<'program, 'cache> {
 }
 
 impl Surroundings for Evaluator<'_, '_> {
+    fn fingerprint(&mut self, value: &Value) -> Result<Fingerprint, EvaluationError> {
+        Ok(self
+            .runtime
+            .extend_fingerprint(self.runtime.polynomial.start(), value)?)
+    }
+
     fn observe_runtime(&mut self) {
         self.observed_runtime = true;
     }
@@ -1691,7 +1699,8 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let cache_key = if let Some(key) = key {
             let bucket = (
                 node.place,
-                self.runtime.extend_fingerprint(Fingerprint::new(), &key)?,
+                self.runtime
+                    .extend_fingerprint(self.runtime.polynomial.start(), &key)?,
             );
             let cache = if level == Some(1) {
                 &self.state_arguments

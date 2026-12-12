@@ -263,7 +263,7 @@ def main():
         parser.error("--runs must be positive")
     cases = COLLISIONS if options.collisions else options.module or options.case or CASES
     reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC", "-fp", "71"]
-    native = [str(options.binary.resolve())]
+    native = [str(options.binary.resolve()), "-fp", "71"]
     matched = 0
     with tempfile.TemporaryDirectory() as directory:
         if options.regressions:

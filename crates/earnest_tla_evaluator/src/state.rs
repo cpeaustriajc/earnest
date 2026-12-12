@@ -193,6 +193,18 @@ impl SpecificationEvaluator {
         specification: &Specification,
         configuration: &Config,
     ) -> Result<Self, EvaluationFailure> {
+        Self::with_polynomial(
+            specification,
+            configuration,
+            crate::FingerprintPolynomial::default(),
+        )
+    }
+
+    fn with_polynomial(
+        specification: &Specification,
+        configuration: &Config,
+        polynomial: crate::FingerprintPolynomial,
+    ) -> Result<Self, EvaluationFailure> {
         let mut table = InternTable::new();
         let program = match lower::lower(specification, configuration, &mut table) {
             Ok(lowered) => lowered,
@@ -201,14 +213,16 @@ impl SpecificationEvaluator {
                 return Err(EvaluationFailure::Unsupported(Unsupported { message }));
             }
         };
-        validate_substitutions(specification, &program, &mut table)?;
+        validate_substitutions(specification, &program, &mut table, polynomial)?;
+        let mut runtime = Box::new(RuntimeState::new());
+        runtime.polynomial = polynomial;
         let (source, has_next) = resolve_specification_source(&program, configuration)?;
         Ok(Self {
             program: Rc::new(program),
             table,
             printed: Vec::new(),
             definition_values: HashMap::new(),
-            runtime: Box::new(RuntimeState::new()),
+            runtime,
             source,
             has_next,
             successor_policy: SuccessorPolicy::Enumerate,
@@ -681,10 +695,12 @@ fn validate_substitutions(
     specification: &Specification,
     program: &Program,
     table: &mut InternTable,
+    polynomial: crate::FingerprintPolynomial,
 ) -> Result<(), EvaluationFailure> {
     let mut printed = Vec::new();
     let mut definitions = HashMap::new();
     let mut runtime = Box::new(RuntimeState::new());
+    runtime.polynomial = polynomial;
     let mut evaluator =
         Evaluator::new(program, table, &mut printed, &mut definitions, &mut runtime);
     for constant in &program.constants {

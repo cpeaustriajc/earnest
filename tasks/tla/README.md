@@ -147,7 +147,16 @@ python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
 ```
 
 The runner copies the top-level modules and configurations to a temporary directory.
-It fixes Java TLC’s fingerprint polynomial at index 71 for repeatable trace selection.
+It passes `-fp 71` to both engines. Earlier snapshots through `0e3702ee`
+set this option only on Java. Native runs used index zero. Both are valid
+polynomials, but a model can observe the difference through `TLCFP` or
+`TLCGet("config").fingerprint`.
+
+The 131 polynomial words come from `tlc2.util.FP64.New()` after
+`FP64.Init(index)` in the pinned JAR. The Rust polynomial test compares
+each hash of integer 42 against `IntValue.gen(42).fingerPrint(FP64.New())`.
+CLI tests also check the low 32 bits of a tuple fingerprint at indices 0, 1,
+71 and 130 and require the checker to distinguish "A" from "Ł" at each index.
 It runs 87 selected cases with one worker and a 15-second timeout per process.
 Use `--case DieHard` or `--case Continue/continue` to repeat one case or `--timeout 60` to allow more time.
 Differences and timeouts produce a nonzero exit. Each difference lists Java first.

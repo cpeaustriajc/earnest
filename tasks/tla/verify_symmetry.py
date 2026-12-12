@@ -14,7 +14,7 @@ outcome = runpy.run_path(str(Path(__file__).with_name("compare.py")))["outcome"]
 def verify(options, path, sizes):
     commands = {
         "java": ["java", "-Xmx512m", "-cp", options.jar.resolve(), "tlc2.TLC", "-fp", "71"],
-        "native": [options.binary.resolve()],
+        "native": [options.binary.resolve(), "-fp", "71"],
     }
     with tempfile.TemporaryDirectory() as directory:
         for module in path.parent.glob("*.tla"):

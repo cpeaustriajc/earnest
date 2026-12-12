@@ -125,7 +125,7 @@ def check(options, entry):
     results = []
     for command in (["java", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-cp", options.jar.resolve(),
                      "tlc2.TLC", "-fp", "71"],
-                    ["prlimit", "--as=1073741824", "--", options.binary.resolve()]):
+                    ["prlimit", "--as=1073741824", "--", options.binary.resolve(), "-fp", "71"]):
         with tempfile.TemporaryDirectory() as directory:
             for source in path.parent.iterdir():
                 if source.suffix in (".tla", ".cfg") and source.is_file():

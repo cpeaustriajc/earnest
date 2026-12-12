@@ -234,8 +234,32 @@ pub fn check_with_successor_policy(
     limits: Limits,
     policy: super::SuccessorPolicy,
 ) -> Result<Report, EvaluationFailure> {
+    check_with_polynomial(
+        specification,
+        configuration,
+        invariant_policy,
+        limits,
+        policy,
+        crate::FingerprintPolynomial::default(),
+    )
+}
+
+/// Checks the specification using the selected TLC fingerprint polynomial.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`check_with_progress`].
+pub fn check_with_polynomial(
+    specification: &Specification,
+    configuration: &Config,
+    invariant_policy: InvariantPolicy<'_>,
+    limits: Limits,
+    policy: super::SuccessorPolicy,
+    polynomial: crate::FingerprintPolynomial,
+) -> Result<Report, EvaluationFailure> {
     let started = Instant::now();
-    let mut evaluator = SpecificationEvaluator::new(specification, configuration)?;
+    let mut evaluator =
+        SpecificationEvaluator::with_polynomial(specification, configuration, polynomial)?;
     evaluator.runtime.deadline = limits
         .time_limit
         .and_then(|limit| started.checked_add(limit));

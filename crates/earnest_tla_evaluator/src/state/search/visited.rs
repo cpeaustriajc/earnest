@@ -29,7 +29,7 @@ impl Visited {
         let fingerprint = candidate
             .values()
             .iter()
-            .try_fold(Fingerprint::new(), |previous, value| {
+            .try_fold(runtime.polynomial.start(), |previous, value| {
                 runtime.extend_fingerprint(previous, value)
             })
             .map_err(|error| invalid(&error))?;

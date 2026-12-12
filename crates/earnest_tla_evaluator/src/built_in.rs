@@ -350,6 +350,10 @@ impl BuiltIn {
 
 /// What a built-in operator needs from the evaluation around it.
 pub(crate) trait Surroundings {
+    fn fingerprint(
+        &mut self,
+        value: &Value,
+    ) -> Result<earnest_tla_values::Fingerprint, EvaluationError>;
     fn observe_runtime(&mut self);
     fn print(&mut self, line: String);
     fn intern(&mut self, content: &str) -> Value;
@@ -681,7 +685,7 @@ fn apply_extended_values(
         }
         (BuiltIn::TlcCache, [value, _]) | (BuiltIn::TlcNoOp, [value]) => Ok(value.clone()),
         (BuiltIn::TlcModelValue, [value]) => tlc_model_value(value, surroundings),
-        (BuiltIn::TlcFingerprint, [value]) => tlc_fingerprint(value),
+        (BuiltIn::TlcFingerprint, [value]) => tlc_fingerprint(value, surroundings),
         (BuiltIn::ToJson, [value]) => Ok(surroundings.intern(&crate::json::to_json(value)?)),
         (BuiltIn::ToJsonArray, [value]) => {
             Ok(surroundings.intern(&crate::json::to_json_array(value)?))
@@ -881,9 +885,12 @@ fn tlc_model_value(
     Ok(surroundings.model_value(text.content()))
 }
 
-fn tlc_fingerprint(value: &Value) -> Result<Value, EvaluationError> {
+fn tlc_fingerprint(
+    value: &Value,
+    surroundings: &mut dyn Surroundings,
+) -> Result<Value, EvaluationError> {
     let normalized = value.deep_normalized()?;
-    let fingerprint = normalized.fingerprint()?;
+    let fingerprint = surroundings.fingerprint(&normalized)?;
     let bytes = fingerprint.raw().to_le_bytes();
     Ok(Value::Integer(i32::from_le_bytes([
         bytes[0], bytes[1], bytes[2], bytes[3],

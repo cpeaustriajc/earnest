@@ -23,9 +23,10 @@ use std::fmt;
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::InternTable;
 
+pub use earnest_tla_values::FingerprintPolynomial;
 pub use state::search::{
-    InvariantPolicy, Limits, Report, Strategy, Violation, check, check_with_progress,
-    check_with_successor_policy,
+    InvariantPolicy, Limits, Report, Strategy, Violation, check, check_with_polynomial,
+    check_with_progress, check_with_successor_policy,
 };
 pub use state::{EvaluationFailure, SpecificationEvaluator, State, SuccessorPolicy};
 

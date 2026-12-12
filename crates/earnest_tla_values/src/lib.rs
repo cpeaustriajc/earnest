@@ -15,6 +15,7 @@ mod error;
 mod fingerprint;
 mod normalize;
 mod operations;
+mod polynomials;
 mod pretty;
 mod print;
 mod sets;
@@ -22,7 +23,7 @@ mod text;
 mod value;
 
 pub use error::ValueError;
-pub use fingerprint::Fingerprint;
+pub use fingerprint::{Fingerprint, FingerprintPolynomial};
 pub use pretty::pretty;
 pub use text::{InternTable, Text};
 pub use value::{

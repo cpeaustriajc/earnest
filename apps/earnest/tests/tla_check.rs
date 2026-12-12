@@ -404,3 +404,56 @@ fn tlc_assert_exit_code_depends_on_the_evaluation_phase() {
             .stdout(contains(format!("\"{message}\"")));
     }
 }
+
+#[test]
+fn polynomial_selection_preserves_collision_resolution() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Polynomial.tla");
+    fs::write(
+        &module,
+        r#"---- MODULE Polynomial ----
+EXTENDS TLC, TLCExt
+ASSUME PrintT(<<TLCGet("config").fingerprint, TLCFP(42), TLCFP(<<1,"a",TRUE>>)>>)
+VARIABLE x
+Init == x = "A"
+Next == x' = "Ł"
+Inv == x = "A"
+===="#,
+    )
+    .expect("write module");
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next INVARIANT Inv",
+    )
+    .expect("write configuration");
+    for (index, expected) in [
+        ("0", r#"<<"-7992595565342442794", 451678074, -758270057>>"#),
+        (
+            "1",
+            r#"<<"-2699332217222594175", -899104743, -1038806991>>"#,
+        ),
+        (
+            "71",
+            r#"<<"-7564694082789388165", 1761102701, -185183037>>"#,
+        ),
+        (
+            "130",
+            r#"<<"-7929249073132661339", 1351682690, 2042521779>>"#,
+        ),
+    ] {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(["-fp", index])
+            .arg(&module)
+            .assert()
+            .code(12)
+            .stdout(contains(expected))
+            .stdout(contains("2 distinct states"));
+    }
+    for index in ["131", "-1", "invalid"] {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(["-fp", index])
+            .arg(&module)
+            .assert()
+            .code(1);
+    }
+}

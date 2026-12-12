@@ -48,6 +48,8 @@ Use `-simulate num=3 -depth 100 -seed 1` to sample up to three traces. Set `num=
 
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
+Use `-fp <index>` to select one of TLC’s 131 fingerprint polynomials (0 through 130). The native default is 0. The choice affects state fingerprints, `TLCFP`, `TLCCache` and `TLCGet("config").fingerprint`. Earnest compares values when fingerprints collide.
+
 Earnest checks `ASSUME` and `ASSUMPTION` before exploring states. Like TLC, it trusts declarations marked `AXIOM` without evaluating them. Use `ASSUME` for conditions the checker must verify.
 
 A recursive `LET` group can refer to its enclosing arguments and the current transition. Define the operators immediately after `RECURSIVE` in declaration order. Earnest reports unsupported recursion when a call chain reaches 64 expansions.
@@ -56,7 +58,7 @@ For strings, `Len`, `Tail` and `SubSeq` count UTF-16 code units. A slice that sp
 
 Earnest counts `_POSSIBLE` witnesses before removing duplicate states. It checks state witnesses after state constraints and action witnesses after action constraints. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")`, `TLCGet("queue")` and the witness counts from `_Possible`.
 
-By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant and action property violations as it finds them and keeps exploring. A completed search can then exit 0 even if those checks failed. Deadlocks and failed initial properties still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 covers initial and action property violations and temporal counterexamples with a cycle.
+By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant and action property violations as it finds them and keeps exploring. A completed search can then exit 0 even if those checks failed. Deadlocks and failed initial properties still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exit 11 indicates deadlock. Exit 12 covers invariant violations and finite temporal counterexamples. Exit 13 covers initial and action property violations and temporal counterexamples with a cycle. A failed `Assert` during successor generation exits 14. An error evaluating an invariant on a successor exits 76 and includes the failing state in the trace.
 
 Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records can include the source span, context and parameter bindings, including on transitions that close a cycle. Implicit stuttering steps can have generic records.
 
