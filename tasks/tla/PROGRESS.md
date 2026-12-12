@@ -311,6 +311,47 @@ resident memory. Streaming subset fingerprints at `bed577a6` reached the
 deadlock in 0.2317 seconds with 9,216 KiB peak resident memory. Both numbers
 come from Linux `wait4`. Only the second run finished the search.
 
+## Streaming search
+
+At `591fc12e`, breadth-first and iterative-deepening searches check each
+generated state before resuming the generator. LiveSiblings reads the
+updated distinct count on a later branch. Both engines generated five
+states and visited three at depth two. EarlyFailure reports the invariant
+violation before evaluating division by zero on a later branch. An exit
+request in a state check also stops generation. Simulation still collects
+candidates before sampling.
+
+At `d8329447`, a successor invariant evaluation error retains the target
+state. The Java and native runs of InvariantError both returned 76 with a
+two-state trace and the same division-by-zero message. The comparison
+harness initially marked the result unclassified. At `6c9d989a` it checks
+the invariant name, cause and trace.
+
+The release build at `f4b356fa` matched 87/87 selected upstream cases and
+66/66 regressions. It passed 4/4 collision checks, 192/192 two-state safety
+checks, all 12,288 three-state cases with 8,880 verified traces, five
+symmetry checks and two checks of invalid symmetry declarations.
+The 162 Rust tests include three external fixtures and the independent
+1,152-case two-state liveness test. `just check` passed with two proofs
+verified and zero errors.
+
+The state-limit regression checks initial and successor generation over
+`1..2147483647`. With a limit of three states, the fourth candidate stops
+the search as incomplete. A separate Linux memory experiment used the same
+domain and invariant `x = 0` with a 128 MiB address-space limit. In the first
+run `Init` chose from the entire domain. In the second it assigned zero and
+`Next` chose from the domain. At `bb7e870a` both stopped at the memory limit
+with exit 75. Peak resident memory from `wait4` was 106,912 and 90,180 KiB.
+At `f4b356fa` both reached the violation at `x = 1` with exit 12 and
+9,216 KiB peak resident memory. These are single native observations.
+
+The five-run alternating release medians at `f4b356fa` were 0.8032 seconds
+Java and 0.0035 native on Count, 0.7962 and 0.0023 on Fair, and 1.3411 and
+0.9660 on Ring (1.39 times as fast). Before boxing the shared runtime the
+streaming build at `d8329447` took 1.2153 seconds on Ring against Java's
+1.4455 seconds. Both streaming revisions were slower on Ring than the
+0.9153-second native median before streaming.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
@@ -320,6 +361,6 @@ come from Linux `wait4`. Only the second run finished the search.
 - Extend coverage statistics and specification records, imported cache sites,
   configuration directives and standard modules. Multi-worker search, checkpoint
   recovery and matching the Java simulation choice sequence remain open.
-- Bound memory during generation. The checker still collects initial and successor
-  batches before distinct-state admission. Universal actions build a list of predicates,
+- Bound memory during generation. Simulation still collects initial and successor
+  batches before drawing a sample. Universal actions build a list of predicates,
   and some lazy sets materialize. A time limit cannot interrupt every allocation.
