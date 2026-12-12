@@ -469,6 +469,27 @@ of cardinality 10. The domain has 9 × 1,292,657 elements. Java picks
 indices are reachable. The reference exits 10. Earnest skips prime increments
 that divide the modulus to preserve a full cycle.
 
+### Stop exploration on an invariant evaluation error
+
+Run [InvariantReplay](divergences/InvariantReplay.tla) with one worker and
+its [configuration](divergences/InvariantReplay.cfg). Change `Branching` to
+`Single` for the control. Both relations propose 1 first. Evaluating the
+invariant there fails. The initial state 0 and the failing state 1 account
+for both generated states. With a single initial state, every distinct
+state must have been generated at least once.
+
+Both engines exit 76 for Single with each of the five invariants. With
+Branching, Java reports two generated and three distinct states. It exits
+75 for Compare and Membership, 255 for Divide, 14 for Check and 76 for
+FirstOnly. In FirstOnly it also reports one queued state. The reference
+`ModelChecker` replays the transition with `CallStackTool` after the error.
+During replay the already visited state 1 can be skipped and 2 admitted.
+The additional successor changes the diagnostic even though the first
+error and trace are unchanged. Earnest stops at 1, reports two generated,
+two distinct and none queued, and exits 76 for all ten runs. The upstream
+FingerprintExceptionHang and BasicMultiTrace/MCBadInvNonInitState count
+and exit differences remain in the inventory.
+
 ### Decide a filter without listing its domain
 
 [EmptyFilter](divergences/EmptyFilter.tla) uses `{n \in Nat : FALSE}`.

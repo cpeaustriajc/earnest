@@ -3529,3 +3529,25 @@ fn partial_successors_preserve_the_path_and_counts_of_each_strategy() {
         );
     }
 }
+
+#[test]
+fn invariant_diagnostics_do_not_expand_the_frontier() {
+    use earnest_tla_evaluator::{InvariantPolicy, check_with_progress};
+    let source = include_str!("../../../tasks/tla/divergences/InvariantReplay.tla");
+    let specification = read(source, &|_| None).expect("valid module");
+    for next in ["Single", "Branching"] {
+        for invariant in ["Compare", "Divide", "Check", "Membership", "FirstOnly"] {
+            let config = parse_config(&format!("INIT Init NEXT {next} INVARIANT {invariant}"))
+                .expect("valid configuration");
+            let report =
+                check_with_progress(&specification, &config, InvariantPolicy::Stop, LIMITS)
+                    .expect("search result");
+            assert!(report.evaluation_error.is_some());
+            assert_eq!(report.trace, ["x = 0", "x = 1"]);
+            assert_eq!(
+                (report.generated, report.distinct, report.remaining),
+                (2, 2, 0)
+            );
+        }
+    }
+}

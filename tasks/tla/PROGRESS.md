@@ -1076,6 +1076,22 @@ Clippy and `just check` passed. Five-run Java and native medians were
 1.7635 and 1.2750 for Ring. A diagnostic probe overlapped the end of
 the timing run, so these timings should be repeated in isolation.
 
+## Partial simulation and iterative traces at `0c4a414e`
+
+All 18 added comparisons matched, including the sampled action name,
+assigned and missing primed variables in ALIAS, and the standalone
+error at depth −1. The release matched 152/154 local comparisons.
+Restrict and the two-trace ProjectedSimulation count still differed.
+Focused tests passed 250/250, the CLI passed 22/22, and focused Clippy
+and `just check` passed. Isolated five-run medians for Java and Earnest
+were 0.8626 and 0.0021 seconds for Count, 0.8145 and 0.0020 for Fair,
+and 1.6368 and 1.0770 for the million-state Ring.
+
+A separate ten-run [invariant replay experiment](divergences/InvariantReplay.tla)
+matched the five single-successor exits and counts. All five branching cases
+differed in distinct counts and four in exit status. See the README for the
+reproducer and the independent count check.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
