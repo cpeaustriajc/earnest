@@ -530,10 +530,7 @@ impl Search<'_> {
         }
         let mut generator = self.evaluator.empty_session();
         if let Err(error) = self.generate(&mut generator, None, 1, None) {
-            if !matches!(
-                error,
-                EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)
-            ) {
+            if error.tlc_lines().is_none() {
                 return Err(error);
             }
             self.report.remaining = self.seen.len();
@@ -976,17 +973,17 @@ impl Search<'_> {
                     statistics.diameter = statistics.diameter.max(self.evaluator.runtime.level);
                 }
             }
-            if !sampled && let Err(error) = self.check_safety(parent, &state) {
-                if parent.is_none()
-                    && matches!(
-                        error,
-                        EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)
-                    )
-                    && let Ok(rendered) = state.print(self.evaluator.variables())
-                {
-                    self.report.trace.push(rendered);
+            if !sampled {
+                let result = if parent.is_none() && admitted {
+                    self.check_initial_temporal(&state)
+                        .and_then(|()| self.check_safety(None, &state))
+                } else {
+                    self.check_safety(parent, &state)
+                };
+                if let Err(error) = result {
+                    self.record_candidate_error(parent, &state, &error);
+                    return Err(error);
                 }
-                return Err(error);
             }
             if admitted {
                 if self.report.failure.is_none()
@@ -1014,6 +1011,20 @@ impl Search<'_> {
             }
         }
         Ok(())
+    }
+
+    fn record_candidate_error(
+        &mut self,
+        parent: Option<usize>,
+        state: &State,
+        error: &EvaluationFailure,
+    ) {
+        if parent.is_none()
+            && error.tlc_lines().is_some()
+            && let Ok(rendered) = state.print(self.evaluator.variables())
+        {
+            self.report.trace.push(rendered);
+        }
     }
 
     fn check_safety(
@@ -1111,9 +1122,7 @@ impl Search<'_> {
         match result {
             Ok(true) => return Ok(false),
             Ok(false) => {}
-            Err(error @ (EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)))
-                if parent.is_some() =>
-            {
+            Err(error) if parent.is_some() && error.tlc_lines().is_some() => {
                 self.report.violation = Some(Violation::InvariantError);
                 let message = error.to_string();
                 self.report.failure = Some(format!(

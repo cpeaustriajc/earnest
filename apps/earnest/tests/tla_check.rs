@@ -548,3 +548,41 @@ Alias == [count |-> x, fixed |-> TRUE]
             .stdout(contains("count = 2"));
     }
 }
+
+#[test]
+fn initial_temporal_errors_include_the_state_and_preserve_their_status() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("InitialTemporal.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/InitialTemporal.tla"),
+    )
+    .unwrap();
+    fs::write(
+        module.with_extension("cfg"),
+        include_str!("../../../tasks/tla/regressions/InitialTemporal.cfg"),
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .arg("-tool")
+        .arg(&module)
+        .assert()
+        .code(151)
+        .stdout(contains(
+            "@!@!@STARTMSG 2102:1 @!@!@\n@!@!@STARTMSG 2280:0 @!@!@",
+        ))
+        .stdout(contains("While working on the initial state:\nx = 1"))
+        .stdout(contains(
+            "2 states generated, 2 distinct states found, 2 states left on queue.",
+        ));
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next INVARIANT NoAssignment",
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .arg(&module)
+        .assert()
+        .code(75)
+        .stdout(contains("While working on the initial state:\nx = 0"));
+}

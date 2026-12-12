@@ -119,7 +119,65 @@ struct Witness<'search> {
     start: Option<usize>,
 }
 
+fn probe_temporal<T>(
+    engine: &crate::state::SpecificationEvaluator,
+    run: impl FnOnce(&mut Evaluator<'_, '_>) -> T,
+) -> Option<T> {
+    let mut runtime = Box::new(crate::evaluate::RuntimeState::new());
+    runtime.deadline = engine.runtime.deadline;
+    runtime.program = Some(std::rc::Rc::clone(&engine.program));
+    runtime.memory = engine.runtime.memory.clone();
+    runtime.polynomial = engine.runtime.polynomial;
+    let mut table = engine.table.clone();
+    let mut definitions = engine.definition_values.clone();
+    let mut printed = Vec::new();
+    let mut probe = Evaluator::new(
+        &engine.program,
+        &mut table,
+        &mut printed,
+        &mut definitions,
+        &mut runtime,
+    );
+
+    let result = run(&mut probe);
+    let observed_runtime = probe.observed_runtime;
+    drop(probe);
+    (!observed_runtime && table.len() == engine.table.len()).then_some(result)
+}
+
 impl Search<'_> {
+    pub(super) fn check_initial_temporal(&self, state: &State) -> Result<(), EvaluationFailure> {
+        if self.properties.temporal.is_empty() {
+            return Ok(());
+        }
+        let graph = product::Graph::new(
+            self.started,
+            self.limits.time_limit,
+            &[],
+            &[],
+            self.evaluator.runtime.memory.clone(),
+        );
+        for property in &self.properties.temporal {
+            let result = probe_temporal(&self.evaluator, |probe| {
+                probe.set_level(1);
+                let program = probe.program();
+                let (body, environment) = property.resolve_with_cache(program, Cache::Isolated)?;
+                let mut formulas = Formulas::new(program);
+                let (required, _) =
+                    formulas.requirements(probe, body, &environment, &self.evaluator.source)?;
+                formulas
+                    .advance(&graph, &required, probe, state, None)
+                    .map(drop)
+            });
+            if let Some(Err(error)) = result
+                && error.tlc_lines().is_some()
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_temporal(&mut self, expanded: usize) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
         let graph = TemporalGraph {
@@ -133,32 +191,14 @@ impl Search<'_> {
             edges: &self.edges,
             states: &self.states,
         };
-        if expanded < self.states.len() {
-            let mut runtime = Box::new(crate::evaluate::RuntimeState::new());
-            runtime.deadline = engine.runtime.deadline;
-            runtime.program = Some(std::rc::Rc::clone(&engine.program));
-            runtime.memory = engine.runtime.memory.clone();
-            runtime.polynomial = engine.runtime.polynomial;
-            let mut table = engine.table.clone();
-            let mut definitions = engine.definition_values.clone();
-            let mut printed = Vec::new();
-            let mut probe = Evaluator::new(
-                &engine.program,
-                &mut table,
-                &mut printed,
-                &mut definitions,
-                &mut runtime,
-            );
-            let result = graph.find(&mut probe, Cache::Isolated);
-            let observed_runtime = probe.observed_runtime;
-            drop(probe);
-            if observed_runtime
-                || table.len() != engine.table.len()
-                || !matches!(result, Ok(Some(_)))
-            {
-                self.expired();
-                return Ok(());
-            }
+        if expanded < self.states.len()
+            && !matches!(
+                probe_temporal(engine, |probe| graph.find(probe, Cache::Isolated)),
+                Some(Ok(Some(_)))
+            )
+        {
+            self.expired();
+            return Ok(());
         }
         let history = engine.runtime.history.take();
         let mut evaluator = Evaluator::new(
@@ -225,13 +265,7 @@ impl<'search> TemporalGraph<'search> {
         for property in self.properties {
             let name = &property.name;
             let (body, environment) = property.resolve_with_cache(program, cache)?;
-            let mut formulas = Formulas {
-                remaining: super::properties::EXPANSION_BUDGET,
-                guarded: std::collections::HashMap::new(),
-                program,
-                nodes: Vec::new(),
-                fairness: Vec::new(),
-            };
+            let mut formulas = Formulas::new(program);
             let (remaining, fairness) =
                 formulas.requirements(evaluator, body, &environment, self.source)?;
             if self.properties.len() == 1
@@ -264,7 +298,7 @@ impl<'search> TemporalGraph<'search> {
                         graph.required(current),
                         evaluator,
                         &self.states[source],
-                        &self.states[target],
+                        Some(&self.states[target]),
                     )?;
                     if graph.expired() {
                         return Ok(None);
@@ -378,6 +412,16 @@ struct Formulas<'program> {
 }
 
 impl<'program> Formulas<'program> {
+    fn new(program: &'program Program) -> Self {
+        Self {
+            remaining: super::properties::EXPANSION_BUDGET,
+            guarded: std::collections::HashMap::new(),
+            program,
+            nodes: Vec::new(),
+            fairness: Vec::new(),
+        }
+    }
+
     fn add(&mut self, formula: Formula<'program>) -> usize {
         let index = self.nodes.len();
         self.nodes.push(formula);
@@ -744,10 +788,7 @@ impl<'program> Formulas<'program> {
         let Some(&marker) = self.guarded.get(&index) else {
             return Err(error);
         };
-        if !matches!(
-            error,
-            EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)
-        ) {
+        if error.tlc_lines().is_none() {
             return Err(error);
         }
         let Formula::DeferredError(slot) = &self.nodes[marker] else {
@@ -893,12 +934,15 @@ impl<'program> Formulas<'program> {
         required: &[usize],
         evaluator: &mut Evaluator<'program, '_>,
         source: &State,
-        target: &State,
+        target: Option<&State>,
     ) -> Result<Vec<(Vec<usize>, WitnessEnd)>, EvaluationFailure> {
         let mut splits = std::collections::HashSet::new();
         let mut alternatives = vec![(required.to_vec(), Vec::new(), WitnessEnd::Source)];
         let mut results = Vec::new();
-        let states = States::full_transition(source.values(), target.values());
+        let states = match target {
+            Some(target) => States::full_transition(source.values(), target.values()),
+            None => States::full_current(source.values()),
+        };
         let mut observations = std::collections::HashMap::new();
         let mut observe = |index: usize,
                            test: &Test<'program>,
@@ -938,14 +982,10 @@ impl<'program> Formulas<'program> {
                         next.push(self.guarded_failure(index, error)?);
                     }
                     Formula::Atom(test, environment, positive) => {
-                        if matches!(
-                            test,
-                            Test::Taken(_, _)
-                                | Test::Predicate(Node {
-                                    kind: NodeKind::Square { .. } | NodeKind::Angle { .. },
-                                    ..
-                                })
-                        ) {
+                        if test.needs_successor() {
+                            if target.is_none() {
+                                continue 'branch;
+                            }
                             end = WitnessEnd::Target;
                         }
                         match observe(index, test, environment, evaluator) {
@@ -958,6 +998,9 @@ impl<'program> Formulas<'program> {
                         let Formula::Atom(test, environment, _) = &self.nodes[*original] else {
                             unreachable!("guarded predicate")
                         };
+                        if target.is_none() && test.needs_successor() {
+                            continue 'branch;
+                        }
                         match observe(*original, test, environment, evaluator) {
                             Ok(_) => continue 'branch,
                             Err(error) => next.push(self.guarded_failure(*original, error)?),
@@ -995,13 +1038,32 @@ impl<'program> Formulas<'program> {
 }
 
 impl<'program> Test<'program> {
+    fn needs_successor(&self) -> bool {
+        matches!(
+            self,
+            Self::Taken(_, _)
+                | Self::Predicate(Node {
+                    kind: NodeKind::Square { .. } | NodeKind::Angle { .. },
+                    ..
+                })
+        )
+    }
+
     fn holds(
         &self,
         evaluator: &mut Evaluator<'program, '_>,
         environment: &Environment<'program>,
         states: States<'_>,
     ) -> Result<bool, EvaluationFailure> {
-        let failure = |error| failure_from_evaluation_error(&error);
+        let failure =
+            |error: crate::error::EvaluationError| match failure_from_evaluation_error(&error) {
+                EvaluationFailure::Tlc(lines)
+                    if error.kind == crate::error::ErrorKind::MissingState =>
+                {
+                    EvaluationFailure::UndefinedTemporalIdentifier(lines)
+                }
+                other => other,
+            };
         match self {
             Self::Enabled(action, subscript) => enabled_with_change(
                 evaluator,

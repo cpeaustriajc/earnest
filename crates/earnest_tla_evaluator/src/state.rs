@@ -120,6 +120,8 @@ impl State {
 pub enum EvaluationFailure {
     /// TLC refused the configuration, formula, or value, with TLC's message lines.
     Tlc(Vec<String>),
+    /// A temporal predicate read an unassigned variable.
+    UndefinedTemporalIdentifier(Vec<String>),
     /// The TLC module’s Assert operator failed.
     FailedAssert(Vec<String>),
     /// A configuration directive cannot be applied to the specified module.
@@ -138,7 +140,9 @@ impl EvaluationFailure {
     #[must_use]
     pub fn tlc_lines(&self) -> Option<&[String]> {
         match self {
-            EvaluationFailure::Tlc(lines) | EvaluationFailure::FailedAssert(lines) => Some(lines),
+            EvaluationFailure::Tlc(lines)
+            | EvaluationFailure::UndefinedTemporalIdentifier(lines)
+            | EvaluationFailure::FailedAssert(lines) => Some(lines),
             EvaluationFailure::Unsupported(_)
             | EvaluationFailure::InvalidInvariant(_)
             | EvaluationFailure::Configuration(_)
@@ -151,6 +155,7 @@ impl EvaluationFailure {
     pub fn unsupported(&self) -> Option<&Unsupported> {
         match self {
             EvaluationFailure::Tlc(_)
+            | EvaluationFailure::UndefinedTemporalIdentifier(_)
             | EvaluationFailure::FailedAssert(_)
             | EvaluationFailure::InvalidInvariant(_)
             | EvaluationFailure::Configuration(_)
@@ -163,9 +168,9 @@ impl EvaluationFailure {
 impl fmt::Display for EvaluationFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EvaluationFailure::Tlc(lines) | EvaluationFailure::FailedAssert(lines) => {
-                formatter.write_str(&lines.join("\n"))
-            }
+            EvaluationFailure::Tlc(lines)
+            | EvaluationFailure::UndefinedTemporalIdentifier(lines)
+            | EvaluationFailure::FailedAssert(lines) => formatter.write_str(&lines.join("\n")),
             EvaluationFailure::TemporalTautology => formatter
                 .write_str("Temporal formula is a tautology (its negation is unsatisfiable)."),
             EvaluationFailure::Configuration(message)

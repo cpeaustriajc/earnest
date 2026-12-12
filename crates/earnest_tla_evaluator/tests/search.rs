@@ -2700,6 +2700,48 @@ Allowed == x # 1
 }
 
 #[test]
+fn initial_temporal_errors_precede_successor_invariants() {
+    use earnest_tla_evaluator::{InvariantPolicy, Violation, check_with_progress};
+    let text = include_str!("../../../tasks/tla/regressions/InitialTemporal.tla");
+    let specification = read(text, &|_| None).unwrap();
+    let configuration = parse_config(include_str!(
+        "../../../tasks/tla/regressions/InitialTemporal.cfg"
+    ))
+    .unwrap();
+    let report = check_with_progress(
+        &specification,
+        &configuration,
+        InvariantPolicy::Stop,
+        LIMITS,
+    )
+    .unwrap();
+    assert!(matches!(
+        report.violation,
+        Some(Violation::InitialEvaluationError)
+    ));
+    assert_eq!(
+        (
+            report.generated,
+            report.distinct,
+            report.remaining,
+            report.depth
+        ),
+        (2, 2, 2, 1)
+    );
+    assert_eq!(report.trace, ["x = 1"]);
+    assert!(report.failure.unwrap().contains("identifier x"));
+    let safe = run(
+        text,
+        "SPECIFICATION Spec PROPERTY Guarded INVARIANT Invariant",
+        LIMITS,
+    );
+    assert_eq!(
+        safe.failure.as_deref(),
+        Some("Invariant Invariant is violated.")
+    );
+}
+
+#[test]
 fn temporal_probes_keep_cached_strings_in_their_own_intern_table() {
     let module = include_str!("../../../tasks/tla/regressions/PrefixCache.tla");
     for limit in [0, 1025] {
@@ -2714,5 +2756,28 @@ fn temporal_probes_keep_cached_strings_in_their_own_intern_table() {
         );
         assert_eq!(report.failure.as_deref(), Some("Property P is violated."));
         assert!(report.loop_start.is_some());
+    }
+}
+
+#[test]
+fn initial_action_branches_do_not_mask_state_evaluation_errors() {
+    let text = r"---- MODULE TwoArms ----
+EXTENDS Naturals
+VARIABLE x
+Init == x=0
+Next == x'=x+1
+Inv == x=0
+A == [](<>(1 \div x = 0) /\ [][x'=x]_x)
+B == []([][x'=x]_x /\ <>(1 \div x = 0))
+====";
+    let specification = read(text, &|_| None).unwrap();
+    for name in ["A", "B"] {
+        let configuration = parse_config(&format!(
+            "INIT Init NEXT Next PROPERTY {name} INVARIANT Inv"
+        ))
+        .unwrap();
+        let error =
+            check(&specification, &configuration, LIMITS).expect_err("initial division by zero");
+        assert!(error.to_string().contains("second argument"), "{error}");
     }
 }

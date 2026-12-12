@@ -124,13 +124,28 @@ impl Output {
                     return 10;
                 }
                 Some(Violation::InitialEvaluationError) => {
-                    let message = match report.trace.first() {
+                    let undefined = matches!(
+                        report.evaluation_error,
+                        Some(EvaluationFailure::UndefinedTemporalIdentifier(_))
+                    );
+                    let status = if undefined { 151 } else { 75 };
+                    match report.trace.first() {
                         Some(state) => {
-                            format!("{reason}\nWhile working on the initial state:\n{state}")
+                            let detail = if undefined && matches!(self, Self::Tool) {
+                                format!(
+                                    "@!@!@STARTMSG 2280:0 @!@!@\n{reason}\n@!@!@ENDMSG 2280 @!@!@"
+                                )
+                            } else {
+                                reason.clone()
+                            };
+                            (
+                                2102,
+                                status,
+                                format!("{detail}\nWhile working on the initial state:\n{state}"),
+                            )
                         }
-                        None => reason.clone(),
-                    };
-                    (1000, 75, message)
+                        None => (1000, status, reason.clone()),
+                    }
                 }
                 Some(Violation::Periodic) => (2104, 10, reason.clone()),
                 Some(Violation::InvariantError) => (2111, 76, reason.clone()),
