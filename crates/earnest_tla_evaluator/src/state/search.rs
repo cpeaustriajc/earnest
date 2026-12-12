@@ -300,6 +300,9 @@ pub fn check_with_successor_policy(
         limits.strategy,
         configuration.check_deadlock.unwrap_or(true),
     ));
+    if matches!(limits.strategy, Strategy::BreadthFirst) {
+        search.evaluator.runtime.statistics = Some(crate::evaluate::SearchStatistics::new(started));
+    }
     search.report.warnings = search.evaluator.subscript_warnings()?;
     search.explore_with_deadline()?;
     search.report.exit_requested = search.evaluator.runtime.exit_requested;
@@ -474,6 +477,9 @@ impl Search<'_> {
                 frontier = self.states.len();
             }
             self.report.remaining = self.states.len() - current - 1;
+            if let Some(statistics) = &mut self.evaluator.runtime.statistics {
+                statistics.queue = self.report.remaining;
+            }
             if let Err(error) = self.expand(current, level) {
                 if self.evaluator.runtime.timed_out {
                     return Ok(());
@@ -726,6 +732,10 @@ impl Search<'_> {
                 true
             } else {
                 self.report.generated += 1;
+                if let Some(statistics) = &mut self.evaluator.runtime.statistics {
+                    statistics.generated = self.report.generated;
+                    statistics.initial += usize::from(parent.is_none());
+                }
                 self.admitted(parent, &state)?
             };
             let index = self.states.len();
@@ -751,6 +761,14 @@ impl Search<'_> {
                     Admission::New | Admission::Known(_) => {}
                 }
             }
+            if let Some(statistics) = &mut self.evaluator.runtime.statistics {
+                statistics.distinct = self.reduced.as_ref().map_or(self.seen.len(), Visited::len);
+                statistics.queue =
+                    self.report.remaining + usize::from(parent.is_none() && admitted);
+                if admitted {
+                    statistics.diameter = statistics.diameter.max(self.evaluator.runtime.level);
+                }
+            }
             if !sampled {
                 self.check_invariants(parent, &state)?;
             }
@@ -759,6 +777,9 @@ impl Search<'_> {
                     && matches!(self.limits.strategy, Strategy::BreadthFirst)
                 {
                     self.report.remaining += 1;
+                    if let Some(statistics) = &mut self.evaluator.runtime.statistics {
+                        statistics.queue = self.report.remaining;
+                    }
                 }
                 self.states.push(state);
                 self.parents.push(parent);

@@ -69,6 +69,12 @@ impl Search<'_> {
     pub(super) fn finish(&mut self) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
         engine.runtime.level = 0;
+        if let Some(statistics) = &mut engine.runtime.statistics {
+            statistics.generated = self.report.generated;
+            statistics.distinct = self.report.distinct;
+            statistics.queue = self.report.remaining;
+            statistics.diameter = self.report.depth;
+        }
         for (name, count) in [
             ("generated", self.report.generated),
             ("distinct", self.report.distinct),

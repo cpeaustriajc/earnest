@@ -318,6 +318,9 @@ impl SpecificationEvaluator {
                 .map_err(|error| failure_from_evaluation_error(&error))?;
             }
         }
+        if let Some(statistics) = &mut self.runtime.statistics {
+            statistics.pending = false;
+        }
         Ok(output)
     }
 
@@ -387,6 +390,9 @@ impl SpecificationEvaluator {
                 )
                 .map_err(|error| failure_from_evaluation_error(&error))?;
             }
+        }
+        if let Some(statistics) = &mut self.runtime.statistics {
+            statistics.pending = false;
         }
         Ok(output)
     }
@@ -2936,6 +2942,7 @@ fn step_initial<'program>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        evaluator.candidate_generated();
         state.output.push(State {
             values,
             incoming: None,
@@ -2983,6 +2990,7 @@ fn step_initial<'program>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        evaluator.candidate_generated();
         state.output.push(State {
             values,
             incoming: None,
@@ -3881,6 +3889,7 @@ fn step_action<'program>(
         }
         return match missing.as_slice() {
             [] => {
+                evaluator.candidate_generated();
                 state.output.push(State {
                     values,
                     incoming: None,

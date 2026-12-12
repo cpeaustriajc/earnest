@@ -268,9 +268,76 @@ impl<'state> States<'state> {
 
 type ArgumentCache = HashMap<(earnest_tla_syntax::Place, Fingerprint), Vec<(Value, Value)>>;
 
+#[derive(Debug)]
+pub(crate) struct SearchStatistics {
+    pub(crate) pending: bool,
+    pub(crate) started: std::time::Instant,
+    pub(crate) initial: usize,
+    pub(crate) generated: usize,
+    pub(crate) distinct: usize,
+    pub(crate) diameter: usize,
+    pub(crate) queue: usize,
+}
+
+impl SearchStatistics {
+    pub(crate) fn new(started: std::time::Instant) -> Self {
+        Self {
+            pending: false,
+            started,
+            initial: 0,
+            generated: 0,
+            distinct: 0,
+            diameter: 1,
+            queue: 0,
+        }
+    }
+
+    fn get(&self, key: &str, table: &mut InternTable) -> Option<Value> {
+        let number = |value: usize| i32::try_from(value).ok().map(Value::Integer);
+        let duration = || {
+            i32::try_from(self.started.elapsed().as_secs())
+                .ok()
+                .map(Value::Integer)
+        };
+        match key {
+            "generated" => number(self.generated),
+            "distinct" => number(self.distinct),
+            "diameter" => number(self.diameter),
+            "queue" => number(self.queue),
+            "duration" => duration(),
+            "stats" => {
+                let names = [
+                    "queue",
+                    "distinct",
+                    "initial",
+                    "generated",
+                    "diameter",
+                    "duration",
+                    "worker",
+                ]
+                .into_iter()
+                .map(|name| table.intern(name))
+                .collect();
+                let values = vec![
+                    number(self.queue)?,
+                    number(self.distinct)?,
+                    number(self.initial)?,
+                    number(self.generated)?,
+                    number(self.diameter)?,
+                    duration()?,
+                    Value::Integer(0),
+                ];
+                Some(Value::Record(Rc::new(RecordValue::new(names, values))))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
+    pub(crate) statistics: Option<SearchStatistics>,
     integer_registers: HashMap<i32, Value>,
     cached_arguments: ArgumentCache,
     named_registers: HashMap<String, Value>,
@@ -287,6 +354,7 @@ impl RuntimeState {
 
     pub(crate) fn new() -> Self {
         Self {
+            statistics: None,
             integer_registers: HashMap::new(),
             cached_arguments: HashMap::new(),
             named_registers: HashMap::new(),
@@ -428,6 +496,23 @@ impl Surroundings for Evaluator<'_, '_> {
         self.runtime.integer_registers.insert(key, value);
     }
 
+    fn check_statistic(&self, key: &str) -> Result<(), EvaluationError> {
+        if matches!(
+            key,
+            "stats" | "generated" | "diameter" | "distinct" | "queue"
+        ) && self
+            .runtime
+            .statistics
+            .as_ref()
+            .is_some_and(|statistics| statistics.pending)
+        {
+            return Err(EvaluationError::unsupported(
+                "Live statistics between candidates in a single generation batch".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     fn register_get_named(&mut self, key: &str) -> Option<Value> {
         if key == "config" && self.runtime.configuration.is_some() {
             return self.runtime.configuration_record(self.table);
@@ -435,7 +520,11 @@ impl Surroundings for Evaluator<'_, '_> {
         if key == "level" {
             return i32::try_from(self.runtime.level).ok().map(Value::Integer);
         }
-        self.runtime.named_registers.get(key).cloned()
+        self.runtime
+            .named_registers
+            .get(key)
+            .cloned()
+            .or_else(|| self.runtime.statistics.as_ref()?.get(key, self.table))
     }
 
     fn all_named(&mut self) -> Value {
@@ -667,6 +756,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             }));
         }
         Ok(Environment::with_substitutions(current_substitutions))
+    }
+
+    pub(crate) fn candidate_generated(&mut self) {
+        if let Some(statistics) = &mut self.runtime.statistics {
+            statistics.pending = true;
+        }
     }
 
     pub(crate) fn check_deadline(&mut self) -> Result<(), EvaluationError> {

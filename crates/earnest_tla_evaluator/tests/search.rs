@@ -1169,3 +1169,28 @@ THEOREM Action == Init => (x' = x)
         );
     }
 }
+
+#[test]
+fn live_statistics_never_hide_an_unvisited_sibling() {
+    for (initial, next) in [
+        (
+            r#"(x = 0) \/ (TLCGet("distinct") = 1 /\ x = 1)"#,
+            "UNCHANGED x",
+        ),
+        ("x = 0", r#"(x' = 1) \/ (TLCGet("distinct") = 2 /\ x' = 2)"#),
+    ] {
+        let module = format!(
+            "---- MODULE Branch ----\nEXTENDS TLC\nVARIABLE x\nInit == {initial}\nNext == {next}\n===="
+        );
+        let specification = read(&module, &|_| None).expect("valid module");
+        let configuration = parse_config("INIT Init NEXT Next").expect("valid configuration");
+        let failure = check(&specification, &configuration, LIMITS).expect_err("stale statistics");
+        assert!(
+            matches!(
+                failure,
+                earnest_tla_evaluator::EvaluationFailure::Unsupported(_)
+            ),
+            "{failure}"
+        );
+    }
+}
