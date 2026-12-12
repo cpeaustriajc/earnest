@@ -1822,3 +1822,20 @@ Inv == i < 10000 \/ f[0]=0
     assert_eq!(report.trace.len(), 36);
     assert!(report.trace[35].contains("deferred value omitted"));
 }
+
+#[test]
+fn higher_order_properties_check_the_supplied_operator() {
+    let source = include_str!("../../../tasks/tla/regressions/HigherAction.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/HigherAction.cfg");
+    let failed = run(source, configuration, LIMITS);
+    assert_eq!(
+        failed.failure.as_deref(),
+        Some("Action property operator is violated.")
+    );
+    assert_eq!(failed.trace, ["flag = TRUE", "flag = FALSE"]);
+    let valid = source.replace(
+        "Pass(condition) == condition",
+        "Pass(condition) == []<>(flag \\/ ~flag)",
+    );
+    assert!(run(&valid, configuration, LIMITS).failure.is_none());
+}

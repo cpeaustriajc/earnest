@@ -286,6 +286,7 @@ pub(crate) fn lower(
             range_checks: Vec::new(),
             module_names: Vec::new(),
             bound_ends: HashMap::new(),
+            local_calls: HashMap::new(),
             variable_locations: HashMap::new(),
             argument_levels: specification.argument_levels().clone(),
             variables,
@@ -2704,6 +2705,9 @@ impl Lowerer<'_> {
                 return Ok(Self::node(scope, NodeKind::Local(depth), place));
             }
             let arguments = self.arguments(scope, &parameters, arguments)?;
+            self.program
+                .local_calls
+                .insert((scope.module, place), name.text.clone());
             let kind = NodeKind::Call {
                 callee: Callee::Local(depth),
                 arguments,
@@ -2839,6 +2843,12 @@ impl Lowerer<'_> {
         if let Some(operator) = unary {
             let operand = Self::node(scope, NodeKind::Local(0), place);
             let body = Self::node(scope, operator(Box::new(operand)), place);
+            return Ok(OperatorReference::Lambda(Box::new(body)));
+        }
+        if let Some(operator) = binary_operator(text) {
+            let left = Self::node(scope, NodeKind::Local(1), place);
+            let right = Self::node(scope, NodeKind::Local(0), place);
+            let body = Self::node(scope, operator(Box::new(left), Box::new(right)), place);
             return Ok(OperatorReference::Lambda(Box::new(body)));
         }
         match scope.context.get(text) {
@@ -3010,16 +3020,11 @@ impl Lowerer<'_> {
         right: &Expression,
         place: Place,
     ) -> Lowered<Node> {
-        let kind = match synonym(&operator.text) {
-            "/\\" => NodeKind::And(self.boxed(scope, left)?, self.boxed(scope, right)?),
-            "\\/" => NodeKind::Or(self.boxed(scope, left)?, self.boxed(scope, right)?),
-            "=>" => NodeKind::Implies(self.boxed(scope, left)?, self.boxed(scope, right)?),
-            "~>" => NodeKind::LeadsTo(self.boxed(scope, left)?, self.boxed(scope, right)?),
-            "\\cdot" => {
-                NodeKind::ActionComposition(self.boxed(scope, left)?, self.boxed(scope, right)?)
-            }
-            symbol => return self.operator_call(scope, symbol, &[left, right], place),
+        let symbol = synonym(&operator.text);
+        let Some(operator) = binary_operator(symbol) else {
+            return self.operator_call(scope, symbol, &[left, right], place);
         };
+        let kind = operator(self.boxed(scope, left)?, self.boxed(scope, right)?);
         Ok(Self::node(scope, kind, place))
     }
 }
@@ -3037,6 +3042,19 @@ impl InstanceSymbol {
 }
 
 /// The one spelling of an operator SANY gives several, as the standard modules define it.
+type BinaryOperator = fn(Box<Node>, Box<Node>) -> NodeKind;
+
+fn binary_operator(symbol: &str) -> Option<BinaryOperator> {
+    match symbol {
+        "/\\" => Some(NodeKind::And),
+        "\\/" => Some(NodeKind::Or),
+        "=>" => Some(NodeKind::Implies),
+        "~>" => Some(NodeKind::LeadsTo),
+        "\\cdot" => Some(NodeKind::ActionComposition),
+        _ => None,
+    }
+}
+
 fn synonym(symbol: &str) -> &str {
     match symbol {
         "\\land" => "/\\",

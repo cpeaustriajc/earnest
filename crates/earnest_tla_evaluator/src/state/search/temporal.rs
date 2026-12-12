@@ -36,6 +36,16 @@ pub(super) fn definition<'program>(
         let found = frame(environment, index).map_err(failure)?;
         return match &found.binding {
             Binding::Lazy(lazy) => Ok((lazy.node, lazy.environment.clone())),
+            Binding::Definition {
+                index,
+                substitutions,
+            } => definition_body(
+                program,
+                *index,
+                arguments,
+                environment,
+                substitutions.clone(),
+            ),
             Binding::Operator(closure) => {
                 let bound = Evaluator::bind_arguments(
                     arguments,
@@ -67,6 +77,17 @@ pub(super) fn definition<'program>(
         }
         _ => return Err(unsupported("Expected a temporal operator")),
     };
+    definition_body(program, index, arguments, environment, substitutions)
+}
+
+fn definition_body<'program>(
+    program: &'program Program,
+    index: usize,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    substitutions: Option<std::rc::Rc<crate::evaluate::SubstitutionFrame<'program>>>,
+) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
+    let failure = |error| failure_from_evaluation_error(&error);
     let (resolved, status) = program.resolve_definition_index(index);
     let DefinitionBody::Expression(body) = &program.definitions[resolved].body else {
         return Err(unsupported("Expected a temporal expression"));

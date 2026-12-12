@@ -57,6 +57,15 @@ impl Property {
         } = &node.kind
         {
             self.name.clone_from(&program.definitions[*target].name);
+        } else if matches!(
+            node.kind,
+            NodeKind::Call {
+                callee: Callee::Local(_),
+                ..
+            }
+        ) && let Some(name) = program.local_calls.get(&(node.module, node.place))
+        {
+            self.name.clone_from(name);
         }
         self
     }
