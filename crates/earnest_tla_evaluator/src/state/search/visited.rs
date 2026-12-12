@@ -1,10 +1,9 @@
 use super::{EvaluationFailure, State, invalid};
-use earnest_tla_values::Fingerprint;
 use std::collections::{HashMap, hash_map::Entry};
 
 #[derive(Default)]
 pub(super) struct Visited {
-    first: HashMap<Fingerprint, usize>,
+    first: HashMap<u64, usize>,
     collisions: HashMap<usize, usize>,
 }
 
@@ -34,7 +33,7 @@ impl Visited {
             })
             .map_err(|error| invalid(&error))?;
         let full = self.len() >= limit;
-        match self.first.entry(fingerprint) {
+        match self.first.entry(fingerprint.raw()) {
             Entry::Vacant(entry) => {
                 if full {
                     return Ok(Admission::Full);

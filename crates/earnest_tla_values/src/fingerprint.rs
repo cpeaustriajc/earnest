@@ -70,9 +70,12 @@ impl FingerprintPolynomial {
     /// Selects the polynomial at a TLC `-fp` index, or returns None for unknown indices.
     #[must_use]
     pub fn at(index: usize) -> Option<Self> {
-        let polynomial = *POLYNOMIALS.get(index)?;
-        let table = TABLES[index].get_or_init(|| Table(build_table(polynomial)));
-        Some(Self { index, table })
+        (index < POLYNOMIALS.len()).then(|| Self::selected(index))
+    }
+
+    fn selected(index: usize) -> Self {
+        let table = TABLES[index].get_or_init(|| Table(build_table(POLYNOMIALS[index])));
+        Self { index, table }
     }
 
     /// The initial state of the selected polynomial.
@@ -80,6 +83,7 @@ impl FingerprintPolynomial {
     pub fn start(self) -> Fingerprint {
         Fingerprint {
             value: POLYNOMIALS[self.index],
+            index: self.index,
         }
     }
 
@@ -97,17 +101,21 @@ impl FingerprintPolynomial {
         let value = self
             .table
             .extend_value(previous.value, value, &mut proceed)?;
-        Ok(Fingerprint { value })
+        Ok(Fingerprint {
+            value,
+            index: self.index,
+        })
     }
 }
 
 /// A 64-bit fingerprint computed with TLC's `FP64` polynomial over GF(2).
 ///
-/// Fingerprints start from TLC's default polynomial (`FP64.Polys[0]`) and extend byte by byte in
-/// the exact order TLC hashes values and states.
+/// Each fingerprint retains the polynomial selected at creation. `Fingerprint::new`
+/// selects TLC's default polynomial (`FP64.Polys[0]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint {
     value: u64,
+    index: usize,
 }
 
 impl Fingerprint {
@@ -116,6 +124,7 @@ impl Fingerprint {
     pub fn new() -> Self {
         Self {
             value: POLYNOMIALS[0],
+            index: 0,
         }
     }
 
@@ -140,7 +149,7 @@ impl Fingerprint {
         value: &Value,
         proceed: impl FnMut() -> bool,
     ) -> Result<Self, ValueError> {
-        FingerprintPolynomial::default().extend_while(self, value, proceed)
+        FingerprintPolynomial::selected(self.index).extend_while(self, value, proceed)
     }
 
     /// The raw 64-bit fingerprint word.

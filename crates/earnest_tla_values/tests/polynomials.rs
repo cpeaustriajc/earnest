@@ -144,6 +144,16 @@ fn all_tlc_polynomials_match_the_reference_integer_fingerprint() {
             .extend_while(polynomial.start(), &Value::Integer(42), || true)
             .unwrap();
         assert_eq!(result.raw(), word, "index {index}");
+        assert_eq!(
+            polynomial.start().extend(&Value::Integer(42)).unwrap(),
+            result
+        );
+        assert_eq!(
+            result.extend(&Value::Integer(5)).unwrap(),
+            polynomial
+                .extend_while(result, &Value::Integer(5), || true)
+                .unwrap()
+        );
     }
     assert!(FingerprintPolynomial::at(EXPECTED.len()).is_none());
 }
