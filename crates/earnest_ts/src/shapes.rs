@@ -129,22 +129,30 @@ impl Reader<'_> {
         let mut found = Vec::with_capacity(object.properties.len());
         for property in &object.properties {
             let start = property.span().start;
-            let ObjectPropertyKind::ObjectProperty(written) = property else {
-                self.refuse(start, "...", "each part is written out by name here");
-                continue;
+            let written = match property {
+                ObjectPropertyKind::ObjectProperty(written) => written,
+                ObjectPropertyKind::MethodProperty(method) => {
+                    let feature = self.quoted(method.key.span());
+                    self.refuse(start, &feature, "each part is written as `name: value`");
+                    continue;
+                }
+                ObjectPropertyKind::SpreadProperty(_) => {
+                    self.refuse(start, "...", "each part is written out by name here");
+                    continue;
+                }
             };
             match written
                 .key
                 .literal_name()
                 .map(|name| name.display().to_string())
             {
-                Some(name) if !written.method => {
+                Some(name) => {
                     if found.iter().any(|(earlier, _, _)| *earlier == name) {
                         self.refuse(start, &name, WRITTEN_TWICE);
                     }
                     found.push((name, start, &written.value));
                 }
-                _ => {
+                None => {
                     let feature = self.quoted(written.key.span());
                     self.refuse(start, &feature, "each part is written as `name: value`");
                 }

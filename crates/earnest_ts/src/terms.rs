@@ -374,20 +374,27 @@ impl Reader<'_> {
                     }
                     base = Some(Box::new(spread_in));
                 }
+                ObjectPropertyKind::MethodProperty(method) => {
+                    let feature = self.quoted(method.key.span());
+                    self.refuse(
+                        method.span.start,
+                        &feature,
+                        "a record field is written as `name: value`",
+                    );
+                }
                 ObjectPropertyKind::ObjectProperty(written) => {
                     let name = written
                         .key
                         .literal_name()
                         .map(|name| name.display().to_string());
-                    let plain = !written.method;
                     match name {
-                        Some(key) if plain => {
+                        Some(key) => {
                             if fields.iter().any(|(earlier, _)| *earlier == key) {
                                 self.refuse(written.span.start, &key, WRITTEN_TWICE);
                             }
                             fields.push((key, self.term(&written.value)));
                         }
-                        _ => {
+                        None => {
                             let feature = self.quoted(written.key.span());
                             self.refuse(
                                 written.span.start,
