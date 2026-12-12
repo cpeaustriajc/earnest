@@ -8,6 +8,16 @@ use crate::error::EvaluationError;
 use crate::evaluate::{Evaluated, shown};
 use crate::sets::Domain;
 
+fn sampling_domain(set: &Value) -> Result<Domain, EvaluationError> {
+    if matches!(set, Value::Interval(_)) {
+        return Domain::new(set);
+    }
+    let listed = set.enumerated()?.ok_or_else(|| {
+        EvaluationError::unsupported("RandomSubset needs an enumerable domain".to_owned())
+    })?;
+    Ok(Domain::Listed(listed.elements().into()))
+}
+
 pub(crate) fn random_subset(
     count_value: &Value,
     set_value: &Value,
@@ -39,7 +49,7 @@ pub(crate) fn random_subset(
                 }
                 let domains = factors
                     .iter()
-                    .map(Domain::new)
+                    .map(sampling_domain)
                     .collect::<Result<Vec<_>, _>>()?;
                 return sample_product(requested, &domains, surroundings, |values| {
                     Value::Tuple(values.into())
@@ -49,8 +59,8 @@ pub(crate) fn random_subset(
                 if range.is_empty_set()? {
                     return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
                 }
-                let keys = Domain::new(domain)?;
-                let targets = Domain::new(range)?;
+                let keys = sampling_domain(domain)?;
+                let targets = sampling_domain(range)?;
                 let count = keys.len();
                 if targets.len() > 1 && u32::try_from(count).unwrap_or(u32::MAX) >= usize::BITS {
                     return Err(product_too_large());

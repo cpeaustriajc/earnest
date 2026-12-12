@@ -2090,6 +2090,18 @@ struct ActionEntry<'program> {
     rest: ActionList<'program>,
 }
 
+impl Drop for ActionEntry<'_> {
+    fn drop(&mut self) {
+        let mut remaining = self.rest.take();
+        while let Some(entry) = remaining {
+            let Ok(mut owned) = Rc::try_unwrap(entry) else {
+                break;
+            };
+            remaining = owned.rest.take();
+        }
+    }
+}
+
 enum ActionItem<'program> {
     Predicate {
         node: &'program Node,

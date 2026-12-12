@@ -803,3 +803,18 @@ Inv == Grid[2,1][2] = 7 /\ Grid[1,2] = [n \in 0..2 |-> 3 + 2*n]
     let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
     assert_eq!(report.failure, None);
 }
+
+#[test]
+fn random_samples_use_distinct_domain_elements() {
+    let source = r"---- MODULE SampleUnion ----
+EXTENDS Naturals, Randomization, FiniteSets
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+S == UNION {1..2,2..3}
+Inv == /\ RandomSubset(3, S \X {0}) = {1,2,3} \X {0}
+       /\ RandomSubset(8, [S -> BOOLEAN]) = [{1,2,3} -> BOOLEAN]
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.failure, None);
+}

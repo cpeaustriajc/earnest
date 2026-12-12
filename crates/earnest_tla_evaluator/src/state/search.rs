@@ -42,7 +42,8 @@ pub struct Limits {
     pub strategy: Strategy,
     /// Maximum number of distinct states retained.
     pub max_states: usize,
-    /// Elapsed time allowed for exploration, checked between states.
+    /// Elapsed time allowed for exploration, checked during evaluation and generation.
+    /// Individual allocations and postcondition checks can extend beyond this budget.
     pub time_limit: Option<Duration>,
 }
 
