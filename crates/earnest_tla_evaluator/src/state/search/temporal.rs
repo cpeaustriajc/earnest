@@ -12,6 +12,63 @@ use crate::state::{
     extract_specification_parts, failure_from_evaluation_error, resolve_configuration_definition,
 };
 
+pub(super) fn definition<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: &Environment<'program>,
+) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
+    let failure = |error| failure_from_evaluation_error(&error);
+    let local = match &node.kind {
+        NodeKind::Local(index) => Some((*index, &[][..])),
+        NodeKind::Call {
+            callee: Callee::Local(index),
+            arguments,
+        } => Some((*index, arguments.as_slice())),
+        _ => None,
+    };
+    if let Some((index, arguments)) = local {
+        let found = frame(environment, index).map_err(failure)?;
+        return match &found.binding {
+            Binding::Lazy(lazy) => Ok((lazy.node, lazy.environment.clone())),
+            Binding::Operator(closure) => {
+                let bound = Evaluator::bind_arguments(arguments, environment, &closure.environment)
+                    .map_err(failure)?;
+                Ok((closure.body, bound))
+            }
+            _ => Err(unsupported("Expected a local temporal formula")),
+        };
+    }
+    let (index, arguments, substitutions) = match &node.kind {
+        NodeKind::Call {
+            callee: Callee::Definition(index),
+            arguments,
+        } => (*index, arguments, environment.substitutions.clone()),
+        NodeKind::Instance {
+            steps,
+            target:
+                InstanceTarget::Call {
+                    callee: Callee::Definition(index),
+                    arguments,
+                },
+        } => {
+            let target =
+                Evaluator::enter_instance_steps(program, steps, environment).map_err(failure)?;
+            (*index, arguments, target.substitutions)
+        }
+        _ => return Err(unsupported("Expected a temporal operator")),
+    };
+    let (resolved, status) = program.resolve_definition_index(index);
+    let DefinitionBody::Expression(body) = &program.definitions[resolved].body else {
+        return Err(unsupported("Expected a temporal expression"));
+    };
+    let base = match status {
+        OverrideStatus::Original => Environment::with_substitutions(substitutions),
+        OverrideStatus::Overridden => Environment::empty(),
+    };
+    let bound = Evaluator::bind_arguments(arguments, environment, &base).map_err(failure)?;
+    Ok((body, bound))
+}
+
 struct TemporalGraph<'search> {
     properties: &'search [String],
     source: &'search SpecificationSource,
@@ -373,64 +430,6 @@ impl<'program> Formulas<'program> {
         polarity.opposite().conjunction(vec![inactive, recurring])
     }
 
-    fn definition(
-        &self,
-        node: &'program Node,
-        environment: &Environment<'program>,
-    ) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
-        let failure = |error| failure_from_evaluation_error(&error);
-        let local = match &node.kind {
-            NodeKind::Local(index) => Some((*index, &[][..])),
-            NodeKind::Call {
-                callee: Callee::Local(index),
-                arguments,
-            } => Some((*index, arguments.as_slice())),
-            _ => None,
-        };
-        if let Some((index, arguments)) = local {
-            let found = frame(environment, index).map_err(failure)?;
-            return match &found.binding {
-                Binding::Lazy(lazy) => Ok((lazy.node, lazy.environment.clone())),
-                Binding::Operator(closure) => {
-                    let bound =
-                        Evaluator::bind_arguments(arguments, environment, &closure.environment)
-                            .map_err(failure)?;
-                    Ok((closure.body, bound))
-                }
-                _ => Err(unsupported("Expected a local temporal formula")),
-            };
-        }
-        let (index, arguments, substitutions) = match &node.kind {
-            NodeKind::Call {
-                callee: Callee::Definition(index),
-                arguments,
-            } => (*index, arguments, environment.substitutions.clone()),
-            NodeKind::Instance {
-                steps,
-                target:
-                    InstanceTarget::Call {
-                        callee: Callee::Definition(index),
-                        arguments,
-                    },
-            } => {
-                let target = Evaluator::enter_instance_steps(self.program, steps, environment)
-                    .map_err(failure)?;
-                (*index, arguments, target.substitutions)
-            }
-            _ => return Err(unsupported("Expected a temporal operator")),
-        };
-        let (resolved, status) = self.program.resolve_definition_index(index);
-        let DefinitionBody::Expression(body) = &self.program.definitions[resolved].body else {
-            return Err(unsupported("Expected a temporal expression"));
-        };
-        let base = match status {
-            OverrideStatus::Original => Environment::with_substitutions(substitutions),
-            OverrideStatus::Overridden => Environment::empty(),
-        };
-        let bound = Evaluator::bind_arguments(arguments, environment, &base).map_err(failure)?;
-        Ok((body, bound))
-    }
-
     fn quantified(
         &mut self,
         evaluator: &mut Evaluator<'program, '_>,
@@ -604,7 +603,7 @@ impl<'program> Formulas<'program> {
             }
             | NodeKind::Local(_)
             | NodeKind::Instance { .. } => {
-                let (body, bound) = self.definition(node, environment)?;
+                let (body, bound) = definition(self.program, node, environment)?;
                 return self.compile(evaluator, body, &bound, polarity, depth + 1);
             }
             _ => Formula::Atom(Test::Predicate(node), environment.clone(), positive),

@@ -1148,6 +1148,10 @@ THEOREM Start == x = 0
 THEOREM Unconditional == [](x = 0)
 Pair == Unconditional /\ [](x = 0)
 Alias == Pair
+ViaLet == LET Inner == Unconditional IN Inner
+Identity(p) == p
+ViaArgument == Identity(Unconditional)
+ViaUniversal == \A i \in {0} : Unconditional
 THEOREM Nested == Spec => Pair
 THEOREM NoNext == Init => [](x = 0)
 THEOREM Action == Init => (x' = x)
@@ -1156,6 +1160,9 @@ THEOREM Action == Init => (x' = x)
     for (config, reason) in [
         ("INIT Start NEXT Next", "initial predicate"),
         ("SPECIFICATION Spec PROPERTY Alias", "Unconditional"),
+        ("SPECIFICATION Spec PROPERTY ViaLet", "Unconditional"),
+        ("SPECIFICATION Spec PROPERTY ViaArgument", "Unconditional"),
+        ("SPECIFICATION Spec PROPERTY ViaUniversal", "Unconditional"),
         ("SPECIFICATION Spec PROPERTY Nested", "Unconditional"),
         ("SPECIFICATION Spec PROPERTY NoNext", "theorem"),
         ("SPECIFICATION Init PROPERTY NoNext", "next-state"),
