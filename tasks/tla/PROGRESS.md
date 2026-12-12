@@ -55,6 +55,15 @@ compare different subsets as described in the README.
 | `b6200db6` | The simulation CLI and configuration record accept the signed 64-bit minimum and reject values above the signed maximum. |
 | `85048321` | suite/test52 accepts unary operator arguments and visits two states at depth two. |
 | `0b416018`, `356d77ca` | The README derives the independent results for EnabledArgument, IgnoredArgument and UnaryInstance. A cache regression test also checks a parameterized instance whose operator depends on the current state. |
+| `bed577a6`, `93a5f588` | Stream power sets into FP64 and poll the deadline during nested fingerprinting. Tests cover large intervals and nested subsets in both state and cache keys. |
+| `19888c74`, `95f41974` | Check an override that starts using an ignored parameter and expose worker integer registers through `TLCGet("all")`. |
+| `fc3ba56d`, `2cb6616f` | Defer singleton property bounds containing infinite functions and filters. Reuse demanded constant LET definitions without forcing unused expressions. |
+| `9c7ba1fe`, `594bf2a2` | Normalize all-integer sets in signed order and propagate constraints through forwarded higher-order arguments. |
+| `5197768d`, `1168f400` | Bind indexed relations during state generation. Limit recursive configuration overrides. The README distinguishes IndexedAction from IndexedNext. |
+| `ccfdf4d6`, `67b1070c` | Bind adjacent recursive LET groups and resolve their levels to a fixed point. RecursiveCache reproduced a false pass when a forward reference hid a state dependency from TLCEval. Both engines now report the transition from FALSE to TRUE. |
+| `0e3702ee` | Check string concatenation, Tail and SubSeq including supplementary Unicode characters. Slices producing unpaired surrogates remain unsupported. |
+| `f93d29a8` | Constant Boolean filters can return the empty set or the entire domain without enumeration. The README derives EmptyFilter independently. |
+| `bb7e870a` | Preserve proof-step selectors, resolve SUFFICES declarations after their subproof and keep proof axioms out of runtime assumption checks. |
 
 ## Corpus scope
 
@@ -87,6 +96,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `bab29bc9`, 6 seconds | 360 | 133 | 67 | 51 | 1 |
 | `4835a688`, 6 seconds | 388 | 117 | 52 | 54 | 1 |
 | `85048321`, 6 seconds | 402 | 102 | 54 | 53 | 1 |
+| `0e3702ee`, 6 seconds | 409 | 96 | 52 | 54 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -161,6 +171,30 @@ against a nonzero Java exit (suite/test57 and the four symmetry cases), and
 13 had the opposite pattern. Github742 remains incomplete because of Java's
 formula size limit.
 
+In a separate 45-second comparison at `93a5f588`, Bug279/InitStateBug matched
+with exit 11, three generated and three distinct states at depth three.
+Github1445f, h, j and k each matched with 32,776 generated and 16,392 distinct
+states at depth two. These follow-ups do not change the six-second inventory.
+
+The `0e3702ee` run retained 398 matches and added 11. Of 409 matches,
+247 had two zero exits. Java timed out in 18 rows, Earnest in 33. There
+were no native aborts. Compilation and repository checks overlapped parts
+of the sweep. The four lost matches were native timeouts on EnvironmentController
+and FastMutexWithGoto2 and timeouts in both engines on TreeBarrier and test27.
+Among the differences, five native-only zero exits were suite/test57 and the
+four symmetry cases. Eight Java-only zero exits included RandomElementXandY,
+whose independent draws produced different transitions across runs.
+
+With 45 seconds per process, all four timeout retries and Github1445h
+matched at `0e3702ee`. The largest retry, test27, generated 1,109,824
+states, visited 63,504 and reached depth seven.
+
+At `bb7e870a`, a separate 45-second retry matched suite/test207. Both
+engines now report the VoteProof/MC temporal violation at depth five, but
+Java generated 42,659 states and Earnest 12,451 before reporting it. This
+remains a mismatch. The property is `TRUE ~> FALSE`, so any infinite
+behavior including stuttering refutes it.
+
 ## Independent checks and reference limits
 
 See the README for the fingerprint and symmetry proofs. The symmetry run checks
@@ -228,6 +262,12 @@ The stricter trace parser at `80dcb62e` also passed all 12,288 cases, including
 8,880 checked traces. It requires consecutive state numbers and a single valid
 assignment for each state.
 
+At `bb7e870a`, 157 Rust checker tests passed including the three external
+fixtures. The release build matched 87/87 selected upstream comparisons,
+63/63 regressions and 4/4 independent collision expectations. The three-state
+oracle passed all 12,288 cases with 8,880 verified traces. The repository
+`just check` command passed again with two proofs verified and zero errors.
+
 ## Repository validation
 
 `just check` passed at `98da388f`, including the locked dependency checks,
@@ -259,6 +299,17 @@ are on large sparse domains. A separate Linux `wait4` measurement of Ring
 at `7caf91f4` recorded peak resident sizes of 140,916 KiB for Earnest and
 403,708 KiB for Java. Both generated 1,000,001 states and visited 1,000,000.
 No exported-model or general Earnest verifier benchmarks are included.
+
+At `0e3702ee` the same five-run command measured Count at 0.7907 seconds
+Java and 0.0018 native, Fair at 0.8100 and 0.0018, and Ring at 1.3346 and
+0.9153 (1.46 times as fast). Ring was slower than the earlier native runs.
+The measurements do not isolate the cost of individual changes.
+
+Under a 1 GiB address-space limit, one native run of Bug279/InitStateBug
+at `85048321` stopped incomplete in 4.4545 seconds with 477,680 KiB peak
+resident memory. Streaming subset fingerprints at `bed577a6` reached the
+deadlock in 0.2317 seconds with 9,216 KiB peak resident memory. Both numbers
+come from Linux `wait4`. Only the second run finished the search.
 
 ## Remaining work
 
