@@ -1416,3 +1416,11 @@ P == [](LET RECURSIVE F(_)
     let report = run(module, "INIT Init NEXT Next PROPERTY P", LIMITS);
     assert_eq!(report.trace, ["x = 0", "x = 1"]);
 }
+
+#[test]
+fn recursive_forward_references_propagate_state_levels_to_tlc_eval() {
+    let module = include_str!("../../../tasks/tla/regressions/RecursiveCache.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/RecursiveCache.cfg");
+    let report = run(module, configuration, LIMITS);
+    assert_eq!(report.trace, ["x = FALSE", "x = TRUE"]);
+}

@@ -7,7 +7,7 @@ pub(crate) const STATE_LEVEL: u8 = 1;
 pub(crate) const ACTION_LEVEL: u8 = 2;
 pub(crate) const TEMPORAL_LEVEL: u8 = 3;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Contribution {
     level: u8,
     parameters: BTreeSet<usize>,
@@ -35,7 +35,7 @@ impl Contribution {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Dependencies {
     unconditional: Contribution,
     operands: BTreeMap<(usize, usize), Contribution>,
@@ -129,7 +129,7 @@ impl Levels {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OperatorLevels {
     dependencies: Option<Box<(Vec<usize>, Dependencies)>>,
     pub(crate) level: u8,

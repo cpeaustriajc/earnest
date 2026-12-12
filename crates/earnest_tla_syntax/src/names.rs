@@ -210,6 +210,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
         context: HashMap::new(),
         locals: Vec::new(),
         next_origin: 0,
+        recursive_level_steps: 0,
         facts: Levels::default(),
         constant_identities: HashSet::new(),
         old_values: Vec::new(),
@@ -247,6 +248,7 @@ struct Resolver<'load> {
     context: HashMap<String, Symbol>,
     locals: Vec<(String, Symbol)>,
     next_origin: usize,
+    recursive_level_steps: usize,
     facts: Levels,
     constant_identities: HashSet<usize>,
     old_values: Vec<Levels>,
@@ -1104,12 +1106,60 @@ impl Resolver<'_> {
         Self::built_in_application("$Case", &pairs, &[], &[], place)
     }
 
+    fn local_recursive_levels(
+        &mut self,
+        mark: usize,
+        members: &[Unit],
+        definitions: &mut Levels,
+        place: Place,
+    ) -> Resolved<()> {
+        let origin = self.next_origin;
+        while self.recursive_level_steps < 65536 {
+            self.recursive_level_steps += 1;
+            self.next_origin = origin;
+            let mut changed = false;
+            for (position, member) in members.iter().enumerate() {
+                let Unit::Definition(definition) = member else {
+                    unreachable!()
+                };
+                let symbol = self.definition(definition)?;
+                Self::check_recursive_parameters(&definition.name, &symbol)?;
+                let entry = &mut self.locals[mark + position].1;
+                changed |= entry.levels != symbol.levels;
+                *entry = symbol;
+            }
+            if !changed {
+                for (_, symbol) in &self.locals[mark..] {
+                    definitions.add_constraints(&symbol.levels.as_argument());
+                }
+                return Ok(());
+            }
+        }
+        Err(level_error("recursive LET levels did not converge", place))
+    }
+
     fn let_in(&mut self, units: &[Unit], body: &Expression) -> Resolved<Levels> {
         self.scoped(|resolver| {
             let mut definitions = Levels::default();
-            for unit in units {
+            let mut remaining = units;
+            while let Some((unit, rest)) = remaining.split_first() {
+                remaining = rest;
+                let mark = resolver.locals.len();
                 let unit_levels = resolver.let_unit(unit)?;
                 definitions.add_constraints(&unit_levels);
+                if let Unit::Recursive(group) = unit
+                    && let Some((members, tail)) = rest.split_at_checked(group.len())
+                    && members.iter().zip(group).all(|(member, declaration)| {
+                        let Unit::Definition(definition) = member else {
+                            return false;
+                        };
+                        definition.name.text == declaration.name.text
+                            && matches!(definition.body, Defined::Operator { .. })
+                    })
+                {
+                    resolver.local_recursive_levels(mark, members, &mut definitions, body.place)?;
+                    remaining = tail;
+                }
             }
             let mut levels = resolver.expression(body)?;
             levels.add_constraints(&definitions);
