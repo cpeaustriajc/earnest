@@ -43,7 +43,7 @@ pub enum Strategy {
     SimulateTraces {
         /// Maximum transitions on the path.
         depth: usize,
-        /// Number of paths to sample, at least one.
+        /// Number of paths to sample, at least one. Use `usize::MAX` for open-ended simulation.
         traces: usize,
         /// Starting value for the evaluator's random number generator.
         seed: u64,

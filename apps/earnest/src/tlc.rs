@@ -334,7 +334,7 @@ fn search_strategy(
             seed: seed.unwrap_or_default(),
         })
     } else if depth.is_some() {
-        Err((1, "Use -simulate num=N with -depth".to_owned()))
+        Err((1, "Use -simulate with -depth".to_owned()))
     } else {
         Ok(Strategy::BreadthFirst)
     }
@@ -358,13 +358,24 @@ fn depth_limit(value: &str) -> Result<usize, (u8, String)> {
         .ok_or_else(|| (1, "Expected a nonnegative integer for -dfid".to_owned()))
 }
 
+fn evaluation_error(error: &EvaluationFailure) -> (u8, String) {
+    let status = match error {
+        EvaluationFailure::Configuration(_) => 151,
+        EvaluationFailure::InvalidInvariant(_) => 76,
+        EvaluationFailure::TemporalTautology => 77,
+        EvaluationFailure::Unsupported(_) => 255,
+        _ => 75,
+    };
+    (status, error.to_string())
+}
+
 fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), (u8, String)> {
     let successor_policy = if arguments.iter().any(|argument| argument == "-nowarning") {
         SuccessorPolicy::Enumerate
     } else {
         SuccessorPolicy::Evaluate
     };
-    let mut arguments = arguments.iter();
+    let mut arguments = arguments.iter().peekable();
     let mut module = None;
     let mut configuration = None;
     let mut deadlock = None;
@@ -387,7 +398,14 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
                 .ok_or_else(|| (1, format!("Missing value for {argument}")))
         };
         match argument.as_str() {
-            "-simulate" => simulation_traces = Some(trace_count(value()?)?),
+            "-simulate" => {
+                simulation_traces = Some(
+                    match arguments.next_if(|option| option.starts_with("num=")) {
+                        Some(option) => trace_count(option)?,
+                        None => usize::MAX,
+                    },
+                );
+            }
             "-depth" => {
                 depth = Some(
                     value()?
@@ -447,16 +465,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         },
     )
     .map(|report| (report, strategy))
-    .map_err(|error| {
-        let status = match error {
-            EvaluationFailure::Configuration(_) => 151,
-            EvaluationFailure::InvalidInvariant(_) => 76,
-            EvaluationFailure::TemporalTautology => 77,
-            EvaluationFailure::Unsupported(_) => 255,
-            _ => 75,
-        };
-        (status, error.to_string())
-    })
+    .map_err(|error| evaluation_error(&error))
 }
 
 pub(crate) fn run(arguments: &[String]) -> ExitCode {
@@ -469,7 +478,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-simulate num=N [-depth n]] [-deadlock] [-difftrace] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-simulate [num=N] [-depth n]] [-deadlock] [-difftrace] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");

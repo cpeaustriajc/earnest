@@ -236,6 +236,10 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    (directory / "Unbounded.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+    yield "Unbounded", [
+        *flags, "-simulate", "-depth", "3", "-seed", "1", "Unbounded"
+    ], 0
     (directory / "SimMetrics.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
     yield "SimMetrics", [
         *flags, "-simulate", "num=2", "-depth", "3", "-seed", "1", "SimMetrics"

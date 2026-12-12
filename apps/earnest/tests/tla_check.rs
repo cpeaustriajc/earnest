@@ -586,3 +586,34 @@ fn initial_temporal_errors_include_the_state_and_preserve_their_status() {
         .code(75)
         .stdout(contains("While working on the initial state:\nx = 0"));
 }
+
+#[test]
+fn simulation_without_a_trace_count_stops_at_the_model_exit_request() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Unbounded.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/Unbounded.tla"),
+    )
+    .unwrap();
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next INVARIANT Inv",
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .args(["-simulate", "-depth", "3", "-seed", "1"])
+        .arg(&module)
+        .timeout(std::time::Duration::from_secs(10))
+        .assert()
+        .success()
+        .stdout(contains("The number of states generated: 5"));
+    for invalid in ["num=0", "num=-2", "num=other"] {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(["-simulate", invalid])
+            .arg(&module)
+            .timeout(std::time::Duration::from_secs(10))
+            .assert()
+            .code(1);
+    }
+}

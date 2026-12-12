@@ -515,7 +515,14 @@ impl RuntimeState {
                         limit => limit,
                     }),
                 ),
-                ("traces", Value::Integer(i32::try_from(traces).ok()?)),
+                (
+                    "traces",
+                    Value::Integer(if traces == usize::MAX {
+                        -1
+                    } else {
+                        i32::try_from(traces).ok()?
+                    }),
+                ),
                 ("deadlock", deadlock),
                 ("seed", string(&seed.cast_signed().to_string())),
                 ("aril", string("0")),
