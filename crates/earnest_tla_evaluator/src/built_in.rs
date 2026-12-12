@@ -635,9 +635,11 @@ fn apply_to_values(
         (BuiltIn::Length, [sequence]) => sets::length(sequence),
         (BuiltIn::Append, [sequence, element]) => sets::append(sequence, element),
         (BuiltIn::Head, [sequence]) => sets::head(sequence),
-        (BuiltIn::Tail, [sequence]) => sets::tail(sequence),
-        (BuiltIn::Concatenate, [first, second]) => sets::concatenate(first, second),
-        (BuiltIn::SubSequence, [sequence, from, to]) => sets::sub_sequence(sequence, from, to),
+        (BuiltIn::Tail, [sequence]) => sets::tail(sequence, surroundings),
+        (BuiltIn::Concatenate, [first, second]) => sets::concatenate(first, second, surroundings),
+        (BuiltIn::SubSequence, [sequence, from, to]) => {
+            sets::sub_sequence(sequence, from, to, surroundings)
+        }
         _ => apply_extended_values(built_in, arguments, surroundings),
     }
 }

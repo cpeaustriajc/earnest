@@ -257,7 +257,38 @@ pub(crate) fn head(value: &Value) -> Result<Value, EvaluationError> {
     })
 }
 
-pub(crate) fn tail(value: &Value) -> Result<Value, EvaluationError> {
+fn string_slice(
+    text: &str,
+    range: std::ops::Range<usize>,
+    surroundings: &mut dyn crate::built_in::Surroundings,
+) -> Result<Value, EvaluationError> {
+    let units = text
+        .encode_utf16()
+        .skip(range.start)
+        .take(range.len())
+        .collect::<Vec<_>>();
+    let result = String::from_utf16(&units).map_err(|_| {
+        EvaluationError::unsupported("String slice splits a UTF-16 surrogate pair".to_owned())
+    })?;
+    Ok(surroundings.intern(&result))
+}
+
+pub(crate) fn tail(
+    value: &Value,
+    surroundings: &mut dyn crate::built_in::Surroundings,
+) -> Result<Value, EvaluationError> {
+    if let Value::String(text) = value {
+        if text.content().is_empty() {
+            return Err(EvaluationError::evaluation(
+                "Attempted to apply Tail to the empty sequence.".to_owned(),
+            ));
+        }
+        return string_slice(
+            text.content(),
+            1..text.content().encode_utf16().count(),
+            surroundings,
+        );
+    }
     let Some(elements) = value.as_tuple() else {
         return Err(EvaluationError::evaluation(format!(
             "The argument of Tail should be a sequence, but instead it is:\n{}",
@@ -272,7 +303,20 @@ pub(crate) fn tail(value: &Value) -> Result<Value, EvaluationError> {
     Ok(Value::Tuple(elements[1..].to_vec().into()))
 }
 
-pub(crate) fn concatenate(first: &Value, second: &Value) -> Result<Value, EvaluationError> {
+pub(crate) fn concatenate(
+    first: &Value,
+    second: &Value,
+    surroundings: &mut dyn crate::built_in::Surroundings,
+) -> Result<Value, EvaluationError> {
+    if let Value::String(left) = first {
+        let Value::String(right) = second else {
+            return Err(EvaluationError::evaluation(format!(
+                "Evaluating an expression of the form t \\o s when s is not a string:\n{}",
+                shown(second)?
+            )));
+        };
+        return Ok(surroundings.intern(&format!("{}{}", left.content(), right.content())));
+    }
     let first_elements = sequence(first, "s \\o t")?;
     let second_elements = sequence(second, "t \\o s")?;
     if first_elements.is_empty() {
@@ -290,8 +334,14 @@ pub(crate) fn sub_sequence(
     value: &Value,
     from: &Value,
     to: &Value,
+    surroundings: &mut dyn crate::built_in::Surroundings,
 ) -> Result<Value, EvaluationError> {
-    let Some(elements) = value.as_tuple() else {
+    let elements = value.as_tuple();
+    let size = if let Value::String(text) = value {
+        text.content().encode_utf16().count()
+    } else if let Some(tuple) = &elements {
+        tuple.len()
+    } else {
         return Err(EvaluationError::evaluation(format!(
             "The first argument of SubSeq should be a sequence, but instead it is:\n{}",
             shown(value)?
@@ -310,9 +360,13 @@ pub(crate) fn sub_sequence(
         )));
     };
     if begin > end {
-        return Ok(Value::Tuple(Rc::from([])));
+        return Ok(if elements.is_some() {
+            Value::Tuple(Rc::from([]))
+        } else {
+            surroundings.intern("")
+        });
     }
-    let length = i32::try_from(elements.len()).unwrap_or(i32::MAX);
+    let length = i32::try_from(size).unwrap_or(i32::MAX);
     let outside = |position: &str, index: &Value| -> Result<EvaluationError, EvaluationError> {
         Ok(EvaluationError::evaluation(format!(
             "The {position} argument of SubSeq must be in the domain of its first argument:\n{}\n, but instead it is\n{}",
@@ -328,7 +382,14 @@ pub(crate) fn sub_sequence(
     }
     let start = usize::try_from(*begin - 1).unwrap_or(0);
     let stop = usize::try_from(*end).unwrap_or(0);
-    Ok(Value::Tuple(elements[start..stop].to_vec().into()))
+    if let Value::String(text) = value {
+        return string_slice(text.content(), start..stop, surroundings);
+    }
+    Ok(Value::Tuple(
+        elements.expect("non-string input already validated as a tuple")[start..stop]
+            .to_vec()
+            .into(),
+    ))
 }
 
 #[cfg(test)]
