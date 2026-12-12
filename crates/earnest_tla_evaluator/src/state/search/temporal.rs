@@ -326,6 +326,7 @@ enum Formula<'program> {
     Atom(Test<'program>, Environment<'program>, bool),
     Branch(&'program Node, Environment<'program>, usize, usize),
     NoMatch(&'program Node),
+    Probe(usize),
     DeferredError(std::cell::OnceCell<Box<EvaluationFailure>>),
     Selection(usize, usize),
     All(Vec<usize>),
@@ -393,12 +394,8 @@ impl<'program> Formulas<'program> {
         }
     }
 
-    fn include_uncovered_cases(&mut self, root: usize) -> usize {
-        if !self
-            .guarded
-            .keys()
-            .any(|&index| matches!(self.nodes[index], Formula::NoMatch(_)))
-        {
+    fn include_guarded_errors(&mut self, root: usize) -> usize {
+        if self.guarded.is_empty() {
             return root;
         }
         let mut errors = std::collections::HashMap::new();
@@ -406,6 +403,11 @@ impl<'program> Formulas<'program> {
         for index in 0..=root {
             let mut alternatives = Vec::new();
             match &self.nodes[index] {
+                Formula::Atom(Test::Predicate(node), _, _)
+                    if self.guarded.contains_key(&index) && literal_boolean(node).is_none() =>
+                {
+                    alternatives.push(self.add(Formula::Probe(index)));
+                }
                 Formula::NoMatch(_) if self.guarded.contains_key(&index) => {
                     alternatives.push(index);
                 }
@@ -421,13 +423,14 @@ impl<'program> Formulas<'program> {
                 Formula::Branch(condition, environment, yes, no) => {
                     let yes = errors.get(yes).copied().unwrap_or(empty);
                     let no = errors.get(no).copied().unwrap_or(empty);
-                    if yes != empty || no != empty {
-                        alternatives.push(self.add(Formula::Branch(
-                            condition,
-                            environment.clone(),
-                            yes,
-                            no,
-                        )));
+                    let marker = self.guarded.get(&index).copied();
+                    if yes != empty || no != empty || marker.is_some() {
+                        let branch =
+                            self.add(Formula::Branch(condition, environment.clone(), yes, no));
+                        if let Some(marker) = marker {
+                            self.guarded.insert(branch, marker);
+                        }
+                        alternatives.push(branch);
                     }
                 }
                 Formula::Always(inner) | Formula::Eventually(inner) => {
@@ -458,7 +461,7 @@ impl<'program> Formulas<'program> {
         source: &SpecificationSource,
     ) -> Result<(Vec<usize>, Vec<Fairness>), EvaluationFailure> {
         let property = self.compile(evaluator, body, environment, Polarity::Negative, 0)?;
-        let mut required = vec![self.include_uncovered_cases(property)];
+        let mut required = vec![self.include_guarded_errors(property)];
         if let SpecificationSource::Formula {
             specification_definition,
         } = *source
@@ -875,6 +878,20 @@ impl<'program> Formulas<'program> {
         let mut alternatives = vec![(required.to_vec(), Vec::new(), WitnessEnd::Source)];
         let mut results = Vec::new();
         let states = States::full_transition(source.values(), target.values());
+        let mut observations = std::collections::HashMap::new();
+        let mut observe = |index: usize,
+                           test: &Test<'program>,
+                           environment: &Environment<'program>,
+                           evaluator: &mut Evaluator<'program, '_>| {
+            if let Some(marker) = self.guarded.get(&index) {
+                observations
+                    .entry(*marker)
+                    .or_insert_with(|| test.holds(evaluator, environment, states))
+                    .clone()
+            } else {
+                test.holds(evaluator, environment, states)
+            }
+        };
         'branch: while let Some((mut pending, mut next, mut end)) = alternatives.pop() {
             if graph.expired() {
                 return Ok(Vec::new());
@@ -887,7 +904,7 @@ impl<'program> Formulas<'program> {
                 }
                 match &self.nodes[index] {
                     Formula::Branch(guard, environment, yes, no) => {
-                        match Test::Predicate(guard).holds(evaluator, environment, states) {
+                        match observe(index, &Test::Predicate(guard), environment, evaluator) {
                             Ok(value) => pending.push(if value { *yes } else { *no }),
                             Err(error) => next.push(self.guarded_failure(index, error)?),
                         }
@@ -910,10 +927,19 @@ impl<'program> Formulas<'program> {
                         ) {
                             end = WitnessEnd::Target;
                         }
-                        match test.holds(evaluator, environment, states) {
+                        match observe(index, test, environment, evaluator) {
                             Ok(value) if value != *positive => continue 'branch,
                             Ok(_) => {}
                             Err(error) => next.push(self.guarded_failure(index, error)?),
+                        }
+                    }
+                    Formula::Probe(original) => {
+                        let Formula::Atom(test, environment, _) = &self.nodes[*original] else {
+                            unreachable!("guarded predicate")
+                        };
+                        match observe(*original, test, environment, evaluator) {
+                            Ok(_) => continue 'branch,
+                            Err(error) => next.push(self.guarded_failure(*original, error)?),
                         }
                     }
                     Formula::DeferredError(_) => next.push(index),

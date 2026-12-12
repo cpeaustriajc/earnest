@@ -175,6 +175,21 @@ comparison separately from verdicts. Neither mode compares all action labels,
 multiline values or full output.
 
 
+### Check a temporal CASE without OTHER
+
+[Coverage](divergences/Coverage.tla) starts at zero and can only step to
+one or stutter. Under weak fairness the step to one cannot be postponed
+forever. The only arm of Partial therefore applies on every fair behavior.
+Without fairness the all-zero behavior has no applicable arm. Masked
+checks that a true sibling does not hide this missing arm. Hidden uses the
+same behavior to expose division by zero. Java TLC refuses the temporal
+CASE in Partial, so this is an independent check.
+
+```sh
+cargo test --locked -p earnest_tla_evaluator --test search temporal_case_without_other
+(cd tasks/tla/divergences && ../../../target/release/tlc -workers 1 -fp 71 Coverage)
+```
+
 ### Check every two-state safety model
 
 ```sh
