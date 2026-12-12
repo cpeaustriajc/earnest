@@ -2119,6 +2119,58 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         node: &'program Node,
         states: States<'_>,
     ) -> Evaluated {
+        if matches!(
+            built_in,
+            BuiltIn::In
+                | BuiltIn::NotIn
+                | BuiltIn::Intersection
+                | BuiltIn::Difference
+                | BuiltIn::SubsetOf
+        ) && let [Argument::Value(left), Argument::Value(right)] = arguments
+            && let NodeKind::Filter { bound, body } = &right.kind
+        {
+            let operand = self.evaluate(left, environment, states)?;
+            let domain = self.evaluate(&bound.set, environment, states)?;
+            if !domain.is_enumerable()
+                && !matches!(domain, Value::Infinite(_) | Value::Sequences(_))
+            {
+                return Err(EvaluationError::evaluation(format!(
+                    "The domain of a set filter is not a set: {}",
+                    shown(&domain)?
+                )));
+            }
+            if domain.is_reducible() {
+                let filtered = self.filter_domain(&domain, bound, body, environment, states)?;
+                return built_in::apply(built_in, &[operand, filtered], self);
+            }
+            let mut contains = |element: &Value| {
+                if !domain.contains(element)? {
+                    return Ok(false);
+                }
+                self.filter_element(element, bound, body, environment, states)
+            };
+            if matches!(built_in, BuiltIn::In | BuiltIn::NotIn) {
+                return Ok(Value::Boolean(
+                    contains(&operand)? == (built_in == BuiltIn::In),
+                ));
+            }
+            let mut kept = Vec::new();
+            for element in sets::Domain::new(&operand)?.iter() {
+                let member = contains(&element)?;
+                if built_in == BuiltIn::SubsetOf {
+                    if !member {
+                        return Ok(Value::Boolean(false));
+                    }
+                } else if member == (built_in == BuiltIn::Intersection) {
+                    kept.push(element);
+                }
+            }
+            return Ok(if built_in == BuiltIn::SubsetOf {
+                Value::Boolean(true)
+            } else {
+                Value::Set(Rc::new(SetValue::new(kept)))
+            });
+        }
         if !matches!(
             built_in,
             BuiltIn::Not | BuiltIn::Equivalent | BuiltIn::Domain | BuiltIn::SubsetOf
@@ -2395,19 +2447,28 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     ) -> Result<Environment<'program>, EvaluationError> {
         let mut bound = environment.clone();
         for (slot, element) in slots.iter().zip(choice) {
-            match slot.parts {
-                None => bound = bind(&bound, Binding::Value(element.clone())),
-                Some(count) => {
-                    let parts = element.as_tuple().filter(|parts| parts.len() == count);
-                    let Some(parts) = parts else {
-                        return Err(EvaluationError::evaluation(format!(
-                            "Attempted to bind the value\n{}\nto a tuple of {count} names.",
-                            shown(element)?
-                        )));
-                    };
-                    for part in parts.iter() {
-                        bound = bind(&bound, Binding::Value(part.clone()));
-                    }
+            bound = Self::bind_element(bound, slot.parts, element)?;
+        }
+        Ok(bound)
+    }
+
+    fn bind_element(
+        mut bound: Environment<'program>,
+        parts: Option<usize>,
+        element: &Value,
+    ) -> Result<Environment<'program>, EvaluationError> {
+        match parts {
+            None => bound = bind(&bound, Binding::Value(element.clone())),
+            Some(count) => {
+                let parts = element.as_tuple().filter(|parts| parts.len() == count);
+                let Some(parts) = parts else {
+                    return Err(EvaluationError::evaluation(format!(
+                        "Attempted to bind the value\n{}\nto a tuple of {count} names.",
+                        shown(element)?
+                    )));
+                };
+                for part in parts.iter() {
+                    bound = bind(&bound, Binding::Value(part.clone()));
                 }
             }
         }
@@ -2530,29 +2591,38 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 set.describe()?
             )));
         }
-        let slots = [Slot {
-            elements: sets::Domain::new(&set)?,
-            parts: bound.tuple.then_some(bound.names.len()),
-        }];
+        self.filter_domain(&set, bound, body, environment, states)
+    }
+
+    fn filter_domain(
+        &mut self,
+        set: &Value,
+        bound: &'program BoundNode,
+        body: &'program Node,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
         let mut kept = Vec::new();
-        for element in slots[0].elements.iter() {
-            let bound_environment =
-                Self::bind_choice(&slots, std::slice::from_ref(&element), environment)?;
-            match self.boolean(body, &bound_environment, states)? {
-                Err(value) => {
-                    return Err(self.located(
-                        &format!(
-                            "Attempted to evaluate an expression of form {{x \\in S : P(x)}} when P was {}.",
-                            kind_string(&value)
-                        ),
-                        body,
-                    ));
-                }
-                Ok(true) => kept.push(element),
-                Ok(false) => {}
+        for element in sets::Domain::new(set)?.iter() {
+            if self.filter_element(&element, bound, body, environment, states)? {
+                kept.push(element);
             }
         }
         Ok(Value::Set(Rc::new(SetValue::new(kept))))
+    }
+
+    fn filter_element(
+        &mut self,
+        element: &Value,
+        bound: &'program BoundNode,
+        body: &'program Node,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Result<bool, EvaluationError> {
+        let parts = bound.tuple.then_some(bound.names.len());
+        let inner = Self::bind_element(environment.clone(), parts, element)?;
+        self.boolean(body, &inner, states)?.map_err(|value| self.located(
+            &format!("Attempted to evaluate an expression of form {{x \\in S : P(x)}} when P was {}.", kind_string(&value)), body))
     }
 
     fn image(
