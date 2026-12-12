@@ -299,6 +299,17 @@ ValueSemanticsAssume checks for that diagnostic with `AssertError`. This row
 remains a difference. The Rust test also replaces `FALSE` with `TRUE` to
 check the infinite case.
 
+### Check an iterative depth cutoff
+
+Run `tlc -dfid 3 tasks/tla/models/Count` and repeat with `-dfid 4`.
+The initial state is level one. At level three the search has reached
+`x = 2` without checking its successors. Java exits zero without a
+completion message. Earnest reports an incomplete search and exits 75.
+At level four, the next state is `x = 3`. The constraint prevents further
+exploration from that state, and the invariant must still hold there.
+Both engines report the violation with seven generated states and three
+distinct states. Only this second run belongs to the regression comparisons.
+
 ### Check fingerprint collisions independently
 
 ```sh

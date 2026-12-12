@@ -457,3 +457,40 @@ Inv == x = "A"
             .code(1);
     }
 }
+
+#[test]
+fn iterative_deepening_counts_the_initial_state_as_level_one() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Count.tla");
+    fs::write(&module, include_str!("../../../tasks/tla/models/Count.tla")).expect("write module");
+    fs::write(
+        module.with_extension("cfg"),
+        include_str!("../../../tasks/tla/models/Count.cfg"),
+    )
+    .expect("write configuration");
+    let run = |depth: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tlc"));
+        command.args(["-dfid", depth]).arg(&module);
+        command
+    };
+    run("4")
+        .assert()
+        .code(12)
+        .stdout(contains("x = 3"))
+        .stdout(contains("7 states generated, 3 distinct states found."));
+    run("3")
+        .assert()
+        .code(75)
+        .stdout(contains("Incomplete: depth limit reached"));
+    run("-1").assert().code(1);
+    run("2147483648").assert().code(1);
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next CONSTRAINT Limit",
+    )
+    .expect("bounded configuration");
+    run("4")
+        .assert()
+        .success()
+        .stdout(contains("Model checking completed"));
+}

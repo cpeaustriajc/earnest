@@ -69,6 +69,7 @@ def outcome(process):
     output = process.stdout
     result = {"exit": process.returncode}
     for field, pattern in {
+        "iterative": r"^(\d+) states generated, (\d+) distinct states found\.$",
         "simulation": r"^The number of states generated: (\d+)",
         "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
@@ -187,6 +188,7 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    yield "CountIterative", [*flags, "-dfid", "4", "Count"], 12
     yield "CountNegativeSeed", [
         *flags, "-simulate", "num=3", "-seed", "-9223372036854775808", "-depth", "2", "Count"
     ], 0

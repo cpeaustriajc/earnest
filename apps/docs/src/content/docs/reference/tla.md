@@ -48,6 +48,8 @@ Use `-simulate num=3 -depth 100 -seed 1` to sample up to three traces. Set `num=
 
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
+Use `-dfid <level>` for iterative deepening. Level one is the initial state. If the checker reaches the bound before completing the search, it reports an incomplete result and exits 75. Temporal checks require breadth-first search.
+
 Use `-fp <index>` to select one of TLC’s 131 fingerprint polynomials (0 through 130). The native default is 0. The choice affects state fingerprints, `TLCFP`, `TLCCache` and `TLCGet("config").fingerprint`. Earnest compares values when fingerprints collide.
 
 Earnest checks `ASSUME` and `ASSUMPTION` before exploring states. Like TLC, it trusts declarations marked `AXIOM` without evaluating them. Use `ASSUME` for conditions the checker must verify.

@@ -452,7 +452,7 @@ impl RuntimeState {
         );
         let mut string = |text: &str| Value::String(table.intern(text));
         let fields = match strategy.simulation() {
-            None if matches!(strategy, crate::Strategy::BreadthFirst) => vec![
+            None => vec![
                 ("mode", string("bfs")),
                 ("deadlock", deadlock),
                 ("worker", Value::Integer(1)),
@@ -483,7 +483,6 @@ impl RuntimeState {
                 ("install", string(&installation)),
                 ("sched", string("random")),
             ],
-            None => return None,
         };
 
         let (names, values) = fields

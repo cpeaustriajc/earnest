@@ -139,7 +139,10 @@ impl Output {
             self.trace(report);
             exit
         } else {
-            if matches!(strategy, Strategy::BreadthFirst) {
+            if matches!(
+                strategy,
+                Strategy::BreadthFirst | Strategy::IterativeDeepening(_)
+            ) {
                 self.message(
                     2193,
                     0,
@@ -162,6 +165,15 @@ impl Output {
                 &format!(
                     "The number of states generated: {}\nSimulation using seed {seed} and aril 0",
                     report.generated
+                ),
+            );
+        } else if matches!(strategy, Strategy::IterativeDeepening(_)) {
+            self.message(
+                2204,
+                0,
+                &format!(
+                    "{} states generated, {} distinct states found.",
+                    report.generated, report.distinct
                 ),
             );
         } else if !matches!(
@@ -264,6 +276,49 @@ fn trace_count(argument: &str) -> Result<usize, (u8, String)> {
         })
 }
 
+fn search_strategy(
+    traces: Option<usize>,
+    depth: Option<usize>,
+    seed: Option<u64>,
+    dfid: Option<usize>,
+) -> Result<Strategy, (u8, String)> {
+    if let Some(level) = dfid {
+        if traces.is_some() || depth.is_some() || seed.is_some() {
+            return Err((1, "Cannot combine -dfid with simulation options".to_owned()));
+        }
+        return Ok(Strategy::IterativeDeepening(level.saturating_sub(1)));
+    }
+    if let Some(traces) = traces {
+        Ok(Strategy::SimulateTraces {
+            traces,
+            depth: depth.unwrap_or(100),
+            seed: seed.unwrap_or_default(),
+        })
+    } else if depth.is_some() || seed.is_some() {
+        Err((1, "Use -simulate num=N with -depth or -seed".to_owned()))
+    } else {
+        Ok(Strategy::BreadthFirst)
+    }
+}
+
+fn fingerprint_polynomial(
+    value: &str,
+) -> Result<earnest_tla_evaluator::FingerprintPolynomial, (u8, String)> {
+    value
+        .parse::<usize>()
+        .ok()
+        .and_then(earnest_tla_evaluator::FingerprintPolynomial::at)
+        .ok_or_else(|| (1, "Invalid fingerprint polynomial index".to_owned()))
+}
+
+fn depth_limit(value: &str) -> Result<usize, (u8, String)> {
+    value
+        .parse::<i32>()
+        .ok()
+        .and_then(|bound| usize::try_from(bound).ok())
+        .ok_or_else(|| (1, "Expected a nonnegative integer for -dfid".to_owned()))
+}
+
 fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), (u8, String)> {
     let successor_policy = if arguments.iter().any(|argument| argument == "-nowarning") {
         SuccessorPolicy::Enumerate
@@ -275,6 +330,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
     let mut configuration = None;
     let mut deadlock = None;
     let mut simulation_traces = None;
+    let mut dfid = None;
     let mut depth = None;
     let mut seed = None;
     let mut polynomial = earnest_tla_evaluator::FingerprintPolynomial::default();
@@ -299,13 +355,8 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
                         .map_err(|_| (1, "Invalid simulation depth".to_owned()))?,
                 );
             }
-            "-fp" => {
-                polynomial = value()?
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(earnest_tla_evaluator::FingerprintPolynomial::at)
-                    .ok_or_else(|| (1, "Invalid fingerprint polynomial index".to_owned()))?;
-            }
+            "-fp" => polynomial = fingerprint_polynomial(value()?)?,
+            "-dfid" => dfid = Some(depth_limit(value()?)?),
             "-seed" => {
                 seed = Some(
                     value()?
@@ -333,17 +384,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             _ => return Err((1, "Expected one module".to_owned())),
         }
     }
-    let strategy = if let Some(traces) = simulation_traces {
-        Strategy::SimulateTraces {
-            traces,
-            depth: depth.unwrap_or(100),
-            seed: seed.unwrap_or_default(),
-        }
-    } else if depth.is_some() || seed.is_some() {
-        return Err((1, "Use -simulate num=N with -depth or -seed".to_owned()));
-    } else {
-        Strategy::BreadthFirst
-    };
+    let strategy = search_strategy(simulation_traces, depth, seed, dfid)?;
     let module =
         module.ok_or_else(|| (1, "Missing module. Use tlc -help for usage.".to_owned()))?;
     let (specification, mut configuration) = load_model(&module, configuration)?;
@@ -383,7 +424,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-simulate num=N [-depth n] [-seed n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-simulate num=N [-depth n] [-seed n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");
