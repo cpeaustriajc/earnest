@@ -111,6 +111,32 @@ impl Levels {
         self.add_constraints(other);
     }
 
+    pub(crate) fn instantiate(
+        &mut self,
+        formals: &[usize],
+        operands: &[Self],
+        name: &str,
+        place: Place,
+    ) -> Result<(), Problem> {
+        if formals.is_empty() {
+            return Ok(());
+        }
+        let operator = OperatorLevels::of_definition(self, formals);
+        let mut applied = apply(
+            &operator,
+            &Application {
+                name,
+                place,
+                operands,
+                ranges: &[],
+                bound: &[],
+            },
+        )?;
+        applied.signature = self.signature.take();
+        *self = applied;
+        Ok(())
+    }
+
     pub(crate) fn forget(&mut self, identities: &[usize]) {
         for identity in identities {
             if let Some(dependencies) = &mut self.dependencies {
@@ -208,6 +234,12 @@ impl OperatorLevels {
                 .and_then(|signature| signature.get(position))
                 .copied()
         };
+        let unresolved = |operator: &usize| {
+            actual(operator).map_or_else(
+                || BTreeSet::from([*operator]),
+                |argument| argument.parameters.clone(),
+            )
+        };
         for ((operator, position), contribution) in &dependencies.inputs {
             if let Some((_, limit)) = signature(operator, *position) {
                 if contribution.level > limit {
@@ -231,9 +263,9 @@ impl OperatorLevels {
                     };
                     *maximum = (*maximum).min(limit);
                 }
-            } else if let Some(argument) = actual(operator) {
+            } else {
                 let input = contribution.substituted(&actual);
-                for &identity in &argument.parameters {
+                for identity in unresolved(operator) {
                     deferred
                         .dependencies()
                         .inputs
@@ -246,19 +278,15 @@ impl OperatorLevels {
         for ((operator, position), contribution) in &dependencies.operands {
             match signature(operator, *position) {
                 Some((false, _)) => {}
-                None if actual(operator)
-                    .is_some_and(|argument| !argument.parameters.is_empty()) =>
-                {
+                None => {
                     let input = contribution.substituted(&actual);
-                    if let Some(argument) = actual(operator) {
-                        for &identity in &argument.parameters {
-                            deferred
-                                .dependencies()
-                                .operands
-                                .entry((identity, *position))
-                                .or_default()
-                                .include(input.level, &input.parameters);
-                        }
+                    for identity in unresolved(operator) {
+                        deferred
+                            .dependencies()
+                            .operands
+                            .entry((identity, *position))
+                            .or_default()
+                            .include(input.level, &input.parameters);
                     }
                     deferred.level = deferred.level.max(input.level);
                     deferred.parameters.extend(input.parameters);
@@ -296,17 +324,58 @@ impl OperatorLevels {
         }
     }
 
-    pub(crate) fn substituted(&self, substitution: &Substitution) -> Self {
-        let body = self.as_argument();
-        let substituted = substitution.apply(&body);
-        Self {
-            dependencies: None,
+    pub(crate) fn instantiated(
+        &self,
+        identities: &[usize],
+        arguments: &[Levels],
+        name: &str,
+        place: Place,
+    ) -> Result<Self, Problem> {
+        if identities.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut body = self.as_argument();
+        if let Some((formals, dependencies)) = self.dependencies.as_deref() {
+            body.dependencies = Some(Box::new(dependencies.clone()));
+            for ((identity, weighted), limit) in formals.iter().zip(&self.weights).zip(&self.most) {
+                if *weighted {
+                    body.parameters.insert(*identity);
+                }
+                body.constrain(*identity, *limit);
+            }
+            body.instantiate(identities, arguments, name, place)?;
+            return Ok(Self::of_definition(&body, formals));
+        }
+        body.instantiate(identities, arguments, name, place)?;
+        Ok(Self {
+            level: body.level,
+            parameters: body.parameters,
+            constraints: body.constraints,
+            ..self.clone()
+        })
+    }
+
+    pub(crate) fn substituted(
+        &self,
+        substitution: &Substitution,
+        name: &str,
+        place: Place,
+    ) -> Result<Self, Problem> {
+        if self.dependencies.is_some() {
+            return self.instantiated(
+                &substitution.replaced.keys().copied().collect::<Vec<_>>(),
+                &substitution.replaced.values().cloned().collect::<Vec<_>>(),
+                name,
+                place,
+            );
+        }
+        let substituted = substitution.apply(&self.as_argument());
+        Ok(Self {
             level: substituted.level,
-            weights: self.weights.clone(),
-            most: self.most.clone(),
             parameters: substituted.parameters,
             constraints: substituted.constraints,
-        }
+            ..self.clone()
+        })
     }
 }
 
@@ -337,11 +406,15 @@ impl Substitution {
         };
         for identity in &body.parameters {
             if let Some(replacement) = self.replaced.get(identity) {
-                result.level = result.level.max(replacement.level);
+                result.join(replacement);
+            } else {
+                result.parameters.insert(*identity);
             }
-            result.parameters.extend(self.parameter_set(*identity));
         }
         for (identity, most) in &body.constraints {
+            if let Some(replacement) = self.replaced.get(identity) {
+                result.add_constraints(replacement);
+            }
             let mut most = *most;
             if !self.constant_module
                 && let Some(declared) = self.declared_levels.get(identity)

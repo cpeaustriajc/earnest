@@ -1,5 +1,5 @@
 //! Checking the level of each expression (constant, state, action or temporal), as SANY does.
-//! SANY of TLC 1.8.0 reads each accepted case and refuses each refused one.
+//! Explicit substitution also checks constraints that SANY 1.8.0 misses in WITH expressions.
 
 use earnest_tla_syntax::read;
 
@@ -210,4 +210,122 @@ fn forwarded_and_nested_operators_keep_their_input_constraints() {
             .operator_level("Good"),
         Some(1)
     );
+}
+
+#[test]
+fn instance_levels_are_checked_at_the_selected_definition() {
+    let inner = r"---- MODULE Inner ----
+VARIABLE y
+Read == y
+Primed == y'
+Ignore == TRUE
+ReadWith(a) == y
+IgnoreWith(a) == a
+THEOREM Foo == y'=0
+====";
+    let root = r"---- MODULE Root ----
+VARIABLE x
+I(z) == INSTANCE Inner WITH y <- z
+Apply(Op(_),arg) == Op(arg)
+Test == I(x')!Read
+Ignored == I(x')!Ignore
+Indirect == Apply(I(x')!ReadWith,0)
+Other == Apply(I(x')!IgnoreWith,0)
+ASSUME I(x')!Ignore
+====";
+    let load = |name: &str| (name == "Inner").then(|| inner.to_owned());
+    let model = read(root, &load).unwrap();
+    for (name, level) in [("Test", 2), ("Ignored", 0), ("Indirect", 2), ("Other", 0)] {
+        assert_eq!(model.operator_level(name), Some(level), "{name}");
+    }
+    for bad in [
+        "I(x')!Foo",
+        "I({x'})!Primed",
+        "LET Via(t) == I(t)!Foo IN Via(x')",
+    ] {
+        let source = root.replace("I(x')!Read\n", &format!("{bad}\n"));
+        assert!(
+            read(&source, &load)
+                .unwrap_err()
+                .to_string()
+                .contains("level error"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn nested_instance_level_constraints_reach_the_outer_arguments() {
+    let inner = "---- MODULE Inner ----\nVARIABLE y\nPrimed == y'\n====";
+    let wrapper = "---- MODULE Wrapper ----\nVARIABLE w\nJ == INSTANCE Inner WITH y <- w\n====";
+    let root = "---- MODULE Nested ----\nVARIABLE x\nI(z) == INSTANCE Wrapper WITH w <- z\nTest == I(x')!J!Primed\n====";
+    let load = |name: &str| match name {
+        "Inner" => Some(inner.to_owned()),
+        "Wrapper" => Some(wrapper.to_owned()),
+        _ => None,
+    };
+    assert!(
+        read(root, &load)
+            .unwrap_err()
+            .to_string()
+            .contains("level error")
+    );
+    assert_eq!(
+        read(&root.replace("I(x')", "I(x)"), &load)
+            .unwrap()
+            .operator_level("Test"),
+        Some(2)
+    );
+}
+
+#[test]
+fn higher_order_instance_arguments_determine_weights_and_input_limits() {
+    let inner = "---- MODULE Inner ----\nCONSTANT F(_)\nUse(a) == F(a)\n====";
+    let main = r"---- MODULE Main ----
+VARIABLE x
+M(Op(_)) == INSTANCE Inner WITH F <- Op
+Ignore(a) == TRUE
+Change(a) == UNCHANGED a
+Apply(Op(_),a) == Op(a)
+Test == M(Ignore)!Use(x')
+Via == Apply(M(Ignore)!Use,x')
+Legal == M(Change)!Use(x)
+====";
+    let load = |name: &str| (name == "Inner").then(|| inner.to_owned());
+    let model = read(main, &load).unwrap();
+    for (name, level) in [("Test", 0), ("Via", 0), ("Legal", 2)] {
+        assert_eq!(model.operator_level(name), Some(level), "{name}");
+    }
+    for bad in ["M(Change)!Use(x')", "Apply(M(Change)!Use,x')"] {
+        assert!(
+            read(&main.replace("M(Change)!Use(x)", bad), &load)
+                .unwrap_err()
+                .to_string()
+                .contains("level error"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn substitution_preserves_constraints_even_when_the_result_level_is_fixed() {
+    for (declaration, replacement, actual) in
+        [("VARIABLE", "ENABLED z", "[]x"), ("CONSTANT", "z'", "x'")]
+    {
+        let inner = format!("---- MODULE Inner ----\n{declaration} y\nRead == y\n====");
+        let load = |name: &str| (name == "Inner").then(|| inner.clone());
+        let main = format!(
+            "---- MODULE Main ----\nVARIABLE x\nI(z) == INSTANCE Inner WITH y <- {replacement}\nTest == I({actual})!Read\n===="
+        );
+        let expanded = replacement.replace('z', &format!("({actual})"));
+        assert!(read_module(&format!("VARIABLE x\nTest == {expanded}")).is_err());
+        assert!(
+            read(&main, &load)
+                .unwrap_err()
+                .to_string()
+                .contains("level error"),
+            "{main}"
+        );
+        read(&main.replace(actual, "x"), &load).unwrap();
+    }
 }

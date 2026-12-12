@@ -164,12 +164,46 @@ impl Symbol {
 
 #[derive(Debug, Default)]
 struct Exports {
+    formals: Vec<usize>,
     symbols: HashMap<String, Symbol>,
     constant_module: bool,
     constraints: BTreeMap<usize, u8>,
 }
 
 impl Exports {
+    fn substituted(
+        &self,
+        formals: Vec<usize>,
+        substitution: &Substitution,
+        place: Place,
+        cache: &mut HashMap<*const Self, Rc<Self>>,
+    ) -> Resolved<Rc<Self>> {
+        let mut symbols = HashMap::new();
+        for (name, symbol) in self.definitions() {
+            let mut instanced = symbol.clone();
+            instanced.levels = Rc::new(symbol.levels.substituted(substitution, name, place)?);
+            if let Kind::Instance(inner) = &symbol.kind {
+                let key = Rc::as_ptr(inner);
+                let nested = if let Some(known) = cache.get(&key) {
+                    Rc::clone(known)
+                } else {
+                    let nested =
+                        inner.substituted(inner.formals.clone(), substitution, place, cache)?;
+                    cache.insert(key, Rc::clone(&nested));
+                    nested
+                };
+                instanced.kind = Kind::Instance(nested);
+            }
+            symbols.insert(name.clone(), instanced);
+        }
+        Ok(Rc::new(Self {
+            formals,
+            symbols,
+            constant_module: self.constant_module,
+            constraints: BTreeMap::new(),
+        }))
+    }
+
     fn definitions(&self) -> impl Iterator<Item = (&String, &Symbol)> {
         self.symbols
             .iter()
@@ -321,6 +355,7 @@ impl Resolver<'_> {
             .map(|(name, symbol)| (name.clone(), symbol.clone()))
             .collect();
         Ok(Rc::new(Exports {
+            formals: Vec::new(),
             symbols,
             constant_module,
             constraints: module_levels.constraints,
@@ -385,7 +420,7 @@ impl Resolver<'_> {
                 self.define_in_module(&definition.name, symbol)?;
             }
             Unit::Instance(instance) => {
-                let exports = self.instance(instance)?;
+                let exports = self.instance(instance, Vec::new())?;
                 for (name, symbol) in exports.definitions() {
                     let imported = Symbol {
                         local: instance.local,
@@ -537,7 +572,7 @@ impl Resolver<'_> {
         Ok(module)
     }
 
-    fn instance(&mut self, instance: &Instance) -> Resolved<Rc<Exports>> {
+    fn instance(&mut self, instance: &Instance, formals: Vec<usize>) -> Resolved<Rc<Exports>> {
         let exports = self.module_named(&instance.module)?;
         let mut substitution = Substitution {
             constant_module: exports.constant_module,
@@ -583,22 +618,12 @@ impl Resolver<'_> {
             Self::check_substitution(instance, &exports, name, parameter, &levels)?;
             substitution.replace(parameter.origin, parameter.declared_level(), levels);
         }
-        let symbols = exports
-            .definitions()
-            .map(|(name, symbol)| {
-                let substituted_levels = symbol.levels.substituted(&substitution);
-                let instanced = Symbol {
-                    levels: Rc::new(substituted_levels),
-                    ..symbol.clone()
-                };
-                (name.clone(), instanced)
-            })
-            .collect();
-        Ok(Rc::new(Exports {
-            symbols,
-            constant_module: exports.constant_module,
-            constraints: BTreeMap::new(),
-        }))
+        exports.substituted(
+            formals,
+            &substitution,
+            instance.module.place,
+            &mut HashMap::new(),
+        )
     }
 
     fn check_substitution(
@@ -693,10 +718,11 @@ impl Resolver<'_> {
                 parameters,
                 instance,
             } => {
+                let mut identities = Vec::new();
                 for parameter in parameters {
-                    self.bind(&parameter.name, vec![0; parameter.arity])?;
+                    identities.push(self.bind(&parameter.name, vec![0; parameter.arity])?);
                 }
-                let exports = self.instance(instance)?;
+                let exports = self.instance(instance, identities)?;
                 let arities: Vec<usize> =
                     parameters.iter().map(|parameter| parameter.arity).collect();
                 let levels = OperatorLevels::constant(arities.len());
@@ -1351,7 +1377,8 @@ impl Resolver<'_> {
                 first.name.place,
             ));
         };
-        let mut instance_arguments = Levels::default();
+        let mut formals = Vec::new();
+        let mut instance_arguments = Vec::new();
         for (index, segment) in segments.iter().enumerate() {
             if index > 0 {
                 let Kind::Instance(exports) = &symbol.kind else {
@@ -1366,23 +1393,21 @@ impl Resolver<'_> {
                 symbol = next;
             }
             let is_last = index + 1 == segments.len();
-            let instance_with_more = matches!(symbol.kind, Kind::Instance(_)) && !is_last;
             let operands = self.arguments(&symbol, segment)?;
-            if instance_with_more {
-                for operand in &operands {
-                    instance_arguments.join(operand);
-                }
+            if !is_last && let Kind::Instance(exports) = &symbol.kind {
+                formals.extend_from_slice(&exports.formals);
+                instance_arguments.extend(operands);
                 continue;
             }
             let mut levels =
                 Self::symbol_application(&symbol, &segment.name.text, &operands, place)?;
-            levels.join(&instance_arguments);
+            levels.instantiate(&formals, &instance_arguments, &segment.name.text, place)?;
             if !is_last {
                 levels.join(&self.subexpression_arguments(&segments[index + 1..])?);
             }
             return Ok(levels);
         }
-        Ok(instance_arguments)
+        unreachable!("a qualified name has a final segment")
     }
 
     fn subexpression_arguments(&mut self, segments: &[Segment]) -> Resolved<Levels> {
@@ -1451,14 +1476,14 @@ impl Resolver<'_> {
                 first.name.place,
             ));
         };
-        let mut instance_arguments = Levels::default();
+        let mut formals = Vec::new();
+        let mut instance_arguments = Vec::new();
         for (prefix, segment) in segments.iter().zip(&segments[1..]) {
             let Kind::Instance(exports) = &symbol.kind else {
                 return Ok(Levels::default());
             };
-            for argument in self.arguments(&symbol, prefix)? {
-                instance_arguments.join(&argument);
-            }
+            formals.extend_from_slice(&exports.formals);
+            instance_arguments.extend(self.arguments(&symbol, prefix)?);
             let Some(next) = exports.symbols.get(&segment.name.text).cloned() else {
                 return Err(Problem::at(
                     format!("`{}` is not defined in that instance", segment.name.text),
@@ -1470,9 +1495,16 @@ impl Resolver<'_> {
         if symbol.parameters.len() != arity {
             return Err(Self::wrong_arguments(&last.name, symbol.parameters.len()));
         }
-        let mut result = Self::symbol_as_argument(&symbol);
-        result.join(&instance_arguments);
-        Ok(result)
+        if formals.is_empty() {
+            return Ok(Self::symbol_as_argument(&symbol));
+        }
+        let result = symbol.levels.instantiated(
+            &formals,
+            &instance_arguments,
+            &last.name.text,
+            last.name.place,
+        )?;
+        Ok(result.as_argument())
     }
 
     fn statement(&mut self, statement: &Statement) -> Resolved<Levels> {
@@ -1589,7 +1621,7 @@ impl Resolver<'_> {
             }
             StepBody::Use(usage) => self.usage(usage)?,
             StepBody::Instance(instance) => {
-                let exports = self.instance(instance)?;
+                let exports = self.instance(instance, Vec::new())?;
                 for (name, symbol) in exports.definitions() {
                     if self.lookup(name).is_none() {
                         self.locals.push((name.clone(), symbol.clone()));
