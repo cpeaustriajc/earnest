@@ -836,6 +836,20 @@ a reference violation that the native checker does not reproduce.
 The docs build passed. Four existing changelog links point at a missing
 Quint heading. The updated TLA+ page had no broken links.
 
+At `97540194`, the legal part of suite/test212 and six individually
+invalid substitutions agreed with SANY. Both tools reject the original
+combined input. The corpus harness leaves shared parse failures unclassified.
+The focused tests passed 213/213 including external fixtures. Clippy and
+`just check` passed. Selected upstream checks matched 87/87 and local
+checks 111/112 (Java refused Restrict). Two-state safety matched 192/192.
+DiffTrace matched 13/13 and exact cyclic witnesses 14/16. The seeded suite
+matched 4/5 with a reference abort on RandomElementXandY. The ten additional
+CLI cases matched, including their checked output. Independent checks passed
+4/4 collisions, 5/5 and 2/2 symmetry checks and 12,288/12,288 three-state
+cases with 8,880 verified witnesses. Five-run medians including startup
+in seconds were 0.7593 Java and 0.0018 native for Count, 0.7929 and 0.0025
+for Fair, and 1.2996 and 1.1565 for Ring.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
