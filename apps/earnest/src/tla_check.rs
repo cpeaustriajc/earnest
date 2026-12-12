@@ -27,6 +27,7 @@ pub(crate) fn run(arguments: &Check) -> Result<Exit, String> {
             .find_map(|folder| fs::read_to_string(folder.join(&file)).ok())
     })
     .map_err(|problem| format!("{}: {problem}", module.display()))?;
+    crate::tlc::validate_module_name(module, &specification.root.name.text)?;
     let configuration = parse_config(&source(&configuration)?)
         .map_err(|problem| format!("{}: {problem}", configuration.display()))?;
     let strategy = if arguments.simulate {

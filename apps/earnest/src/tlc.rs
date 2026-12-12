@@ -167,6 +167,17 @@ fn source(path: &Path, status: u8) -> Result<String, (u8, String)> {
     fs::read_to_string(path).map_err(|error| (status, format!("{}: {error}", path.display())))
 }
 
+pub(crate) fn validate_module_name(module: &Path, declared: &str) -> Result<(), String> {
+    if let Some(stem) = module.file_stem().and_then(std::ffi::OsStr::to_str)
+        && stem != declared
+    {
+        return Err(format!(
+            "File name '{stem}' does not match the name '{declared}' of the top level module it contains."
+        ));
+    }
+    Ok(())
+}
+
 fn load_model(
     module: &Path,
     configuration: Option<PathBuf>,
@@ -195,6 +206,7 @@ fn load_model(
             .find_map(|folder| fs::read_to_string(folder.join(format!("{name}.tla"))).ok())
     })
     .map_err(|error| (150, error.to_string()))?;
+    validate_module_name(module, &specification.root.name.text).map_err(|error| (150, error))?;
     let configuration =
         parse_config(&source(&configuration, 151)?).map_err(|error| (151, error.to_string()))?;
     Ok((specification, configuration))

@@ -297,3 +297,25 @@ Broken == (1 \div 0) = 0
         .stdout(contains("Postcondition Wrong is false."))
         .stdout(contains("Evaluating postcondition Broken failed."));
 }
+
+#[test]
+fn mismatched_module_name_precedes_configuration_loading() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Requested.tla");
+    fs::write(&module, "---- MODULE Actual ----\n====").expect("write module");
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .arg(&module)
+        .assert()
+        .code(150)
+        .stdout(contains(
+            "File name 'Requested' does not match the name 'Actual'",
+        ));
+    Command::new(env!("CARGO_BIN_EXE_earnest"))
+        .arg("check")
+        .arg(&module)
+        .assert()
+        .code(2)
+        .stderr(contains(
+            "File name 'Requested' does not match the name 'Actual'",
+        ));
+}
