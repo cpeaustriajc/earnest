@@ -316,6 +316,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
     .map_err(|error| {
         let status = match error {
             EvaluationFailure::Configuration(_) => 151,
+            EvaluationFailure::InvalidInvariant(_) => 76,
             EvaluationFailure::TemporalTautology => 77,
             EvaluationFailure::Unsupported(_) => 255,
             _ => 75,

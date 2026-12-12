@@ -1091,3 +1091,46 @@ Reach == <>flag
         assert_eq!(report.failure.as_deref(), failure);
     }
 }
+
+#[test]
+fn empty_initial_domains_and_constant_directives_have_distinct_outcomes() {
+    let model = r"---- MODULE Empty ----
+VARIABLE x
+Init == x \in {}
+Next == UNCHANGED x
+Yes == TRUE
+No == FALSE
+Spec == Init /\ No /\ [][Next]_x
+Empty == FALSE /\ x = 0
+Valid == Empty /\ [][Next]_x
+Inv == x = 0
+Number == 42
+Invalid == Init /\ Number /\ [][Next]_x
+====";
+    assert_eq!(run(model, "SPECIFICATION Valid", LIMITS).failure, None);
+    let report = run(model, "INIT Init NEXT Next PROPERTY Yes", LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!(report.generated, 0);
+    let specification = read(model, &|_| None).expect("valid module");
+    for configuration in [
+        "INIT Init INVARIANT Inv",
+        "SPECIFICATION Invalid",
+        "INIT No NEXT Next",
+        "INIT Init NEXT No",
+        "INIT Init NEXT Next PROPERTY No",
+        "INIT Init NEXT Next CONSTRAINT No",
+        "INIT Init NEXT Next INVARIANT No",
+        "INIT Init NEXT Next PROPERTY Unknown",
+        "SPECIFICATION Spec",
+    ] {
+        let parsed = parse_config(configuration).expect("valid configuration");
+        let error = check(&specification, &parsed, LIMITS).expect_err(configuration);
+        assert!(
+            matches!(
+                error,
+                earnest_tla_evaluator::EvaluationFailure::Configuration(_)
+            ),
+            "{configuration} {error}"
+        );
+    }
+}

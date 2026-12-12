@@ -2,6 +2,7 @@ mod metadata;
 mod statistics;
 mod symmetry;
 mod temporal;
+mod validation;
 mod visited;
 
 use visited::{Admission, Visited};
@@ -222,7 +223,11 @@ pub fn check_with_successor_policy(
     limits: Limits,
     policy: super::SuccessorPolicy,
 ) -> Result<Report, EvaluationFailure> {
+    let started = Instant::now();
     let mut evaluator = SpecificationEvaluator::new(specification, configuration)?;
+    evaluator.runtime.deadline = limits
+        .time_limit
+        .and_then(|limit| started.checked_add(limit));
     evaluator.successor_policy = policy;
     if let Some(view) = &configuration.view
         && specification.operator_level(view) == Some(0)
@@ -233,41 +238,38 @@ pub fn check_with_successor_policy(
     }
     let original = configuration;
     let mut normalized = configuration.clone();
+    let validation = validation::predicates(&mut evaluator, specification, &mut normalized);
+    if evaluator.runtime.timed_out {
+        return Ok(Report {
+            failure: Some("Incomplete: time limit reached".to_owned()),
+            ..Report::default()
+        });
+    }
+    validation?;
     let boxed_predicates = extract_invariants(&evaluator.program, specification, &mut normalized);
     let configuration = &normalized;
-    if !matches!(limits.strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
-        return Err(unsupported(
-            "Temporal properties require breadth-first exploration",
+    if !evaluator.has_next()
+        && (!configuration.invariants.is_empty()
+            || !boxed_predicates.is_empty()
+            || configuration
+                .properties
+                .iter()
+                .any(|name| specification.operator_level(name) == Some(3)))
+    {
+        return Err(EvaluationFailure::Configuration(
+            "The configuration file did not specify the next-state relation.".to_owned(),
         ));
     }
+    validate_strategy(specification, configuration, limits.strategy)?;
     let full_graph = !configuration.properties.is_empty()
         && (configuration.symmetry.is_some() || configuration.view.is_some());
-    if configuration.periodic.is_some() || configuration.reward.is_some() {
-        return Err(unsupported(
-            "Unsupported configuration directive (_PERIODIC or _RL_REWARD)",
-        ));
-    }
-    for name in &configuration.properties {
-        if specification.operator_level(name) == Some(2) {
-            return Err(EvaluationFailure::Configuration(format!(
-                "The formula {name} is an action-level formula. Use a temporal formula such as [][A]_vars."
-            )));
-        }
-    }
-    if !matches!(limits.strategy, Strategy::BreadthFirst)
-        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty())
-    {
-        return Err(unsupported(
-            "Possibility checks and postconditions require breadth-first exploration",
-        ));
-    }
     let mut search = Search {
         invariant_policy,
         configuration,
         evaluator,
         boxed_predicates,
         limits,
-        started: Instant::now(),
+        started,
         report: Report::default(),
         permutations: Vec::new(),
         seen: Visited::default(),
@@ -297,7 +299,6 @@ pub fn check_with_successor_policy(
         limits.strategy,
         configuration.check_deadlock.unwrap_or(true),
     ));
-    search.validate_predicates()?;
     search.report.warnings = search.evaluator.subscript_warnings()?;
     search.explore_with_deadline()?;
     search.report.exit_requested = search.evaluator.runtime.exit_requested;
@@ -321,6 +322,38 @@ pub fn check_with_successor_policy(
         search.finish()?;
     }
     Ok(search.report)
+}
+
+fn validate_strategy(
+    specification: &Specification,
+    configuration: &Config,
+    strategy: Strategy,
+) -> Result<(), EvaluationFailure> {
+    if !matches!(strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
+        return Err(unsupported(
+            "Temporal properties require breadth-first exploration",
+        ));
+    }
+    if configuration.periodic.is_some() || configuration.reward.is_some() {
+        return Err(unsupported(
+            "Unsupported configuration directive (_PERIODIC or _RL_REWARD)",
+        ));
+    }
+    for name in &configuration.properties {
+        if specification.operator_level(name) == Some(2) {
+            return Err(EvaluationFailure::Configuration(format!(
+                "The formula {name} is an action-level formula. Use a temporal formula such as [][A]_vars."
+            )));
+        }
+    }
+    if !matches!(strategy, Strategy::BreadthFirst)
+        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty())
+    {
+        return Err(unsupported(
+            "Possibility checks and postconditions require breadth-first exploration",
+        ));
+    }
+    Ok(())
 }
 
 fn extract_invariants(
@@ -366,34 +399,7 @@ fn extract_invariants(
 }
 
 impl Search<'_> {
-    fn validate_predicates(&self) -> Result<(), EvaluationFailure> {
-        let program = &self.evaluator.program;
-        for (kind, names) in [
-            ("invariant", &self.configuration.invariants),
-            ("constraint", &self.configuration.constraints),
-            ("action constraint", &self.configuration.action_constraints),
-        ] {
-            for name in names {
-                let Some(index) = super::resolve_configuration_definition(program, name) else {
-                    return Err(EvaluationFailure::Configuration(format!(
-                        "The {kind} {name} specified in the configuration file\nis not defined in the specification."
-                    )));
-                };
-                if !program.definitions[index].parameters.is_empty() {
-                    return Err(EvaluationFailure::Configuration(format!(
-                        "TLC requires {kind} not to take any argument, but one was given: {name}"
-                    )));
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn explore_with_deadline(&mut self) -> Result<(), EvaluationFailure> {
-        self.evaluator.runtime.deadline = self
-            .limits
-            .time_limit
-            .and_then(|limit| self.started.checked_add(limit));
         let result = self.explore();
         self.evaluator.runtime.deadline = None;
         if self.evaluator.runtime.timed_out {
@@ -446,7 +452,9 @@ impl Search<'_> {
         }
         let initial = self.evaluator.initial_states()?;
         if initial.is_empty() {
-            self.report.failure = Some("No initial states".to_owned());
+            if self.limits.strategy.simulation().is_some() {
+                self.report.failure = Some("No initial states".to_owned());
+            }
             return Ok(());
         }
         if let Some((depth, traces, _)) = self.limits.strategy.simulation() {
@@ -465,6 +473,10 @@ impl Search<'_> {
         if let Strategy::IterativeDeepening(limit) = self.limits.strategy {
             return self.deepen(limit);
         }
+        self.breadth_first()
+    }
+
+    fn breadth_first(&mut self) -> Result<(), EvaluationFailure> {
         let mut current = 0;
         let mut frontier = self.states.len();
         let mut level = 1;

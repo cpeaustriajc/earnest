@@ -301,7 +301,7 @@ impl Program {
     }
 }
 
-fn is_side_effect(built_in: BuiltIn) -> bool {
+pub(crate) fn is_side_effect(built_in: BuiltIn) -> bool {
     matches!(
         built_in,
         BuiltIn::Print
