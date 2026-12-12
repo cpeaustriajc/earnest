@@ -454,7 +454,7 @@ impl SpecificationEvaluator {
     fn evaluate_boxed_predicate(
         &mut self,
         index: usize,
-        state: &State,
+        states: States<'_>,
     ) -> Result<Value, EvaluationFailure> {
         let Some(body) = self.program.property_body(index) else {
             unreachable!("boxed properties have an expression body")
@@ -469,11 +469,7 @@ impl SpecificationEvaluator {
             &mut self.definition_values,
             &mut self.runtime,
         )
-        .evaluate(
-            inner,
-            &Environment::empty(),
-            States::full_current(state.values()),
-        )
+        .evaluate(inner, &Environment::empty(), states)
         .map_err(|error| failure_from_evaluation_error(&error))
     }
 

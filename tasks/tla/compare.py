@@ -73,7 +73,7 @@ def outcome(process):
         "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (The configuration file substitutes constant \w+ with non-constant \w+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The (?:invariant|property) [\w!]+ is a theorem that TLC cannot check|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "errors": r"^Error: (The configuration file substitutes constant \w+ with non-constant \w+|Property \w+ is violated by the initial state|Action property \w+|Evaluating action property \w+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The (?:invariant|property) [\w!]+ is a theorem that TLC cannot check|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
         "recursion": r"^Error: (This was a Java StackOverflowError[^\n]*|Recursive temporal guard[^\n]*|Recursive or deeply nested temporal formula)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
@@ -84,7 +84,7 @@ def outcome(process):
         result["evaluation"] = sorted(set(re.findall(
             r"Attempted to check if the value:\n[^\n]+\nis in the integer interval [^\n]+", output
         )))
-    if process.returncode in (11, 12, 75) or any(error.startswith("Invariant ") for error in result["errors"]):
+    if process.returncode in (11, 12, 75) or any(error.startswith(("Invariant ", "Property ", "Action property ")) for error in result["errors"]):
         result["trace"] = [
             sorted(re.findall(r"^(?:/\\ )?(\w+ = .*)$", state, re.MULTILINE))
             for state in re.split(r"^State \d+:|violated by the initial state:", output, flags=re.MULTILINE)[1:]
@@ -130,6 +130,16 @@ def regression_cases(directory):
         if config.exists():
             shutil.copyfile(config, directory / config.name)
             yield source.stem, [*flags, source.stem], None
+    for name, options, status in [
+        ("InitialOnly", "INIT Init PROPERTY Zero", 0),
+        ("InitialFailure", "INIT Several PROPERTY Zero", 13),
+        ("KnownTarget", "INIT Init PROPERTY Increasing", 13),
+        ("FilteredTarget", "INIT Init CONSTRAINT Zero PROPERTY Decreasing", 13),
+        ("ActionEvaluation", "INIT Init PROPERTY BadComparison", 75),
+    ]:
+        config = directory / f"{name}.cfg"
+        config.write_text(f"NEXT Next {options}\n")
+        yield name, [*flags, "-config", config.name, "SafetyProperties"], status
     for property_name, status in [("Stuck", 12), ("Unrelated", 151)]:
         config = directory / f"{property_name}.cfg"
         config.write_text(f"SPECIFICATION Spec PROPERTY {property_name}\n")

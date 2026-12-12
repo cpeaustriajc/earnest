@@ -76,6 +76,26 @@ impl Output {
         }
     }
 
+    fn property(&self, violation: &Violation, report: &Report) {
+        match violation {
+            Violation::InitialProperty(name) => {
+                if let [initial] = report.trace.as_slice() {
+                    self.message(
+                        2108,
+                        1,
+                        &format!("Property {name} is violated by the initial state:\n{initial}"),
+                    );
+                }
+            }
+            Violation::ActionProperty(name) => {
+                self.message(2112, 1, &format!("Action property {name} is violated."));
+                self.trace(report);
+            }
+            Violation::Invariant(name) => self.invariant(name, report),
+            _ => {}
+        }
+    }
+
     fn report(&self, report: &Report, strategy: Strategy) -> u8 {
         for line in &report.printed {
             drop(writeln!(io::stdout().lock(), "{line}"));
@@ -83,12 +103,19 @@ impl Output {
         let exit = if let Some(Violation::Invariant(name)) = &report.violation {
             self.invariant(name, report);
             12
+        } else if let Some(
+            violation @ (Violation::InitialProperty(_) | Violation::ActionProperty(_)),
+        ) = &report.violation
+        {
+            self.property(violation, report);
+            13
         } else if let Some(reason) = &report.failure {
             let (code, exit, message) = match &report.violation {
                 Some(Violation::Assumption) => {
                     self.message(2104, 1, reason);
                     return 10;
                 }
+                Some(Violation::ActionPropertyError) => (2113, 75, reason.clone()),
                 Some(Violation::Deadlock) => (2114, 11, "Deadlock reached.".to_owned()),
                 Some(Violation::Temporal(name)) => (
                     2116,
@@ -128,8 +155,10 @@ impl Output {
                     report.generated
                 ),
             );
-        } else if !matches!(report.violation, Some(Violation::Invariant(_)))
-            || report.trace.len() != 1
+        } else if !matches!(
+            report.violation,
+            Some(Violation::Invariant(_) | Violation::InitialProperty(_))
+        ) || report.trace.len() != 1
         {
             self.statistics(report);
         }
@@ -240,8 +269,8 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
     let mut depth = None;
     let mut seed = None;
     let notify = |report: &Report| {
-        if let Some(Violation::Invariant(name)) = &report.violation {
-            output.invariant(name, report);
+        if let Some(violation) = &report.violation {
+            output.property(violation, report);
         }
     };
     let mut policy = InvariantPolicy::Stop;

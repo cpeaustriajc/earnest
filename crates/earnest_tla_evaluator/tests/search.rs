@@ -1223,3 +1223,24 @@ ASSUME [[i \in {0, 1} |-> 0] EXCEPT ![0] = [j \in (1 \div 0) |-> 0]][1] = 0
         "{error}"
     );
 }
+
+#[test]
+fn action_properties_check_back_edges_and_preserve_the_violating_target() {
+    let module = include_str!("../../../tasks/tla/regressions/SafetyProperties.tla");
+    for strategy in [
+        Strategy::BreadthFirst,
+        Strategy::Simulate { depth: 3, seed: 1 },
+        Strategy::IterativeDeepening(3),
+    ] {
+        let report = run(
+            module,
+            "INIT Init NEXT Next PROPERTY Increasing",
+            Limits { strategy, ..LIMITS },
+        );
+        assert_eq!(
+            report.failure.as_deref(),
+            Some("Action property Increasing is violated.")
+        );
+        assert_eq!(report.trace, ["x = 0", "x = 1", "x = 0"]);
+    }
+}

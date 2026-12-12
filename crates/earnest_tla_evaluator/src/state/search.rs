@@ -82,6 +82,12 @@ pub enum Violation {
     Deadlock,
     /// A state violates the named invariant.
     Invariant(String),
+    /// An initial state violates a configured state property.
+    InitialProperty(String),
+    /// A transition violates a configured action property.
+    ActionProperty(String),
+    /// Evaluation of an action property failed.
+    ActionPropertyError,
     /// A behavior violates the named property.
     Temporal(String),
     /// The named postcondition was false.
@@ -148,7 +154,7 @@ struct Search<'configuration> {
     invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
     evaluator: SpecificationEvaluator,
-    boxed_predicates: Vec<(String, usize)>,
+    safety: SafetyProperties,
     limits: Limits,
     started: Instant,
     report: Report,
@@ -260,16 +266,18 @@ pub fn check_with_successor_policy(
         });
     }
     validation?;
-    let boxed_predicates = extract_invariants(&evaluator.program, specification, &mut normalized);
+    let safety = extract_safety(&evaluator.program, specification, &mut normalized);
     let configuration = &normalized;
     validate_strategy(configuration, limits.strategy)?;
-    let full_graph = !configuration.properties.is_empty()
+    let full_graph = (!configuration.properties.is_empty()
+        || !safety.actions.is_empty()
+        || !safety.initial.is_empty())
         && (configuration.symmetry.is_some() || configuration.view.is_some());
     let mut search = Search {
         invariant_policy,
         configuration,
         evaluator,
-        boxed_predicates,
+        safety,
         limits,
         started,
         report: Report::default(),
@@ -344,26 +352,41 @@ fn validate_strategy(configuration: &Config, strategy: Strategy) -> Result<(), E
     Ok(())
 }
 
-fn extract_invariants(
+#[derive(Default)]
+struct SafetyProperties {
+    invariants: Vec<(String, usize)>,
+    initial: Vec<String>,
+    actions: Vec<(String, usize)>,
+}
+
+fn extract_safety(
     program: &super::Program,
     specification: &Specification,
     configuration: &mut Config,
-) -> Vec<(String, usize)> {
-    let mut predicates = Vec::new();
+) -> SafetyProperties {
+    let mut predicates = SafetyProperties::default();
     configuration.properties.retain(|name| {
         let Some(index) = super::resolve_configuration_definition(program, name) else {
             return true;
         };
         let definition = &program.definitions[index];
+        if specification.operator_level(&definition.name) == Some(1)
+            && !program.property_bodies.contains_key(&index)
+        {
+            predicates.initial.push(name.clone());
+            return false;
+        }
         let Some(body) = program.property_body(index) else {
             return true;
         };
         let super::NodeKind::Always(inner) = &body.kind else {
             return true;
         };
-        if !definition.parameters.is_empty()
-            || super::contains_temporal_split(program, inner, &super::Environment::empty(), 0)
-        {
+        if matches!(inner.kind, super::NodeKind::Square { .. }) {
+            predicates.actions.push((name.clone(), index));
+            return false;
+        }
+        if super::contains_temporal_split(program, inner, &super::Environment::empty(), 0) {
             return true;
         }
         if let super::NodeKind::Call {
@@ -379,7 +402,7 @@ fn extract_invariants(
                 .invariants
                 .push(program.definitions[*target].name.clone());
         } else {
-            predicates.push((name.clone(), index));
+            predicates.invariants.push((name.clone(), index));
         }
         false
     });
@@ -579,7 +602,7 @@ impl Search<'_> {
             if parent.is_some() {
                 self.report.generated += 1;
             }
-            self.check_invariants(parent, &candidate)?;
+            self.check_safety(parent, &candidate)?;
             if self.report.failure.is_some() {
                 break;
             }
@@ -755,6 +778,12 @@ impl Search<'_> {
             if admitted {
                 match self.admit_state(&state)? {
                     Admission::Known(existing) if !sampled => {
+                        if let Some(source) = parent {
+                            self.check_actions(source, &state)?;
+                            if self.report.failure.is_some() {
+                                break;
+                            }
+                        }
                         if let Some(source) = parent
                             && !self.configuration.properties.is_empty()
                             && self.parents[existing] != parent
@@ -783,7 +812,7 @@ impl Search<'_> {
                 }
             }
             if !sampled {
-                self.check_invariants(parent, &state)?;
+                self.check_safety(parent, &state)?;
             }
             if admitted {
                 if self.report.failure.is_none()
@@ -811,7 +840,7 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn check_invariants(
+    fn check_safety(
         &mut self,
         parent: Option<usize>,
         state: &State,
@@ -823,14 +852,60 @@ impl Search<'_> {
                 return Ok(());
             }
         }
-        for position in 0..self.boxed_predicates.len() {
-            let (name, index) = &self.boxed_predicates[position];
+        for position in 0..self.safety.invariants.len() {
+            let (name, index) = &self.safety.invariants[position];
             if !predicate(
                 name,
-                &self.evaluator.evaluate_boxed_predicate(*index, state)?,
+                &self.evaluator.evaluate_boxed_predicate(
+                    *index,
+                    super::States::full_current(state.values()),
+                )?,
             )? {
                 let failed = name.clone();
                 if self.invariant_failed(parent, state, &failed)? {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(source) = parent {
+            return self.check_actions(source, state);
+        }
+        for position in 0..self.safety.initial.len() {
+            let name = &self.safety.initial[position];
+            if !predicate(name, &self.evaluator.evaluate_in_state(name, state)?)? {
+                self.report.violation = Some(Violation::InitialProperty(name.clone()));
+                self.report.failure =
+                    Some(format!("Property {name} is violated by the initial state."));
+                self.path(None, Some(state))?;
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_actions(&mut self, source: usize, state: &State) -> Result<(), EvaluationFailure> {
+        for position in 0..self.safety.actions.len() {
+            let (name, index) = &self.safety.actions[position];
+            let transition =
+                super::States::full_transition(self.states[source].values(), state.values());
+            self.evaluator.runtime.level -= 1;
+            let result = self.evaluator.evaluate_boxed_predicate(*index, transition);
+            self.evaluator.runtime.level += 1;
+            match result.and_then(|value| predicate(name, &value)) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.report.violation = Some(Violation::ActionProperty(name.clone()));
+                    self.report.failure = Some(format!("Action property {name} is violated."));
+                    self.safety_failed(Some(source), state)?;
+                    break;
+                }
+                Err(error) => {
+                    self.report.violation = Some(Violation::ActionPropertyError);
+                    self.report.failure = Some(format!(
+                        "Evaluating action property {name} failed.\n{error}"
+                    ));
+                    self.report.evaluation_error = Some(error);
+                    self.path(Some(source), Some(state))?;
                     break;
                 }
             }
@@ -846,6 +921,14 @@ impl Search<'_> {
     ) -> Result<bool, EvaluationFailure> {
         self.report.violation = Some(Violation::Invariant(name.to_owned()));
         self.report.failure = Some(format!("Invariant {name} is violated."));
+        self.safety_failed(parent, state)
+    }
+
+    fn safety_failed(
+        &mut self,
+        parent: Option<usize>,
+        state: &State,
+    ) -> Result<bool, EvaluationFailure> {
         self.path(parent, Some(state))?;
         match self.invariant_policy {
             InvariantPolicy::Stop => return Ok(true),
