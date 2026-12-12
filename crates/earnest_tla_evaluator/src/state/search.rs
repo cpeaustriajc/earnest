@@ -113,6 +113,8 @@ pub enum Violation {
 /// Outcome of checking one configuration.
 #[derive(Debug, Default)]
 pub struct Report {
+    /// Random fractions skipped before choosing the simulation worker seed.
+    pub aril: u64,
     /// Maximum breadth-first level reached, counting initial states as level one.
     pub depth: usize,
     /// States still awaiting expansion when breadth-first search stopped.
@@ -328,6 +330,22 @@ impl SearchOptions {
         invariant_policy: InvariantPolicy<'_>,
         limits: Limits,
     ) -> Result<Report, EvaluationFailure> {
+        self.check_with_aril(specification, configuration, invariant_policy, limits, 0)
+    }
+
+    /// Check a specification after skipping `aril` draws from the simulation seed stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same diagnostics as [`check_with_progress`].
+    pub fn check_with_aril(
+        self,
+        specification: &Specification,
+        configuration: &Config,
+        invariant_policy: InvariantPolicy<'_>,
+        limits: Limits,
+        aril: u64,
+    ) -> Result<Report, EvaluationFailure> {
         let Self {
             successor_policy: policy,
             polynomial,
@@ -408,6 +426,7 @@ impl SearchOptions {
                     "Simulation requires at least one trace.".to_owned(),
                 ));
             }
+            search.report.aril = aril;
             search.evaluator.runtime.seed(seed);
         }
         if let Some(alias) = &configuration.alias
@@ -758,7 +777,7 @@ impl Search<'_> {
             return Ok(());
         }
         let mut generator = self.evaluator.empty_session();
-        let mut choices = crate::randomization::ElementRandom::worker(seed);
+        let mut choices = crate::randomization::ElementRandom::worker(seed, self.report.aril);
         self.evaluator.runtime.seed(seed);
         self.periodic = periodic::Periodic::start(self.configuration, periodic::INTERVAL);
         for trace in 0..traces {

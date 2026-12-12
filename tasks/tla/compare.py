@@ -262,6 +262,12 @@ def regression_cases(directory):
         yield name, [
             *flags, "-simulate", "num=2", "-depth", str(depth), "-seed", "1", name
         ], 0
+    (directory / "OffsetTrace.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+    for offset in ("-1", "0", "1", "5", "417"):
+        yield f"OffsetTrace{offset}", [
+            *flags, "-simulate", "num=1", "-depth", "5", "-seed", "1",
+            "-aril", offset, "OffsetTrace"
+        ], 12
     for name in ("SimChoice", "SimBound"):
         (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
         for seed in (1, -5, 417):

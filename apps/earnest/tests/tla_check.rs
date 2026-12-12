@@ -638,3 +638,47 @@ fn incomplete_successors_have_a_tool_diagnostic_and_partial_trace() {
         .stdout(contains("/\\ x = 3\n/\\ y = null\n/\\ z = null"))
         .stdout(contains("4 states generated, 3 distinct states found"));
 }
+
+#[test]
+fn simulation_offsets_skip_draws_before_selecting_the_worker_seed() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("OffsetTrace.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/OffsetTrace.tla"),
+    )
+    .expect("write module");
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next INVARIANT Inv",
+    )
+    .expect("write configuration");
+    let run = |offset: &str| {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args([
+                "-simulate",
+                "num=1",
+                "-seed",
+                "1",
+                "-depth",
+                "5",
+                "-aril",
+                offset,
+            ])
+            .arg(&module)
+            .assert()
+    };
+    for offset in ["5", "140737488355333"] {
+        run(offset)
+            .code(12)
+            .stdout(contains("/\\ t = 0\n/\\ x = 4"))
+            .stdout(contains("/\\ t = 2\n/\\ x = 8"))
+            .stdout(contains(format!(
+                "Simulation using seed 1 and aril {offset}"
+            )));
+    }
+    run("-1")
+        .code(12)
+        .stdout(contains("Simulation using seed 1 and aril 0"));
+    run("9223372036854775808").code(1);
+}

@@ -204,8 +204,8 @@ impl Output {
                 2210,
                 0,
                 &format!(
-                    "The number of states generated: {}\nSimulation using seed {seed} and aril 0",
-                    report.generated
+                    "The number of states generated: {}\nSimulation using seed {seed} and aril {}",
+                    report.generated, report.aril
                 ),
             );
         } else if matches!(strategy, Strategy::IterativeDeepening(_)) {
@@ -351,6 +351,12 @@ fn fingerprint_polynomial(
         .ok_or_else(|| (1, "Invalid fingerprint polynomial index".to_owned()))
 }
 
+fn random_parameter(value: &str, name: &str) -> Result<i64, (u8, String)> {
+    value
+        .parse()
+        .map_err(|_| (1, format!("Invalid random {name}")))
+}
+
 fn depth_limit(value: &str) -> Result<usize, (u8, String)> {
     value
         .parse::<i32>()
@@ -384,6 +390,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
     let mut dfid = None;
     let mut depth = None;
     let mut seed = None;
+    let mut aril = 0;
     let mut trace_mode = TraceMode::Full;
     let mut polynomial = earnest_tla_evaluator::FingerprintPolynomial::default();
     let notify = |report: &Report| {
@@ -416,13 +423,9 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             }
             "-fp" => polynomial = fingerprint_polynomial(value()?)?,
             "-dfid" => dfid = Some(depth_limit(value()?)?),
-            "-seed" => {
-                seed = Some(
-                    value()?
-                        .parse::<i64>()
-                        .map(i64::cast_unsigned)
-                        .map_err(|_| (1, "Invalid random seed".to_owned()))?,
-                );
+            "-seed" => seed = Some(random_parameter(value()?, "seed")?.cast_unsigned()),
+            "-aril" => {
+                aril = u64::try_from(random_parameter(value()?, "aril")?).unwrap_or_default();
             }
             "-config" => configuration = Some(extension(value()?, ".cfg")),
             "-continue" => policy = InvariantPolicy::Continue(&notify),
@@ -455,7 +458,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         seed,
         trace_mode,
     }
-    .check(
+    .check_with_aril(
         &specification,
         &configuration,
         policy,
@@ -464,6 +467,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             max_states: usize::MAX,
             time_limit: None,
         },
+        if seed.is_some() { aril } else { 0 },
     )
     .map(|report| (report, strategy))
     .map_err(|error| evaluation_error(&error))
@@ -479,7 +483,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-simulate [num=N] [-depth n]] [-deadlock] [-difftrace] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-fp index] [-dfid level] [-seed n] [-aril n] [-simulate [num=N] [-depth n]] [-deadlock] [-difftrace] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");

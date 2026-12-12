@@ -999,6 +999,22 @@ results at `2f703cfd`. Focused Rust tests passed 240/240 and the CLI passed
 medians in seconds including startup were 0.7620 Java and 0.0020 native
 for Count, 0.7745 and 0.0021 for Fair and 1.3528 and 0.8854 for Ring.
 
+## Partial successor diagnostics at `3808e620`
+
+The breadth-first checker counts a proposed incomplete successor once, shows
+the partial assignment and leaves it out of storage. PartialSuccessor reaches
+a failing branch after another successor was queued. The result is four
+generated, three distinct, one queued and depth three. The terminal display
+uses `null` for missing assignments and evaluates ALIAS with the partial target.
+The tool diagnostic is 2109 and the exit status is 75. The comparator checks
+the error text, including the missing names, in addition to counts and trace.
+IncompleteNext, IncompleteNextMultipleActions and BasicMultiTrace/MCUnderspecNext
+all matched on isolated reruns. Their earlier rows remain unchanged. Debug
+comparisons matched 124/125 local cases. Focused tests passed 243/243 and
+CLI tests 20/20. Both Clippy runs passed. Rendering a partial state does
+not supply a total TLA+ state to counterexample postconditions. Iterative
+deepening and simulation still have different error paths.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

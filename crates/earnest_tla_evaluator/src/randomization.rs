@@ -28,8 +28,23 @@ impl ElementRandom {
         self.state = (self.seed ^ word ^ Self::MULTIPLIER) & Self::MASK;
     }
 
-    pub(crate) fn worker(seed: u64) -> Self {
+    fn skip_fractions(&mut self, mut count: u64) {
+        let mut multiplier = Self::MULTIPLIER.wrapping_mul(Self::MULTIPLIER);
+        let mut increment = 11 * (Self::MULTIPLIER + 1);
+        while count != 0 {
+            if count & 1 != 0 {
+                self.state =
+                    self.state.wrapping_mul(multiplier).wrapping_add(increment) & Self::MASK;
+            }
+            increment = increment.wrapping_mul(multiplier.wrapping_add(1));
+            multiplier = multiplier.wrapping_mul(multiplier);
+            count >>= 1;
+        }
+    }
+
+    pub(crate) fn worker(seed: u64, aril: u64) -> Self {
         let mut source = Self::new(seed);
+        source.skip_fractions(aril);
         let high = source.next(32) << 32;
         let low = u32::try_from(source.next(32))
             .expect("32 bits")
@@ -392,4 +407,24 @@ fn nonnegative_integer(value: &Value, position: &str) -> Result<i32, EvaluationE
         )));
     }
     Ok(*integer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ElementRandom;
+
+    #[test]
+    fn skipping_simulation_draws_matches_consuming_each_fraction() {
+        for seed in [0, 1, 417, u64::MAX, 1 << 63] {
+            let mut sequential = ElementRandom::new(seed);
+            for count in 0..1000 {
+                let mut skipped = ElementRandom::new(seed);
+                skipped.skip_fractions(count);
+                assert_eq!(skipped.fraction(), sequential.fraction());
+            }
+            let mut wrapped = ElementRandom::new(seed);
+            wrapped.skip_fractions((1 << 47) + 1000);
+            assert_eq!(wrapped.fraction(), sequential.fraction());
+        }
+    }
 }
