@@ -97,6 +97,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `4835a688`, 6 seconds | 388 | 117 | 52 | 54 | 1 |
 | `85048321`, 6 seconds | 402 | 102 | 54 | 53 | 1 |
 | `0e3702ee`, 6 seconds | 409 | 96 | 52 | 54 | 1 |
+| `ef5fdf7a`, 6 seconds | 415 | 87 | 57 | 52 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -351,6 +352,28 @@ Java and 0.0035 native on Count, 0.7962 and 0.0023 on Fair, and 1.3411 and
 streaming build at `d8329447` took 1.2153 seconds on Ring against Java's
 1.4455 seconds. Both streaming revisions were slower on Ring than the
 0.9153-second native median before streaming.
+
+## Overrides, assertions and FP64
+
+The `ef5fdf7a` sweep selected polynomial 71 in both engines. Earlier sweeps
+set it only in Java. Of 612 rows, 415 matched on CLI observations, including
+245 with two zero exits. This retained 404 matches and added 11, including
+CyclicRedefineInstance, suite/test207 and four worker assertion cases.
+Java timed out on 21 rows and Earnest on 36. Builds overlapped this sweep.
+Four previous matches (Github1445b, f, j and k) timed out and matched on
+individual 45-second retries. The table keeps the original outcomes.
+
+EWD998/EWD998Chan lost a counts match. Both exit zero on the explicit
+`TLCSet("exit", TLCGet("distinct") > 500)` request. Earnest stops as soon
+as it admits state 501, with 1,679 generated and 283 queued. Java stops at
+502 distinct, 1,686 generated and 284 queued. The difference persisted on
+retry. Immediate cancellation avoids enumerating an arbitrarily large
+remainder of the action. Neither result establishes exhaustive safety.
+
+All 131 polynomial indices reproduced the reference integer fingerprints.
+The CLI tests check Unicode collisions at 0, 1, 71 and 130. Five alternating
+release runs at `ef5fdf7a` measured Java/native medians in seconds of
+0.7705/0.0022 for Count, 0.8483/0.0023 for Fair and 1.6464/1.2294 for Ring.
 
 ## Remaining work
 
