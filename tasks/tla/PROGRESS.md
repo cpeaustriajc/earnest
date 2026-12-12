@@ -49,6 +49,12 @@ compare different subsets as described in the README.
 | `9ea7e043` | Sample Linux process address-space usage when the soft limit is finite. Stop exploration as incomplete when usage reaches 15/16 of that limit. |
 | `f1c0b7c3` | DomainNormalization requires direct lookup and EXCEPT to work with mixed keys. Observing DOMAIN normalizes the keys and reports the comparison error. |
 | `edd88e6c` | Power sets support indexed enumeration. A unit test compares every subset of bases of sizes 0 through 9 with the original enumeration order. A deadline interrupts generation over a billion subsets. |
+| `1aed0810`, `2a0699fc` | Capture and Overlay exercise nested function updates, including `@` under prime. A billion-element image and function table each stopped as incomplete under 128 MiB. |
+| `48c02196` | Nested filters and record fields keep membership tests finite. suite/test12 and test13 complete 23 and 11 assertions respectively. |
+| `bdc987d3`, `69292efb`, `c0cb2131` | Check safety properties before a later deadlock can hide the first failing transition. Tests cover known and excluded successors, operator arguments, specification implications, mixed temporal conjuncts and bounded universal properties. |
+| `b6200db6` | The simulation CLI and configuration record accept the signed 64-bit minimum and reject values above the signed maximum. |
+| `85048321` | suite/test52 accepts unary operator arguments and visits two states at depth two. |
+| `0b416018`, `356d77ca` | The README derives the independent results for EnabledArgument, IgnoredArgument and UnaryInstance. A cache regression test also checks a parameterized instance whose operator depends on the current state. |
 
 ## Corpus scope
 
@@ -80,6 +86,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | Follow-up, 6 seconds | 348 | 129 | 83 | 51 | 1 |
 | `bab29bc9`, 6 seconds | 360 | 133 | 67 | 51 | 1 |
 | `4835a688`, 6 seconds | 388 | 117 | 52 | 54 | 1 |
+| `85048321`, 6 seconds | 402 | 102 | 54 | 53 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -137,6 +144,22 @@ an explicit incomplete diagnostic. SpanTreeTest5Nodes reached the timeout while
 filtering a power set of size 4,294,967,296. No process aborted in this retry.
 All three comparisons remain incomplete. Linux memory checks sample virtual
 size and cannot guarantee recovery from a single large allocation.
+
+The `85048321` sweep retained 386 of the previous 388 matches and added 16.
+Of 402 matches, 242 had two zero exits. The comparison now checks the names
+and traces of initial and action property failures. Both engines found the
+BasicMultiTrace action violation after 12 generated and 12 distinct states,
+with nine queued at depth three. They also agreed on its evaluation-error
+variant, DoInitFunctorProperty, LetDef1Boxedb and gh1134/MCa.
+
+Java timed out 13 times and Earnest 31 times. No native process aborted.
+The two lost matches were native timeouts. Separate 45-second retries with
+the same 1 GiB native limit matched Github1445h at 32,776 generated and 16,392
+distinct states. Bug279/InitStateBug stopped at the memory limit. The table
+retains both timeouts. Among the 102 differences, five had a zero native exit
+against a nonzero Java exit (suite/test57 and the four symmetry cases), and
+13 had the opposite pattern. Github742 remains incomplete because of Java's
+formula size limit.
 
 ## Independent checks and reference limits
 
