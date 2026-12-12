@@ -391,6 +391,17 @@ impl<'program> Formulas<'program> {
         .conjunction(items))
     }
 
+    fn constant_guard(
+        evaluator: &mut Evaluator<'program, '_>,
+        condition: &'program Node,
+        environment: &Environment<'program>,
+    ) -> Result<bool, EvaluationFailure> {
+        evaluator
+            .boolean(condition, environment, States::empty())
+            .map_err(|error| failure_from_evaluation_error(&error))?
+            .map_err(|_| failure_from_evaluation_error(&evaluator.expected_boolean(condition)))
+    }
+
     fn compile(
         &mut self,
         evaluator: &mut Evaluator<'program, '_>,
@@ -409,6 +420,16 @@ impl<'program> Formulas<'program> {
                 environment.clone(),
                 positive,
             )));
+        }
+        if let NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } = &node.kind
+        {
+            let selected = Self::constant_guard(evaluator, condition, environment)?;
+            let branch = if selected { then } else { otherwise };
+            return self.compile(evaluator, branch, environment, polarity, depth + 1);
         }
         let mut child =
             |operand, polarity| self.compile(evaluator, operand, environment, polarity, depth + 1);

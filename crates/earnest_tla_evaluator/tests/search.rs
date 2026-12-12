@@ -447,3 +447,24 @@ Arg(value) == value
         }
     }
 }
+
+#[test]
+fn recursive_temporal_conditionals_expand_only_the_selected_branch() {
+    let module = r"---- MODULE Recursive ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = 1 - x
+RECURSIVE Reach(_, _)
+Reach(n, target) == IF n = 0 THEN <>(x = target) ELSE Reach(n - 1, target)
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+Possible == Reach(3, 1)
+Impossible == Reach(3, 2)
+====";
+    assert_eq!(
+        run(module, "SPECIFICATION Spec PROPERTY Possible", LIMITS).failure,
+        None
+    );
+    let violation = run(module, "SPECIFICATION Spec PROPERTY Impossible", LIMITS);
+    assert!(violation.loop_start.is_some());
+}

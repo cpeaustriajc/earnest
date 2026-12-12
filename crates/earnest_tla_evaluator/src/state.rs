@@ -1579,7 +1579,14 @@ fn contains_temporal_split<'program>(
         | NodeKind::Fairness { .. }
         | NodeKind::Eventually(_)
         | NodeKind::LeadsTo(..) => true,
-        NodeKind::And(left, right) | NodeKind::Or(left, right) | NodeKind::Implies(left, right) => {
+        NodeKind::If {
+            then: left,
+            otherwise: right,
+            ..
+        }
+        | NodeKind::And(left, right)
+        | NodeKind::Or(left, right)
+        | NodeKind::Implies(left, right) => {
             contains_temporal_split(program, left, environment, depth)
                 || contains_temporal_split(program, right, environment, depth)
         }
@@ -1628,32 +1635,7 @@ fn contains_temporal_split<'program>(
             parameter_contains_temporal(program, *identity, &[], environment, environment, depth)
         }
         NodeKind::Instance { steps, target } => {
-            let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, environment)
-            else {
-                return false;
-            };
-            match target {
-                InstanceTarget::Call { callee, arguments } => call_contains_temporal(
-                    program,
-                    NodeCall {
-                        callee,
-                        arguments,
-                        caller: environment,
-                        target: &step_environment,
-                    },
-                    depth,
-                ),
-                InstanceTarget::DefinedFunction(index) => definition_contains_temporal(
-                    program,
-                    NodeDefinition {
-                        index: *index,
-                        arguments: &[],
-                        caller: environment,
-                        substitutions: step_environment.substitutions,
-                    },
-                    depth + 1,
-                ),
-            }
+            instance_contains_temporal(program, steps, target, environment, depth)
         }
         NodeKind::Call { callee, arguments } => call_contains_temporal(
             program,
@@ -1666,6 +1648,40 @@ fn contains_temporal_split<'program>(
             depth,
         ),
         _ => false,
+    }
+}
+
+fn instance_contains_temporal<'program>(
+    program: &'program Program,
+    steps: &'program [crate::program::InstanceStep],
+    target: &'program InstanceTarget,
+    environment: &Environment<'program>,
+    depth: usize,
+) -> bool {
+    let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, environment) else {
+        return false;
+    };
+    match target {
+        InstanceTarget::Call { callee, arguments } => call_contains_temporal(
+            program,
+            NodeCall {
+                callee,
+                arguments,
+                caller: environment,
+                target: &step_environment,
+            },
+            depth,
+        ),
+        InstanceTarget::DefinedFunction(index) => definition_contains_temporal(
+            program,
+            NodeDefinition {
+                index: *index,
+                arguments: &[],
+                caller: environment,
+                substitutions: step_environment.substitutions,
+            },
+            depth + 1,
+        ),
     }
 }
 

@@ -10,6 +10,8 @@ import tempfile
 
 
 CASES = """
+DiffTrace DiffTraceAlias DiffTraceTypeChange DepthFirstErrorTrace
+Github1389 Github1389Violated Github1389ViolatedB
 DieHard DieHardTLA DieHardTLAPA PossibleTest PossibleCountsTest
 PossibleFailActionTest PossibleFailStateTest PossibleFailMixedTest PossibleFailNoTransTest
 PostConditionsTest PostConditionsFailTest
@@ -134,8 +136,8 @@ def compare(name, flags, commands, directory, options, status):
         expected = results["java"]
         actual = results["native"]
         differences = {
-            key: (value, actual[key]) for key, value in expected.items()
-            if value != actual[key]
+            key: (expected.get(key), actual.get(key)) for key in sorted(expected.keys() | actual.keys())
+            if expected.get(key) != actual.get(key)
         }
         if status is not None and expected["exit"] != status:
             differences["expected exit status"] = (status, expected["exit"])

@@ -148,7 +148,7 @@ python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
 
 The runner copies the top-level modules and configurations to a temporary directory.
 It fixes Java TLC’s fingerprint polynomial at index 71 for repeatable trace selection.
-It runs 52 selected cases with one worker and a 15-second timeout per process.
+It runs 59 selected cases with one worker and a 15-second timeout per process.
 Use `--case DieHard` or `--case Continue/continue` to repeat one case or `--timeout 60` to allow more time.
 Differences and timeouts produce a nonzero exit. Each difference lists Java first.
 
@@ -177,9 +177,18 @@ with an outgoing edge to the other state must eventually take that edge if it st
 ### Reproduce TLC compatibility cases
 
 ```sh
-python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --models tasks/tla/regressions \
-  --module Collision --module Partial --module Restrict --module Registers --module Secondary --module ExitRequest
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --regressions
 ```
+
+The 14 cases include invalid predicates on a model without successors and two
+single-trace simulations. Run `tlc -simulate num=1 -seed 1 -depth 3 tasks/tla/models/Count`
+to see the invariant fail at the constraint boundary. Depth 2 stops before the failure.
+The native command supports one trace. Seeds do not guarantee identical choices across engines.
+
+To investigate remaining differences, pass the upstream model directory with
+`--models` and add `--module Github1389Counting --module Github1389ViolatedC --module Github1389StateGuard --module Github1389Loops`.
+The first two models inspect counterexamples in postconditions. The last two trigger
+Java stack overflow diagnostics that the runner cannot yet classify as equivalent.
 
 Collision demonstrates a limitation shared with Java TLC. The strings `"A"` and `"Ł"`
 have the same fingerprint in this model. Both checkers report one distinct state and
