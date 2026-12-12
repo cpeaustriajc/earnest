@@ -70,6 +70,7 @@ pub(super) fn definition<'program>(
 }
 
 struct TemporalGraph<'search> {
+    memory: crate::memory::MemoryLimit,
     properties: &'search [String],
     source: &'search SpecificationSource,
     started: std::time::Instant,
@@ -90,6 +91,7 @@ impl Search<'_> {
     pub(super) fn check_temporal(&mut self, expanded: usize) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
         let graph = TemporalGraph {
+            memory: engine.runtime.memory.clone(),
             properties: &self.configuration.properties,
             source: &engine.source,
             started: self.started,
@@ -192,8 +194,13 @@ impl<'search> TemporalGraph<'search> {
             {
                 return Err(EvaluationFailure::TemporalTautology);
             }
-            let mut graph =
-                product::Graph::new(self.started, self.time_limit, self.parents, &remaining);
+            let mut graph = product::Graph::new(
+                self.started,
+                self.time_limit,
+                self.parents,
+                &remaining,
+                self.memory.clone(),
+            );
             let mut current = 0;
             while current < graph.len() && !graph.expired() {
                 let source = graph.state(current);

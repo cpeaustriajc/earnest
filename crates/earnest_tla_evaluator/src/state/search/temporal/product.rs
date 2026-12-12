@@ -5,6 +5,7 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Graph {
+    memory: crate::memory::MemoryLimit,
     deadline: Option<Instant>,
     indices: HashMap<(usize, Vec<usize>, Vec<usize>), usize>,
     vertices: Vec<Vertex>,
@@ -25,12 +26,17 @@ impl Graph {
         limit: Option<std::time::Duration>,
         parents: &[Option<usize>],
         remaining: &[usize],
+        memory: crate::memory::MemoryLimit,
     ) -> Self {
         let mut graph = Self {
+            memory,
             deadline: limit.and_then(|duration| started.checked_add(duration)),
             ..Self::default()
         };
         for (index, parent) in parents.iter().enumerate() {
+            if graph.expired() {
+                break;
+            }
             if parent.is_none() {
                 graph.insert(index, remaining.to_vec(), Vec::new(), None);
             }
@@ -39,8 +45,10 @@ impl Graph {
     }
 
     pub(super) fn expired(&self) -> bool {
-        self.deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+        self.memory.exhausted()
+            || self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     pub(super) fn len(&self) -> usize {

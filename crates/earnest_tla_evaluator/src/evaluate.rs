@@ -337,6 +337,7 @@ impl SearchStatistics {
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
+    pub(crate) memory: crate::memory::MemoryLimit,
     pub(crate) statistics: Option<SearchStatistics>,
     integer_registers: HashMap<i32, Value>,
     cached_arguments: ArgumentCache,
@@ -354,6 +355,7 @@ impl RuntimeState {
 
     pub(crate) fn new() -> Self {
         Self {
+            memory: crate::memory::MemoryLimit::default(),
             statistics: None,
             integer_registers: HashMap::new(),
             cached_arguments: HashMap::new(),
@@ -758,10 +760,19 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         Ok(Environment::with_substitutions(current_substitutions))
     }
 
-    pub(crate) fn candidate_generated(&mut self) {
+    pub(crate) fn candidate_generated(
+        &mut self,
+        output: &mut Vec<crate::State>,
+    ) -> Result<(), EvaluationError> {
+        if self.runtime.memory.exhausted() || !self.runtime.memory.reserve(output) {
+            return Err(EvaluationError::evaluation(
+                crate::memory::INCOMPLETE.to_owned(),
+            ));
+        }
         if let Some(statistics) = &mut self.runtime.statistics {
             statistics.pending = true;
         }
+        Ok(())
     }
 
     pub(crate) fn check_deadline(&mut self) -> Result<(), EvaluationError> {

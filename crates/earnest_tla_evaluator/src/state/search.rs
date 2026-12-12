@@ -230,6 +230,7 @@ pub fn check_with_successor_policy(
         .time_limit
         .and_then(|limit| started.checked_add(limit));
     evaluator.successor_policy = policy;
+    evaluator.runtime.memory = crate::memory::MemoryLimit::detect();
     if let Some(view) = &configuration.view
         && specification.operator_level(view) == Some(0)
     {
@@ -304,7 +305,7 @@ pub fn check_with_successor_policy(
         search.evaluator.runtime.statistics = Some(crate::evaluate::SearchStatistics::new(started));
     }
     search.report.warnings = search.evaluator.subscript_warnings()?;
-    search.explore_with_deadline()?;
+    search.explore_with_limits()?;
     search.report.exit_requested = search.evaluator.runtime.exit_requested;
     search.report.printed = search.evaluator.take_printed();
     search.report.distinct = search
@@ -386,18 +387,22 @@ fn extract_invariants(
 }
 
 impl Search<'_> {
-    fn explore_with_deadline(&mut self) -> Result<(), EvaluationFailure> {
+    fn explore_with_limits(&mut self) -> Result<(), EvaluationFailure> {
         let result = self.explore();
         self.evaluator.runtime.deadline = None;
-        if self.evaluator.runtime.timed_out {
-            self.report.failure = Some("Incomplete: time limit reached".to_owned());
-            self.report.evaluation_error = None;
-            self.report.violation = None;
-            self.report.trace.clear();
-            self.report.loop_start = None;
-            return Ok(());
-        }
-        result
+        let reason = if self.evaluator.runtime.timed_out {
+            "Incomplete: time limit reached"
+        } else if self.evaluator.runtime.memory.exhausted() {
+            crate::memory::INCOMPLETE
+        } else {
+            return result;
+        };
+        self.report.failure = Some(reason.to_owned());
+        self.report.evaluation_error = None;
+        self.report.violation = None;
+        self.report.trace.clear();
+        self.report.loop_start = None;
+        Ok(())
     }
 
     fn explore(&mut self) -> Result<(), EvaluationFailure> {
@@ -481,7 +486,7 @@ impl Search<'_> {
                 statistics.queue = self.report.remaining;
             }
             if let Err(error) = self.expand(current, level) {
-                if self.evaluator.runtime.timed_out {
+                if self.evaluator.runtime.timed_out || self.evaluator.runtime.memory.exhausted() {
                     return Ok(());
                 }
                 self.report.failure =
@@ -739,6 +744,14 @@ impl Search<'_> {
                 self.admitted(parent, &state)?
             };
             let index = self.states.len();
+            let memory = &self.evaluator.runtime.memory;
+            if memory.exhausted()
+                || (admitted
+                    && (!memory.reserve(&mut self.states) || !memory.reserve(&mut self.parents)))
+            {
+                self.report.failure = Some(crate::memory::INCOMPLETE.to_owned());
+                break;
+            }
             if admitted {
                 match self.admit_state(&state)? {
                     Admission::Known(existing) if !sampled => {

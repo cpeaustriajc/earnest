@@ -11,6 +11,7 @@ mod error;
 mod evaluate;
 mod json;
 mod lower;
+mod memory;
 mod program;
 mod randomization;
 mod sets;
