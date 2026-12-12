@@ -57,6 +57,7 @@ struct Dependencies {
 
 #[derive(Clone, Debug, Default)]
 struct ArgumentUse {
+    non_leibniz: bool,
     weighted: bool,
     maximum: u8,
     inputs: Vec<(usize, usize)>,
@@ -65,6 +66,7 @@ struct ArgumentUse {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Levels {
+    non_leibniz: BTreeSet<usize>,
     dependencies: Option<Box<Dependencies>>,
     signature: Option<Vec<ArgumentUse>>,
     pub(crate) level: u8,
@@ -73,6 +75,18 @@ pub(crate) struct Levels {
 }
 
 impl Levels {
+    pub(crate) fn is_leibniz(&self) -> bool {
+        !self
+            .signature
+            .as_ref()
+            .is_some_and(|signature| signature.iter().any(|usage| usage.non_leibniz))
+    }
+
+    fn mark_non_leibniz(&mut self, operand: &Self) {
+        self.non_leibniz.extend(&operand.parameters);
+        self.non_leibniz.extend(operand.constraints.keys());
+    }
+
     pub(crate) fn of_parameter(identity: usize, level: u8) -> Self {
         Self {
             level,
@@ -87,6 +101,7 @@ impl Levels {
     }
 
     pub(crate) fn add_constraints(&mut self, other: &Self) {
+        self.non_leibniz.extend(&other.non_leibniz);
         if let Some(source) = &other.dependencies {
             for (key, contribution) in &source.inputs {
                 self.dependencies()
@@ -170,6 +185,7 @@ impl Levels {
                     contribution.parameters.remove(identity);
                 }
             }
+            self.non_leibniz.remove(identity);
             self.parameters.remove(identity);
             self.constraints.remove(identity);
         }
@@ -178,6 +194,8 @@ impl Levels {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OperatorLevels {
+    non_leibniz: BTreeSet<usize>,
+    non_leibniz_arguments: BTreeSet<usize>,
     dependencies: Option<Box<(Vec<usize>, Dependencies)>>,
     pub(crate) level: u8,
     pub(crate) weights: Vec<bool>,
@@ -191,6 +209,12 @@ impl OperatorLevels {
         Self {
             level,
             dependencies: None,
+            non_leibniz: BTreeSet::new(),
+            non_leibniz_arguments: weights
+                .iter()
+                .enumerate()
+                .filter_map(|(index, weighted)| (!weighted).then_some(index))
+                .collect(),
             weights: weights.to_vec(),
             most: most.to_vec(),
             parameters: BTreeSet::new(),
@@ -227,6 +251,12 @@ impl OperatorLevels {
             level: body.level,
             weights,
             most,
+            non_leibniz_arguments: parameter_identities
+                .iter()
+                .enumerate()
+                .filter_map(|(index, id)| body.non_leibniz.contains(id).then_some(index))
+                .collect(),
+            non_leibniz: remaining.non_leibniz,
             parameters: remaining.parameters,
             constraints: remaining.constraints,
         }
@@ -240,6 +270,8 @@ impl OperatorLevels {
         let Some((formals, dependencies)) = self.dependencies.as_deref() else {
             return Ok(None);
         };
+        let mut non_leibniz = self.non_leibniz.clone();
+        let mut non_leibniz_arguments = self.non_leibniz_arguments.clone();
         let mut included = dependencies.unconditional.clone();
         let mut most = self.most.clone();
         let mut constraints = self.constraints.clone();
@@ -284,8 +316,14 @@ impl OperatorLevels {
                     let maximum = if let Some(index) =
                         formals.iter().position(|identity| identity == parameter)
                     {
+                        if usage.non_leibniz {
+                            non_leibniz_arguments.insert(index);
+                        }
                         &mut most[index]
                     } else {
+                        if usage.non_leibniz {
+                            non_leibniz.insert(*parameter);
+                        }
                         constraints.entry(*parameter).or_insert(limit)
                     };
                     *maximum = (*maximum).min(limit);
@@ -320,6 +358,8 @@ impl OperatorLevels {
             .map(|parameter| included.parameters.remove(parameter))
             .collect();
         Ok(Some(Self {
+            non_leibniz,
+            non_leibniz_arguments,
             level: included.level,
             weights,
             parameters: included.parameters,
@@ -337,6 +377,7 @@ impl OperatorLevels {
         let mut signature = Vec::new();
         for parameter in prefix {
             signature.push(ArgumentUse {
+                non_leibniz: self.non_leibniz.contains(parameter),
                 weighted: self.parameters.contains(parameter),
                 maximum: self
                     .constraints
@@ -346,18 +387,17 @@ impl OperatorLevels {
                 ..ArgumentUse::default()
             });
         }
-        signature.extend(
-            self.weights
-                .iter()
-                .zip(&self.most)
-                .map(|(&weighted, &maximum)| ArgumentUse {
-                    weighted,
-                    maximum,
-                    ..ArgumentUse::default()
-                }),
-        );
+        signature.extend(self.weights.iter().zip(&self.most).enumerate().map(
+            |(index, (&weighted, &maximum))| ArgumentUse {
+                non_leibniz: self.non_leibniz_arguments.contains(&index),
+                weighted,
+                maximum,
+                ..ArgumentUse::default()
+            },
+        ));
         let mut result = Levels {
             level: self.level,
+            non_leibniz: self.non_leibniz.clone(),
             parameters: self.parameters.clone(),
             constraints: self.constraints.clone(),
             ..Levels::default()
@@ -397,6 +437,9 @@ impl OperatorLevels {
         let mut body = self.as_argument();
         if let Some((formals, dependencies)) = self.dependencies.as_deref() {
             body.dependencies = Some(Box::new(dependencies.clone()));
+            for &index in &self.non_leibniz_arguments {
+                body.non_leibniz.insert(formals[index]);
+            }
             for ((identity, weighted), limit) in formals.iter().zip(&self.weights).zip(&self.most) {
                 if *weighted {
                     body.parameters.insert(*identity);
@@ -409,6 +452,7 @@ impl OperatorLevels {
         body.instantiate(identities, arguments, name, place)?;
         Ok(Self {
             level: body.level,
+            non_leibniz: body.non_leibniz,
             parameters: body.parameters,
             constraints: body.constraints,
             ..self.clone()
@@ -432,6 +476,7 @@ impl OperatorLevels {
         let substituted = substitution.apply(&self.as_argument());
         Ok(Self {
             level: substituted.level,
+            non_leibniz: substituted.non_leibniz,
             parameters: substituted.parameters,
             constraints: substituted.constraints,
             ..self.clone()
@@ -464,6 +509,13 @@ impl Substitution {
             level: body.level,
             ..Levels::default()
         };
+        for identity in &body.non_leibniz {
+            if let Some(replacement) = self.replaced.get(identity) {
+                result.mark_non_leibniz(replacement);
+            } else {
+                result.non_leibniz.insert(*identity);
+            }
+        }
         for identity in &body.parameters {
             if let Some(replacement) = self.replaced.get(identity) {
                 result.join(replacement);
@@ -533,11 +585,15 @@ pub(crate) fn apply(
     let mut result = Levels {
         signature: None,
         dependencies: None,
+        non_leibniz: operator.non_leibniz.clone(),
         level: operator.level,
         parameters: operator.parameters.clone(),
         constraints: operator.constraints.clone(),
     };
     for (index, operand) in application.operands.iter().enumerate() {
+        if operator.non_leibniz_arguments.contains(&index) {
+            result.mark_non_leibniz(operand);
+        }
         let weighted = operator.weights.get(index).copied().unwrap_or(true);
         if weighted {
             result.join(operand);

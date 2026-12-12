@@ -392,3 +392,32 @@ Ignored == Forward(Ignore)
             .contains("level error")
     );
 }
+
+#[test]
+fn operator_substitution_requires_leibniz_arguments() {
+    let inner = "---- MODULE Inner ----\nCONSTANT Op(_)\n====";
+    let source = r"---- MODULE Main ----
+VARIABLE x
+Shift(a) == a'
+Ignore(a) == x'
+Mixed(a) == <<a, x'>>
+Nested(a) == Shift(a)
+Apply(F(_),a) == F(a)
+Via(a) == Apply(Shift,a)
+I == INSTANCE Inner WITH Op <- Mixed
+====";
+    let load = |name: &str| (name == "Inner").then(|| inner.to_owned());
+    for legal in ["Mixed", "Ignore", "LAMBDA a: x'"] {
+        read(&source.replace("<- Mixed", &format!("<- {legal}")), &load).unwrap();
+    }
+    for illegal in [
+        "Shift",
+        "Nested",
+        "Via",
+        "LAMBDA a: ENABLED a",
+        "LAMBDA a: <<a,a'>>",
+    ] {
+        let error = read(&source.replace("<- Mixed", &format!("<- {illegal}")), &load).unwrap_err();
+        assert!(error.to_string().contains("non-Leibniz"), "{error}");
+    }
+}

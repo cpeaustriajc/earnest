@@ -642,6 +642,12 @@ impl Resolver<'_> {
         parameter: &Symbol,
         levels: &Levels,
     ) -> Resolved<()> {
+        if !parameter.parameters.is_empty() && !levels.is_leibniz() {
+            return Err(level_error(
+                &format!("A non-Leibniz operator substituted for '{name}'."),
+                instance.module.place,
+            ));
+        }
         let mut most = parameter.declared_level();
         if exports.constant_module {
             most = TEMPORAL_LEVEL;
