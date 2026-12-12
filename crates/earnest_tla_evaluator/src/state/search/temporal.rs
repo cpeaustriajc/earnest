@@ -394,13 +394,13 @@ impl<'program> Formulas<'program> {
         }
     }
 
-    fn include_guarded_errors(&mut self, root: usize) -> usize {
+    fn include_guarded_errors(&mut self, required: &mut [usize]) {
         if self.guarded.is_empty() {
-            return root;
+            return;
         }
         let mut errors = std::collections::HashMap::new();
         let empty = self.add(Formula::Any(Vec::new()));
-        for index in 0..=root {
+        for index in 0..empty {
             let mut alternatives = Vec::new();
             match &self.nodes[index] {
                 Formula::Atom(Test::Predicate(node), _, _)
@@ -446,10 +446,19 @@ impl<'program> Formulas<'program> {
                 _ => errors.insert(index, self.add(Formula::Any(alternatives))),
             };
         }
-        if let Some(&failure) = errors.get(&root) {
-            self.add(Formula::Any(vec![root, failure]))
-        } else {
-            root
+        let Some((property, premises)) = required.split_first_mut() else {
+            return;
+        };
+        let mut witnesses = vec![*property];
+        witnesses.extend(errors.get(property).copied());
+        for premise in premises {
+            if let Some(&failure) = errors.get(premise) {
+                witnesses.push(failure);
+                *premise = self.add(Formula::Any(vec![*premise, failure]));
+            }
+        }
+        if witnesses.len() > 1 {
+            *property = self.add(Formula::Any(witnesses));
         }
     }
 
@@ -461,7 +470,7 @@ impl<'program> Formulas<'program> {
         source: &SpecificationSource,
     ) -> Result<(Vec<usize>, Vec<Fairness>), EvaluationFailure> {
         let property = self.compile(evaluator, body, environment, Polarity::Negative, 0)?;
-        let mut required = vec![self.include_guarded_errors(property)];
+        let mut required = vec![property];
         if let SpecificationSource::Formula {
             specification_definition,
         } = *source
@@ -477,6 +486,7 @@ impl<'program> Formulas<'program> {
                 )?);
             }
         }
+        self.include_guarded_errors(&mut required);
         let mut fairness = Vec::new();
         let mut remaining = Vec::new();
         while let Some(index) = required.pop() {

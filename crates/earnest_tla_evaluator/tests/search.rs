@@ -2436,6 +2436,12 @@ fn temporal_case_without_other_needs_an_uncovered_behavior_to_fail() {
         );
     }
     assert_eq!(result("Base", "Covered").unwrap().failure, None);
+    assert_eq!(result("Complete", "Safe").unwrap().failure, None);
+    let uncovered = result("Premise", "Safe").unwrap_err();
+    assert!(
+        uncovered.to_string().contains("no conditions true"),
+        "{uncovered}"
+    );
     for property in ["Partial", "Late", "Masked"] {
         let problem = result("Base", property).unwrap_err();
         assert!(
