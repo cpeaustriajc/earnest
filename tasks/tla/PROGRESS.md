@@ -413,6 +413,28 @@ collision expectations and both symmetry groups (5/5 and 2/2) passed.
 The full repository check passed at `9e2940c5`, including dependency
 policy, verifier, model and documentation checks.
 
+## Sampling actions at `2d3f9deb`
+
+SimChoice has three starting states, two enabled actions and one disabled
+alternative. Before action selection, simulation generated 10 states and
+took a different path than Java at each of three seeds. Both now generate
+seven states and print the same path. SimBound has two constant quantifier
+domains with six assignments. It generated 14 states before `2d3f9deb` and
+now generates five, matching Java on counts and paths at 1, −5 and 417.
+
+The 87 selected upstream and 87 local comparisons matched. The 192 two-state
+safety models matched, the 12,288 three-state checks verified 8,880 traces,
+and all four collision and seven symmetry expectations held. The focused
+Rust run passed 168 tests including the external fixtures. The separate
+`--seeded` run on the preceding `cab31f9e` build matched four of five
+comparisons. RandomElementXandY exposed the reference trace exception
+reproduced by [DrawTrace](divergences/DrawTrace.tla). This failure is
+excluded from matches even though both processes exited 12.
+
+Five-run release medians in seconds were 0.7614/0.0021 for Count,
+0.7568/0.0024 for Fair and 1.5165/0.7970 for Ring (Java/native).
+The full repository check passed without policy changes.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
@@ -422,6 +444,6 @@ policy, verifier, model and documentation checks.
 - Extend coverage statistics and specification records, imported cache sites,
   configuration directives and standard modules. Multi-worker search, checkpoint
   recovery and matching the Java simulation choice sequence remain open.
-- Bound memory during generation. Simulation still collects initial and successor
-  batches before drawing a sample. Universal actions build a list of predicates,
+- Bound memory during generation. Simulation checks successors as they arrive but retains
+  eligible candidates for a draw and still batches initial states. Universal actions build a list of predicates,
   and some lazy sets materialize. A time limit cannot interrupt every allocation.
