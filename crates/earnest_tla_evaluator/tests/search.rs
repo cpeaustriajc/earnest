@@ -1206,3 +1206,20 @@ fn live_statistics_never_hide_an_unvisited_sibling() {
         );
     }
 }
+
+#[test]
+fn unselected_function_updates_still_evaluate_their_domains() {
+    let module = r"---- MODULE BadDomain ----
+EXTENDS Integers
+ASSUME [[i \in {0, 1} |-> 0] EXCEPT ![0] = [j \in (1 \div 0) |-> 0]][1] = 0
+====";
+    let specification = read(module, &|_| None).expect("valid module");
+    let configuration = parse_config("").expect("empty configuration");
+    let error = check(&specification, &configuration, LIMITS).expect_err("division by zero");
+    assert!(
+        error
+            .to_string()
+            .contains(r"The second argument of \div is 0"),
+        "{error}"
+    );
+}

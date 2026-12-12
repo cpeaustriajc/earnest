@@ -97,6 +97,7 @@ pub(crate) struct SubstitutionFrame<'program> {
 
 #[derive(Clone)]
 pub(crate) enum Binding<'program> {
+    Projected(Rc<projection::CapturedFunction<'program>>),
     Value(Value),
     Lazy(Rc<Lazy<'program>>),
     Operator(Rc<Closure<'program>>),
@@ -1081,6 +1082,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
                 self.parameter(*identity, &target_environment, node, states)
             }
+            Binding::Projected(function) => self.materialize_projected(function),
             Binding::BuiltIn(built_in) => built_in::apply(*built_in, &[], self),
             Binding::Function { bounds, body } => {
                 let own = Environment {
@@ -3040,22 +3042,21 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     Ok(found) => Rc::clone(found),
                     Err(error) => return Some(Err(error)),
                 };
+                let expression = match &found.binding {
+                    Binding::Lazy(lazy) => Some((lazy.node, &lazy.environment)),
+                    Binding::Operator(closure) => Some((closure.body, &closure.environment)),
+                    _ => None,
+                };
+                if let Some((body, scope)) = expression
+                    && matches!(
+                        body.kind,
+                        NodeKind::Function { .. } | NodeKind::Except { .. }
+                    )
+                {
+                    return self.apply_direct(body, values, argument, scope, node, states);
+                }
                 match &found.binding {
-                    Binding::Lazy(lazy)
-                        if matches!(
-                            lazy.node.kind,
-                            NodeKind::Function { .. } | NodeKind::Except { .. }
-                        ) =>
-                    {
-                        self.apply_direct(
-                            lazy.node,
-                            values,
-                            argument,
-                            &lazy.environment,
-                            node,
-                            states,
-                        )
-                    }
+                    Binding::Projected(function) => Some(self.apply_projected(function, argument)),
                     Binding::Function { bounds, body } => {
                         let own = Environment {
                             locals: Some(Rc::clone(&found)),

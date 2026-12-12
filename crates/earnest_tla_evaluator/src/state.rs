@@ -3548,6 +3548,7 @@ fn run_initial_binding<'program>(
             }
         }
         Binding::SubstitutedOperator(_)
+        | Binding::Projected(_)
         | Binding::Value(_)
         | Binding::Function { .. }
         | Binding::Lazy(_)
@@ -5054,6 +5055,7 @@ fn run_action_binding<'program>(
             }
         }
         Binding::SubstitutedOperator(_)
+        | Binding::Projected(_)
         | Binding::Value(_)
         | Binding::Function { .. }
         | Binding::Lazy(_)
