@@ -481,35 +481,46 @@ impl<'program> Formulas<'program> {
         else {
             unreachable!("expected a conditional")
         };
-        match evaluator.boolean(condition, environment, States::empty()) {
-            Ok(Ok(selected)) => {
-                let branch = if selected { then } else { otherwise };
-                self.compile(evaluator, branch, environment, polarity, depth + 1)
-            }
-            Ok(Err(_)) => Err(failure_from_evaluation_error(
-                &evaluator.expected_boolean(condition),
-            )),
-            Err(error) if error.kind == crate::error::ErrorKind::MissingState => {
-                if self.program.definitions.iter().enumerate().any(|(index, definition)| {
-                    matches!(&definition.body, DefinitionBody::Expression(body) if std::ptr::eq(body, node) && crate::program::references_definition(body, index))
-                }) {
-                    return Err(unsupported("Recursive temporal guard depends on a state variable"));
+        let recursive = self.program.definitions.iter().enumerate().any(|(index, definition)| {
+            matches!(&definition.body, DefinitionBody::Expression(body) if std::ptr::eq(body, node) && crate::program::references_definition(body, index))
+        });
+        if recursive || self.program.is_constant(condition) {
+            let observed = std::mem::take(&mut evaluator.observed_runtime);
+            let result = evaluator.boolean(condition, environment, States::empty());
+            let dynamic = evaluator.observed_runtime;
+            evaluator.observed_runtime |= observed;
+            if !dynamic {
+                match result {
+                    Ok(Ok(selected)) => {
+                        let branch = if selected { then } else { otherwise };
+                        return self.compile(evaluator, branch, environment, polarity, depth + 1);
+                    }
+                    Ok(Err(_)) => {
+                        return Err(failure_from_evaluation_error(
+                            &evaluator.expected_boolean(condition),
+                        ));
+                    }
+                    Err(error) if error.kind == crate::error::ErrorKind::MissingState => {}
+                    Err(error) => return Err(failure_from_evaluation_error(&error)),
                 }
-                let mut alternatives = Vec::new();
-                for (positive, branch) in [(true, then), (false, otherwise)] {
-                    let guard = self.add(Formula::Atom(
-                        Test::Predicate(condition),
-                        environment.clone(),
-                        positive,
-                    ));
-                    let consequence =
-                        self.compile(evaluator, branch, environment, polarity, depth + 1)?;
-                    alternatives.push(self.add(Formula::All(vec![guard, consequence])));
-                }
-                Ok(self.add(Formula::Any(alternatives)))
             }
-            Err(error) => Err(failure_from_evaluation_error(&error)),
         }
+        if recursive {
+            return Err(unsupported(
+                "Recursive temporal guard depends on a state variable",
+            ));
+        }
+        let mut alternatives = Vec::new();
+        for (positive, branch) in [(true, then), (false, otherwise)] {
+            let guard = self.add(Formula::Atom(
+                Test::Predicate(condition),
+                environment.clone(),
+                positive,
+            ));
+            let consequence = self.compile(evaluator, branch, environment, polarity, depth + 1)?;
+            alternatives.push(self.add(Formula::All(vec![guard, consequence])));
+        }
+        Ok(self.add(Formula::Any(alternatives)))
     }
 
     fn compile(
