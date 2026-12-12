@@ -12,6 +12,11 @@ use crate::{
 };
 
 type Resolved<T> = Result<T, Problem>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatementScope {
+    TopLevel,
+    Nested,
+}
 
 const BUILT_IN: &[(&str, usize)] = &[
     ("TRUE", 0),
@@ -249,6 +254,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
         facts: Levels::default(),
         constant_identities: HashSet::new(),
         old_values: Vec::new(),
+        labels_restricted: false,
     };
     resolver.in_progress.insert(root.name.text.clone());
     resolver.context = resolver.built_in_context();
@@ -292,6 +298,7 @@ struct Resolver<'load> {
     facts: Levels,
     constant_identities: HashSet<usize>,
     old_values: Vec<Levels>,
+    labels_restricted: bool,
 }
 
 impl Resolver<'_> {
@@ -330,7 +337,9 @@ impl Resolver<'_> {
         }
         self.nested.push(HashMap::new());
         let saved_facts = std::mem::take(&mut self.facts);
+        let restricted = std::mem::take(&mut self.labels_restricted);
         let resolved = self.units(&module.units);
+        self.labels_restricted = restricted;
         let facts = std::mem::replace(&mut self.facts, saved_facts);
         self.nested.pop();
         resolved?;
@@ -1136,6 +1145,10 @@ impl Resolver<'_> {
                 let levels = OperatorLevels::of_definition(&body_levels, &identities);
                 Ok(levels.as_argument())
             }),
+            ExpressionKind::Label(name, _, _) if self.labels_restricted => Err(Problem::at(
+                "Label not allowed within scope of declaration in nested ASSUME/PROVE.",
+                name.place,
+            )),
             ExpressionKind::Label(_, _, body) => self.expression(body),
             ExpressionKind::Old => Ok(self.old_values.last().cloned().unwrap_or_default()),
             ExpressionKind::StepName { selectors, .. } => self.subexpression_arguments(selectors),
@@ -1508,14 +1521,27 @@ impl Resolver<'_> {
     }
 
     fn statement(&mut self, statement: &Statement) -> Resolved<Levels> {
+        self.statement_in_scope(statement, StatementScope::TopLevel)
+    }
+
+    fn statement_in_scope(
+        &mut self,
+        statement: &Statement,
+        scope: StatementScope,
+    ) -> Resolved<Levels> {
         match statement {
             Statement::Formula(formula) => self.expression(formula),
             Statement::AssumeProve { assumptions, goal } => {
                 let mut levels = Levels::default();
+                let restricted = self.labels_restricted;
                 for assumed in assumptions {
                     levels.join(&self.assumed(assumed)?);
+                    if scope == StatementScope::Nested && matches!(assumed, Assumed::New { .. }) {
+                        self.labels_restricted = true;
+                    }
                 }
                 levels.join(&self.expression(goal)?);
+                self.labels_restricted = restricted;
                 Ok(levels)
             }
         }
@@ -1523,7 +1549,8 @@ impl Resolver<'_> {
 
     fn assumed(&mut self, assumed: &Assumed) -> Resolved<Levels> {
         match assumed {
-            Assumed::Statement(statement) => self.scoped(|resolver| resolver.statement(statement)),
+            Assumed::Statement(statement) => self
+                .scoped(|resolver| resolver.statement_in_scope(statement, StatementScope::Nested)),
             Assumed::New { declared, set } => {
                 if let Some(set) = set {
                     let set_levels = self.expression(set)?;

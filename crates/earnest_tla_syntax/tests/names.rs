@@ -278,3 +278,23 @@ fn selected_operands_have_their_own_levels_and_share_their_definition() {
         .count();
     assert_eq!(count, 5);
 }
+
+#[test]
+fn a_nested_declaration_restricts_labels_only_in_its_scope() {
+    accepted(
+        r"THEOREM T == ASSUME NEW x, ASSUME NEW a \in lab :: {0} PROVE TRUE PROVE top :: TRUE",
+        &[],
+    );
+    for clause in [
+        r"NEW v PROVE lab :: TRUE",
+        r"NEW u, NEW v \in lab :: {0} PROVE TRUE",
+    ] {
+        let text = format!("THEOREM T == ASSUME TRUE, ASSUME {clause} PROVE TRUE");
+        assert!(
+            refused(&text, &[])
+                .to_string()
+                .contains("Label not allowed"),
+            "{text}"
+        );
+    }
+}
