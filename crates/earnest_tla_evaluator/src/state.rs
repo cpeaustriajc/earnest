@@ -2875,6 +2875,7 @@ fn step_initial<'program>(
     items: ActionList<'program>,
     state: &mut InitialState<'_, '_>,
 ) -> Result<(), EvaluationError> {
+    evaluator.check_deadline()?;
     let Some(entry) = items else {
         let values = state
             .partial
@@ -3275,6 +3276,7 @@ fn run_initial_quantified<'program>(
         Junction::Conjunction => {
             let mut list = rest;
             for choice in Evaluator::reversed_choices(&slots) {
+                evaluator.check_deadline()?;
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 push_item(
                     &mut list,
@@ -3801,6 +3803,7 @@ fn step_action<'program>(
     items: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
+    evaluator.check_deadline()?;
     let Some(entry) = items else {
         if state.mode == ActionMode::Enabled {
             return Ok(ActionControl::FoundWitness);
@@ -4753,6 +4756,7 @@ fn run_action_quantified<'program>(
         Junction::Conjunction => {
             let mut list = rest;
             for choice in Evaluator::reversed_choices(&slots) {
+                evaluator.check_deadline()?;
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 push_item(
                     &mut list,

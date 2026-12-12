@@ -240,6 +240,8 @@ pub(crate) struct RuntimeState {
     named_registers: HashMap<String, Value>,
     pub(crate) exit_requested: bool,
     pub(crate) level: usize,
+    pub(crate) deadline: Option<std::time::Instant>,
+    pub(crate) timed_out: bool,
     random_state: u64,
 }
 
@@ -251,6 +253,8 @@ impl RuntimeState {
             named_registers: HashMap::new(),
             exit_requested: false,
             level: 0,
+            deadline: None,
+            timed_out: false,
             random_state: 0x9E37_79B9_7F4A_7C15,
         }
     }
@@ -550,12 +554,27 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         Ok(Environment::with_substitutions(current_substitutions))
     }
 
+    pub(crate) fn check_deadline(&mut self) -> Result<(), EvaluationError> {
+        if self
+            .runtime
+            .deadline
+            .is_some_and(|end| std::time::Instant::now() >= end)
+        {
+            self.runtime.timed_out = true;
+            return Err(EvaluationError::evaluation(
+                "Incomplete: time limit reached".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn evaluate(
         &mut self,
         node: &'program Node,
         environment: &Environment<'program>,
         states: States<'_>,
     ) -> Evaluated {
+        self.check_deadline()?;
         match &node.kind {
             NodeKind::Literal(value) => Ok(value.clone()),
             NodeKind::Number { value, .. } => Ok(Value::Integer(*value)),

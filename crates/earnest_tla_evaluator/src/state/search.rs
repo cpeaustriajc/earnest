@@ -242,7 +242,7 @@ pub fn check_with_progress(
     }
     search.validate_predicates()?;
     search.report.warnings = search.evaluator.subscript_warnings()?;
-    search.explore()?;
+    search.explore_with_deadline()?;
     search.report.exit_requested = search.evaluator.runtime.exit_requested;
     search.report.printed = search.evaluator.take_printed();
     search.report.distinct = search
@@ -332,6 +332,24 @@ impl Search<'_> {
         Ok(())
     }
 
+    fn explore_with_deadline(&mut self) -> Result<(), EvaluationFailure> {
+        self.evaluator.runtime.deadline = self
+            .limits
+            .time_limit
+            .and_then(|limit| self.started.checked_add(limit));
+        let result = self.explore();
+        self.evaluator.runtime.deadline = None;
+        if self.evaluator.runtime.timed_out {
+            self.report.failure = Some("Incomplete: time limit reached".to_owned());
+            self.report.evaluation_error = None;
+            self.report.violation = None;
+            self.report.trace.clear();
+            self.report.loop_start = None;
+            return Ok(());
+        }
+        result
+    }
+
     fn explore(&mut self) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
         let mut evaluator = Evaluator::new(
@@ -404,6 +422,9 @@ impl Search<'_> {
             }
             self.report.remaining = self.states.len() - current - 1;
             if let Err(error) = self.expand(current, level) {
+                if self.evaluator.runtime.timed_out {
+                    return Ok(());
+                }
                 self.report.failure =
                     Some(error.to_string().trim_start_matches("Error: ").to_owned());
                 self.report.evaluation_error = Some(error);

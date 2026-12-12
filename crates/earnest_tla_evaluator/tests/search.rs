@@ -742,3 +742,30 @@ Inv == /\ \E a, b, c \in 1..2147483647 : a + b + c = 3
     assert_eq!(report.distinct, 1);
     assert_eq!(report.failure, None);
 }
+
+#[test]
+fn deadlines_interrupt_initial_and_successor_generation() {
+    let source = r"---- MODULE Deadline ----
+EXTENDS Naturals
+VARIABLE x
+Many == x \in 1..2147483647
+One == x = 0
+Next == x' \in 1..2147483647
+====";
+    for configuration in ["INIT Many NEXT Next", "INIT One NEXT Next"] {
+        let report = run(
+            source,
+            configuration,
+            Limits {
+                time_limit: Some(Duration::from_millis(5)),
+                ..LIMITS
+            },
+        );
+        assert_eq!(
+            report.failure.as_deref(),
+            Some("Incomplete: time limit reached")
+        );
+        assert!(report.violation.is_none());
+        assert!(report.evaluation_error.is_none());
+    }
+}
