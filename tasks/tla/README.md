@@ -340,15 +340,30 @@ action discovery. Earnest leaves the unused binding unevaluated.
 
 Run the upstream seeded variants separately with
 `python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --models /path/to/test-model --seeded --timeout 45`.
-These use one worker and polynomial 71. The reference trace failure in
-RandomElementXandY is recorded as a failed comparison.
+These use one worker and polynomial 71. The original five cases run alongside
+eight breadth-first models at seeds 0, 1, −5 and 417. Reference trace
+failures in RandomElementXandY count as failed comparisons.
 
 For breadth-first search, `Seeded` compares traces at seeds 1, −5 and 417
 with polynomials 0 and 71. `MixedDraw` checks binary64 rounding at an interval
 boundary and a shared random stream for `RandomSubset` and `RandomElement`.
 Seeded subset sampling follows TLC's index sequence for intervals and listed
-sets of up to 2,147,483,647 elements. Composite subset sampling and simulation
-path selection still use different algorithms.
+sets of up to 2,147,483,647 elements. ProductDraws checks the same sequence
+for small record and function spaces and the long-integer stride for larger
+products. EmptyFunctionDraws checks the next draw after sampling the unique
+function on an empty domain, including when the requested sample size is zero.
+
+The native sampler decodes an index one field at a time. It can draw from
+a finite product even when the product size exceeds a machine word.
+With seed 1, evaluate `RandomSubset(3,[a: SUBSET (1..31), b:{0}])` or
+`RandomSubset(3,[a:[1..100 -> BOOLEAN]])` in the successor invariant of
+ProductDraws. Java reports overflow computing the field size. Each field
+has at least three possible values, so both samples exist. Earnest returns
+three distinct records. The Rust test
+`samples_do_not_materialize_large_record_and_function_spaces` checks size
+and membership independently for these kinds of fields. Other lazy set
+operations can still require enumeration. Simulation path selection and
+seeded sampling of arbitrary sets remain partially compatible.
 
 The upstream suite includes two models that inspect counterexamples in postconditions.
 `Github1389Counting` requires a finite trace of ten states. `Github1389ViolatedC`

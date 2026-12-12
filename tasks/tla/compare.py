@@ -262,6 +262,9 @@ def regression_cases(directory):
         yield name, [
             *flags, "-simulate", "num=2", "-depth", str(depth), "-seed", "1", name
         ], 0
+    for name in ("ProductDraws", "EmptyFunctionDraws"):
+        (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+        yield name, [*flags, "-seed", "1", name], 0
     (directory / "OffsetTrace.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
     (directory / "ProjectedSimulation.cfg").write_text(
         "INIT Init NEXT Next PROPERTY P VIEW V INVARIANT Inv\n"
@@ -320,6 +323,19 @@ def seeded_cases():
     ):
         mode = "simulation" if extra else "bfs"
         yield f"{module}/{mode}/{seed}", [*flags, "-seed", str(seed), *extra, module], 12
+
+    for module, status in (
+        ("Github648", 0),
+        ("RandomElement", 12),
+        ("RandomElementXandY", None),
+        ("RandomSubset", 12),
+        ("RandomSubsetEmpty", 0),
+        ("RandomSubsetNext", 12),
+        ("RandomSubsetNextTuples", 12),
+        ("RandomSubsetSetOfFcns", 0),
+    ):
+        for seed in (0, 1, -5, 417):
+            yield f"{module}/bfs/{seed}", [*flags, "-seed", str(seed), module], status
 
 
 def collision_expectation(name):

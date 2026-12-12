@@ -1,7 +1,9 @@
+mod product;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use earnest_tla_values::{FunctionValue, LazySet, SetValue, Value};
+use earnest_tla_values::{LazySet, SetValue, Value};
 
 use crate::built_in::Surroundings;
 use crate::error::EvaluationError;
@@ -45,11 +47,13 @@ impl ElementRandom {
     pub(crate) fn worker(seed: u64, aril: u64) -> Self {
         let mut source = Self::new(seed);
         source.skip_fractions(aril);
-        let high = source.next(32) << 32;
-        let low = u32::try_from(source.next(32))
-            .expect("32 bits")
-            .cast_signed();
-        Self::new(high.wrapping_add_signed(i64::from(low)))
+        Self::new(source.next_long())
+    }
+
+    fn next_long(&mut self) -> u64 {
+        let high = self.next(32) << 32;
+        let low = u32::try_from(self.next(32)).expect("32 bits").cast_signed();
+        high.wrapping_add_signed(i64::from(low))
     }
 
     fn next(&mut self, bits: u32) -> u64 {
@@ -149,23 +153,16 @@ pub(crate) fn random_element(set: &Value, surroundings: &mut dyn Surroundings) -
                 )));
             }
             LazySet::Functions { domain, range } => {
-                let keys = sampling_domain(domain)?;
+                if domain.is_empty_set()? {
+                    return Ok(Value::Tuple(Vec::new().into()));
+                }
+                let keys = product::Factor::new(domain)?;
                 let mut values = Vec::new();
-                for _ in 0..keys.len() {
+                for _ in 0..keys.key_count()? {
                     surroundings.reserve_draw(&mut values)?;
                     values.push(random_element(range, surroundings)?);
                 }
-                let function = if let Value::Interval(interval) = domain {
-                    FunctionValue::over_interval(*interval, values)
-                } else {
-                    let mut arguments = Vec::new();
-                    for key in keys.iter() {
-                        surroundings.reserve_draw(&mut arguments)?;
-                        arguments.push(key);
-                    }
-                    FunctionValue::over_listed(arguments, values)
-                };
-                return Ok(Value::Function(Rc::new(function)));
+                return keys.function(values, surroundings);
             }
             _ => {}
         }
@@ -240,44 +237,19 @@ pub(crate) fn random_subset(
             return Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?));
         }
     }
-    if requested == 0 {
+    if requested == 0 && surroundings.element_random().is_none() {
         return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
     }
-    if let Value::Lazy(lazy) = set_value {
-        match lazy.as_ref() {
-            LazySet::Product(factors) => {
-                if set_value.is_empty_set()? {
-                    return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
-                }
-                let domains = factors
-                    .iter()
-                    .map(sampling_domain)
-                    .collect::<Result<Vec<_>, _>>()?;
-                return sample_product(requested, &domains, surroundings, |values| {
-                    Value::Tuple(values.into())
-                });
-            }
-            LazySet::Functions { domain, range } if !domain.is_empty_set()? => {
-                if range.is_empty_set()? {
-                    return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
-                }
-                let keys = sampling_domain(domain)?;
-                let targets = sampling_domain(range)?;
-                let count = keys.len();
-                if targets.len() > 1 && u32::try_from(count).unwrap_or(u32::MAX) >= usize::BITS {
-                    return Err(product_too_large());
-                }
-                return sample_product(requested, &vec![targets; count], surroundings, |values| {
-                    let function = if let Value::Interval(interval) = domain {
-                        FunctionValue::over_interval(*interval, values)
-                    } else {
-                        FunctionValue::over_listed(keys.iter().collect(), values)
-                    };
-                    Value::Function(Rc::new(function))
-                });
-            }
-            _ => {}
-        }
+    if let Value::Lazy(lazy) = set_value
+        && matches!(
+            lazy.as_ref(),
+            LazySet::Product(_) | LazySet::Records { .. } | LazySet::Functions { .. }
+        )
+    {
+        return product::sample(requested, set_value, surroundings);
+    }
+    if requested == 0 {
+        return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
     }
     if indexed(set_value) {
         let domain = Domain::new(set_value)?;
@@ -301,28 +273,55 @@ pub(crate) fn random_subset(
     Ok(Value::Set(Rc::new(SetValue::new(pool)).normalized()?))
 }
 
-fn product_too_large() -> EvaluationError {
-    EvaluationError::unsupported("RandomSubset product exceeds platform index capacity".to_owned())
+enum ProductIndices {
+    Small(SubsetIndices),
+    Large(i128),
+    Unseeded(HashMap<usize, usize>),
 }
 
-fn sample_product(
-    requested: usize,
-    domains: &[Domain],
-    surroundings: &mut dyn Surroundings,
-    construct: impl Fn(Vec<Value>) -> Value,
-) -> Evaluated {
-    let size = domains.iter().try_fold(1_usize, |size, domain| {
-        size.checked_mul(domain.len()).ok_or_else(product_too_large)
-    })?;
-    sample_indices(requested, size, surroundings, |mut index| {
-        let mut values = Vec::with_capacity(domains.len());
-        for domain in domains.iter().rev() {
-            values.push(domain.at(index % domain.len()));
-            index /= domain.len();
+impl ProductIndices {
+    fn new(size: usize, surroundings: &mut dyn Surroundings) -> Self {
+        match surroundings.element_random() {
+            Some(generator) if i32::try_from(size).is_ok() => {
+                let indices =
+                    SubsetIndices::new(generator, u64::try_from(size).expect("32-bit size"));
+                ProductIndices::Small(indices)
+            }
+            Some(generator) => ProductIndices::Large(i128::from(
+                generator.next_long().cast_signed().wrapping_abs(),
+            )),
+            None => ProductIndices::Unseeded(HashMap::new()),
         }
-        values.reverse();
-        construct(values)
-    })
+    }
+
+    fn draw(&mut self, position: usize, size: usize, surroundings: &mut dyn Surroundings) -> i128 {
+        match self {
+            Self::Small(indices) => i128::try_from(indices.draw()).expect("index fits i128"),
+            Self::Large(offset) => {
+                *offset
+                    + ((1_i128 << 63) - 25) * i128::try_from(position).expect("position fits i128")
+            }
+            Self::Unseeded(swaps) => {
+                i128::try_from(draw_index(swaps, position, size, surroundings))
+                    .expect("index fits i128")
+            }
+        }
+    }
+}
+
+fn draw_index(
+    swaps: &mut HashMap<usize, usize>,
+    index: usize,
+    size: usize,
+    surroundings: &mut dyn Surroundings,
+) -> usize {
+    let position = index + surroundings.random_index(size - index);
+    let replacement = swaps.remove(&index).unwrap_or(index);
+    if position == index {
+        replacement
+    } else {
+        swaps.insert(position, replacement).unwrap_or(position)
+    }
 }
 
 fn sample_indices(
@@ -334,13 +333,8 @@ fn sample_indices(
     let mut swaps = HashMap::new();
     let mut selected = Vec::new();
     for index in 0..requested.min(size) {
-        let position = index + surroundings.random_index(size - index);
-        let replacement = swaps.remove(&index).unwrap_or(index);
-        let chosen = if position == index {
-            replacement
-        } else {
-            swaps.insert(position, replacement).unwrap_or(position)
-        };
+        surroundings.reserve_draw(&mut selected)?;
+        let chosen = draw_index(&mut swaps, index, size, surroundings);
         selected.push(element(chosen));
     }
     Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?))

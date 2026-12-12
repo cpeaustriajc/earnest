@@ -3413,3 +3413,62 @@ fn simulation_projections_survive_path_compaction_and_trace_restarts() {
         assert_eq!(report.distinct, 2);
     }
 }
+
+#[test]
+fn samples_do_not_materialize_large_record_and_function_spaces() {
+    let source = r"---- MODULE Draw ----
+EXTENDS TLC, Randomization, Naturals, FiniteSets
+VARIABLE x
+Init == x=0
+Next == UNCHANGED x
+Records == [first:1..1000000, second:1..1000000, third:1..1000000, fourth:1..1000000]
+Giant == (1..4) \X (1..1000000000)
+Functions == [1..100 -> BOOLEAN]
+Nested == [f:Functions, g:[1..4 -> Giant]]
+Keys == [[a:1..3] -> BOOLEAN]
+Wide == [a: SUBSET (1..31), b:{0}]
+Check(S,Pool) == Cardinality(S)=7 /\ S \subseteq Pool
+Inv == /\ Check(RandomSubset(7,Records),Records)
+       /\ Check(RandomSubset(7,Functions),Functions)
+       /\ Check(RandomSubset(7,Giant),Giant)
+       /\ Check(RandomSubset(7,Nested),Nested)
+       /\ Check(RandomSubset(7,Keys),Keys)
+       /\ Check(RandomSubset(7,Wide),Wide)
+       /\ RandomSubset(1,[{} -> Nat])={<<>>}
+       /\ RandomElement([({} \X Nat) -> {1}]) = <<>>
+       /\ RandomElement([[Nat -> {}] -> {1}]) = <<>>
+       /\ RandomSubset(0,[field: SUBSET (1..64)])={}
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            time_limit: Some(Duration::from_secs(2)),
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn large_function_draws_observe_deadlines_during_digit_generation() {
+    let source = r"---- MODULE Slow ----
+EXTENDS Randomization, Naturals, FiniteSets
+VARIABLE x
+Init == x=0
+Next == UNCHANGED x
+Inv == Cardinality(RandomSubset(1,[1..2147483647 -> {0}]))=1
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            time_limit: Some(Duration::from_millis(10)),
+            ..LIMITS
+        },
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Incomplete: time limit reached")
+    );
+}
