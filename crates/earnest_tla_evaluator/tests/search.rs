@@ -861,3 +861,80 @@ Stable == <>[](x \in {1, 2})
         assert!(cycle.iter().any(|state| state == "x = 2"), "{cycle:?}");
     }
 }
+
+#[test]
+fn unbounded_search_reports_an_already_reachable_fair_cycle() {
+    let source = r"---- MODULE Walk ----
+EXTENDS Naturals
+VARIABLE x
+Up == x' = x + 1
+Next == Up \/ (x > 0 /\ x' = x - 1)
+Spec == x = 0 /\ [][Next]_x /\ WF_x(Up)
+Reach == <>(x = 3)
+====";
+    let report = run(
+        source,
+        "SPECIFICATION Spec PROPERTY Reach",
+        Limits {
+            max_states: 3000,
+            ..LIMITS
+        },
+    );
+    let start = report
+        .loop_start
+        .expect("cycle before exhausting the state budget");
+    let cycle = &report.trace[start..];
+    assert!(cycle.iter().all(|state| state != "x = 3"));
+    assert!(cycle.windows(2).any(|pair| pair[0] != pair[1]));
+    assert!(report.remaining > 0);
+    assert!(report.distinct < 3000);
+}
+
+#[test]
+fn temporal_probes_do_not_prove_an_incomplete_search_or_capture_transient_registers() {
+    let source = r"---- MODULE Frontier ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Up == x' = x + 1
+Next == IF x = 1100 THEN UNCHANGED x ELSE Up
+Init == x = 0 /\ TLCSet(1, FALSE)
+Spec == Init /\ [][Next]_x /\ WF_x(Up)
+Record == IF x = 1100 THEN TLCSet(1, TRUE) ELSE TRUE
+Reach == <>(x = 1100)
+Final == <>TLCGet(1)
+====";
+    let configuration = "SPECIFICATION Spec INVARIANT Record PROPERTY Reach";
+    let report = run(
+        source,
+        configuration,
+        Limits {
+            max_states: 1050,
+            ..LIMITS
+        },
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Incomplete: state limit reached")
+    );
+    assert!(report.loop_start.is_none());
+    let complete = run(
+        source,
+        configuration,
+        Limits {
+            max_states: 1200,
+            ..LIMITS
+        },
+    );
+    assert_eq!(complete.failure, None);
+    assert_eq!(complete.distinct, 1101);
+    let registers = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Record PROPERTY Final",
+        Limits {
+            max_states: 1200,
+            ..LIMITS
+        },
+    );
+    assert_eq!(registers.failure, None);
+    assert_eq!(registers.distinct, 1101);
+}

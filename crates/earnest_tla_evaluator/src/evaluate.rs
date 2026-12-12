@@ -304,6 +304,7 @@ pub(crate) struct Evaluator<'program, 'cache> {
     printed: &'cache mut Vec<String>,
     definition_values: &'cache mut HashMap<usize, Value>,
     runtime: &'cache mut RuntimeState,
+    pub(crate) observed_runtime: bool,
     materialize_guard: MaterializeGuard,
     active_constants: Vec<usize>,
     state_arguments: ArgumentCache,
@@ -311,6 +312,10 @@ pub(crate) struct Evaluator<'program, 'cache> {
 }
 
 impl Surroundings for Evaluator<'_, '_> {
+    fn observe_runtime(&mut self) {
+        self.observed_runtime = true;
+    }
+
     fn print(&mut self, line: String) {
         self.printed.push(line);
     }
@@ -420,6 +425,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             printed,
             definition_values,
             runtime,
+            observed_runtime: false,
             materialize_guard: MaterializeGuard::Idle,
             active_constants: Vec::new(),
             state_arguments: HashMap::new(),
@@ -1284,6 +1290,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 self.cached_argument(node, None, environment, states)
             }
             (BuiltIn::TlcCache, [Argument::Value(node), key]) => {
+                self.observe_runtime();
                 self.cached_argument(node, Some(key), environment, states)
             }
             (_, [Argument::Value(left), Argument::Value(right)]) => {

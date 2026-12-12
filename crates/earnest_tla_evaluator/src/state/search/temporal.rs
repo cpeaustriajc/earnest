@@ -12,18 +12,91 @@ use crate::state::{
     extract_specification_parts, failure_from_evaluation_error, resolve_configuration_definition,
 };
 
+struct TemporalGraph<'search> {
+    properties: &'search [String],
+    source: &'search SpecificationSource,
+    started: std::time::Instant,
+    time_limit: Option<std::time::Duration>,
+    parents: &'search [Option<usize>],
+    levels: &'search [usize],
+    edges: &'search [Vec<usize>],
+    states: &'search [State],
+}
+
+struct Witness<'search> {
+    name: &'search str,
+    path: Vec<usize>,
+    start: Option<usize>,
+}
+
 impl Search<'_> {
-    pub(super) fn check_temporal(&mut self) -> Result<(), EvaluationFailure> {
+    pub(super) fn check_temporal(&mut self, expanded: usize) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
-        let program = &engine.program;
+        let graph = TemporalGraph {
+            properties: &self.configuration.properties,
+            source: &engine.source,
+            started: self.started,
+            time_limit: self.limits.time_limit,
+            parents: &self.parents[..expanded],
+            levels: &self.levels,
+            edges: &self.edges,
+            states: &self.states,
+        };
+        if expanded < self.states.len() {
+            let mut runtime = crate::evaluate::RuntimeState::new();
+            runtime.deadline = engine.runtime.deadline;
+            let mut table = engine.table.clone();
+            let mut definitions = engine.definition_values.clone();
+            let mut printed = Vec::new();
+            let mut probe = Evaluator::new(
+                &engine.program,
+                &mut table,
+                &mut printed,
+                &mut definitions,
+                &mut runtime,
+            );
+            let result = graph.find(&mut probe);
+            if probe.observed_runtime
+                || table.len() != engine.table.len()
+                || !matches!(result, Ok(Some(_)))
+            {
+                self.expired();
+                return Ok(());
+            }
+        }
         let mut evaluator = Evaluator::new(
-            program,
+            &engine.program,
             &mut engine.table,
             &mut engine.printed,
             &mut engine.definition_values,
             &mut engine.runtime,
         );
-        for name in &self.configuration.properties {
+        if let Some(Witness { name, path, start }) = graph.find(&mut evaluator)? {
+            self.report.violation = Some(super::Violation::Temporal(name.to_owned()));
+            self.report.failure = Some(format!("Property {name} is violated."));
+            self.report.loop_start = start;
+            let trace = path
+                .iter()
+                .map(|&index| &self.states[index])
+                .collect::<Vec<_>>();
+            if !self.configuration.postconditions.is_empty() {
+                super::statistics::counterexample(engine, &trace, start, self.configuration)?;
+            }
+            self.report.trace = super::render(engine, self.configuration, &trace, start)?;
+        } else {
+            self.expired();
+        }
+        Ok(())
+    }
+}
+
+impl<'search> TemporalGraph<'search> {
+    fn find(
+        &self,
+        evaluator: &mut Evaluator<'_, '_>,
+    ) -> Result<Option<Witness<'search>>, EvaluationFailure> {
+        let program = evaluator.program();
+        for name in self.properties {
             let index = resolve_configuration_definition(program, name)
                 .ok_or_else(|| unsupported(format!("Undefined property {name}")))?;
             let definition = &program.definitions[index];
@@ -38,22 +111,21 @@ impl Search<'_> {
                 nodes: Vec::new(),
                 fairness: Vec::new(),
             };
-            let (remaining, fairness) =
-                formulas.requirements(&mut evaluator, body, &engine.source)?;
-            if self.configuration.properties.len() == 1
+            let (remaining, fairness) = formulas.requirements(evaluator, body, self.source)?;
+            if self.properties.len() == 1
                 && remaining.iter().any(|&index| formulas.impossible(index))
             {
                 return Err(EvaluationFailure::TemporalTautology);
             }
-            let mut graph = product::Graph::new(
-                self.started,
-                self.limits.time_limit,
-                &self.parents,
-                &remaining,
-            );
+            let mut graph =
+                product::Graph::new(self.started, self.time_limit, self.parents, &remaining);
             let mut current = 0;
             while current < graph.len() && !graph.expired() {
                 let source = graph.state(current);
+                if source >= self.parents.len() {
+                    current += 1;
+                    continue;
+                }
                 evaluator.set_level(self.levels[source]);
                 for target in self.edges[source]
                     .iter()
@@ -63,20 +135,19 @@ impl Search<'_> {
                     let alternatives = formulas.advance(
                         &graph,
                         graph.required(current),
-                        &mut evaluator,
+                        evaluator,
                         &self.states[source],
                         &self.states[target],
                     )?;
                     if graph.expired() {
-                        self.report.failure = Some("Incomplete: time limit reached".to_owned());
-                        return Ok(());
+                        return Ok(None);
                     }
                     if alternatives.is_empty() {
                         continue;
                     }
                     let events = formulas.events(
                         &fairness,
-                        &mut evaluator,
+                        evaluator,
                         States::full_transition(
                             self.states[source].values(),
                             self.states[target].values(),
@@ -90,25 +161,13 @@ impl Search<'_> {
             }
             let counterexample = graph.counterexample(&formulas.nodes, &fairness);
             if graph.expired() {
-                self.report.failure = Some("Incomplete: time limit reached".to_owned());
-                return Ok(());
+                return Ok(None);
             }
             if let Some((path, start)) = counterexample {
-                self.report.violation = Some(super::Violation::Temporal(name.clone()));
-                self.report.failure = Some(format!("Property {name} is violated."));
-                self.report.loop_start = start;
-                let trace = path
-                    .iter()
-                    .map(|&index| &self.states[index])
-                    .collect::<Vec<_>>();
-                if !self.configuration.postconditions.is_empty() {
-                    super::statistics::counterexample(engine, &trace, start, self.configuration)?;
-                }
-                self.report.trace = super::render(engine, self.configuration, &trace, start)?;
-                return Ok(());
+                return Ok(Some(Witness { name, path, start }));
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 

@@ -348,6 +348,7 @@ impl BuiltIn {
 
 /// What a built-in operator needs from the evaluation around it.
 pub(crate) trait Surroundings {
+    fn observe_runtime(&mut self);
     fn print(&mut self, line: String);
     fn intern(&mut self, content: &str) -> Value;
     fn model_value(&mut self, name: &str) -> Value;
@@ -370,6 +371,21 @@ pub(crate) fn apply(
     arguments: &[Value],
     surroundings: &mut dyn Surroundings,
 ) -> Result<Value, EvaluationError> {
+    if matches!(
+        built_in,
+        BuiltIn::TlcGet
+            | BuiltIn::TlcGetOrDefault
+            | BuiltIn::TlcSet
+            | BuiltIn::CounterExample
+            | BuiltIn::RandomElement
+            | BuiltIn::RandomSubset
+            | BuiltIn::RandomSetOfSubsets
+            | BuiltIn::JavaTime
+            | BuiltIn::Print
+            | BuiltIn::PrintT
+    ) {
+        surroundings.observe_runtime();
+    }
     let result = if built_in.takes_integers() {
         apply_to_integers(built_in, arguments)
     } else {

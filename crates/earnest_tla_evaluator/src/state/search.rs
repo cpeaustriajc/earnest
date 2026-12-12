@@ -461,9 +461,17 @@ impl Search<'_> {
                 self.report.remaining = self.states.len() - current;
                 return Ok(());
             }
+            if self.report.failure.is_none()
+                && !self.configuration.properties.is_empty()
+                && current < self.states.len()
+                && current >= 1024
+                && current.is_power_of_two()
+            {
+                self.check_temporal(current)?;
+            }
         }
         if self.report.failure.is_none() && !self.configuration.properties.is_empty() {
-            self.check_temporal()?;
+            self.check_temporal(self.states.len())?;
         }
         Ok(())
     }

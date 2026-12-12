@@ -64,7 +64,7 @@ impl fmt::Display for Text {
 ///
 /// To order strings as TLC does, intern them in the order TLC first meets them: the names and
 /// string literals of the modules as SANY reads them, then the values TLC makes while it runs.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct InternTable {
     texts: HashMap<Rc<str>, Text>,
 }
