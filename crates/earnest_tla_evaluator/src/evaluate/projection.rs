@@ -226,7 +226,10 @@ impl<'program> Evaluator<'program, '_> {
             replacements.push((keys, replacement));
         }
         if path.is_empty() {
-            return Ok(base.domain());
+            return match base.domain() {
+                Value::Set(listed) => Ok(Value::Set(listed.normalized()?)),
+                other => Ok(other),
+            };
         }
         match self.lookup_path(base, &replacements, path, states)? {
             Some(Binding::Value(value)) => Ok(value),
