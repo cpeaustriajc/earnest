@@ -160,6 +160,9 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    yield "CountThreeTraces", [
+        *flags, "-simulate", "num=3", "-seed", "1", "-depth", "2", "Count"
+    ], 0
 
 
 def collision_expectation(name):
