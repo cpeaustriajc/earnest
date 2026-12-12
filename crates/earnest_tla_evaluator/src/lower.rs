@@ -2709,6 +2709,19 @@ impl Lowerer<'_> {
         if let Some((depth, _)) = scope.local_operator(text) {
             return Ok(OperatorReference::Callee(Callee::Local(depth)));
         }
+        let unary: Option<fn(Box<Node>) -> NodeKind> = match text {
+            "ENABLED" => Some(NodeKind::Enabled),
+            "UNCHANGED" => Some(NodeKind::Unchanged),
+            "[]" => Some(NodeKind::Always),
+            "<>" => Some(NodeKind::Eventually),
+            "'" => Some(NodeKind::Prime),
+            _ => None,
+        };
+        if let Some(operator) = unary {
+            let operand = Self::node(scope, NodeKind::Local(0), place);
+            let body = Self::node(scope, operator(Box::new(operand)), place);
+            return Ok(OperatorReference::Lambda(Box::new(body)));
+        }
         match scope.context.get(text) {
             Some(Symbol::Definition {
                 index,

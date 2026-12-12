@@ -229,14 +229,22 @@ impl Parser {
                 | Kind::Text(_)
                 | Kind::Operator("(" | "{" | "[" | "<<")
         );
-        if let Some(symbol) = self.operator_symbol_at(0)
-            && !operand_follows
-        {
+        let operator = match self.kind() {
+            Kind::Word(word)
+                if operators::prefix_word(word).is_some()
+                    && matches!(self.kind_at(1), Kind::Operator("," | ")")) =>
+            {
+                Some(word.clone())
+            }
+            _ if !operand_follows => self.operator_symbol_at(0).map(str::to_owned),
+            _ => None,
+        };
+        if let Some(symbol) = operator {
             let place = self.bump().place;
             return Ok(Expression {
                 kind: ExpressionKind::Name(vec![Segment {
                     name: Name {
-                        text: symbol.to_owned(),
+                        text: symbol,
                         place,
                     },
                     arguments: Vec::new(),
