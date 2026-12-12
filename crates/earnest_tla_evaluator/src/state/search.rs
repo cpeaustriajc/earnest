@@ -664,7 +664,9 @@ impl Search<'_> {
             && self.permutations.is_empty()
             && self.reduced.is_none()
         {
-            return self.seen.admit(state, &self.states, limit);
+            return self
+                .seen
+                .admit(state, &self.states, limit, &mut self.evaluator.runtime);
         }
         let representative = symmetry::representative(state, &self.permutations)?;
         let projection = if let Some(view) = &self.configuration.view {
@@ -676,13 +678,25 @@ impl Search<'_> {
             representative
         };
         let admission = if let Some(reduced) = &mut self.reduced {
-            let concrete = self.seen.admit(state, &self.states, limit)?;
+            let concrete =
+                self.seen
+                    .admit(state, &self.states, limit, &mut self.evaluator.runtime)?;
             if matches!(concrete, Admission::New) {
-                reduced.admit(&projection, &self.projections, usize::MAX)?;
+                reduced.admit(
+                    &projection,
+                    &self.projections,
+                    usize::MAX,
+                    &mut self.evaluator.runtime,
+                )?;
             }
             concrete
         } else {
-            self.seen.admit(&projection, &self.projections, limit)?
+            self.seen.admit(
+                &projection,
+                &self.projections,
+                limit,
+                &mut self.evaluator.runtime,
+            )?
         };
         if matches!(admission, Admission::New) {
             self.projections.push(projection);

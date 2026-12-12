@@ -751,6 +751,8 @@ EXTENDS Naturals
 VARIABLE x
 Many == x \in 1..2147483647
 Subsets == x \in SUBSET (1..30)
+Power == x = <<SUBSET (1..30)>>
+Interval == x = 1..2147483647
 One == x = 0
 Next == x' \in 1..2147483647
 ====";
@@ -758,6 +760,8 @@ Next == x' \in 1..2147483647
         "INIT Many NEXT Next",
         "INIT One NEXT Next",
         "INIT Subsets NEXT Next",
+        "INIT Power NEXT Next",
+        "INIT Interval NEXT Next",
     ] {
         let report = run(
             source,

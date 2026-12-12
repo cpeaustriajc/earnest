@@ -66,7 +66,21 @@ impl Fingerprint {
     /// Gives TLC's error when `value` contains an infinite set, `Seq(S)`, or a set whose elements
     /// cannot be listed or compared.
     pub fn extend(self, value: &Value) -> Result<Self, ValueError> {
-        let extended = extend_value(self.value, value)?;
+        self.extend_while(value, || true)
+    }
+
+    /// Extends the fingerprint while the caller allows traversal to continue.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on cancellation or when the value cannot be fingerprinted.
+    /// No partial fingerprint is returned.
+    pub fn extend_while(
+        self,
+        value: &Value,
+        mut proceed: impl FnMut() -> bool,
+    ) -> Result<Self, ValueError> {
+        let extended = extend_value(self.value, value, &mut proceed)?;
         Ok(Self { value: extended })
     }
 
@@ -117,30 +131,52 @@ fn extend_string(mut state: u64, content: &str) -> u64 {
     state
 }
 
-fn extend_set_elements(mut state: u64, elements: &[Value]) -> Result<u64, ValueError> {
+fn extend_set_elements(
+    mut state: u64,
+    elements: &[Value],
+    proceed: &mut impl FnMut() -> bool,
+) -> Result<u64, ValueError> {
     let count = i32::try_from(elements.len()).unwrap_or(i32::MAX);
     state = extend_byte(state, TAG_SET);
     state = extend_integer(state, count);
     for element in elements {
-        state = extend_value(state, element)?;
+        state = extend_value(state, element, proceed)?;
     }
     Ok(state)
 }
 
-fn extend_interval(mut state: u64, interval: Interval) -> u64 {
+fn extend_interval(
+    mut state: u64,
+    interval: Interval,
+    proceed: &mut impl FnMut() -> bool,
+) -> Result<u64, ValueError> {
     let size = interval.size();
     let count = i32::try_from(size).unwrap_or(i32::MAX);
     state = extend_byte(state, TAG_SET);
     state = extend_integer(state, count);
     for i in 0..size {
+        if !proceed() {
+            return Err(ValueError::new(
+                "Fingerprint calculation interrupted".to_owned(),
+            ));
+        }
         let element = i32::try_from(interval.element(i)).unwrap_or(i32::MAX);
         state = extend_byte(state, TAG_INTEGER);
         state = extend_integer(state, element);
     }
-    state
+    Ok(state)
 }
 
-fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
+fn extend_value(
+    mut state: u64,
+    value: &Value,
+    proceed: &mut impl FnMut() -> bool,
+) -> Result<u64, ValueError> {
+    if !proceed() {
+        return Err(ValueError::new(
+            "Fingerprint calculation interrupted".to_owned(),
+        ));
+    }
     match value {
         Value::Boolean(boolean) => {
             state = extend_byte(state, TAG_BOOLEAN);
@@ -161,9 +197,9 @@ fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
         }
         Value::Set(set) => {
             let normalized = set.normalized()?;
-            extend_set_elements(state, &normalized.elements)
+            extend_set_elements(state, &normalized.elements, proceed)
         }
-        Value::Interval(interval) => Ok(extend_interval(state, *interval)),
+        Value::Interval(interval) => extend_interval(state, *interval, proceed),
         Value::Tuple(elements) => {
             let count = i32::try_from(elements.len()).unwrap_or(i32::MAX);
             state = extend_byte(state, TAG_FUNCTION);
@@ -172,7 +208,7 @@ fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
                 let index = i32::try_from(i + 1).unwrap_or(i32::MAX);
                 state = extend_byte(state, TAG_INTEGER);
                 state = extend_integer(state, index);
-                state = extend_value(state, element)?;
+                state = extend_value(state, element, proceed)?;
             }
             Ok(state)
         }
@@ -183,7 +219,7 @@ fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
             state = extend_integer(state, count);
             for (name, field_value) in normalized.names.iter().zip(&normalized.values) {
                 state = extend_string(state, name.content());
-                state = extend_value(state, field_value)?;
+                state = extend_value(state, field_value, proceed)?;
             }
             Ok(state)
         }
@@ -198,13 +234,13 @@ fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
                         let key = i32::try_from(interval.element(i)).unwrap_or(i32::MAX);
                         state = extend_byte(state, TAG_INTEGER);
                         state = extend_integer(state, key);
-                        state = extend_value(state, mapped)?;
+                        state = extend_value(state, mapped, proceed)?;
                     }
                 }
                 FunctionDomain::Listed(domain) => {
                     for (key, mapped) in domain.iter().zip(&normalized.values) {
-                        state = extend_value(state, key)?;
-                        state = extend_value(state, mapped)?;
+                        state = extend_value(state, key, proceed)?;
+                        state = extend_value(state, mapped, proceed)?;
                     }
                 }
             }
@@ -218,14 +254,14 @@ fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
                     state = extend_byte(state, TAG_SET);
                     state = extend_integer(state, i32::try_from(indices.len()).unwrap_or(i32::MAX));
                     for &index in indices {
-                        state = extend_value(state, &elements[index])?;
+                        state = extend_value(state, &elements[index], proceed)?;
                     }
                     Ok(())
                 })?;
                 return Ok(state);
             }
             let listed = listed_lazy(lazy, value)?;
-            extend_set_elements(state, &listed.elements)
+            extend_set_elements(state, &listed.elements, proceed)
         }
         Value::Infinite(_) | Value::Sequences(_) => Err(ValueError::new(format!(
             "TLC has found a state in which the value of a variable contains {}",

@@ -24,8 +24,15 @@ impl Visited {
         candidate: &State,
         stored: &[State],
         limit: usize,
+        runtime: &mut crate::evaluate::RuntimeState,
     ) -> Result<Admission, EvaluationFailure> {
-        let fingerprint = candidate.fingerprint().map_err(|error| invalid(&error))?;
+        let fingerprint = candidate
+            .values()
+            .iter()
+            .try_fold(Fingerprint::new(), |previous, value| {
+                runtime.extend_fingerprint(previous, value)
+            })
+            .map_err(|error| invalid(&error))?;
         let full = self.len() >= limit;
         match self.first.entry(fingerprint) {
             Entry::Vacant(entry) => {

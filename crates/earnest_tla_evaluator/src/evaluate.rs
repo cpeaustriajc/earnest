@@ -424,6 +424,25 @@ impl RuntimeState {
         Some(result)
     }
 
+    pub(crate) fn extend_fingerprint(
+        &mut self,
+        fingerprint: Fingerprint,
+        value: &Value,
+    ) -> Result<Fingerprint, earnest_tla_values::ValueError> {
+        let Some(end) = self.deadline else {
+            return fingerprint.extend(value);
+        };
+        let mut traversed = 0u16;
+        fingerprint.extend_while(value, || {
+            traversed = traversed.wrapping_add(1);
+            if traversed.is_multiple_of(1024) && std::time::Instant::now() >= end {
+                self.timed_out = true;
+                return false;
+            }
+            true
+        })
+    }
+
     pub(crate) fn seed(&mut self, seed: u64) {
         self.random_state = seed;
     }
@@ -1610,7 +1629,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             _ => None,
         };
         let cache_key = if let Some(key) = key {
-            let bucket = (node.place, Fingerprint::new().extend(&key)?);
+            let bucket = (
+                node.place,
+                self.runtime.extend_fingerprint(Fingerprint::new(), &key)?,
+            );
             let cache = if level == Some(1) {
                 &self.state_arguments
             } else {
