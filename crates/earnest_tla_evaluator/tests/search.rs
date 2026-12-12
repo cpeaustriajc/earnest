@@ -1280,3 +1280,34 @@ Property == [][x' # 3]_x
     assert_eq!(report.trace, ["x = 0", "x = 1", "x = 2", "x = 3"]);
     assert_eq!(report.distinct, 2);
 }
+
+#[test]
+fn enabled_passed_as_an_argument_still_binds_the_next_state() {
+    let module = include_str!("../../../tasks/tla/divergences/EnabledArgument.tla");
+    let config = include_str!("../../../tasks/tla/divergences/EnabledArgument.cfg");
+    let report = run(module, config, LIMITS);
+    assert!(report.failure.is_none());
+    assert_eq!((report.generated, report.distinct), (2, 1));
+    let impossible = module.replace("Op(x' = x)", "Op(x' = x /\\ x' # x)");
+    let report = run(&impossible, config, LIMITS);
+    assert_eq!(report.trace, ["x = FALSE"]);
+}
+
+#[test]
+fn evaluated_operator_arguments_keep_state_dependent_instance_bindings() {
+    let inner = "---- MODULE Inner ----\nCONSTANT k\nPick(a) == k\n====";
+    let outer = r"---- MODULE StateArgument ----
+EXTENDS TLC, Naturals
+VARIABLE x
+M(p) == INSTANCE Inner WITH k <- p
+Apply(Op(_),arg) == Op(arg)
+Init == x = 0
+Next == x' = 1 - x
+Inv == TLCEval(Apply(M(x)!Pick,x)) = 0
+====";
+    let specification = read(outer, &|name| (name == "Inner").then(|| inner.to_owned()))
+        .expect("parameterized instance");
+    let configuration = parse_config("INIT Init NEXT Next INVARIANT Inv").expect("valid config");
+    let report = check(&specification, &configuration, LIMITS).expect("supported evaluation");
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+}

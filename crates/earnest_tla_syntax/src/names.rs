@@ -1370,10 +1370,14 @@ impl Resolver<'_> {
                 first.name.place,
             ));
         };
-        for segment in &segments[1..] {
+        let mut instance_arguments = Levels::default();
+        for (prefix, segment) in segments.iter().zip(&segments[1..]) {
             let Kind::Instance(exports) = &symbol.kind else {
                 return Ok(Levels::default());
             };
+            for argument in self.arguments(&symbol, prefix)? {
+                instance_arguments.join(&argument);
+            }
             let Some(next) = exports.symbols.get(&segment.name.text).cloned() else {
                 return Err(Problem::at(
                     format!("`{}` is not defined in that instance", segment.name.text),
@@ -1385,7 +1389,9 @@ impl Resolver<'_> {
         if symbol.parameters.len() != arity {
             return Err(Self::wrong_arguments(&last.name, symbol.parameters.len()));
         }
-        Ok(Self::symbol_as_argument(&symbol))
+        let mut result = Self::symbol_as_argument(&symbol);
+        result.join(&instance_arguments);
+        Ok(result)
     }
 
     fn statement(&mut self, statement: &Statement) -> Resolved<Levels> {

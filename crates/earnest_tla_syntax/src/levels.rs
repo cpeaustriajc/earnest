@@ -8,7 +8,28 @@ pub(crate) const ACTION_LEVEL: u8 = 2;
 pub(crate) const TEMPORAL_LEVEL: u8 = 3;
 
 #[derive(Clone, Debug, Default)]
+struct Contribution {
+    level: u8,
+    parameters: BTreeSet<usize>,
+}
+
+impl Contribution {
+    fn include(&mut self, level: u8, parameters: &BTreeSet<usize>) {
+        self.level = self.level.max(level);
+        self.parameters.extend(parameters);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct Dependencies {
+    unconditional: Contribution,
+    operands: BTreeMap<(usize, usize), Contribution>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Levels {
+    dependencies: Option<Box<Dependencies>>,
+    signature: Option<Vec<(bool, u8)>>,
     pub(crate) level: u8,
     pub(crate) parameters: BTreeSet<usize>,
     pub(crate) constraints: BTreeMap<usize, u8>,
@@ -19,7 +40,7 @@ impl Levels {
         Self {
             level,
             parameters: BTreeSet::from([identity]),
-            constraints: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
@@ -34,7 +55,32 @@ impl Levels {
         }
     }
 
+    fn dependencies(&mut self) -> &mut Dependencies {
+        self.dependencies.get_or_insert_with(|| {
+            let mut dependencies = Box::<Dependencies>::default();
+            dependencies
+                .unconditional
+                .include(self.level, &self.parameters);
+            dependencies
+        })
+    }
+
     pub(crate) fn join(&mut self, other: &Self) {
+        if let Some(source) = &other.dependencies {
+            let target = self.dependencies();
+            target
+                .unconditional
+                .include(source.unconditional.level, &source.unconditional.parameters);
+            for (key, contribution) in &source.operands {
+                target
+                    .operands
+                    .entry(*key)
+                    .or_default()
+                    .include(contribution.level, &contribution.parameters);
+            }
+        } else if let Some(target) = &mut self.dependencies {
+            target.unconditional.include(other.level, &other.parameters);
+        }
         self.level = self.level.max(other.level);
         self.parameters.extend(other.parameters.iter().copied());
         self.add_constraints(other);
@@ -42,6 +88,12 @@ impl Levels {
 
     pub(crate) fn forget(&mut self, identities: &[usize]) {
         for identity in identities {
+            if let Some(dependencies) = &mut self.dependencies {
+                dependencies.unconditional.parameters.remove(identity);
+                for contribution in dependencies.operands.values_mut() {
+                    contribution.parameters.remove(identity);
+                }
+            }
             self.parameters.remove(identity);
             self.constraints.remove(identity);
         }
@@ -50,6 +102,7 @@ impl Levels {
 
 #[derive(Clone, Debug)]
 pub(crate) struct OperatorLevels {
+    dependencies: Option<Box<(Vec<usize>, Dependencies)>>,
     pub(crate) level: u8,
     pub(crate) weights: Vec<bool>,
     pub(crate) most: Vec<u8>,
@@ -61,6 +114,7 @@ impl OperatorLevels {
     pub(crate) fn built_in(level: u8, most: &[u8], weights: &[bool]) -> Self {
         Self {
             level,
+            dependencies: None,
             weights: weights.to_vec(),
             most: most.to_vec(),
             parameters: BTreeSet::new(),
@@ -91,6 +145,9 @@ impl OperatorLevels {
         let mut remaining = body.clone();
         remaining.forget(parameter_identities);
         Self {
+            dependencies: body.dependencies.as_deref().map(|dependencies| {
+                Box::new((parameter_identities.to_vec(), dependencies.clone()))
+            }),
             level: body.level,
             weights,
             most,
@@ -99,9 +156,73 @@ impl OperatorLevels {
         }
     }
 
+    fn specialized(&self, application: &Application<'_>) -> Result<Option<Self>, Problem> {
+        let Some((formals, dependencies)) = self.dependencies.as_deref() else {
+            return Ok(None);
+        };
+        let mut included = dependencies.unconditional.clone();
+        let mut most = self.most.clone();
+        let mut constraints = self.constraints.clone();
+        for ((operator, position), contribution) in &dependencies.operands {
+            let argument = formals
+                .iter()
+                .position(|identity| identity == operator)
+                .and_then(|index| application.operands.get(index))
+                .and_then(|operand| operand.signature.as_ref())
+                .and_then(|signature| signature.get(*position));
+            if let Some(&(weighted, limit)) = argument {
+                if contribution.level > limit {
+                    return Err(level_error(
+                        &format!(
+                            "operator argument of `{}` cannot accept level {} at position {}",
+                            application.name,
+                            contribution.level,
+                            position + 1
+                        ),
+                        application.place,
+                    ));
+                }
+                for parameter in &contribution.parameters {
+                    let maximum = if let Some(index) =
+                        formals.iter().position(|identity| identity == parameter)
+                    {
+                        &mut most[index]
+                    } else {
+                        constraints.entry(*parameter).or_insert(limit)
+                    };
+                    *maximum = (*maximum).min(limit);
+                }
+                if !weighted {
+                    continue;
+                }
+            }
+            included.include(contribution.level, &contribution.parameters);
+        }
+        let weights = formals
+            .iter()
+            .map(|parameter| included.parameters.remove(parameter))
+            .collect();
+        Ok(Some(Self {
+            level: included.level,
+            weights,
+            parameters: included.parameters,
+            most,
+            constraints,
+            dependencies: None,
+        }))
+    }
+
     pub(crate) fn as_argument(&self) -> Levels {
         Levels {
             level: self.level,
+            dependencies: None,
+            signature: Some(
+                self.weights
+                    .iter()
+                    .copied()
+                    .zip(self.most.iter().copied())
+                    .collect(),
+            ),
             parameters: self.parameters.clone(),
             constraints: self.constraints.clone(),
         }
@@ -111,6 +232,7 @@ impl OperatorLevels {
         let body = self.as_argument();
         let substituted = substitution.apply(&body);
         Self {
+            dependencies: None,
             level: substituted.level,
             weights: self.weights.clone(),
             most: self.most.clone(),
@@ -182,6 +304,8 @@ pub(crate) fn apply(
     operator: &OperatorLevels,
     application: &Application<'_>,
 ) -> Result<Levels, Problem> {
+    let specialized = operator.specialized(application)?;
+    let operator = specialized.as_ref().unwrap_or(operator);
     for (index, operand) in application.operands.iter().enumerate() {
         let most = operator.most.get(index).copied().unwrap_or(TEMPORAL_LEVEL);
         if operand.level > most {
@@ -205,6 +329,8 @@ pub(crate) fn apply(
         }
     }
     let mut result = Levels {
+        signature: None,
+        dependencies: None,
         level: operator.level,
         parameters: operator.parameters.clone(),
         constraints: operator.constraints.clone(),
@@ -212,10 +338,10 @@ pub(crate) fn apply(
     for (index, operand) in application.operands.iter().enumerate() {
         let weighted = operator.weights.get(index).copied().unwrap_or(true);
         if weighted {
-            result.level = result.level.max(operand.level);
-            result.parameters.extend(operand.parameters.iter().copied());
+            result.join(operand);
+        } else {
+            result.add_constraints(operand);
         }
-        result.add_constraints(operand);
     }
     for range in application.ranges {
         result.join(range);
@@ -234,8 +360,16 @@ pub(crate) fn apply(
 
 pub(crate) fn apply_parameter(identity: usize, level: u8, operands: &[Levels]) -> Levels {
     let mut result = Levels::of_parameter(identity, level);
-    for operand in operands {
-        result.join(operand);
+    for (position, operand) in operands.iter().enumerate() {
+        result
+            .dependencies()
+            .operands
+            .entry((identity, position))
+            .or_default()
+            .include(operand.level, &operand.parameters);
+        result.level = result.level.max(operand.level);
+        result.parameters.extend(&operand.parameters);
+        result.add_constraints(operand);
     }
     result
 }

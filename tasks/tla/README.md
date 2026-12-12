@@ -242,6 +242,23 @@ The action has already been instantiated. It requires `flag'` to be both
 FALSE and TRUE, so both checkers give FALSE. The invariant requires the
 first two results to be true and the third to be false.
 
+### Check the level of a higher-order application
+
+Run [EnabledArgument](divergences/EnabledArgument.tla) with its default
+configuration and then with `INVARIANT Direct` in place of `INVARIANT Indirect`.
+Expanding `Apply(ENABLED)` gives `ENABLED (x' = x)`. The next value is bound,
+so the expression is a state predicate. Choosing the current value for the
+next value witnesses it in every state. Earnest checks both versions, generating
+two states and visiting one. TLC 1.8.0 accepts Direct but rejects Indirect
+with exit 76. Its diagnostic mentions the conservative level calculation.
+The optional invariant in upstream suite/test52 exercises the same issue.
+
+In [IgnoredArgument](divergences/IgnoredArgument.tla), `Apply(Ignore, x)`
+expands to `Ignore(x)` and then `TRUE`. The assumption is constant. Earnest
+accepts it. SANY rejects the assumption as state-level and TLC exits 150.
+Both examples test whether an operator's result depends on its operand.
+The operator still limits the level of expressions it can accept.
+
 ### Check fingerprint collisions independently
 
 ```sh

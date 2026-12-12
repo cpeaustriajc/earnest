@@ -129,3 +129,61 @@ fn an_instance_value_may_not_exceed_the_level_of_what_it_replaces() {
         assert!(problem.contains("level error"), "{problem}");
     }
 }
+
+#[test]
+fn operator_arguments_determine_which_operands_contribute_to_a_level() {
+    let text = r"---- MODULE Weighted ----
+VARIABLE x
+Apply(Op(_), arg) == Op(arg)
+Ignore(arg) == TRUE
+Identity(arg) == arg
+Together(Op(_)) == Op(x' = x) /\ x' = x
+Indirect == Apply(ENABLED, x' = x)
+Action == Apply(Identity, x' = x)
+Constant == Apply(Ignore, x)
+Mixed == Together(ENABLED)
+====";
+    let specification = read(text, &|_| None).expect("higher-order definitions");
+    for (name, level) in [
+        ("Indirect", 1),
+        ("Action", 2),
+        ("Constant", 0),
+        ("Mixed", 2),
+    ] {
+        assert_eq!(specification.operator_level(name), Some(level), "{name}");
+    }
+}
+
+#[test]
+fn unweighted_operator_arguments_still_enforce_their_input_limits() {
+    for application in [
+        "Apply(UNCHANGED, x' = x)",
+        "Apply(ENABLED, [](x = x))",
+        "Action(UNCHANGED)",
+    ] {
+        let body = format!(
+            "VARIABLE x\nApply(Op(_), arg) == Op(arg)\nAction(Op(_)) == Op(x' = x)\nBad == {application}"
+        );
+        assert!(
+            read_module(&body)
+                .expect_err(application)
+                .contains("level error")
+        );
+    }
+}
+
+#[test]
+fn operator_arguments_retain_the_level_of_their_instance_parameters() {
+    let inner = "---- MODULE Inner ----\nCONSTANT k\nPick(a) == k\n====";
+    let outer = r"---- MODULE Outer ----
+VARIABLE x
+M(p) == INSTANCE Inner WITH k <- p
+Apply(Op(_), arg) == Op(arg)
+PickX == Apply(M(x)!Pick, TRUE)
+====";
+    let load = |name: &str| (name == "Inner").then(|| inner.to_owned());
+    let spec = read(outer, &load).expect("parameterized instance");
+    assert_eq!(spec.operator_level("PickX"), Some(1));
+    let invalid = outer.replace("PickX ==", "ASSUME");
+    assert!(read(&invalid, &load).is_err());
+}
