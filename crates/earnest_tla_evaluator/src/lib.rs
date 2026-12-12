@@ -24,8 +24,9 @@ use earnest_tla_values::InternTable;
 
 pub use state::search::{
     InvariantPolicy, Limits, Report, Strategy, Violation, check, check_with_progress,
+    check_with_successor_policy,
 };
-pub use state::{EvaluationFailure, SpecificationEvaluator, State};
+pub use state::{EvaluationFailure, SpecificationEvaluator, State, SuccessorPolicy};
 
 use crate::error::ErrorKind;
 use crate::evaluate::{Evaluator, RuntimeState};

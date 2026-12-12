@@ -168,6 +168,7 @@ pub struct SpecificationEvaluator {
     runtime: RuntimeState,
     source: SpecificationSource,
     has_next: bool,
+    successor_policy: SuccessorPolicy,
 }
 
 impl SpecificationEvaluator {
@@ -200,6 +201,7 @@ impl SpecificationEvaluator {
             runtime: RuntimeState::new(),
             source,
             has_next,
+            successor_policy: SuccessorPolicy::Enumerate,
         })
     }
 
@@ -366,7 +368,7 @@ impl SpecificationEvaluator {
                 let mut action_state = ActionState {
                     current,
                     next: &mut next,
-                    mode: ActionMode::Next,
+                    mode: ActionMode::Next(self.successor_policy),
                     capture: !self.program.action_sources.is_empty(),
                     output: &mut output,
                 };
@@ -595,7 +597,7 @@ impl SpecificationEvaluator {
         let mut action_state = ActionState {
             current,
             next,
-            mode: ActionMode::Next,
+            mode: ActionMode::Next(self.successor_policy),
             capture: !self.program.action_sources.is_empty(),
             output,
         };
@@ -2130,9 +2132,19 @@ enum PrimeContext {
     Primed,
 }
 
+/// How to process predicates left after assigning all successor variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SuccessorPolicy {
+    /// Evaluate remaining predicates as Boolean tests, as TLC does by default.
+    Evaluate,
+    /// Enumerate every satisfying branch, as TLC does with `-nowarning`.
+    Enumerate,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionMode {
-    Next,
+    Next(SuccessorPolicy),
     Enabled,
 }
 
@@ -3846,6 +3858,12 @@ fn step_action<'program>(
         };
     };
     match &entry.item {
+        ActionItem::Predicate { node, environment }
+            if state.mode == ActionMode::Next(SuccessorPolicy::Evaluate)
+                && state.next.iter().all(Option::is_some) =>
+        {
+            evaluate_action_boolean(evaluator, node, environment, entry.rest.clone(), state)
+        }
         ActionItem::Predicate { node, environment } => run_action(
             evaluator,
             node,

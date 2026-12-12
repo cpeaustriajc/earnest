@@ -1,5 +1,6 @@
 use earnest_tla_evaluator::{
-    EvaluationFailure, InvariantPolicy, Limits, Report, Strategy, Violation, check_with_progress,
+    EvaluationFailure, InvariantPolicy, Limits, Report, Strategy, SuccessorPolicy, Violation,
+    check_with_successor_policy,
 };
 use earnest_tla_syntax::{parse_config, read};
 use std::fs;
@@ -213,6 +214,11 @@ fn load_model(
 }
 
 fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), (u8, String)> {
+    let successor_policy = if arguments.iter().any(|argument| argument == "-nowarning") {
+        SuccessorPolicy::Enumerate
+    } else {
+        SuccessorPolicy::Evaluate
+    };
     let mut arguments = arguments.iter();
     let mut module = None;
     let mut configuration = None;
@@ -286,7 +292,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         module.ok_or_else(|| (1, "Missing module. Use tlc -help for usage.".to_owned()))?;
     let (specification, mut configuration) = load_model(&module, configuration)?;
     configuration.check_deadlock = deadlock.or(configuration.check_deadlock);
-    check_with_progress(
+    check_with_successor_policy(
         &specification,
         &configuration,
         policy,
@@ -295,6 +301,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             max_states: usize::MAX,
             time_limit: None,
         },
+        successor_policy,
     )
     .map(|report| (report, strategy))
     .map_err(|error| {

@@ -177,7 +177,29 @@ pub fn check_with_progress(
     invariant_policy: InvariantPolicy<'_>,
     limits: Limits,
 ) -> Result<Report, EvaluationFailure> {
-    let evaluator = SpecificationEvaluator::new(specification, configuration)?;
+    check_with_successor_policy(
+        specification,
+        configuration,
+        invariant_policy,
+        limits,
+        super::SuccessorPolicy::Evaluate,
+    )
+}
+
+/// Checks with explicit control over duplicate successor generation.
+///
+/// # Errors
+///
+/// Returns the same diagnostics as [`check_with_progress`].
+pub fn check_with_successor_policy(
+    specification: &Specification,
+    configuration: &Config,
+    invariant_policy: InvariantPolicy<'_>,
+    limits: Limits,
+    policy: super::SuccessorPolicy,
+) -> Result<Report, EvaluationFailure> {
+    let mut evaluator = SpecificationEvaluator::new(specification, configuration)?;
+    evaluator.successor_policy = policy;
     if let Some(view) = &configuration.view
         && specification.operator_level(view) == Some(0)
     {

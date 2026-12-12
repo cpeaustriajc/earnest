@@ -818,3 +818,25 @@ Inv == /\ RandomSubset(3, S \X {0}) = {1,2,3} \X {0}
     let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
     assert_eq!(report.failure, None);
 }
+
+#[test]
+fn completed_successors_check_remaining_predicates_once() {
+    let source = r"---- MODULE Assigned ----
+VARIABLE x
+Init == x = 0
+Next == x' = 0 /\ (TRUE \/ TRUE)
+====";
+    let report = run(source, "INIT Init NEXT Next", LIMITS);
+    assert_eq!(report.generated, 2);
+    let specification = read(source, &|_| None).expect("valid module");
+    let config = parse_config("INIT Init NEXT Next").expect("valid configuration");
+    let enumerated = earnest_tla_evaluator::check_with_successor_policy(
+        &specification,
+        &config,
+        earnest_tla_evaluator::InvariantPolicy::Stop,
+        LIMITS,
+        earnest_tla_evaluator::SuccessorPolicy::Enumerate,
+    )
+    .expect("enumerate both branches");
+    assert_eq!(enumerated.generated, 3);
+}
