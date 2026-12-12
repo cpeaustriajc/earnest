@@ -1,4 +1,4 @@
-use super::{Fairness, FairnessKind, Formula, WitnessEnd};
+use super::{EvaluationFailure, Fairness, FairnessKind, Formula, WitnessEnd};
 use std::collections::{HashMap, VecDeque};
 
 use std::time::Instant;
@@ -143,31 +143,48 @@ impl Graph {
         path
     }
 
-    pub(super) fn counterexample(
+    pub(super) fn counterexample<'name>(
         &self,
+        name: &'name str,
         formulas: &[Formula<'_>],
         fairness: &[Fairness],
-    ) -> Option<(Vec<usize>, Option<usize>)> {
+    ) -> Result<Option<super::Witness<'name>>, EvaluationFailure> {
         if self.expired() {
-            return None;
+            return Ok(None);
         }
         if fairness.is_empty()
-            && !formulas
-                .iter()
-                .any(|formula| matches!(formula, Formula::Always(_)))
+            && !formulas.iter().any(|formula| {
+                matches!(formula, Formula::Always(_))
+                    || matches!(formula, Formula::DeferredError(slot) if slot.get().is_some())
+            })
         {
-            return Some((self.prefix(self.finite_end?), None));
+            return Ok(self.finite_end.map(|end| super::Witness {
+                name,
+                path: self.prefix(end),
+                start: None,
+            }));
         }
         let mut excluded = vec![false; self.len()];
         loop {
             let mut removed = false;
-            if let Some((path, start)) =
+            if let Some((path, start, root)) =
                 self.find_cycle(formulas, fairness, &mut excluded, &mut removed)
             {
-                return Some((path, Some(start)));
+                for &index in self.required(root) {
+                    if let Formula::DeferredError(slot) = &formulas[index]
+                        && let Some(error) = slot.get()
+                    {
+                        return Err(error.as_ref().clone());
+                    }
+                }
+                return Ok(Some(super::Witness {
+                    name,
+                    path,
+                    start: Some(start),
+                }));
             }
             if !removed || self.expired() {
-                return None;
+                return Ok(None);
             }
         }
     }
@@ -178,7 +195,7 @@ impl Graph {
         fairness: &[Fairness],
         excluded: &mut [bool],
         removed: &mut bool,
-    ) -> Option<(Vec<usize>, usize)> {
+    ) -> Option<(Vec<usize>, usize, usize)> {
         let mut component = vec![None; self.len()];
         'component: for root in self.finish_order(excluded).into_iter().rev() {
             if component[root].is_some() {
@@ -266,7 +283,7 @@ impl Graph {
                 path.pop();
                 start -= 1;
             }
-            return Some((path, start));
+            return Some((path, start, root));
         }
         None
     }

@@ -2358,3 +2358,47 @@ INSTANCE Moving WITH x <- y
         Some(earnest_tla_evaluator::Violation::Invariant(_))
     ));
 }
+
+#[test]
+fn a_temporal_branch_error_needs_a_behavior_that_selects_it() {
+    let source = r"---- MODULE GuardedFailure ----
+EXTENDS Naturals
+VARIABLE x
+Next == x'=1
+Base == x=0 /\ [][Next]_x
+Fair == Base /\ WF_x(Next)
+Forced == IF <>(x=1) THEN TRUE ELSE 1 \div x = 1
+Selected == CASE <>(x=1) -> TRUE [] OTHER -> 1 \div x = 1
+Nested == IF x=0 THEN <>(x=0) ELSE IF 1 \div 0 = 0 THEN [](x=1) ELSE [](x=0)
+====";
+    let model = read(source, &|_| None).unwrap();
+    for property in ["Forced", "Selected", "Nested"] {
+        let config = parse_config(&format!("SPECIFICATION Fair PROPERTY {property}")).unwrap();
+        assert_eq!(
+            check(&model, &config, LIMITS).unwrap().failure,
+            None,
+            "{property}"
+        );
+    }
+    for property in ["Forced", "Selected"] {
+        let config = parse_config(&format!("SPECIFICATION Base PROPERTY {property}")).unwrap();
+        let error = check(&model, &config, LIMITS).unwrap_err();
+        assert!(error.to_string().contains("second argument"), "{error}");
+    }
+}
+
+#[test]
+fn nested_temporal_identity_guards_do_not_duplicate_their_operands() {
+    use std::fmt::Write;
+    let mut source = String::from(
+        "---- MODULE Identities ----\nVARIABLE x\nInit == x=0\nNext == x'=x\nG0 == <>(x=0)\n",
+    );
+    for i in 1..=24 {
+        writeln!(source, "G{i} == IF G{} THEN TRUE ELSE FALSE", i - 1).unwrap();
+    }
+    source.push_str("====");
+    assert_eq!(
+        run(&source, "INIT Init NEXT Next PROPERTY G24", LIMITS).failure,
+        None
+    );
+}

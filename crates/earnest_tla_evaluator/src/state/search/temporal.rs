@@ -216,6 +216,7 @@ impl<'search> TemporalGraph<'search> {
             let (body, environment) = property.resolve(program)?;
             let mut formulas = Formulas {
                 remaining: super::properties::EXPANSION_BUDGET,
+                guarded: std::collections::HashMap::new(),
                 program,
                 nodes: Vec::new(),
                 fairness: Vec::new(),
@@ -274,12 +275,12 @@ impl<'search> TemporalGraph<'search> {
                 }
                 current += 1;
             }
-            let counterexample = graph.counterexample(&formulas.nodes, &fairness);
+            let counterexample = graph.counterexample(name, &formulas.nodes, &fairness)?;
             if graph.expired() {
                 return Ok(None);
             }
-            if let Some((path, start)) = counterexample {
-                return Ok(Some(Witness { name, path, start }));
+            if counterexample.is_some() {
+                return Ok(counterexample);
             }
         }
         Ok(None)
@@ -325,6 +326,7 @@ enum Formula<'program> {
     Atom(Test<'program>, Environment<'program>, bool),
     Branch(&'program Node, Environment<'program>, usize, usize),
     NoMatch(&'program Node),
+    DeferredError(std::cell::OnceCell<Box<EvaluationFailure>>),
     All(Vec<usize>),
     Any(Vec<usize>),
     Always(usize),
@@ -339,8 +341,24 @@ struct Fairness {
     taken: usize,
 }
 
+fn literal_boolean(node: &Node) -> Option<bool> {
+    match &node.kind {
+        NodeKind::Literal(earnest_tla_values::Value::Boolean(value)) => Some(*value),
+        NodeKind::Call {
+            callee: Callee::BuiltIn(BuiltIn::True),
+            ..
+        } => Some(true),
+        NodeKind::Call {
+            callee: Callee::BuiltIn(BuiltIn::False),
+            ..
+        } => Some(false),
+        _ => None,
+    }
+}
+
 struct Formulas<'program> {
     remaining: usize,
+    guarded: std::collections::HashMap<usize, usize>,
     fairness: Vec<Fairness>,
     program: &'program Program,
     nodes: Vec<Formula<'program>>,
@@ -527,7 +545,19 @@ impl<'program> Formulas<'program> {
             matches!(&definition.body, DefinitionBody::Expression(body) if std::ptr::eq(body, node) && crate::program::references_definition(body, index))
         });
         let temporal_guard = contains_temporal_split(self.program, condition, environment, 0);
-        if !temporal_guard && (recursive || self.program.is_constant(condition)) {
+        if temporal_guard
+            && let (Some(yes), Some(no)) = (literal_boolean(then), literal_boolean(otherwise))
+            && yes != no
+        {
+            return self.compile(
+                evaluator,
+                condition,
+                environment,
+                if yes { polarity } else { polarity.opposite() },
+                depth + 1,
+            );
+        }
+        if !temporal_guard && recursive {
             let observed = std::mem::take(&mut evaluator.observed_runtime);
             let result = evaluator.boolean(condition, environment, States::empty());
             let dynamic = evaluator.observed_runtime;
@@ -569,6 +599,16 @@ impl<'program> Formulas<'program> {
     ) -> Result<usize, EvaluationFailure> {
         if !contains_temporal_split(self.program, condition, environment, 0) {
             return Ok(self.add(Formula::Branch(condition, environment.clone(), yes, no)));
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or_else(|| unsupported("Too many temporal branches"))?;
+        for branch in [yes, no] {
+            if matches!(self.nodes[branch], Formula::Atom(Test::Predicate(_), _, _)) {
+                let marker = self.add(Formula::DeferredError(std::cell::OnceCell::new()));
+                self.guarded.insert(branch, marker);
+            }
         }
         let guard = self.compile(
             evaluator,
@@ -774,10 +814,23 @@ impl<'program> Formulas<'program> {
                         ) {
                             end = WitnessEnd::Target;
                         }
-                        if test.holds(evaluator, environment, states)? != *positive {
-                            continue 'branch;
+                        match test.holds(evaluator, environment, states) {
+                            Ok(value) if value != *positive => continue 'branch,
+                            Ok(_) => {}
+                            Err(error @ EvaluationFailure::Tlc(_))
+                                if self.guarded.contains_key(&index) =>
+                            {
+                                let marker = self.guarded[&index];
+                                let Formula::DeferredError(slot) = &self.nodes[marker] else {
+                                    unreachable!("deferred evaluation failure")
+                                };
+                                slot.get_or_init(|| Box::new(error));
+                                next.push(marker);
+                            }
+                            Err(error) => return Err(error),
                         }
                     }
+                    Formula::DeferredError(_) => next.push(index),
                     Formula::All(items) => pending.extend(items),
                     Formula::Any(items) => {
                         for item in items {
