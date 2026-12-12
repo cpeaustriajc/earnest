@@ -296,6 +296,11 @@ with its body makes both engines produce the same counterexample.
 
 ### Decide a filter without listing its domain
 
+[EdgeTarget](divergences/EdgeTarget.tla) uses a disjunction of two identical
+boxed actions. The transition from 0 to 1 neither stutters nor satisfies
+`x' = 0`. Both disjuncts therefore fail. Java rejects this nesting of action
+formulas with exit 255. The native finite counterexample must show both states.
+
 [SubsetPeriod](divergences/SubsetPeriod.tla) checks `RandomSubset(10, 1..11633913)`
 with `-seed 0`. Randomization.tla defines the result by choosing a subset
 of cardinality 10. The domain has 9 × 1,292,657 elements. Java picks

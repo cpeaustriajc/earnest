@@ -1614,3 +1614,14 @@ fn seeded_subsets_preserve_cardinality_when_the_first_increment_divides_the_modu
     .expect("finite subset");
     assert!(report.failure.is_none(), "{report:?}");
 }
+
+#[test]
+fn a_finite_temporal_action_witness_includes_the_violating_target() {
+    let report = run(
+        include_str!("../../../tasks/tla/divergences/EdgeTarget.tla"),
+        include_str!("../../../tasks/tla/divergences/EdgeTarget.cfg"),
+        LIMITS,
+    );
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+    assert!(report.loop_start.is_none());
+}

@@ -1,5 +1,11 @@
 mod product;
 
+#[derive(Clone, Copy)]
+enum WitnessEnd {
+    Source,
+    Target,
+}
+
 use super::{Search, invalid, unsupported};
 use crate::built_in::BuiltIn;
 use crate::evaluate::{Binding, Environment, Evaluator, StateFrame, States, frame};
@@ -234,8 +240,8 @@ impl<'search> TemporalGraph<'search> {
                             self.states[target].values(),
                         ),
                     )?;
-                    for next in alternatives {
-                        graph.insert(target, next, events.clone(), Some(current));
+                    for (next, end) in alternatives {
+                        graph.insert(target, next, events.clone(), Some(current), end);
                     }
                 }
                 current += 1;
@@ -631,12 +637,12 @@ impl<'program> Formulas<'program> {
         evaluator: &mut Evaluator<'program, '_>,
         source: &State,
         target: &State,
-    ) -> Result<Vec<Vec<usize>>, EvaluationFailure> {
+    ) -> Result<Vec<(Vec<usize>, WitnessEnd)>, EvaluationFailure> {
         let mut splits = std::collections::HashSet::new();
-        let mut alternatives = vec![(required.to_vec(), Vec::new())];
+        let mut alternatives = vec![(required.to_vec(), Vec::new(), WitnessEnd::Source)];
         let mut results = Vec::new();
         let states = States::full_transition(source.values(), target.values());
-        'branch: while let Some((mut pending, mut next)) = alternatives.pop() {
+        'branch: while let Some((mut pending, mut next, mut end)) = alternatives.pop() {
             if graph.expired() {
                 return Ok(Vec::new());
             }
@@ -648,6 +654,16 @@ impl<'program> Formulas<'program> {
                 }
                 match &self.nodes[index] {
                     Formula::Atom(test, environment, positive) => {
+                        if matches!(
+                            test,
+                            Test::Taken(_, _)
+                                | Test::Predicate(Node {
+                                    kind: NodeKind::Square { .. } | NodeKind::Angle { .. },
+                                    ..
+                                })
+                        ) {
+                            end = WitnessEnd::Target;
+                        }
                         if test.holds(evaluator, environment, states)? != *positive {
                             continue 'branch;
                         }
@@ -657,7 +673,7 @@ impl<'program> Formulas<'program> {
                         for item in items {
                             let mut branch = pending.clone();
                             branch.push(*item);
-                            alternatives.push((branch, next.clone()));
+                            alternatives.push((branch, next.clone(), end));
                         }
                         continue 'branch;
                     }
@@ -668,14 +684,14 @@ impl<'program> Formulas<'program> {
                     Formula::Eventually(inner) => {
                         let mut deferred = next.clone();
                         deferred.push(index);
-                        alternatives.push((pending.clone(), deferred));
+                        alternatives.push((pending.clone(), deferred, end));
                         pending.push(*inner);
                     }
                 }
             }
             next.sort_unstable();
             next.dedup();
-            results.push(next);
+            results.push((next, end));
         }
         Ok(results)
     }

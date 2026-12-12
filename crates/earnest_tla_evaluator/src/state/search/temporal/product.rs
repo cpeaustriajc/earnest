@@ -1,4 +1,4 @@
-use super::{Fairness, FairnessKind, Formula};
+use super::{Fairness, FairnessKind, Formula, WitnessEnd};
 use std::collections::{HashMap, VecDeque};
 
 use std::time::Instant;
@@ -9,6 +9,7 @@ pub(super) struct Graph {
     deadline: Option<Instant>,
     indices: HashMap<(usize, Vec<usize>, Vec<usize>), usize>,
     vertices: Vec<Vertex>,
+    finite_end: Option<usize>,
 }
 
 struct Vertex {
@@ -38,7 +39,13 @@ impl Graph {
                 break;
             }
             if parent.is_none() {
-                graph.insert(index, remaining.to_vec(), Vec::new(), None);
+                graph.insert(
+                    index,
+                    remaining.to_vec(),
+                    Vec::new(),
+                    None,
+                    WitnessEnd::Source,
+                );
             }
         }
         graph
@@ -67,7 +74,9 @@ impl Graph {
         required: Vec<usize>,
         events: Vec<usize>,
         parent: Option<usize>,
+        end: WitnessEnd,
     ) {
+        let accepts = required.is_empty();
         let index = *self
             .indices
             .entry((state, required.clone(), events.clone()))
@@ -82,6 +91,12 @@ impl Graph {
                 });
                 self.vertices.len() - 1
             });
+        if accepts && self.finite_end.is_none() {
+            self.finite_end = match end {
+                WitnessEnd::Source => parent,
+                WitnessEnd::Target => Some(index),
+            };
+        }
         if let Some(source) = parent
             && self.vertices[index].incoming.last() != Some(&source)
         {
@@ -141,12 +156,7 @@ impl Graph {
                 .iter()
                 .any(|formula| matches!(formula, Formula::Always(_)))
         {
-            let last = self
-                .vertices
-                .iter()
-                .find(|vertex| vertex.required.is_empty())?
-                .parent?;
-            return Some((self.prefix(last), None));
+            return Some((self.prefix(self.finite_end?), None));
         }
         let mut excluded = vec![false; self.len()];
         loop {
