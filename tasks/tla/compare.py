@@ -138,7 +138,7 @@ def outcome(process):
     if process.returncode in (11, 12, 14, 75) or any(error.startswith(("Invariant ", "Property ", "Action property ", "Evaluating invariant ")) for error in result["errors"]):
         result["trace"] = [
             sorted(re.findall(r"^(?:/\\ )?(\w+ = .*)$", state, re.MULTILINE))
-            for state in re.split(r"^State \d+:|violated by the initial state:", output, flags=re.MULTILINE)[1:]
+            for state in re.split(r"^State (?:\d+)?:|violated by the initial state:", output, flags=re.MULTILINE)[1:]
         ]
     return result
 
@@ -263,6 +263,20 @@ def regression_cases(directory):
             *flags, "-simulate", "num=2", "-depth", str(depth), "-seed", "1", name
         ], 0
     (directory / "OffsetTrace.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
+    (directory / "ProjectedSimulation.cfg").write_text(
+        "INIT Init NEXT Next PROPERTY P VIEW V INVARIANT Inv\n"
+    )
+    yield "ProjectedSimulationFirst", [
+        *flags, "-simulate", "num=1", "-depth", "-1", "-seed", "1", "ProjectedSimulation"
+    ], 12
+    for depth, status in [("-1", 12), ("4", 0)]:
+        yield f"ProjectedSimulation{depth}", [
+            *flags, "-simulate", "num=2", "-depth", depth, "-seed", "1", "ProjectedSimulation"
+        ], status
+    yield "TerminalOnly", [
+        *flags, "-simulate", "num=1", "-depth", "-1", "-seed", "1",
+        "-aril", "5", "OffsetTrace"
+    ], 12
     for offset in ("-1", "0", "1", "5", "417"):
         yield f"OffsetTrace{offset}", [
             *flags, "-simulate", "num=1", "-depth", "5", "-seed", "1",

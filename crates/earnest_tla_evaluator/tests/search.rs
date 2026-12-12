@@ -3330,3 +3330,86 @@ Next == Body
         );
     }
 }
+
+#[test]
+fn terminal_only_simulation_preserves_levels_across_deferred_actions() {
+    let source = r#"---- MODULE Levels ----
+EXTENDS Naturals,TLC,TLCExt
+VARIABLE x
+Init == x=0
+Step == /\ x'=x+1
+        /\ TLCDefer(TLCSet(4,TLCGet("level")))
+Next == Step
+Inv == x=0 \/ /\ x < 1000
+              /\ TLCGet("level")=x+1
+              /\ TLCGet("action").name="Step"
+              /\ IF x=1 THEN TRUE ELSE TLCGet(4)=x-1
+===="#;
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 1,
+                depth: 2_147_483_647,
+                seed: 1,
+            },
+            max_states: 2000,
+            ..LIMITS
+        },
+    );
+    assert!(report.standalone_error);
+    assert_eq!(report.trace, ["x = 1000"]);
+    assert_eq!(report.generated, 1001);
+    assert_eq!(report.distinct, 1000);
+}
+
+#[test]
+fn terminal_only_simulation_keeps_history_when_the_model_reads_trace() {
+    let source = r"---- MODULE History ----
+EXTENDS Naturals,TLC,TLCExt,Sequences
+VARIABLE x
+Init == x=0
+Next == x'=x+1
+Inv == x<6 /\ Len(Trace)=x+1 /\ Trace[1].x=0 /\ Trace[x+1].x=x
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 1,
+                depth: 2_147_483_647,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.trace, ["x = 6"]);
+    assert_eq!(report.generated, 7);
+}
+
+#[test]
+fn simulation_projections_survive_path_compaction_and_trace_restarts() {
+    let source = include_str!("../../../tasks/tla/regressions/ProjectedSimulation.tla");
+    for (depth, generated, failure) in [
+        (2_147_483_647, 6, Some("Invariant Inv is violated.")),
+        (4, 9, None),
+    ] {
+        let report = run(
+            source,
+            "INIT Init NEXT Next PROPERTY P VIEW V INVARIANT Inv",
+            Limits {
+                strategy: Strategy::SimulateTraces {
+                    traces: 2,
+                    depth,
+                    seed: 1,
+                },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.failure.as_deref(), failure);
+        assert_eq!(report.generated, generated);
+        assert_eq!(report.distinct, 2);
+    }
+}

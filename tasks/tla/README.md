@@ -305,6 +305,16 @@ a separate random stream for choosing a starting state, trying top-level
 disjuncts and selecting a successor of the first enabled action. Nested action
 groups and quantifiers can still change the choices.
 
+ProjectedSimulation checks simulation with a VIEW and an initial property.
+The initial state has `x=0` and every later state has `x=1`. At level six,
+`Inv` fails. The single-trace run with `-depth -1` checks the terminal
+state and six generated states. The two-trace run with depth four finishes
+both paths successfully. With two traces and `-depth -1`, the reference
+can generate eleven states. In `SimulationWorker.simulateAndReport` it queues
+the first error and starts another trace before the controller interrupts it.
+Earnest stops on the first violation without `-continue`. Both detect it
+at level six. Keep differences in the generated counts in the comparison.
+
 PartialSuccessor and PartialInline check exit 75 on an incomplete successor.
 The comparison checks the action name where applicable, each missing variable,
 the parent trace, the partial assignment and the generated, distinct and

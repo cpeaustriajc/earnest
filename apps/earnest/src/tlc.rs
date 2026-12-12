@@ -37,6 +37,13 @@ impl Output {
         if report.trace.is_empty() {
             return;
         }
+        if report.standalone_error
+            && let Some(state) = report.trace.last()
+        {
+            self.message(2120, 0, "The error state is:\n");
+            self.message(2216, 4, &format!(":\n{state}\n"));
+            return;
+        }
         if matches!(report.violation, Some(Violation::Temporal(_))) {
             self.message(
                 2264,
@@ -64,7 +71,9 @@ impl Output {
     }
 
     fn invariant(&self, name: &str, report: &Report) {
-        if let [initial] = report.trace.as_slice() {
+        if let [initial] = report.trace.as_slice()
+            && !report.standalone_error
+        {
             self.message(
                 2107,
                 1,
@@ -357,6 +366,14 @@ fn random_parameter(value: &str, name: &str) -> Result<i64, (u8, String)> {
         .map_err(|_| (1, format!("Invalid random {name}")))
 }
 
+fn simulation_depth(value: &str) -> Result<usize, (u8, String)> {
+    value
+        .parse::<i32>()
+        .ok()
+        .and_then(|depth| usize::try_from(if depth == -1 { i32::MAX } else { depth }).ok())
+        .ok_or_else(|| (1, "Invalid simulation depth".to_owned()))
+}
+
 fn depth_limit(value: &str) -> Result<usize, (u8, String)> {
     value
         .parse::<i32>()
@@ -414,13 +431,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
                     },
                 );
             }
-            "-depth" => {
-                depth = Some(
-                    value()?
-                        .parse::<usize>()
-                        .map_err(|_| (1, "Invalid simulation depth".to_owned()))?,
-                );
-            }
+            "-depth" => depth = Some(simulation_depth(value()?)?),
             "-fp" => polynomial = fingerprint_polynomial(value()?)?,
             "-dfid" => dfid = Some(depth_limit(value()?)?),
             "-seed" => seed = Some(random_parameter(value()?, "seed")?.cast_unsigned()),

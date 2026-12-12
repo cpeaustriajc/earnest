@@ -34,11 +34,12 @@ impl Search<'_> {
             return Ok(());
         };
         let session = &mut self.evaluator;
-        session.set_candidate_action(next, parent + 2)?;
+        let level = session.runtime.level;
+        session.set_candidate_action(next, level)?;
         if let Some(history) = &mut session.runtime.history {
             history.tip = Some(parent);
         }
-        session.runtime.level = parent + 1;
+        session.runtime.level = level - 1;
         let mut engine = Evaluator::new(
             &session.program,
             &mut session.table,
@@ -47,7 +48,7 @@ impl Search<'_> {
             &mut session.runtime,
         );
         let result = action.execute(&mut engine, self.states[parent].values(), next.values());
-        session.runtime.level = parent + 2;
+        session.runtime.level = level;
         session.runtime.deferred_action = None;
         if let Some(history) = &mut session.runtime.history {
             history.tip = None;

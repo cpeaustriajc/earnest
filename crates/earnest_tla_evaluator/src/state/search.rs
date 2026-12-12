@@ -41,7 +41,7 @@ pub enum Strategy {
     },
     /// Sample paths without proving a property holds on every path.
     SimulateTraces {
-        /// Maximum transitions on the path.
+        /// Maximum transitions on the path. At 2,147,483,647 only the terminal state is reported.
         depth: usize,
         /// Number of paths to sample, at least one. Use `usize::MAX` for open-ended simulation.
         traces: usize,
@@ -51,6 +51,16 @@ pub enum Strategy {
 }
 
 impl Strategy {
+    fn terminal_only(self) -> bool {
+        matches!(
+            self,
+            Self::SimulateTraces {
+                depth: 2_147_483_647,
+                ..
+            }
+        )
+    }
+
     pub(crate) fn simulation(self) -> Option<(usize, usize, u64)> {
         match self {
             Self::Simulate { depth, seed } => Some((depth, 1, seed)),
@@ -115,6 +125,8 @@ pub enum Violation {
 pub struct Report {
     /// Random fractions skipped before choosing the simulation worker seed.
     pub aril: u64,
+    /// The simulation reports only its final error state without the preceding path.
+    pub standalone_error: bool,
     /// Maximum breadth-first level reached, counting initial states as level one.
     pub depth: usize,
     /// States still awaiting expansion when breadth-first search stopped.
@@ -394,9 +406,10 @@ impl SearchOptions {
         let properties = properties?;
         let configuration = &normalized;
         validate_strategy(configuration, limits.strategy)?;
-        let full_graph = (!configuration.properties.is_empty()
-            || !properties.actions.is_empty()
-            || !properties.initial.is_empty())
+        let full_graph = limits.strategy.simulation().is_none()
+            && (!configuration.properties.is_empty()
+                || !properties.actions.is_empty()
+                || !properties.initial.is_empty())
             && (configuration.symmetry.is_some() || configuration.view.is_some());
         let mut search = Search {
             trace_mode,
@@ -778,6 +791,8 @@ impl Search<'_> {
         }
         let mut generator = self.evaluator.empty_session();
         let mut choices = crate::randomization::ElementRandom::worker(seed, self.report.aril);
+        let compact =
+            self.limits.strategy.terminal_only() && self.evaluator.runtime.history.is_none();
         self.evaluator.runtime.seed(seed);
         self.periodic = periodic::Periodic::start(self.configuration, periodic::INTERVAL);
         for trace in 0..traces {
@@ -803,8 +818,13 @@ impl Search<'_> {
                 {
                     break;
                 }
-                let mut admitted =
-                    self.generate(&mut generator, Some(step), step + 2, Some(choices.action()))?;
+                let parent = if compact { 0 } else { step };
+                let mut admitted = self.generate(
+                    &mut generator,
+                    Some(parent),
+                    step + 2,
+                    Some(choices.action()),
+                )?;
                 self.evaluator.runtime.level = step + 2;
                 if self.report.failure.is_some() || self.evaluator.runtime.exit_requested {
                     return Ok(());
@@ -818,8 +838,12 @@ impl Search<'_> {
                 }
                 let choice = choices.index(admitted.len());
                 let selected = admitted.swap_remove(choice);
-                self.execute_deferred(step, choice, &selected)?;
-                self.visit(Some(step), vec![selected])?;
+                self.execute_deferred(parent, choice, &selected)?;
+                self.visit(Some(parent), vec![selected])?;
+                if compact && self.states.len() == 2 {
+                    self.states.swap_remove(0);
+                    self.parents.truncate(1);
+                }
             }
             if let Some(stats) = &mut self.evaluator.runtime.simulation_trace {
                 stats.finish(depth);
@@ -873,6 +897,18 @@ impl Search<'_> {
         index: Option<usize>,
         last: Option<&State>,
     ) -> Result<(), EvaluationFailure> {
+        if self.limits.strategy.terminal_only()
+            && let Some(parent) = index
+        {
+            let terminal = last.unwrap_or(&self.states[parent]);
+            self.report.trace = vec![
+                terminal
+                    .print(self.evaluator.variables())
+                    .map_err(|error| invalid(&error))?,
+            ];
+            self.report.standalone_error = self.report.failure.is_some();
+            return Ok(());
+        }
         let end = if self.limits.strategy.simulation().is_some() {
             TraceEnd::Simulation
         } else {
@@ -1204,6 +1240,7 @@ impl Search<'_> {
             InvariantPolicy::Continue(handler) => {
                 handler(&self.report);
                 self.report.trace.clear();
+                self.report.standalone_error = false;
                 self.report.violation = None;
                 self.report.failure = None;
             }

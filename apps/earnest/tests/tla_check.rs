@@ -682,3 +682,35 @@ fn simulation_offsets_skip_draws_before_selecting_the_worker_seed() {
         .stdout(contains("Simulation using seed 1 and aril 0"));
     run("9223372036854775808").code(1);
 }
+
+#[test]
+fn negative_one_depth_reports_the_standalone_simulation_error_state() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("OffsetTrace.tla");
+    fs::write(
+        &module,
+        include_str!("../../../tasks/tla/regressions/OffsetTrace.tla"),
+    )
+    .expect("write module");
+    fs::write(
+        module.with_extension("cfg"),
+        "INIT Init NEXT Next INVARIANT Inv",
+    )
+    .expect("write configuration");
+    let run = |depth: &str| {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(["-tool", "-simulate", "num=1", "-seed", "1", "-depth", depth])
+            .arg(&module)
+            .assert()
+    };
+    for depth in ["-1", "2147483647"] {
+        run(depth)
+            .code(12)
+            .stdout(contains("@!@!@STARTMSG 2120:0 @!@!@"))
+            .stdout(contains(
+                "@!@!@STARTMSG 2216:4 @!@!@\n:\n/\\ t = 4\n/\\ x = 0",
+            ));
+    }
+    run("2147483648").code(1);
+    run("-2").code(1);
+}
