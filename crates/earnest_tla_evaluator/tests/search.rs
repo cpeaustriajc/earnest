@@ -375,24 +375,75 @@ Often == []<>Goal
 }
 
 #[test]
-fn simulation_samples_only_admitted_states() {
-    let module = r"---- MODULE Sample ----
+fn simulation_checks_all_candidates_before_sampling() {
+    for (initial, expected) in [("x \\in {0, 1}", 1), ("x = 0", 2)] {
+        let module = format!(
+            r"---- MODULE Sample ----
 VARIABLE x
-Init == x \in {0, 1}
-Next == x' \in {0, 1}
+Init == {initial}
+Next == x' \in {{0, 1}}
 Zero == x = 0
-====";
-    for seed in 0..32 {
-        let limits = Limits {
-            strategy: Strategy::Simulate { depth: 4, seed },
-            ..LIMITS
-        };
-        let report = run(
-            module,
-            "INIT Init NEXT Next CONSTRAINT Zero INVARIANT Zero",
-            limits,
+===="
         );
-        assert_eq!(report.failure, None);
-        assert!(report.generated >= 4);
+        for seed in 0..8 {
+            let limits = Limits {
+                strategy: Strategy::Simulate { depth: 4, seed },
+                ..LIMITS
+            };
+            let report = run(
+                &module,
+                "INIT Init NEXT Next CONSTRAINT Zero INVARIANT Zero",
+                limits,
+            );
+            assert_eq!(
+                report.failure.as_deref(),
+                Some("Invariant Zero is violated.")
+            );
+            assert_eq!(report.trace.len(), expected);
+        }
+    }
+}
+
+#[test]
+fn simulation_checks_invariants_at_constraint_boundaries() {
+    for constraint in ["CONSTRAINT Limit", "ACTION_CONSTRAINT Stop"] {
+        let report = run(
+            COUNT,
+            &format!("SPECIFICATION Spec {constraint} INVARIANT Inv"),
+            Limits {
+                strategy: Strategy::Simulate { depth: 3, seed: 0 },
+                ..LIMITS
+            },
+        );
+        assert_eq!(
+            report.failure.as_deref(),
+            Some("Invariant Inv is violated.")
+        );
+        assert_eq!(report.trace, ["x = 0", "x = 1", "x = 2", "x = 3"]);
+    }
+}
+
+#[test]
+fn rejects_invalid_predicates_even_without_successors() {
+    let module = r"---- MODULE Empty ----
+VARIABLE x
+Init == x = 0
+Next == FALSE
+Arg(value) == value
+====";
+    let specification = read(module, &|_| None).expect("valid module");
+    for kind in ["ACTION_CONSTRAINT", "CONSTRAINT", "INVARIANT"] {
+        for name in ["Typo", "Arg"] {
+            let configuration = parse_config(&format!(
+                "INIT Init NEXT Next CHECK_DEADLOCK FALSE {kind} {name}"
+            ))
+            .expect("valid configuration");
+            let error =
+                check(&specification, &configuration, LIMITS).expect_err("invalid predicate");
+            assert!(
+                matches!(error, earnest_tla_evaluator::EvaluationFailure::Configuration(ref message) if message.contains(name)),
+                "{error}"
+            );
+        }
     }
 }

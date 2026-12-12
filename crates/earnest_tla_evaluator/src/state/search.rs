@@ -218,6 +218,7 @@ pub fn check_with_progress(
     {
         return Err(unsupported(format!("Undefined trace alias {alias}")));
     }
+    search.validate_predicates()?;
     search.report.warnings = search.evaluator.subscript_warnings()?;
     search.explore()?;
     search.report.exit_requested = search.evaluator.runtime.exit_requested;
@@ -238,6 +239,29 @@ pub fn check_with_progress(
 }
 
 impl Search<'_> {
+    fn validate_predicates(&self) -> Result<(), EvaluationFailure> {
+        let program = &self.evaluator.program;
+        for (kind, names) in [
+            ("invariant", &self.configuration.invariants),
+            ("constraint", &self.configuration.constraints),
+            ("action constraint", &self.configuration.action_constraints),
+        ] {
+            for name in names {
+                let Some(index) = super::resolve_configuration_definition(program, name) else {
+                    return Err(EvaluationFailure::Configuration(format!(
+                        "The {kind} {name} specified in the configuration file\nis not defined in the specification."
+                    )));
+                };
+                if !program.definitions[index].parameters.is_empty() {
+                    return Err(EvaluationFailure::Configuration(format!(
+                        "TLC requires {kind} not to take any argument, but one was given: {name}"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn explore(&mut self) -> Result<(), EvaluationFailure> {
         let engine = &mut self.evaluator;
         let mut evaluator = Evaluator::new(
@@ -386,30 +410,35 @@ impl Search<'_> {
             if self.expired() {
                 return Ok(());
             }
-            if candidates.is_empty() {
-                if self.configuration.check_deadlock.unwrap_or(true) {
+            let mut admitted = Vec::new();
+            for candidate in candidates {
+                if self.expired() {
+                    return Ok(());
+                }
+                self.report.generated += 1;
+                self.check_invariants(parent, &candidate)?;
+                if self.report.failure.is_some() {
+                    return Ok(());
+                }
+                if self.admitted(parent, &candidate)? {
+                    admitted.push(candidate);
+                }
+            }
+            if admitted.is_empty() {
+                if parent.is_none() {
+                    self.report.failure =
+                        Some("No initial state inside the constraints".to_owned());
+                } else if self.configuration.check_deadlock.unwrap_or(true) {
                     self.report.violation = Some(Violation::Deadlock);
                     self.report.failure = Some("Deadlock reached".to_owned());
                 }
                 break;
             }
             let index = self.states.len();
-            while !candidates.is_empty() && self.states.len() == index {
-                if self.expired() {
-                    return Ok(());
-                }
-                let choice = self.evaluator.runtime.random_index(candidates.len());
-                self.visit(parent, vec![candidates.swap_remove(choice)])?;
-                if self.report.failure.is_some() {
-                    return Ok(());
-                }
-            }
-            if self.states.len() == index {
-                if parent.is_none() {
-                    self.report.failure =
-                        Some("No initial state inside the constraints".to_owned());
-                }
-                break;
+            let choice = self.evaluator.runtime.random_index(admitted.len());
+            self.visit(parent, vec![admitted.swap_remove(choice)])?;
+            if self.report.failure.is_some() {
+                return Ok(());
             }
             parent = Some(index);
             if step == depth || self.evaluator.runtime.exit_requested {
@@ -465,12 +494,14 @@ impl Search<'_> {
             if self.expired() {
                 break;
             }
-            self.report.generated += 1;
-            self.witness(parent, &state)?;
-            let admitted = self.admitted(parent, &state)?;
-            if !admitted && matches!(self.limits.strategy, Strategy::Simulate { .. }) {
-                continue;
-            }
+            let sampled = matches!(self.limits.strategy, Strategy::Simulate { .. });
+            let admitted = if sampled {
+                true
+            } else {
+                self.report.generated += 1;
+                self.witness(parent, &state)?;
+                self.admitted(parent, &state)?
+            };
             let slot = if admitted {
                 let representative;
                 let canonical = if self.permutations.is_empty() {
@@ -499,9 +530,7 @@ impl Search<'_> {
                 let full = self.seen.len() >= self.limits.max_states;
                 let entry = self.seen.entry(key);
                 match &entry {
-                    Entry::Occupied(existing)
-                        if !matches!(self.limits.strategy, Strategy::Simulate { .. }) =>
-                    {
+                    Entry::Occupied(existing) if !sampled => {
                         let index = *existing.get();
                         self.connect(parent, index);
                         continue;
@@ -519,7 +548,9 @@ impl Search<'_> {
             if let Some(entry) = slot {
                 entry.insert_entry(index);
             }
-            self.check_invariants(parent, &state)?;
+            if !sampled {
+                self.check_invariants(parent, &state)?;
+            }
             if admitted {
                 if self.report.failure.is_none()
                     && matches!(self.limits.strategy, Strategy::BreadthFirst)
