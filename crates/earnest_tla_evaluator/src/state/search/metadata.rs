@@ -132,14 +132,57 @@ fn properties(
     Ok(true)
 }
 
+fn operator_name(expression: &Expression) -> Option<&String> {
+    match &expression.kind {
+        ExpressionKind::Name(segments) => match segments.as_slice() {
+            [segment] if segment.arguments.is_empty() => Some(&segment.name.text),
+            _ => None,
+        },
+        ExpressionKind::Parens(inner) => operator_name(inner),
+        _ => None,
+    }
+}
+
+fn behavior<'a>(module: &'a Module, config: &'a Config) -> Option<(&'a [String], &'a [String])> {
+    let Some(name) = &config.specification else {
+        return Some((config.init.as_slice(), config.next.as_slice()));
+    };
+    let (_, body) = operator(module, name)?;
+    let (initial, always) = match &body.kind {
+        ExpressionKind::Infix(symbol, left, right) if symbol.text == r"/\" => {
+            (left.as_ref(), right.as_ref())
+        }
+        ExpressionKind::Bullets(true, items) => match items.as_slice() {
+            [left, right] => (left, right),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let ExpressionKind::Prefix(symbol, operand) = &always.kind else {
+        return None;
+    };
+    if symbol.text != "[]" {
+        return None;
+    }
+    let ExpressionKind::Square(action, _) = &operand.kind else {
+        return None;
+    };
+    Some((
+        std::slice::from_ref(operator_name(initial)?),
+        std::slice::from_ref(operator_name(action)?),
+    ))
+}
+
 pub(super) fn specification(
     table: &mut InternTable,
     specification: &Specification,
     configuration: &Config,
 ) -> Result<Option<Value>, EvaluationFailure> {
     let module = &specification.root;
-    if configuration.specification.is_some()
-        || !configuration.overrides.is_empty()
+    let Some((initial, next)) = behavior(module, configuration) else {
+        return Ok(None);
+    };
+    if !configuration.overrides.is_empty()
         || !module
             .extends
             .iter()
@@ -160,8 +203,8 @@ pub(super) fn specification(
     }
     fields.push(("variables", set(variables)));
     for (key, names, declaration) in [
-        ("inits", configuration.init.as_slice(), false),
-        ("actions", configuration.next.as_slice(), false),
+        ("inits", initial, false),
+        ("actions", next, false),
         ("invariants", configuration.invariants.as_slice(), false),
         ("constraints", configuration.constraints.as_slice(), true),
         (

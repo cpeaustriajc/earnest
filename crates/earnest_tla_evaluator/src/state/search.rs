@@ -237,7 +237,18 @@ pub fn check_with_successor_policy(
             "The view function {view} cannot be a constant."
         )));
     }
-    let original = configuration;
+    if evaluator.program.definitions.iter().any(|definition| {
+        matches!(
+            definition.body,
+            super::DefinitionBody::BuiltIn(
+                crate::built_in::BuiltIn::TlcGet | crate::built_in::BuiltIn::TlcGetOrDefault
+            )
+        )
+    }) && let Some(value) =
+        metadata::specification(&mut evaluator.table, specification, configuration)?
+    {
+        evaluator.runtime.set_statistic("spec", value);
+    }
     let mut normalized = configuration.clone();
     theorems::prepare(&mut evaluator, configuration)?;
     let validation = validation::predicates(&mut evaluator, specification, &mut normalized);
@@ -303,12 +314,6 @@ pub fn check_with_successor_policy(
             && search.report.violation.is_some()
             && !configuration.postconditions.is_empty())
     {
-        if !configuration.postconditions.is_empty()
-            && let Some(value) =
-                metadata::specification(&mut search.evaluator.table, specification, original)?
-        {
-            search.evaluator.runtime.set_statistic("spec", value);
-        }
         search.finish()?;
     }
     Ok(search.report)
@@ -409,7 +414,7 @@ impl Search<'_> {
                 self.report.violation = Some(Violation::Assumption);
                 self.report.failure = Some(format!(
                     "Assumption {} is false.",
-                    evaluator.location(&assumption.body)
+                    evaluator.location_span(&assumption.body, assumption.end)
                 ));
                 return Ok(());
             }

@@ -87,7 +87,7 @@ pub fn check_assumptions(
         for printed in evaluator.take_printed() {
             lines.extend(printed.lines().map(str::to_owned));
         }
-        let location = evaluator.location(&assumption.body);
+        let location = evaluator.location_span(&assumption.body, assumption.end);
         match outcome {
             Ok(true) => {}
             Ok(false) => {

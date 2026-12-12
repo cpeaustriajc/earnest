@@ -1565,7 +1565,12 @@ impl Lowerer<'_> {
                     },
                     Err(refusal) => return Err(refusal),
                 };
-                let node = AssumptionNode { body };
+                let end = module
+                    .spans
+                    .get(&assumption.body.place)
+                    .copied()
+                    .unwrap_or(body.place);
+                let node = AssumptionNode { end, body };
                 builder.assumptions.push(node.clone());
                 if builder.mode == ModuleMode::RootOrExtended {
                     self.program.assumptions.push(node);

@@ -544,20 +544,30 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     /// Where a node is, as TLC names a place in its messages; TLC names a number by the number
     /// itself.
     pub(crate) fn location(&self, node: &Node) -> String {
+        self.location_span(node, node.place)
+    }
+
+    pub(crate) fn location_span(&self, node: &Node, end: earnest_tla_syntax::Place) -> String {
         if let NodeKind::Number { written, .. } = &node.kind {
             return written.clone();
         }
-        self.source_location(node)
+        self.source_span(node, end)
     }
 
     pub(crate) fn source_location(&self, node: &Node) -> String {
+        self.source_span(node, node.place)
+    }
+
+    fn source_span(&self, node: &Node, end: earnest_tla_syntax::Place) -> String {
         let module = self
             .program
             .module_names
             .get(node.module)
             .map_or("", String::as_str);
         format!(
-            "line {line}, col {column} to line {line}, col {column} of module {module}",
+            "line {line}, col {column} to line {}, col {} of module {module}",
+            end.line,
+            end.column,
             line = node.place.line,
             column = node.place.column,
         )

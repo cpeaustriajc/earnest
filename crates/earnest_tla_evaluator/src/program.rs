@@ -1066,6 +1066,7 @@ pub(crate) struct ConstantNode {
 
 #[derive(Clone, Debug)]
 pub(crate) struct AssumptionNode {
+    pub(crate) end: Place,
     pub(crate) body: Node,
 }
 
