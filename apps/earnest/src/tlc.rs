@@ -177,6 +177,11 @@ impl Output {
         for message in &report.postcondition_errors {
             self.message(2405, 1, message);
         }
+        self.summary(report, strategy);
+        exit
+    }
+
+    fn summary(&self, report: &Report, strategy: Strategy) {
         if let Strategy::SimulateTraces { seed, .. } = strategy {
             let seed = seed.cast_signed();
             self.message(
@@ -203,7 +208,6 @@ impl Output {
         {
             self.statistics(report);
         }
-        exit
     }
 
     fn statistics(&self, report: &Report) {
