@@ -1081,10 +1081,10 @@ impl Resolver<'_> {
             }),
             ExpressionKind::Label(_, _, body) => self.expression(body),
             ExpressionKind::Old => Ok(self.old_values.last().cloned().unwrap_or_default()),
-            ExpressionKind::Number(_)
-            | ExpressionKind::Text(_)
-            | ExpressionKind::StepName { .. }
-            | ExpressionKind::ModuleName(_) => Ok(Levels::default()),
+            ExpressionKind::StepName { selectors, .. } => self.subexpression_arguments(selectors),
+            ExpressionKind::Number(_) | ExpressionKind::Text(_) | ExpressionKind::ModuleName(_) => {
+                Ok(Levels::default())
+            }
         }
     }
 
@@ -1504,6 +1504,13 @@ impl Resolver<'_> {
         }
         if let StepBody::Pick { bounds, body } = &step.body {
             return self.pick(bounds, body, step.proof.as_ref());
+        }
+        if let StepBody::Suffices(statement) = &step.body {
+            if let Some(proof) = &step.proof {
+                self.proof(proof)?;
+            }
+            self.statement(statement)?;
+            return Ok(());
         }
         self.step_body(&step.body)?;
         match &step.proof {

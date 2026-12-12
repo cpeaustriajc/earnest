@@ -1550,7 +1550,7 @@ impl Lowerer<'_> {
                 }
             }
             Unit::Theorem(theorem) => self.unit_theorem(theorem, module, builder)?,
-            Unit::Assume(assumption) => {
+            Unit::Assume(assumption) if !assumption.axiom => {
                 let mut scope = Scope {
                     context: &builder.context,
                     module: builder.module_index,

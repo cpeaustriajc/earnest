@@ -1453,3 +1453,19 @@ fn constant_predicates_do_not_require_infinite_enumeration() {
     let nonempty = module.replace("FALSE", "TRUE");
     assert!(run(&nonempty, configuration, LIMITS).failure.is_some());
 }
+
+#[test]
+fn proof_axioms_are_not_runtime_assumptions() {
+    let module = include_str!("../../../tasks/tla/regressions/ProofAxiom.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/ProofAxiom.cfg");
+    let report = run(module, configuration, LIMITS);
+    assert_eq!(report.distinct, 2);
+    assert!(report.failure.is_none());
+    for check in ["ASSUME FALSE", "ASSUMPTION FALSE"] {
+        assert!(
+            run(&module.replace("ASSUME TRUE", check), configuration, LIMITS)
+                .failure
+                .is_some()
+        );
+    }
+}

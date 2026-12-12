@@ -114,6 +114,8 @@ pub struct Instance {
 /// `ASSUME e`, `ASSUME A == e`, and the same with `ASSUMPTION` or `AXIOM`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assumption {
+    /// Whether the author declares an axiom for proofs.
+    pub axiom: bool,
     /// The name, when it has one.
     pub name: Option<Name>,
     /// What it assumes.
@@ -330,6 +332,8 @@ pub enum ExpressionKind {
         level: Level,
         /// Its name.
         name: String,
+        /// Subexpression selectors following the step name.
+        selectors: Vec<Segment>,
     },
     /// `MODULE M` named as a fact.
     ModuleName(Name),

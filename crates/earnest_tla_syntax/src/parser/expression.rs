@@ -295,6 +295,11 @@ impl Parser {
                 ExpressionKind::StepName {
                     level: step.level,
                     name: step.name,
+                    selectors: if self.eat_operator("!") {
+                        self.segments(Calls::Allowed)?
+                    } else {
+                        Vec::new()
+                    },
                 }
             }
             Kind::Operator("@") => {
@@ -437,8 +442,7 @@ impl Parser {
         })
     }
 
-    fn name_or_label(&mut self, calls: Calls) -> Parse<Expression> {
-        let place = self.place();
+    fn segments(&mut self, calls: Calls) -> Parse<Vec<Segment>> {
         let mut segments = Vec::new();
         loop {
             let name = self.segment_name()?;
@@ -453,6 +457,12 @@ impl Parser {
                 break;
             }
         }
+        Ok(segments)
+    }
+
+    fn name_or_label(&mut self, calls: Calls) -> Parse<Expression> {
+        let place = self.place();
+        let mut segments = self.segments(calls)?;
         if segments.len() == 1 && self.is_operator("::") {
             self.bump();
             let Segment { name, arguments } = segments.remove(0);

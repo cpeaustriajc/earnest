@@ -245,3 +245,16 @@ fn hide_distinguishes_facts_from_ordinary_operators() {
         &[],
     );
 }
+
+#[test]
+fn suffices_binds_new_names_after_the_subproof() {
+    let statement = r"THEOREM TRUE
+<1>1. /\ \A x : x = x OBVIOUS
+<1>2. SUFFICES ASSUME NEW y, <1>1!1!(y) PROVE TRUE
+  <2>1. \A y : TRUE OBVIOUS
+  <2>2. QED OBVIOUS
+<1>3. y = y OBVIOUS
+<1>4. QED OBVIOUS";
+    accepted(statement, &[]);
+    refused(&statement.replace("!(y)", "!(unknown)"), &[]);
+}

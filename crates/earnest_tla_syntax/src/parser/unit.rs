@@ -99,7 +99,11 @@ impl Parser {
                 self.bump();
                 let name = self.name_before_definition()?;
                 let body = self.expression()?;
-                Unit::Assume(Assumption { name, body })
+                Unit::Assume(Assumption {
+                    name,
+                    body,
+                    axiom: word == "AXIOM",
+                })
             }
             _ if THEOREMS.contains(&word.as_str()) => {
                 self.bump();
