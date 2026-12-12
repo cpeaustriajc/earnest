@@ -141,6 +141,8 @@ def regression_cases(directory):
         ("FilteredArgument", "INIT Init CONSTRAINT Zero PROPERTY Indirect", 13),
         ("MixedProperty", "INIT Init PROPERTY Mixed", 13),
         ("PropertyLeaves", "INIT Init PROPERTY Leaves", 0),
+        ("FilteredUniversal", "INIT Init CONSTRAINT Zero PROPERTY Every", 13),
+        ("BoundArgument", "INIT Init CONSTRAINT Zero PROPERTY Parametric", 13),
     ]:
         config = directory / f"{name}.cfg"
         config.write_text(f"NEXT Next {options}\n")

@@ -259,15 +259,15 @@ pub fn check_with_successor_policy(
     }
     let mut normalized = configuration.clone();
     theorems::prepare(&mut evaluator, configuration)?;
-    let validation = validation::predicates(&mut evaluator, specification, &mut normalized);
+    let properties = validation::predicates(&mut evaluator, specification, &mut normalized)
+        .and_then(|()| properties::extract(&mut evaluator, specification, &mut normalized));
     if evaluator.runtime.timed_out {
         return Ok(Report {
             failure: Some("Incomplete: time limit reached".to_owned()),
             ..Report::default()
         });
     }
-    validation?;
-    let properties = properties::extract(&evaluator, specification, &mut normalized)?;
+    let properties = properties?;
     let configuration = &normalized;
     validate_strategy(configuration, limits.strategy)?;
     let full_graph = (!configuration.properties.is_empty()

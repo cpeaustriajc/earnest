@@ -18,4 +18,7 @@ Conditional == Spec => Decreasing
 Eq0(n) == n = 0
 Apply(Op(_), n) == Op(n)
 Leaves == IsFiniteSet({0}) /\ Apply(Eq0, x) /\ <>(x = 0)
+Every == \A k \in {0} : Identity(Decreasing)
+Bound(k) == [][x' < k]_x
+Parametric == \A k \in {2, 1} : Bound(k)
 ====
