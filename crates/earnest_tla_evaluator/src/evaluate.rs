@@ -2518,6 +2518,18 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         argument: &Value,
         states: States<'_>,
     ) -> Evaluated {
+        let bound = self.bind_function_argument(bounds, body, environment, argument, states)?;
+        self.evaluate(body, &bound, states)
+    }
+
+    fn bind_function_argument(
+        &mut self,
+        bounds: &'program [BoundNode],
+        body: &'program Node,
+        environment: &Environment<'program>,
+        argument: &Value,
+        states: States<'_>,
+    ) -> Result<Environment<'program>, EvaluationError> {
         let mut raw_sets = Vec::with_capacity(bounds.len());
         let mut domain_sets = Vec::new();
         for bound in bounds {
@@ -2581,8 +2593,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 parts: *tuple,
             });
         }
-        let bound = Self::bind_choice(&slots, &parts, environment)?;
-        self.evaluate(body, &bound, states)
+        Self::bind_choice(&slots, &parts, environment)
     }
 
     fn apply_defined_function(
@@ -2625,6 +2636,61 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             states,
         )?;
         self.apply_value(&function_value, values, argument, node)
+    }
+
+    fn apply_nested_function(
+        &mut self,
+        application: &'program Node,
+        argument: &Value,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Option<Evaluated> {
+        let NodeKind::Apply {
+            function,
+            arguments,
+        } = &application.kind
+        else {
+            return None;
+        };
+        let NodeKind::DefinedFunction(index) = function.kind else {
+            return None;
+        };
+        let (resolved, resolution) = self.program.resolve_definition_index(index);
+        let DefinitionBody::Function {
+            bounds,
+            body,
+            kind: FunctionKind::Recursive,
+        } = &self.program.definitions[resolved].body
+        else {
+            return None;
+        };
+        let NodeKind::Function {
+            bounds: inner_bounds,
+            body: inner_body,
+        } = &body.kind
+        else {
+            return None;
+        };
+        let substitutions = match resolution {
+            OverrideStatus::Original => environment.substitutions.clone(),
+            OverrideStatus::Overridden => None,
+        };
+        let outer = Environment::with_substitutions(substitutions);
+        let values = match self.evaluate_all(arguments, environment, states) {
+            Ok(values) => values,
+            Err(error) => return Some(Err(error)),
+        };
+        let key = if values.len() == 1 {
+            values[0].clone()
+        } else {
+            Value::Tuple(values.into())
+        };
+        Some(
+            self.bind_function_argument(bounds, body, &outer, &key, states)
+                .and_then(|bound| {
+                    self.apply_definition(inner_bounds, inner_body, &bound, argument, states)
+                }),
+        )
     }
 
     fn apply_direct(
@@ -2808,8 +2874,9 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         } else {
             Value::Tuple(values.clone().into())
         };
-        if let Some(outcome) =
-            self.apply_direct(function, &values, &argument, environment, node, states)
+        if let Some(outcome) = self
+            .apply_nested_function(function, &argument, environment, states)
+            .or_else(|| self.apply_direct(function, &values, &argument, environment, node, states))
         {
             return outcome;
         }

@@ -787,3 +787,19 @@ Inv == /\ Valid(RandomSubset(10, Large), Large)
     let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
     assert_eq!(report.failure, None);
 }
+
+#[test]
+fn nested_recursive_functions_only_force_the_requested_entry() {
+    let source = r"---- MODULE Nested ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 2
+Next == UNCHANGED x
+Grid[i, j \in 0..2] == [k \in 0..2 |->
+    IF k > 0 THEN Grid[i,j][k-1] + x
+    ELSE IF i > 0 THEN Grid[i-1,j][0] + 1 ELSE j]
+Inv == Grid[2,1][2] = 7 /\ Grid[1,2] = [n \in 0..2 |-> 3 + 2*n]
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.failure, None);
+}
