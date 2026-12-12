@@ -15,6 +15,7 @@ const POWER_SET_BOUND: usize = 7;
 /// Whether a listing error stops printing (`PrintT`) or shows the lazy set's expression.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
+    Trace,
     Propagate,
     Swallow,
 }
@@ -70,12 +71,32 @@ impl Value {
         Ok(crate::pretty(&self.print()?))
     }
 
+    /// Formats state diagnostics with a bounded expansion of shared deferred values.
+    ///
+    /// # Errors
+    ///
+    /// Reports failures to normalize a value before printing.
+    pub fn trace_text(&self) -> Result<String, ValueError> {
+        let mut output = String::new();
+        self.write_to(&mut output, Check::Trace)?;
+        Ok(crate::pretty(&output))
+    }
+
     fn write_deferred(
         &self,
         value: &crate::Deferred,
         output: &mut String,
         check: Check,
     ) -> Result<(), ValueError> {
+        if output.len() >= 16_384 {
+            if check == Check::Trace {
+                output.push_str("<deferred value omitted>");
+                return Ok(());
+            }
+            return Err(ValueError::unsupported(
+                "Deferred value expansion exceeds the output limit".to_owned(),
+            ));
+        }
         if !value.changes.is_empty() {
             output.push('[');
         }

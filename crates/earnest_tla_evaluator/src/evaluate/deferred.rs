@@ -15,19 +15,6 @@ fn deferred_error(error: &EvaluationError) -> ValueError {
     }
 }
 
-fn check_domain(mut domain: &Value) -> Result<(), EvaluationError> {
-    for _ in 0..64 {
-        match domain {
-            Value::DeferredFilter(filter) => domain = filter.domain(),
-            Value::Sequences(set) => domain = set,
-            _ => return Ok(()),
-        }
-    }
-    Err(EvaluationError::unsupported(
-        "Deferred domain nesting exceeds the evaluation limit".to_owned(),
-    ))
-}
-
 impl<'program> Evaluator<'program, '_> {
     pub(super) fn defer(
         &self,
@@ -36,7 +23,6 @@ impl<'program> Evaluator<'program, '_> {
         body: &'program Node,
         environment: &Environment<'program>,
     ) -> Result<Rc<Deferred>, EvaluationError> {
-        check_domain(&domain)?;
         let unsupported = || {
             EvaluationError::unsupported(
                 "A deferred expression needs a closed body with value bindings".to_owned(),
@@ -73,11 +59,19 @@ impl<'program> Evaluator<'program, '_> {
         let deadline = self.runtime.deadline;
         let memory = self.runtime.memory.clone();
         let polynomial = self.runtime.polynomial;
-        let deferred = Deferred::new(domain, binder, location, move |argument| {
+        let depth = Rc::clone(&self.runtime.deferred_depth);
+        let deferred = Deferred::new(domain, locals, binder, location, move |argument, locals| {
+            let previous = depth.get();
+            if previous >= 16 {
+                return Err(ValueError::unsupported(
+                    "Deferred call nesting exceeds the evaluation limit".to_owned(),
+                ));
+            }
             let mut table = source_table.clone();
             let mut printed = Vec::new();
             let mut definitions = HashMap::new();
             let mut runtime = Box::new(RuntimeState::new());
+            runtime.deferred_depth = Rc::clone(&depth);
             runtime.program = Some(Rc::clone(&program));
             runtime.memory = memory.clone();
             runtime.timed_out = Rc::clone(&timed_out);
@@ -96,9 +90,10 @@ impl<'program> Evaluator<'program, '_> {
             }
             let bound = Evaluator::bind_element(scope, parts, argument)
                 .map_err(|error| deferred_error(&error))?;
-            let value = evaluator
-                .evaluate(&body, &bound, States::empty())
-                .map_err(|error| deferred_error(&error))?;
+            depth.set(previous + 1);
+            let result = evaluator.evaluate(&body, &bound, States::empty());
+            depth.set(previous);
+            let value = result.map_err(|error| deferred_error(&error))?;
             if evaluator.observed_runtime
                 || !printed.is_empty()
                 || table.len() != source_table.len()
@@ -109,7 +104,7 @@ impl<'program> Evaluator<'program, '_> {
                 ));
             }
             Ok(value)
-        });
+        })?;
         Ok(Rc::new(deferred))
     }
 }

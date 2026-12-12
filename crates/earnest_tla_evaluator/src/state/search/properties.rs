@@ -232,8 +232,11 @@ fn deferred_singleton<'program>(
     let value = evaluator
         .evaluate(domain, &scope, States::empty())
         .map_err(failure)?;
-    Ok(matches!(value, Value::Infinite(_) | Value::Sequences(_))
-        .then(|| Step::Singleton(Rc::new(Singleton { choice, constants }))))
+    Ok(matches!(
+        value,
+        Value::Infinite(_) | Value::Sequences(_) | Value::DeferredFilter(_)
+    )
+    .then(|| Step::Singleton(Rc::new(Singleton { choice, constants }))))
 }
 
 fn expand_universal<'program>(

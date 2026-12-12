@@ -237,7 +237,12 @@ impl<'program> Evaluator<'program, '_> {
         let mut domains = Vec::new();
         for bound in bounds {
             let set = self.evaluate(&bound.set, &scope, states)?;
-            if !set.is_enumerable() && !matches!(set, Value::Infinite(_) | Value::Sequences(_)) {
+            if !set.is_enumerable()
+                && !matches!(
+                    set,
+                    Value::Infinite(_) | Value::Sequences(_) | Value::DeferredFilter(_)
+                )
+            {
                 return Err(EvaluationError::evaluation(format!(
                     "Function domain is not a set: {}",
                     shown(&set)?

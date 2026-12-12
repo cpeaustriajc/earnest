@@ -1746,7 +1746,7 @@ Inv == 0 \in s
     )
     .unwrap_err();
     assert!(
-        failure.to_string().contains("Deferred domain nesting"),
+        failure.to_string().contains("Deferred value nesting"),
         "{failure}"
     );
     let expensive = source
@@ -1789,4 +1789,36 @@ fn imported_selectors_are_resolved_before_shared_modules_are_exported() {
             );
         }
     }
+}
+
+#[test]
+fn deferred_captures_and_shared_updates_have_bounded_expansion() {
+    let source = r"---- MODULE Shared ----
+EXTENDS Naturals
+VARIABLES f,i
+Init == f=[n \in Nat |-> n] /\ i=0
+Next == (\E old \in {f} : f'=[n \in Nat |-> old[n]]) /\ i'=i+1
+View == i
+Inv == i < 10000 \/ f[0]=0
+====";
+    let config = "INIT Init NEXT Next VIEW View INVARIANT Inv";
+    let failure = check(
+        &read(source, &|_| None).unwrap(),
+        &parse_config(config).unwrap(),
+        LIMITS,
+    )
+    .unwrap_err();
+    assert!(
+        failure.to_string().contains("Deferred value nesting"),
+        "{failure}"
+    );
+    let shared = source
+        .replace(
+            r"(\E old \in {f} : f'=[n \in Nat |-> old[n]])",
+            "f'=[f EXCEPT ![0]=f, ![1]=f]",
+        )
+        .replace(r"i < 10000 \/ f[0]=0", "i < 35");
+    let report = run(&shared, config, LIMITS);
+    assert_eq!(report.trace.len(), 36);
+    assert!(report.trace[35].contains("deferred value omitted"));
 }

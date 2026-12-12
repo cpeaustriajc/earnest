@@ -420,6 +420,7 @@ pub(crate) struct RuntimeState {
     pub(crate) exit_requested: bool,
     pub(crate) level: usize,
     pub(crate) deadline: Option<std::time::Instant>,
+    deferred_depth: Rc<std::cell::Cell<usize>>,
     pub(crate) timed_out: Rc<std::cell::Cell<bool>>,
     pub(crate) configuration: Option<(crate::Strategy, bool)>,
     random_state: u64,
@@ -441,6 +442,7 @@ impl RuntimeState {
             exit_requested: false,
             level: 0,
             deadline: None,
+            deferred_depth: Rc::default(),
             timed_out: Rc::default(),
             configuration: None,
             random_state: Self::DEFAULT_SEED,
@@ -2852,7 +2854,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         if !bound.tuple
             && matches!(
                 set,
-                Value::Infinite(_) | Value::Sequences(_) | Value::Interval(_) | Value::Set(_)
+                Value::Infinite(_)
+                    | Value::Sequences(_)
+                    | Value::DeferredFilter(_)
+                    | Value::Interval(_)
+                    | Value::Set(_)
             )
             && let NodeKind::Call {
                 callee: Callee::BuiltIn(predicate),

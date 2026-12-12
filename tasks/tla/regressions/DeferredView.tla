@@ -15,4 +15,6 @@ Inv == /\ f[i] = i*i + key
        /\ key \notin positive
        /\ key + 1 \in positive
        /\ -1 \notin positive
+       /\ key+1 \in {n \in positive : n > key}
+       /\ [n \in positive |-> n][key+1] = key+1
 ====

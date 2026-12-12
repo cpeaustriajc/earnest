@@ -1,4 +1,4 @@
-use crate::{Value, ValueError};
+use crate::{FunctionDomain, LazySet, Value, ValueError};
 use std::rc::Rc;
 
 type Body = dyn Fn(&Value) -> Result<Value, ValueError>;
@@ -8,6 +8,8 @@ type Body = dyn Fn(&Value) -> Result<Value, ValueError>;
 #[derive(Clone)]
 pub struct Deferred {
     pub(crate) changes: Vec<(Value, Value)>,
+    depth: usize,
+    base_depth: usize,
     domain: Value,
     pub(crate) binder: String,
     pub(crate) location: String,
@@ -25,19 +27,27 @@ impl std::fmt::Debug for Deferred {
 
 impl Deferred {
     /// Retains the domain and the computation for a single argument.
+    ///
+    /// # Errors
+    ///
+    /// Rejects captures too deep to evaluate or drop safely.
     pub fn new(
         domain: Value,
+        captures: Vec<Value>,
         binder: String,
         location: String,
-        body: impl Fn(&Value) -> Result<Value, ValueError> + 'static,
-    ) -> Self {
-        Self {
+        body: impl Fn(&Value, &[Value]) -> Result<Value, ValueError> + 'static,
+    ) -> Result<Self, ValueError> {
+        let depth = nesting(std::iter::once(&domain).chain(&captures))?;
+        Ok(Self {
+            depth,
+            base_depth: depth,
             domain,
             binder,
             location,
             changes: Vec::new(),
-            body: Rc::new(body),
-        }
+            body: Rc::new(move |argument| body(argument, &captures)),
+        })
     }
 
     /// Returns the set over which the expression was bound.
@@ -53,13 +63,24 @@ impl Deferred {
     /// Reports a comparison failure when matching earlier changes.
     pub fn updated(&self, key: &Value, value: Value) -> Result<Self, ValueError> {
         let mut updated = self.clone();
-        for (argument, result) in &mut updated.changes {
+        let mut position = None;
+        for (index, (argument, _)) in self.changes.iter().enumerate() {
             if argument.equals(key)? {
-                *result = value;
-                return Ok(updated);
+                position = Some(index);
+                break;
             }
         }
-        updated.changes.push((key.clone(), value));
+        if let Some(index) = position {
+            updated.changes[index].1 = value;
+        } else {
+            updated.changes.push((key.clone(), value));
+        }
+        updated.depth = self.base_depth.max(nesting(
+            updated
+                .changes
+                .iter()
+                .flat_map(|(argument, result)| [argument, result]),
+        )?);
         Ok(updated)
     }
 
@@ -80,4 +101,66 @@ impl Deferred {
             Ok(None)
         }
     }
+}
+
+fn nesting<'a>(values: impl Iterator<Item = &'a Value>) -> Result<usize, ValueError> {
+    let mut pending = values.map(|value| (value, 1usize)).collect::<Vec<_>>();
+    let mut maximum = 1;
+    let mut remaining = 1_000_000usize;
+    while let Some((value, level)) = pending.pop() {
+        if level > 64 || remaining == 0 {
+            return Err(ValueError::unsupported(
+                "Deferred value nesting or capture size exceeds the evaluation limit".to_owned(),
+            ));
+        }
+        remaining -= 1;
+        let mut push = |item| {
+            if pending.len() <= remaining {
+                pending.push((item, level + 1));
+            }
+        };
+        match value {
+            Value::DeferredFunction(inner) | Value::DeferredFilter(inner) => {
+                maximum = maximum.max(level + inner.depth);
+            }
+            Value::Sequences(base) => push(base),
+            Value::Tuple(values) => values.iter().for_each(push),
+            Value::Set(set) => set.elements().iter().for_each(push),
+            Value::Record(record) => record.values().iter().for_each(push),
+            Value::Function(function) => {
+                if let FunctionDomain::Listed(keys) = function.domain() {
+                    keys.iter().for_each(&mut push);
+                }
+                function.values().iter().for_each(push);
+            }
+            Value::Lazy(set) => match set.as_ref() {
+                LazySet::PowerSet(base) | LazySet::BigUnion(base) => push(base),
+                LazySet::Records { sets, .. } | LazySet::Product(sets) => {
+                    sets.iter().for_each(push);
+                }
+                LazySet::Functions {
+                    domain: left,
+                    range: right,
+                }
+                | LazySet::Union(left, right)
+                | LazySet::Difference(left, right)
+                | LazySet::Intersection(left, right) => {
+                    push(left);
+                    push(right);
+                }
+            },
+            Value::Interval(_)
+            | Value::Infinite(_)
+            | Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::String(_)
+            | Value::Model(_) => {}
+        }
+        if maximum > 64 {
+            return Err(ValueError::unsupported(
+                "Deferred value nesting exceeds the evaluation limit".to_owned(),
+            ));
+        }
+    }
+    Ok(maximum)
 }

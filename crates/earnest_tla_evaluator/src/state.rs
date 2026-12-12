@@ -79,15 +79,12 @@ impl State {
             return Ok(String::new());
         };
         if variables.len() == 1 || self.values.len() == 1 {
-            return Ok(format!("{first_name} = {}", first_value.print_pretty()?));
+            return Ok(format!("{first_name} = {}", first_value.trace_text()?));
         }
         let mut lines = Vec::with_capacity(variables.len());
-        lines.push(format!(
-            "/\\ {first_name} = {}",
-            first_value.print_pretty()?
-        ));
+        lines.push(format!("/\\ {first_name} = {}", first_value.trace_text()?));
         for (name, value) in pairs {
-            lines.push(format!("/\\ {name} = {}", value.print_pretty()?));
+            lines.push(format!("/\\ {name} = {}", value.trace_text()?));
         }
         Ok(lines.join("\n"))
     }

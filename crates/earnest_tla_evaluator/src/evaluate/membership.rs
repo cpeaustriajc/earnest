@@ -101,7 +101,10 @@ impl<'program> Evaluator<'program, '_> {
             NodeKind::Filter { bound, body } => {
                 let domain = self.evaluate(&bound.set, environment, states)?;
                 if !domain.is_enumerable()
-                    && !matches!(domain, Value::Infinite(_) | Value::Sequences(_))
+                    && !matches!(
+                        domain,
+                        Value::Infinite(_) | Value::Sequences(_) | Value::DeferredFilter(_)
+                    )
                 {
                     return Err(EvaluationError::evaluation(format!(
                         "The domain of a set filter is not a set: {}",
