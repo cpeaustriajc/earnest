@@ -319,3 +319,37 @@ fn mismatched_module_name_precedes_configuration_loading() {
             "File name 'Requested' does not match the name 'Actual'",
         ));
 }
+
+#[test]
+fn simulation_counts_initial_candidates_once_across_traces() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Samples.tla");
+    fs::write(
+        &module,
+        r#"---- MODULE Samples ----
+EXTENDS TLC, Naturals
+VARIABLE x
+ASSUME TLCGet("config").mode = "simulate"
+ASSUME TLCGet("config").traces = 3
+ASSUME TLCGet("config").depth = 2
+ASSUME TLCGet("config").seed = "42"
+Init == x \in {0,1}
+Next == x' = x + 1
+===="#,
+    )
+    .expect("write model");
+    fs::write(module.with_extension("cfg"), "INIT Init NEXT Next").expect("write config");
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .args(["-simulate", "num=3", "-depth", "2", "-seed", "42"])
+        .arg(&module)
+        .assert()
+        .success()
+        .stdout(contains("The number of states generated: 8"));
+    for count in ["num=0", "num=-1", "num=lots"] {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(["-simulate", count])
+            .arg(&module)
+            .assert()
+            .code(1);
+    }
+}

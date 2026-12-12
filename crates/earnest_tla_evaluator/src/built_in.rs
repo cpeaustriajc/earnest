@@ -356,7 +356,7 @@ pub(crate) trait Surroundings {
     fn model_value(&mut self, name: &str) -> Value;
     fn register_get_integer(&self, key: i32) -> Option<Value>;
     fn register_set_integer(&mut self, key: i32, value: Value);
-    fn register_get_named(&self, key: &str) -> Option<Value>;
+    fn register_get_named(&mut self, key: &str) -> Option<Value>;
     fn all_named(&mut self) -> Value;
     fn request_exit(&mut self);
     fn register_set_named(&mut self, key: &str, value: Value);
@@ -766,7 +766,7 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
             if text.content().starts_with("s:")
                 || matches!(
                     text.content(),
-                    "spec" | "generated" | "distinct" | "diameter" | "level" | "queue"
+                    "config" | "spec" | "generated" | "distinct" | "diameter" | "level" | "queue"
                 ) =>
         {
             if let Some(value) = surroundings.register_get_named(text.content()) {
@@ -816,7 +816,7 @@ fn tlc_set(
     }
 }
 
-fn tlc_get_or_default(key: &Value, default: &Value, surroundings: &dyn Surroundings) -> Value {
+fn tlc_get_or_default(key: &Value, default: &Value, surroundings: &mut dyn Surroundings) -> Value {
     match key {
         Value::Integer(index) if *index >= 0 => surroundings
             .register_get_integer(*index)

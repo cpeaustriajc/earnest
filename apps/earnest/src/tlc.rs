@@ -119,7 +119,7 @@ impl Output {
         for message in &report.postcondition_errors {
             self.message(2405, 1, message);
         }
-        if let Strategy::Simulate { seed, .. } = strategy {
+        if let Strategy::SimulateTraces { seed, .. } = strategy {
             self.message(
                 2210,
                 0,
@@ -223,7 +223,7 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
     let mut module = None;
     let mut configuration = None;
     let mut deadlock = None;
-    let mut simulate = false;
+    let mut simulation_traces = None;
     let mut depth = None;
     let mut seed = None;
     let notify = |report: &Report| {
@@ -240,10 +240,18 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
         };
         match argument.as_str() {
             "-simulate" => {
-                if value()? != "num=1" {
-                    return Err((1, "Native TLC supports -simulate num=1".to_owned()));
-                }
-                simulate = true;
+                simulation_traces = Some(
+                    value()?
+                        .strip_prefix("num=")
+                        .and_then(|count| count.parse::<usize>().ok())
+                        .filter(|&count| count > 0 && i32::try_from(count).is_ok())
+                        .ok_or_else(|| {
+                            (
+                                1,
+                                "Expected -simulate num=N with a positive trace count".to_owned(),
+                            )
+                        })?,
+                );
             }
             "-depth" => {
                 depth = Some(
@@ -278,13 +286,14 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             _ => return Err((1, "Expected one module".to_owned())),
         }
     }
-    let strategy = if simulate {
-        Strategy::Simulate {
+    let strategy = if let Some(traces) = simulation_traces {
+        Strategy::SimulateTraces {
+            traces,
             depth: depth.unwrap_or(100),
             seed: seed.unwrap_or_default(),
         }
     } else if depth.is_some() || seed.is_some() {
-        return Err((1, "Use -simulate num=1 with -depth or -seed".to_owned()));
+        return Err((1, "Use -simulate num=N with -depth or -seed".to_owned()));
     } else {
         Strategy::BreadthFirst
     };
@@ -325,7 +334,7 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-simulate num=1 [-depth n] [-seed n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-simulate num=N [-depth n] [-seed n]] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");

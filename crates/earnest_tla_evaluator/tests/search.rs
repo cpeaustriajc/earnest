@@ -960,3 +960,71 @@ Check == {edge[2].name : edge \in CounterExample.action} = {"Rise", "Fall"}
     assert_eq!(report.failed_postconditions, Vec::<String>::new());
     assert_eq!(report.postcondition_errors, Vec::<String>::new());
 }
+
+#[test]
+fn simulation_shares_registers_and_resets_the_path_between_traces() {
+    let module = r#"---- MODULE Sample ----
+EXTENDS TLC, Naturals
+VARIABLE x
+ASSUME TLCSet(1, 0)
+Init == x = 0
+Next == /\ x' = x + 1
+        /\ TLCSet(1, TLCGet(1) + 1)
+Inv == TLCGet(1) < 4 /\ TLCGet("level") = x + 1
+===="#;
+    let limits = Limits {
+        strategy: Strategy::SimulateTraces {
+            traces: 3,
+            depth: 2,
+            seed: 7,
+        },
+        max_states: 3,
+        ..LIMITS
+    };
+    let report = run(module, "INIT Init NEXT Next INVARIANT Inv", limits);
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Invariant Inv is violated.")
+    );
+    assert_eq!(report.generated, 5);
+    assert_eq!(report.distinct, 3);
+    assert_eq!(report.trace, ["x = 0", "x = 1", "x = 2"]);
+}
+
+#[test]
+fn configuration_reflects_effective_search_settings_before_initialization() {
+    let module = r#"---- MODULE Settings ----
+EXTENDS TLC
+ASSUME TLCGet("config").mode = "bfs"
+ASSUME TLCGet("config").worker = 1
+ASSUME ~TLCGet("config").deadlock
+ASSUME TLCGet("config").seed \in STRING
+ASSUME TLCGet("config").fingerprint \in STRING
+===="#;
+    let report = run(module, "CHECK_DEADLOCK FALSE", LIMITS);
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn simulation_counts_all_generated_initial_states_before_an_invariant_failure() {
+    let model = r"---- MODULE Candidates ----
+VARIABLE x
+Init == x \in {1, 2, 3}
+Next == UNCHANGED x
+Zero == x = 0
+====";
+    let report = run(
+        model,
+        "INIT Init NEXT Next INVARIANT Zero",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                depth: 2,
+                traces: 3,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.generated, 3);
+    assert_eq!(report.trace, ["x = 1"]);
+}

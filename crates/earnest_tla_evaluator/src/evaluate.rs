@@ -242,10 +242,13 @@ pub(crate) struct RuntimeState {
     pub(crate) level: usize,
     pub(crate) deadline: Option<std::time::Instant>,
     pub(crate) timed_out: bool,
+    pub(crate) configuration: Option<(crate::Strategy, bool)>,
     random_state: u64,
 }
 
 impl RuntimeState {
+    const DEFAULT_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
     pub(crate) fn new() -> Self {
         Self {
             integer_registers: HashMap::new(),
@@ -255,8 +258,61 @@ impl RuntimeState {
             level: 0,
             deadline: None,
             timed_out: false,
-            random_state: 0x9E37_79B9_7F4A_7C15,
+            configuration: None,
+            random_state: Self::DEFAULT_SEED,
         }
+    }
+
+    fn configuration_record(&mut self, table: &mut InternTable) -> Option<Value> {
+        let (strategy, check_deadlock) = self.configuration.take()?;
+        let deadlock = Value::Boolean(check_deadlock);
+        let installation = std::env::current_exe().map_or_else(
+            |_| String::new(),
+            |path| path.to_string_lossy().into_owned(),
+        );
+        let mut string = |text: &str| Value::String(table.intern(text));
+        let fields = match strategy.simulation() {
+            None if matches!(strategy, crate::Strategy::BreadthFirst) => vec![
+                ("mode", string("bfs")),
+                ("deadlock", deadlock),
+                ("worker", Value::Integer(1)),
+                (
+                    "seed",
+                    string(&Self::DEFAULT_SEED.cast_signed().to_string()),
+                ),
+                (
+                    "fingerprint",
+                    string(&Fingerprint::new().raw().cast_signed().to_string()),
+                ),
+                ("install", string(&installation)),
+            ],
+            Some((depth, traces, seed)) => vec![
+                ("mode", string("simulate")),
+                (
+                    "depth",
+                    Value::Integer(match i32::try_from(depth).ok()? {
+                        i32::MAX => -1,
+                        limit => limit,
+                    }),
+                ),
+                ("traces", Value::Integer(i32::try_from(traces).ok()?)),
+                ("deadlock", deadlock),
+                ("seed", string(&seed.to_string())),
+                ("aril", string("0")),
+                ("worker", Value::Integer(1)),
+                ("install", string(&installation)),
+                ("sched", string("random")),
+            ],
+            None => return None,
+        };
+
+        let (names, values) = fields
+            .into_iter()
+            .map(|(name, value)| (table.intern(name), value))
+            .unzip();
+        let result = Value::Record(Rc::new(RecordValue::new(names, values)));
+        self.set_statistic("config", result.clone());
+        Some(result)
     }
 
     pub(crate) fn seed(&mut self, seed: u64) {
@@ -336,7 +392,10 @@ impl Surroundings for Evaluator<'_, '_> {
         self.runtime.integer_registers.insert(key, value);
     }
 
-    fn register_get_named(&self, key: &str) -> Option<Value> {
+    fn register_get_named(&mut self, key: &str) -> Option<Value> {
+        if key == "config" && self.runtime.configuration.is_some() {
+            return self.runtime.configuration_record(self.table);
+        }
         if key == "level" {
             return i32::try_from(self.runtime.level).ok().map(Value::Integer);
         }

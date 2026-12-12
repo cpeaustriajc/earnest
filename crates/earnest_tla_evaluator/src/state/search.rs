@@ -26,13 +26,36 @@ pub enum Strategy {
     BreadthFirst,
     /// Repeat depth-first searches with increasing depth up to the given transition count.
     IterativeDeepening(usize),
-    /// Sample one path, which cannot establish that a property holds on every path.
+    /// Sample a single path.
     Simulate {
         /// Maximum transitions on the path.
         depth: usize,
         /// Starting value for the evaluator's random number generator.
         seed: u64,
     },
+    /// Sample paths without proving a property holds on every path.
+    SimulateTraces {
+        /// Maximum transitions on the path.
+        depth: usize,
+        /// Number of paths to sample, at least one.
+        traces: usize,
+        /// Starting value for the evaluator's random number generator.
+        seed: u64,
+    },
+}
+
+impl Strategy {
+    pub(crate) fn simulation(self) -> Option<(usize, usize, u64)> {
+        match self {
+            Self::Simulate { depth, seed } => Some((depth, 1, seed)),
+            Self::SimulateTraces {
+                depth,
+                traces,
+                seed,
+            } => Some((depth, traces, seed)),
+            _ => None,
+        }
+    }
 }
 
 /// Bounds for a single search. Reaching a bound gives an incomplete result.
@@ -90,7 +113,7 @@ pub struct Report {
     pub generated: usize,
     /// Number of distinct admitted states after reductions.
     pub distinct: usize,
-    /// Reason the check failed or stopped early. A successful simulation covers one path only.
+    /// Reason the check failed or stopped early. Simulation covers only the sampled paths.
     pub failure: Option<String>,
     /// State assignments leading to a violation, starting at an initial state.
     pub trace: Vec<String>,
@@ -257,7 +280,12 @@ pub fn check_with_successor_policy(
         edges: Vec::new(),
         other_actions: HashMap::new(),
     };
-    if let Strategy::Simulate { seed, .. } = limits.strategy {
+    if let Some((_, traces, seed)) = limits.strategy.simulation() {
+        if traces == 0 {
+            return Err(EvaluationFailure::Configuration(
+                "Simulation requires at least one trace.".to_owned(),
+            ));
+        }
         search.evaluator.runtime.seed(seed);
     }
     if let Some(alias) = &configuration.alias
@@ -265,6 +293,10 @@ pub fn check_with_successor_policy(
     {
         return Err(unsupported(format!("Undefined trace alias {alias}")));
     }
+    search.evaluator.runtime.configuration = Some((
+        limits.strategy,
+        configuration.check_deadlock.unwrap_or(true),
+    ));
     search.validate_predicates()?;
     search.report.warnings = search.evaluator.subscript_warnings()?;
     search.explore_with_deadline()?;
@@ -417,11 +449,11 @@ impl Search<'_> {
             self.report.failure = Some("No initial states".to_owned());
             return Ok(());
         }
-        if let Strategy::Simulate { depth, .. } = self.limits.strategy {
+        if let Some((depth, traces, _)) = self.limits.strategy.simulation() {
             if !self.evaluator.has_next() {
                 return Err(unsupported("Simulation requires a next-state action"));
             }
-            return self.simulate(initial, depth);
+            return self.simulate(initial, depth, traces);
         }
         self.evaluator.runtime.level = 1;
         self.visit(None, initial)?;
@@ -527,54 +559,86 @@ impl Search<'_> {
         Ok(())
     }
 
+    fn simulation_candidates(
+        &mut self,
+        parent: Option<usize>,
+        candidates: Vec<State>,
+    ) -> Result<Vec<State>, EvaluationFailure> {
+        let mut admitted = Vec::new();
+        for candidate in candidates {
+            if self.expired() {
+                break;
+            }
+            if parent.is_some() {
+                self.report.generated += 1;
+            }
+            self.check_invariants(parent, &candidate)?;
+            if self.report.failure.is_some() {
+                break;
+            }
+            if self.admitted(parent, &candidate)? {
+                admitted.push(candidate);
+            }
+        }
+        Ok(admitted)
+    }
+
     fn simulate(
         &mut self,
-        mut candidates: Vec<State>,
+        initial: Vec<State>,
         depth: usize,
+        traces: usize,
     ) -> Result<(), EvaluationFailure> {
-        let mut parent = None;
-        for step in 0..=depth {
+        self.evaluator.runtime.level = 1;
+        self.report.generated = initial.len();
+        let initial = self.simulation_candidates(None, initial)?;
+        if self.report.failure.is_some() {
+            return Ok(());
+        }
+        if initial.is_empty() {
+            self.report.failure = Some("No initial state inside the constraints".to_owned());
+            return Ok(());
+        }
+        for trace in 0..traces {
             if self.expired() {
                 return Ok(());
             }
-            self.evaluator.runtime.level = step + 1;
-            let mut admitted = Vec::new();
-            for candidate in candidates {
-                if self.expired() {
-                    return Ok(());
+            self.states.clear();
+            self.parents.clear();
+            self.evaluator.runtime.level = 1;
+            let choice = self.evaluator.runtime.random_index(initial.len());
+            self.visit(None, vec![initial[choice].clone()])?;
+            for step in 0..depth {
+                if self.report.failure.is_some()
+                    || self.evaluator.runtime.exit_requested
+                    || self.expired()
+                {
+                    break;
                 }
-                self.report.generated += 1;
-                self.check_invariants(parent, &candidate)?;
+                let candidates = self.evaluator.next_states(&self.states[step])?;
+                self.evaluator.runtime.level = step + 2;
+                let mut admitted = self.simulation_candidates(Some(step), candidates)?;
                 if self.report.failure.is_some() {
                     return Ok(());
                 }
-                if self.admitted(parent, &candidate)? {
-                    admitted.push(candidate);
+                if admitted.is_empty() {
+                    if self.configuration.check_deadlock.unwrap_or(true) {
+                        self.report.violation = Some(Violation::Deadlock);
+                        self.report.failure = Some("Deadlock reached".to_owned());
+                    }
+                    break;
                 }
+                let choice = self.evaluator.runtime.random_index(admitted.len());
+                self.visit(Some(step), vec![admitted.swap_remove(choice)])?;
             }
-            if admitted.is_empty() {
-                if parent.is_none() {
-                    self.report.failure =
-                        Some("No initial state inside the constraints".to_owned());
-                } else if self.configuration.check_deadlock.unwrap_or(true) {
-                    self.report.violation = Some(Violation::Deadlock);
-                    self.report.failure = Some("Deadlock reached".to_owned());
-                }
-                break;
+            if self.report.failure.is_some()
+                || self.evaluator.runtime.exit_requested
+                || trace + 1 == traces
+            {
+                return self.path(self.states.len().checked_sub(1), None);
             }
-            let index = self.states.len();
-            let choice = self.evaluator.runtime.random_index(admitted.len());
-            self.visit(parent, vec![admitted.swap_remove(choice)])?;
-            if self.report.failure.is_some() {
-                return Ok(());
-            }
-            parent = Some(index);
-            if step == depth || self.evaluator.runtime.exit_requested {
-                break;
-            }
-            candidates = self.evaluator.next_states(&self.states[index])?;
         }
-        self.path(parent, None)
+        Ok(())
     }
 
     fn needs_edges(&self) -> bool {
@@ -622,6 +686,7 @@ impl Search<'_> {
     fn admit_state(&mut self, state: &State) -> Result<Admission, EvaluationFailure> {
         let limit = self.limits.max_states;
         if self.configuration.view.is_none()
+            && self.limits.strategy.simulation().is_none()
             && self.permutations.is_empty()
             && self.reduced.is_none()
         {
@@ -645,10 +710,7 @@ impl Search<'_> {
         } else {
             self.seen.admit(&projection, &self.projections, limit)?
         };
-        if matches!(admission, Admission::New)
-            || (matches!(self.limits.strategy, Strategy::Simulate { .. })
-                && matches!(admission, Admission::Known(_)))
-        {
+        if matches!(admission, Admission::New) {
             self.projections.push(projection);
         }
         Ok(admission)
@@ -663,7 +725,7 @@ impl Search<'_> {
             if self.expired() {
                 break;
             }
-            let sampled = matches!(self.limits.strategy, Strategy::Simulate { .. });
+            let sampled = self.limits.strategy.simulation().is_some();
             let admitted = if sampled {
                 true
             } else {
