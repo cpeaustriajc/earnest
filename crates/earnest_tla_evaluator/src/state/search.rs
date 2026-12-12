@@ -1,4 +1,5 @@
 mod metadata;
+mod periodic;
 mod properties;
 mod statistics;
 mod stream;
@@ -80,6 +81,8 @@ pub struct Limits {
 pub enum Violation {
     /// An assumption was false.
     Assumption,
+    /// A scheduled configuration check returned FALSE.
+    Periodic,
     /// A reachable state has no successors.
     Deadlock,
     /// A state violates the named invariant.
@@ -174,6 +177,7 @@ struct Search<'configuration> {
     properties: properties::Properties,
     limits: Limits,
     started: Instant,
+    periodic: Option<periodic::Periodic>,
     report: Report,
     permutations: Vec<symmetry::Permutation>,
     seen: Visited,
@@ -317,6 +321,7 @@ pub fn check_with_options(
         properties,
         limits,
         started,
+        periodic: None,
         report: Report::default(),
         permutations: Vec::new(),
         seen: Visited::default(),
@@ -373,11 +378,6 @@ fn validate_strategy(configuration: &Config, strategy: Strategy) -> Result<(), E
     if !matches!(strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
         return Err(unsupported(
             "Temporal properties require breadth-first exploration",
-        ));
-    }
-    if configuration.periodic.is_some() || configuration.reward.is_some() {
-        return Err(unsupported(
-            "Unsupported configuration directive (_PERIODIC or _RL_REWARD)",
         ));
     }
     if !matches!(strategy, Strategy::BreadthFirst)
@@ -438,7 +438,7 @@ impl Search<'_> {
             self.report.violation = Some(Violation::Assumption);
             return Ok(());
         }
-        if self.expired() || self.evaluator.runtime.exit_requested {
+        if self.interrupted()? || self.evaluator.runtime.exit_requested {
             return Ok(());
         }
         if let Some(name) = &self.configuration.symmetry {
@@ -482,6 +482,7 @@ impl Search<'_> {
         if let Strategy::IterativeDeepening(limit) = self.limits.strategy {
             return self.deepen(&mut generator, limit);
         }
+        self.periodic = periodic::Periodic::start(self.configuration, Duration::from_secs(3));
         self.breadth_first(&mut generator)
     }
 
@@ -494,7 +495,7 @@ impl Search<'_> {
         let mut level = 1;
         self.report.depth = usize::from(frontier > 0);
         while self.report.failure.is_none() && current < self.states.len() {
-            if self.expired() {
+            if self.interrupted()? {
                 return Ok(());
             }
             if current == frontier {
@@ -568,6 +569,7 @@ impl Search<'_> {
         let before = self.report.generated;
         self.generate(generator, Some(current), level + 1, None)?;
         if self.report.generated == before
+            && !self.evaluator.runtime.exit_requested
             && self.report.failure.is_none()
             && self.configuration.check_deadlock.unwrap_or(true)
         {
@@ -591,7 +593,7 @@ impl Search<'_> {
             while let Some((current, depth, parent)) = stack.pop() {
                 if self.report.failure.is_some()
                     || self.evaluator.runtime.exit_requested
-                    || self.expired()
+                    || self.interrupted()?
                 {
                     return Ok(());
                 }
@@ -626,7 +628,7 @@ impl Search<'_> {
         candidate: State,
         admitted: &mut Vec<State>,
     ) -> Result<(), EvaluationFailure> {
-        if self.expired() {
+        if self.interrupted()? {
             return Ok(());
         }
         if parent.is_some() {
@@ -667,8 +669,9 @@ impl Search<'_> {
         let mut generator = self.evaluator.empty_session();
         let mut choices = crate::randomization::ElementRandom::worker(seed);
         self.evaluator.runtime.seed(seed);
+        self.periodic = periodic::Periodic::start(self.configuration, periodic::INTERVAL);
         for trace in 0..traces {
-            if self.expired() {
+            if self.interrupted()? {
                 return Ok(());
             }
             self.states.clear();
@@ -679,7 +682,7 @@ impl Search<'_> {
             for step in 0..depth {
                 if self.report.failure.is_some()
                     || self.evaluator.runtime.exit_requested
-                    || self.expired()
+                    || self.interrupted()?
                 {
                     break;
                 }
@@ -724,6 +727,23 @@ impl Search<'_> {
             return true;
         }
         false
+    }
+
+    fn interrupted(&mut self) -> Result<bool, EvaluationFailure> {
+        if self.expired() {
+            return Ok(true);
+        }
+        if let Some(periodic) = &mut self.periodic
+            && periodic.due()
+        {
+            if !periodic.evaluate(&mut self.evaluator)? {
+                self.report.violation = Some(Violation::Periodic);
+                self.report.failure = Some(format!("Periodic check {} is false.", periodic.name));
+                return Ok(true);
+            }
+            return Ok(self.evaluator.runtime.exit_requested);
+        }
+        Ok(false)
     }
 
     fn path(
@@ -804,7 +824,7 @@ impl Search<'_> {
         candidates: impl IntoIterator<Item = State>,
     ) -> Result<(), EvaluationFailure> {
         for state in candidates {
-            if self.expired() {
+            if self.interrupted()? {
                 break;
             }
             let sampled = self.limits.strategy.simulation().is_some();

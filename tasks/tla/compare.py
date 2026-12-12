@@ -172,7 +172,7 @@ def regression_cases(directory):
         config = directory / f"{name}.cfg"
         config.write_text(f"INIT Init NEXT Next CONSTRAINT Limit {options}\n")
         yield name, [*flags, "-config", config.name, "Boxed"], status
-    for kind in ("ACTION_CONSTRAINT", "CONSTRAINT", "INVARIANT"):
+    for kind in ("ACTION_CONSTRAINT", "CONSTRAINT", "INVARIANT", "_PERIODIC", "_RL_REWARD"):
         for predicate in ("Typo", "Arg"):
             name = f"{kind}_{predicate}"
             config = directory / f"{name}.cfg"

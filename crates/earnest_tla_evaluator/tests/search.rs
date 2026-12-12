@@ -1900,3 +1900,24 @@ Inline == TLCGet("level") = 0
         );
     }
 }
+
+#[test]
+fn scheduled_checks_and_rewards_require_defined_nullary_operators() {
+    let source = include_str!("../../../tasks/tla/regressions/RuntimeHooks.tla");
+    let spec = read(source, &|_| None).unwrap();
+    for directive in ["_PERIODIC", "_RL_REWARD"] {
+        for (name, message) in [
+            ("Absent", "not defined"),
+            ("NeedsArg", "not to take any argument"),
+        ] {
+            let config = parse_config(&format!("INIT Init NEXT Next {directive} {name}")).unwrap();
+            let error = check(&spec, &config, LIMITS).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+    let config = include_str!("../../../tasks/tla/regressions/RuntimeHooks.cfg");
+    let report = run(source, config, LIMITS);
+    assert_eq!(report.printed, Vec::<String>::new());
+    assert!(report.failure.is_none());
+    assert_eq!(report.distinct, 3);
+}

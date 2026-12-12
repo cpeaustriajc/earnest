@@ -5,11 +5,37 @@ use crate::state;
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::Value;
 
+fn configured_operator(
+    program: &state::Program,
+    kind: &str,
+    name: &str,
+) -> Result<usize, EvaluationFailure> {
+    let Some(index) = state::resolve_configuration_definition(program, name) else {
+        return Err(EvaluationFailure::Configuration(format!(
+            "The {kind} {name} specified in the configuration file\nis not defined in the specification."
+        )));
+    };
+    if !program.definitions[index].parameters.is_empty() {
+        return Err(EvaluationFailure::Configuration(format!(
+            "TLC requires {kind} not to take any argument, but one was given: {name}"
+        )));
+    }
+    Ok(index)
+}
+
 pub(super) fn predicates(
     evaluator: &mut SpecificationEvaluator,
     specification: &Specification,
     configuration: &mut Config,
 ) -> Result<(), EvaluationFailure> {
+    for (kind, configured) in [
+        ("rlreward", &configuration.reward),
+        ("periodic", &configuration.periodic),
+    ] {
+        if let Some(name) = configured {
+            configured_operator(&evaluator.program, kind, name)?;
+        }
+    }
     for (kind, names) in [
         ("invariant", &mut configuration.invariants),
         ("constraint", &mut configuration.constraints),
@@ -18,18 +44,8 @@ pub(super) fn predicates(
     ] {
         let mut active = Vec::new();
         for name in names.drain(..) {
-            let Some(index) = state::resolve_configuration_definition(&evaluator.program, &name)
-            else {
-                return Err(EvaluationFailure::Configuration(format!(
-                    "The {kind} {name} specified in the configuration file\nis not defined in the specification."
-                )));
-            };
+            let index = configured_operator(&evaluator.program, kind, &name)?;
             let definition = &evaluator.program.definitions[index];
-            if !definition.parameters.is_empty() {
-                return Err(EvaluationFailure::Configuration(format!(
-                    "TLC requires {kind} not to take any argument, but one was given: {name}"
-                )));
-            }
             let level = specification.operator_level(&definition.name);
             if kind == "property" && level == Some(2) {
                 return Err(EvaluationFailure::Configuration(format!(
