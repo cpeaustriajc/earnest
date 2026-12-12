@@ -93,6 +93,42 @@ impl<'program> Function<'program> {
 }
 
 impl<'program> Evaluator<'program, '_> {
+    pub(super) fn apply_record_function(
+        &mut self,
+        record: &'program Node,
+        field: &super::Text,
+        argument: &Value,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Option<Evaluated> {
+        let (source, scope) = match record.kind {
+            NodeKind::Local(depth) => match &super::frame(environment, depth).ok()?.binding {
+                Binding::Operator(closure) => (closure.body, &closure.environment),
+                Binding::Lazy(lazy) => (lazy.node, &lazy.environment),
+                _ => return None,
+            },
+            _ => (record, environment),
+        };
+        let NodeKind::Record(fields) = &source.kind else {
+            return None;
+        };
+        if !fields
+            .iter()
+            .any(|(name, value)| name == field && matches!(value.kind, NodeKind::Function { .. }))
+        {
+            return None;
+        }
+        let mut selected = None;
+        for (name, expression) in fields {
+            match self.capture_value(expression, scope.clone(), states) {
+                Ok(Binding::Projected(function)) if name == field => selected = Some(function),
+                Ok(_) => {}
+                Err(error) => return Some(Err(error)),
+            }
+        }
+        selected.map(|function| self.apply_projected(&function, argument))
+    }
+
     pub(super) fn apply_nested_function(
         &mut self,
         application: &'program Node,

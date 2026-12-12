@@ -1,3 +1,4 @@
+mod membership;
 mod projection;
 
 use std::cell::OnceCell;
@@ -2249,49 +2250,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 | BuiltIn::Difference
                 | BuiltIn::SubsetOf
         ) && let [Argument::Value(left), Argument::Value(right)] = arguments
-            && let NodeKind::Filter { bound, body } = &right.kind
+            && let Some((set, scope)) = self.filtered_operand(right, environment)
         {
             let operand = self.evaluate(left, environment, states)?;
-            let domain = self.evaluate(&bound.set, environment, states)?;
-            if !domain.is_enumerable()
-                && !matches!(domain, Value::Infinite(_) | Value::Sequences(_))
-            {
-                return Err(EvaluationError::evaluation(format!(
-                    "The domain of a set filter is not a set: {}",
-                    shown(&domain)?
-                )));
-            }
-            if domain.is_reducible() {
-                let filtered = self.filter_domain(&domain, bound, body, environment, states)?;
-                return built_in::apply(built_in, &[operand, filtered], self);
-            }
-            let mut contains = |element: &Value| {
-                if !domain.contains(element)? {
-                    return Ok(false);
-                }
-                self.filter_element(element, bound, body, environment, states)
-            };
-            if matches!(built_in, BuiltIn::In | BuiltIn::NotIn) {
-                return Ok(Value::Boolean(
-                    contains(&operand)? == (built_in == BuiltIn::In),
-                ));
-            }
-            let mut kept = Vec::new();
-            for element in sets::Domain::new(&operand)?.iter() {
-                let member = contains(&element)?;
-                if built_in == BuiltIn::SubsetOf {
-                    if !member {
-                        return Ok(Value::Boolean(false));
-                    }
-                } else if member == (built_in == BuiltIn::Intersection) {
-                    kept.push(element);
-                }
-            }
-            return Ok(if built_in == BuiltIn::SubsetOf {
-                Value::Boolean(true)
-            } else {
-                Value::Set(Rc::new(SetValue::new(kept)))
-            });
+            return self.filtered_operation(built_in, operand, set, &scope, states);
         }
         if !matches!(
             built_in,
@@ -3022,6 +2984,9 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 program.constants[*index].override_definition.map(|target| {
                     self.apply_defined_function(target, None, values, argument, node, states)
                 })
+            }
+            NodeKind::Field(record, field) => {
+                self.apply_record_function(record, field, argument, environment, states)
             }
             NodeKind::Except { .. } => self.project(
                 function,
