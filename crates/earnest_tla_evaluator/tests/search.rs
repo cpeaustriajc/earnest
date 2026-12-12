@@ -2455,3 +2455,28 @@ fn temporal_case_without_other_needs_an_uncovered_behavior_to_fail() {
     }
     assert!(result("Fair", "Violated").unwrap().violation.is_some());
 }
+
+#[test]
+fn a_qualified_operator_takes_instance_arguments_before_its_own() {
+    let source = include_str!("../../../tasks/tla/regressions/QualifiedOperator.tla");
+    let model = read(source, &|name| match name {
+        "QualifiedLeaf" => {
+            Some(include_str!("../../../tasks/tla/regressions/QualifiedLeaf.tla").to_owned())
+        }
+        "QualifiedMiddle" => {
+            Some(include_str!("../../../tasks/tla/regressions/QualifiedMiddle.tla").to_owned())
+        }
+        _ => None,
+    })
+    .unwrap();
+    assert_eq!(model.operator_level("Read"), Some(1));
+    let cfg = parse_config(include_str!(
+        "../../../tasks/tla/regressions/QualifiedOperator.cfg"
+    ))
+    .unwrap();
+    let report = check(&model, &cfg, LIMITS).unwrap();
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+    assert!(
+        matches!(report.violation,Some(earnest_tla_evaluator::Violation::Invariant(ref name)) if name=="Zero")
+    );
+}

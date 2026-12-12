@@ -289,11 +289,13 @@ Change(a) == UNCHANGED a
 Apply(Op(_),a) == Op(a)
 Test == M(Ignore)!Use(x')
 Via == Apply(M(Ignore)!Use,x')
+Forward(Op(_)) == Apply(M(Op)!Use,x')
+Indirect == Forward(Ignore)
 Legal == M(Change)!Use(x)
 ====";
     let load = |name: &str| (name == "Inner").then(|| inner.to_owned());
     let model = read(main, &load).unwrap();
-    for (name, level) in [("Test", 0), ("Via", 0), ("Legal", 2)] {
+    for (name, level) in [("Test", 0), ("Via", 0), ("Indirect", 0), ("Legal", 2)] {
         assert_eq!(model.operator_level(name), Some(level), "{name}");
     }
     for bad in ["M(Change)!Use(x')", "Apply(M(Change)!Use,x')"] {
@@ -328,4 +330,65 @@ fn substitution_preserves_constraints_even_when_the_result_level_is_fixed() {
         );
         read(&main.replace(actual, "x"), &load).unwrap();
     }
+}
+
+#[test]
+fn an_operator_captured_in_a_lambda_keeps_its_constraints() {
+    let main = r"---- MODULE Main ----
+VARIABLE x
+Apply(F(_),a) == F(a)
+Ignore(a) == TRUE
+Change(a) == UNCHANGED a
+Forward(Op(_)) == Apply(LAMBDA b: Op(b), x')
+Weighted(Op(_)) == Apply(LAMBDA b: Op(b) /\ b, x')
+Swapped(Op(_,_)) == Apply(LAMBDA b: Op(TRUE,b),x')
+First(a,b) == a
+Second(a,b) == b
+Ignored == Forward(Ignore)
+Independent == Weighted(Ignore)
+Left == Swapped(First)
+Right == Swapped(Second)
+====";
+    let model = read(main, &|_| None).unwrap();
+    for (name, level) in [
+        ("Ignored", 0),
+        ("Independent", 2),
+        ("Left", 0),
+        ("Right", 2),
+    ] {
+        assert_eq!(model.operator_level(name), Some(level), "{name}");
+    }
+    for operator in ["Forward", "Weighted"] {
+        let source = main.replace("Forward(Ignore)", &format!("{operator}(Change)"));
+        assert!(
+            read(&source, &|_| None)
+                .unwrap_err()
+                .to_string()
+                .contains("level error")
+        );
+    }
+}
+
+#[test]
+fn a_qualified_operator_forwards_the_instance_parameter_to_a_captured_operator() {
+    let inner = "---- MODULE Inner ----\nCONSTANT F(_), k\nUse == F(k)\n====";
+    let main = r"---- MODULE Main ----
+VARIABLE x
+Apply(F(_),a) == F(a)
+Forward(Op(_)) == LET M(p) == INSTANCE Inner WITH F <- Op, k <- p IN Apply(M!Use,x')
+Ignore(a) == TRUE
+Change(a) == UNCHANGED a
+Ignored == Forward(Ignore)
+====";
+    let load = |name: &str| (name == "Inner").then(|| inner.to_owned());
+    assert_eq!(
+        read(main, &load).unwrap().operator_level("Ignored"),
+        Some(0)
+    );
+    assert!(
+        read(&main.replace("Forward(Ignore)", "Forward(Change)"), &load)
+            .unwrap_err()
+            .to_string()
+            .contains("level error")
+    );
 }

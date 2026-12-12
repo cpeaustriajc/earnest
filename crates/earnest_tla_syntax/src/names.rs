@@ -1491,12 +1491,22 @@ impl Resolver<'_> {
         };
         let mut formals = Vec::new();
         let mut instance_arguments = Vec::new();
+        let unapplied = segments.iter().all(|segment| segment.arguments.is_empty());
         for (prefix, segment) in segments.iter().zip(&segments[1..]) {
             let Kind::Instance(exports) = &symbol.kind else {
                 return Ok(Levels::default());
             };
             formals.extend_from_slice(&exports.formals);
-            instance_arguments.extend(self.arguments(&symbol, prefix)?);
+            if unapplied {
+                if symbol.parameters.iter().any(|arity| *arity != 0) {
+                    return Err(Problem::at(
+                        "Instance needs an operator argument",
+                        prefix.name.place,
+                    ));
+                }
+            } else {
+                instance_arguments.extend(self.arguments(&symbol, prefix)?);
+            }
             let Some(next) = exports.symbols.get(&segment.name.text).cloned() else {
                 return Err(Problem::at(
                     format!("`{}` is not defined in that instance", segment.name.text),
@@ -1505,11 +1515,15 @@ impl Resolver<'_> {
             };
             symbol = next;
         }
-        if symbol.parameters.len() != arity {
-            return Err(Self::wrong_arguments(&last.name, symbol.parameters.len()));
+        let expected = symbol.parameters.len() + if unapplied { formals.len() } else { 0 };
+        if expected != arity {
+            return Err(Self::wrong_arguments(&last.name, expected));
         }
         if formals.is_empty() {
             return Ok(Self::symbol_as_argument(&symbol));
+        }
+        if unapplied {
+            return Ok(symbol.levels.qualified_argument(&formals));
         }
         let result = symbol.levels.instantiated(
             &formals,

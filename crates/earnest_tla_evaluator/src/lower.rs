@@ -1725,7 +1725,7 @@ impl Lowerer<'_> {
             let argument = if parameter.arity == 0 {
                 Argument::Value(self.expression(scope, expression)?)
             } else {
-                Argument::Operator(self.operator_reference(scope, expression)?)
+                Argument::Operator(self.operator_reference(scope, expression, parameter.arity)?)
             };
             explicit.insert(name.text.as_str(), argument);
         }
@@ -2833,7 +2833,7 @@ impl Lowerer<'_> {
                 lowered.push(Argument::Value(self.expression(scope, argument)?));
             } else {
                 lowered.push(Argument::Operator(
-                    self.operator_reference(scope, argument)?,
+                    self.operator_reference(scope, argument, *arity)?,
                 ));
             }
         }
@@ -2897,10 +2897,64 @@ impl Lowerer<'_> {
         }
     }
 
+    fn forwarded_arguments(
+        scope: &Scope<'_>,
+        remaining: usize,
+        count: usize,
+        place: Place,
+    ) -> Vec<Argument> {
+        (remaining - count..remaining)
+            .rev()
+            .map(|depth| Argument::Value(Self::node(scope, NodeKind::Local(depth), place)))
+            .collect()
+    }
+
+    fn instance_operator_arguments(
+        &mut self,
+        scope: &mut Scope<'_>,
+        parameters: &[usize],
+        segment: &Segment,
+        remaining: &mut Option<usize>,
+    ) -> Lowered<Vec<Argument>> {
+        let Some(count) = remaining else {
+            return self.arguments(scope, parameters, &segment.arguments);
+        };
+        if *count < parameters.len() {
+            return unsupported("instance operator arity", segment.name.place);
+        }
+        let arguments =
+            Self::forwarded_arguments(scope, *count, parameters.len(), segment.name.place);
+        *count -= parameters.len();
+        Ok(arguments)
+    }
+
+    fn forward_operator(
+        scope: &Scope<'_>,
+        steps: Vec<InstanceStep>,
+        index: usize,
+        count: usize,
+        place: Place,
+    ) -> OperatorReference {
+        let arguments = Self::forwarded_arguments(scope, count, count, place);
+        let body = Self::node(
+            scope,
+            NodeKind::Instance {
+                steps,
+                target: InstanceTarget::Call {
+                    callee: Callee::Definition(index),
+                    arguments,
+                },
+            },
+            place,
+        );
+        OperatorReference::Lambda(Box::new(body))
+    }
+
     fn operator_reference(
         &mut self,
         scope: &mut Scope<'_>,
         argument: &Expression,
+        arity: usize,
     ) -> Lowered<OperatorReference> {
         match &argument.kind {
             ExpressionKind::Lambda(names, body) => {
@@ -2922,76 +2976,100 @@ impl Lowerer<'_> {
                         argument.place,
                     );
                 }
-                let (first_source, first_instance) = match scope.local(&first.name.text) {
-                    Some((depth, LocalKind::Instance(instance))) => {
-                        (InstanceSource::Local(depth), instance)
-                    }
-                    _ => match scope.context.get(&first.name.text) {
-                        Some(Symbol::Instance(instance)) => (instance.source, Rc::clone(instance)),
-                        _ => return unsupported("an operator through an instance", argument.place),
-                    },
-                };
-                if !first_instance.root_wrappers.is_empty()
-                    && segments.iter().all(|segment| segment.arguments.is_empty())
-                {
-                    let relative_key = rest
-                        .iter()
-                        .map(|segment| segment.name.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("!");
-                    if let Some(&wrapper_index) = first_instance.root_wrappers.get(&relative_key) {
-                        return Ok(OperatorReference::Callee(Callee::Definition(wrapper_index)));
-                    }
-                }
-                let mut steps = Vec::new();
-                steps.extend(first_instance.prefix_steps.iter().cloned());
-                let first_arguments =
-                    self.arguments(scope, &first_instance.parameters, &first.arguments)?;
-                steps.push(InstanceStep {
-                    source: first_source,
-                    arguments: first_arguments,
-                });
-                let mut current_exports = Rc::clone(&first_instance.exports);
-                for (position, segment) in rest.iter().enumerate() {
-                    let is_last = position + 1 == rest.len();
-                    let symbol = Self::lookup_export(&current_exports, &segment.name.text);
-                    if is_last {
-                        let Some(Symbol::Definition {
-                            index,
-                            prefix_steps,
-                            ..
-                        }) = symbol
-                        else {
-                            return unsupported("an operator through an instance", argument.place);
-                        };
-                        steps.extend(prefix_steps);
-                        let display_name = segments
-                            .iter()
-                            .map(|part| part.name.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join("!");
-                        return Ok(OperatorReference::Substituted {
-                            steps,
-                            inner: Box::new(OperatorReference::Callee(Callee::Definition(index))),
-                            display_name,
-                        });
-                    }
-                    let Some(Symbol::Instance(next_instance)) = symbol else {
-                        return unsupported("an operator through an instance", argument.place);
-                    };
-                    steps.extend(next_instance.prefix_steps.iter().cloned());
-                    let step_arguments =
-                        self.arguments(scope, &next_instance.parameters, &segment.arguments)?;
-                    steps.push(InstanceStep {
-                        source: next_instance.source,
-                        arguments: step_arguments,
-                    });
-                    current_exports = Rc::clone(&next_instance.exports);
-                }
-                unsupported("an operator through an instance", argument.place)
+                self.qualified_operator(scope, first, rest, argument.place, arity)
             }
             _ => unsupported("this operator argument", argument.place),
         }
+    }
+
+    fn qualified_operator(
+        &mut self,
+        scope: &mut Scope<'_>,
+        first: &Segment,
+        rest: &[Segment],
+        place: Place,
+        arity: usize,
+    ) -> Lowered<OperatorReference> {
+        let (first_source, first_instance) = Self::qualified_first_instance(scope, first, place)?;
+        let mut remaining = (first.arguments.is_empty()
+            && rest.iter().all(|segment| segment.arguments.is_empty()))
+        .then_some(arity);
+        if !first_instance.root_wrappers.is_empty() && remaining.is_some() {
+            let relative_key = rest
+                .iter()
+                .map(|segment| segment.name.text.as_str())
+                .collect::<Vec<_>>()
+                .join("!");
+            if let Some(&wrapper_index) = first_instance.root_wrappers.get(&relative_key) {
+                return Ok(OperatorReference::Callee(Callee::Definition(wrapper_index)));
+            }
+        }
+        let mut steps = Vec::new();
+        steps.extend(first_instance.prefix_steps.iter().cloned());
+        let first_arguments = self.instance_operator_arguments(
+            scope,
+            &first_instance.parameters,
+            first,
+            &mut remaining,
+        )?;
+        let first_step = steps.len();
+        steps.push(InstanceStep {
+            source: first_source,
+            arguments: first_arguments,
+        });
+        let mut current_exports = Rc::clone(&first_instance.exports);
+        for (position, segment) in rest.iter().enumerate() {
+            let is_last = position + 1 == rest.len();
+            let symbol = Self::lookup_export(&current_exports, &segment.name.text);
+            if is_last {
+                let Some(Symbol::Definition {
+                    index,
+                    prefix_steps,
+                    parameters,
+                }) = symbol
+                else {
+                    return unsupported("an operator through an instance", place);
+                };
+                steps.extend(prefix_steps);
+                if let Some(count) = remaining
+                    && count != arity
+                {
+                    if count != parameters.len() {
+                        return unsupported("qualified operator arity", place);
+                    }
+                    if let InstanceSource::Local(depth) = &mut steps[first_step].source {
+                        *depth += arity;
+                    }
+                    return Ok(Self::forward_operator(scope, steps, index, count, place));
+                }
+                let display_name = std::iter::once(first)
+                    .chain(rest)
+                    .map(|part| part.name.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("!");
+                return Ok(OperatorReference::Substituted {
+                    steps,
+                    inner: Box::new(OperatorReference::Callee(Callee::Definition(index))),
+                    display_name,
+                });
+            }
+            let Some(Symbol::Instance(next_instance)) = symbol else {
+                return unsupported("an operator through an instance", place);
+            };
+            steps.extend(next_instance.prefix_steps.iter().cloned());
+            let step_arguments = self.instance_operator_arguments(
+                scope,
+                &next_instance.parameters,
+                segment,
+                &mut remaining,
+            )?;
+            steps.push(InstanceStep {
+                source: next_instance.source,
+                arguments: step_arguments,
+            });
+            current_exports = Rc::clone(&next_instance.exports);
+        }
+        unsupported("an operator through an instance", place)
     }
 
     fn operator_call(

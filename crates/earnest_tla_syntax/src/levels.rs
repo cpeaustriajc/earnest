@@ -29,6 +29,19 @@ impl Contribution {
         result
     }
 
+    fn forward(
+        &self,
+        keys: Vec<(usize, usize)>,
+        destinations: &mut BTreeMap<(usize, usize), Self>,
+    ) {
+        for key in keys {
+            destinations
+                .entry(key)
+                .or_default()
+                .include(self.level, &self.parameters);
+        }
+    }
+
     fn include(&mut self, level: u8, parameters: &BTreeSet<usize>) {
         self.level = self.level.max(level);
         self.parameters.extend(parameters);
@@ -43,9 +56,17 @@ struct Dependencies {
 }
 
 #[derive(Clone, Debug, Default)]
+struct ArgumentUse {
+    weighted: bool,
+    maximum: u8,
+    inputs: Vec<(usize, usize)>,
+    operands: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Levels {
     dependencies: Option<Box<Dependencies>>,
-    signature: Option<Vec<(bool, u8)>>,
+    signature: Option<Vec<ArgumentUse>>,
     pub(crate) level: u8,
     pub(crate) parameters: BTreeSet<usize>,
     pub(crate) constraints: BTreeMap<usize, u8>,
@@ -232,16 +253,22 @@ impl OperatorLevels {
             actual(operator)
                 .and_then(|operand| operand.signature.as_ref())
                 .and_then(|signature| signature.get(position))
-                .copied()
         };
-        let unresolved = |operator: &usize| {
+        let unresolved = |operator: &usize, position: usize| {
             actual(operator).map_or_else(
-                || BTreeSet::from([*operator]),
-                |argument| argument.parameters.clone(),
+                || vec![(*operator, position)],
+                |argument| {
+                    argument
+                        .parameters
+                        .iter()
+                        .map(|id| (*id, position))
+                        .collect()
+                },
             )
         };
         for ((operator, position), contribution) in &dependencies.inputs {
-            if let Some((_, limit)) = signature(operator, *position) {
+            let destinations = if let Some(usage) = signature(operator, *position) {
+                let limit = usage.maximum;
                 if contribution.level > limit {
                     return Err(level_error(
                         &format!(
@@ -263,35 +290,29 @@ impl OperatorLevels {
                     };
                     *maximum = (*maximum).min(limit);
                 }
+                usage.inputs.clone()
             } else {
+                unresolved(operator, *position)
+            };
+            if !destinations.is_empty() {
                 let input = contribution.substituted(&actual);
-                for identity in unresolved(operator) {
-                    deferred
-                        .dependencies()
-                        .inputs
-                        .entry((identity, *position))
-                        .or_default()
-                        .include(input.level, &input.parameters);
-                }
+                input.forward(destinations, &mut deferred.dependencies().inputs);
             }
         }
         for ((operator, position), contribution) in &dependencies.operands {
-            match signature(operator, *position) {
-                Some((false, _)) => {}
-                None => {
-                    let input = contribution.substituted(&actual);
-                    for identity in unresolved(operator) {
-                        deferred
-                            .dependencies()
-                            .operands
-                            .entry((identity, *position))
-                            .or_default()
-                            .include(input.level, &input.parameters);
-                    }
-                    deferred.level = deferred.level.max(input.level);
-                    deferred.parameters.extend(input.parameters);
+            let destinations = if let Some(usage) = signature(operator, *position) {
+                if usage.weighted {
+                    included.include(contribution.level, &contribution.parameters);
                 }
-                _ => included.include(contribution.level, &contribution.parameters),
+                usage.operands.clone()
+            } else {
+                unresolved(operator, *position)
+            };
+            if !destinations.is_empty() {
+                let input = contribution.substituted(&actual);
+                input.forward(destinations, &mut deferred.dependencies().operands);
+                deferred.level = deferred.level.max(input.level);
+                deferred.parameters.extend(input.parameters);
             }
         }
         let weights = formals
@@ -309,19 +330,58 @@ impl OperatorLevels {
     }
 
     pub(crate) fn as_argument(&self) -> Levels {
-        Levels {
-            level: self.level,
-            dependencies: None,
-            signature: Some(
-                self.weights
-                    .iter()
+        self.qualified_argument(&[])
+    }
+
+    pub(crate) fn qualified_argument(&self, prefix: &[usize]) -> Levels {
+        let mut signature = Vec::new();
+        for parameter in prefix {
+            signature.push(ArgumentUse {
+                weighted: self.parameters.contains(parameter),
+                maximum: self
+                    .constraints
+                    .get(parameter)
                     .copied()
-                    .zip(self.most.iter().copied())
-                    .collect(),
-            ),
+                    .unwrap_or(TEMPORAL_LEVEL),
+                ..ArgumentUse::default()
+            });
+        }
+        signature.extend(
+            self.weights
+                .iter()
+                .zip(&self.most)
+                .map(|(&weighted, &maximum)| ArgumentUse {
+                    weighted,
+                    maximum,
+                    ..ArgumentUse::default()
+                }),
+        );
+        let mut result = Levels {
+            level: self.level,
             parameters: self.parameters.clone(),
             constraints: self.constraints.clone(),
+            ..Levels::default()
+        };
+        if let Some((formals, dependencies)) = self.dependencies.as_deref() {
+            for (identity, usage) in prefix.iter().chain(formals).zip(&mut signature) {
+                usage.weighted = dependencies.unconditional.parameters.contains(identity);
+                for (key, contribution) in &dependencies.inputs {
+                    if contribution.parameters.contains(identity) {
+                        usage.inputs.push(*key);
+                    }
+                }
+                for (key, contribution) in &dependencies.operands {
+                    if contribution.parameters.contains(identity) {
+                        usage.operands.push(*key);
+                    }
+                }
+            }
+            result.dependencies = Some(Box::new(dependencies.clone()));
+            result.forget(formals);
         }
+        result.forget(prefix);
+        result.signature = Some(signature);
+        result
     }
 
     pub(crate) fn instantiated(
