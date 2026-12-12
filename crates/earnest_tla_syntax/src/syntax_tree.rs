@@ -180,6 +180,8 @@ pub enum Proof {
 /// The facts and definitions of a `BY`, `USE` or `HIDE`.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Usage {
+    /// Whether this removes facts from the proof context with `HIDE`.
+    pub hide: bool,
     /// Whether it says `ONLY`.
     pub only: bool,
     /// The facts, in order: expressions, steps and `MODULE M`.

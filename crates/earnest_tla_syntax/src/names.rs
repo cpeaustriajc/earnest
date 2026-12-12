@@ -1169,7 +1169,11 @@ impl Resolver<'_> {
 
     fn field_values(&mut self, fields: &[(Name, Expression)]) -> Resolved<Vec<Levels>> {
         let mut levels = Vec::new();
-        for (_, value) in fields {
+        let mut names = HashSet::with_capacity(fields.len());
+        for (name, value) in fields {
+            if !names.insert(&name.text) {
+                return Err(Problem::at("Non-unique fields in constructor.", name.place));
+            }
             levels.push(self.expression(value)?);
         }
         Ok(levels)
@@ -1479,6 +1483,16 @@ impl Resolver<'_> {
     fn usage(&mut self, usage: &Usage) -> Resolved<()> {
         for fact in &usage.facts {
             self.fact(fact)?;
+            if usage.hide
+                && let ExpressionKind::Name(segments) = &fact.kind
+                && let [segment] = segments.as_slice()
+                && !self.lookup(&segment.name.text).is_some_and(Symbol::is_fact)
+            {
+                return Err(Problem::at(
+                    "HIDE expects the name of a theorem, assumption, or step.",
+                    fact.place,
+                ));
+            }
         }
         for definition in &usage.definitions {
             self.fact(definition)?;

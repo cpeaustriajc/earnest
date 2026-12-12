@@ -222,3 +222,26 @@ fn a_module_that_names_itself_through_others_is_refused() {
     let problem = refused("EXTENDS Loop", &[("Loop", "EXTENDS Main")]);
     assert_eq!(problem.module, "Loop", "{problem}");
 }
+
+#[test]
+fn field_names_are_unique_within_each_constructor() {
+    for body in [
+        "Foo == [a |-> 1, b |-> 2, a |-> 1]",
+        "Bar == [a : {1}, b : {2}, a : {1}]",
+    ] {
+        let problem = refused(body, &[]);
+        assert!(problem.message.contains("Non-unique fields"));
+        assert_eq!(problem.column, 27);
+    }
+    accepted("Nested == [a |-> [a |-> 1], b |-> [a |-> 2]]", &[]);
+}
+
+#[test]
+fn hide_distinguishes_facts_from_ordinary_operators() {
+    accepted("THEOREM Known == TRUE\nHIDE Known\nUSE TRUE", &[]);
+    refused("HIDE TRUE", &[]);
+    refused(
+        "Predicate == TRUE\nTHEOREM TRUE\n<1>1. HIDE Predicate\n<1>2. QED",
+        &[],
+    );
+}

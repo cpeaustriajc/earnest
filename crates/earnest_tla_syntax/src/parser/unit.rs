@@ -94,10 +94,7 @@ impl Parser {
                 local,
                 ..self.instance()?
             }),
-            "USE" | "HIDE" => {
-                self.bump();
-                Unit::Use(self.usage()?)
-            }
+            "USE" | "HIDE" => Unit::Use(self.usage()?),
             _ if ASSUMPTIONS.contains(&word.as_str()) => {
                 self.bump();
                 let name = self.name_before_definition()?;
