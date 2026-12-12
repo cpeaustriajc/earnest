@@ -146,6 +146,7 @@ pub(crate) struct ActionSource {
 #[derive(Debug)]
 pub(crate) struct Program {
     pub(crate) simulation_actions: SimulationActions,
+    pub(crate) reads_specification: bool,
     pub(crate) theorems: HashSet<usize>,
     pub(crate) constant_theorem_aliases: HashSet<usize>,
     pub(crate) theorem_names: HashSet<String>,

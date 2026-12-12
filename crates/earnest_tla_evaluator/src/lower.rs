@@ -294,6 +294,7 @@ pub(crate) fn lower(
             theorem_names: HashSet::new(),
             property_bodies: HashMap::new(),
             simulation_actions: crate::program::SimulationActions::None,
+            reads_specification: false,
             action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
@@ -1955,13 +1956,17 @@ impl Lowerer<'_> {
             self.program.definitions.push(lowered);
             self.program.definitions.len() - 1
         };
+        let mut source = body;
+        while let ExpressionKind::Parens(inner) = &source.kind {
+            source = inner;
+        }
         if self.capture_actions
-            && let Some(&end) = module.spans.get(&body.place)
+            && let Some(&end) = module.spans.get(&source.place)
         {
             self.program.action_sources.insert(
                 index,
                 crate::program::ActionSource {
-                    start: body.place,
+                    start: source.place,
                     end,
                     parameters: parameters
                         .iter()
@@ -2584,6 +2589,9 @@ impl Lowerer<'_> {
             return;
         }
         match segment.arguments.first().map(|expression| &expression.kind) {
+            Some(ExpressionKind::Text(key)) if key == "spec" => {
+                self.program.reads_specification = true;
+            }
             Some(ExpressionKind::Text(key)) if key == "action" => {
                 self.program.simulation_actions = SimulationActions::Records;
             }
@@ -2594,7 +2602,10 @@ impl Lowerer<'_> {
                 self.program.simulation_actions = SimulationActions::Names;
             }
             Some(ExpressionKind::Text(_) | ExpressionKind::Number(_)) => {}
-            _ => self.program.simulation_actions = SimulationActions::Records,
+            _ => {
+                self.program.reads_specification = true;
+                self.program.simulation_actions = SimulationActions::Records;
+            }
         }
     }
 
@@ -3230,7 +3241,7 @@ fn synonym(symbol: &str) -> &str {
     }
 }
 
-fn number(text: &str) -> Lowered<i32> {
+pub(crate) fn number(text: &str) -> Lowered<i32> {
     let (digits, radix) = if let Some(rest) = text
         .strip_prefix("\\b")
         .or_else(|| text.strip_prefix("\\B"))

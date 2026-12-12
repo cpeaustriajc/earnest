@@ -3194,3 +3194,55 @@ Inv == TLCGet("level") = 1 \/ TLCGet("action").context.n \in {1,2}
         assert_eq!(report.generated, 2);
     }
 }
+
+#[test]
+fn specification_actions_distinguish_bound_arguments_and_state_dependent_calls() {
+    let module = include_str!("../../../tasks/tla/regressions/SpecBranches.tla");
+    let report = run(module, "INIT Init NEXT Next CONSTRAINT Bound", LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!(report.distinct, 4);
+}
+
+#[test]
+fn specification_actions_use_disjunct_spans_for_nested_groups() {
+    let source = r#"---- MODULE ActionSet ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x=0
+Group == x'=1 \/ x'=2
+Next == Group \/ FALSE
+Actions == TLCGet("spec").actions
+ASSUME {<<a.name,a.location.beginColumn,a.location.endColumn>> : a \in Actions}
+        = {<<"Group",10,13>>,<<"Group",18,21>>,<<"FALSE",18,22>>}
+===="#;
+    let report = run(source, "INIT Init NEXT Next", LIMITS);
+    assert_eq!(report.failure, None);
+    assert_eq!(report.distinct, 3);
+}
+
+#[test]
+fn parenthesized_simulation_actions_belong_to_the_declared_action_set() {
+    let source = r#"---- MODULE Wrapped ----
+EXTENDS TLC
+VARIABLE x
+Init == x=0
+Step(n) == ((x'=n))
+Next == Step(1)
+Get(k) == TLCGet(k)
+Inv == x=0 \/ TLCGet("action") \in Get("spec").actions
+===="#;
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            strategy: Strategy::SimulateTraces {
+                traces: 1,
+                depth: 1,
+                seed: 1,
+            },
+            ..LIMITS
+        },
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!(report.generated, 2);
+}

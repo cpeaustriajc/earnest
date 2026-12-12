@@ -74,7 +74,7 @@ In simulation, `TLCExt!TLCDefer(expression)` schedules an expression for the sel
 
 Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records can include the source span, context and parameter bindings, including on transitions that close a cycle. Implicit stuttering steps can have generic records.
 
-Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. Coverage counters and some action shapes are unavailable.
+Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. The `actions` set distinguishes disjuncts by source location. For example, `Next == Step(1) \/ Step(2)` can produce two records with different parameter values. A call such as `Step(x)` with state variable `x` describes the call site without binding `x`. Literal enumerated domains with a single bound name are also supported. Coverage counters and more complex action shapes remain unavailable.
 
 In simulation, `TLCGet("action")` describes the action that produced the current state. Its primed form describes the candidate action. Outside a known action context, including ordinary breadth-first exploration, the placeholder is `UnnamedAction` with zero source coordinates.
 

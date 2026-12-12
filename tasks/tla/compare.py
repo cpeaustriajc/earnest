@@ -245,6 +245,7 @@ def regression_cases(directory):
         ("SimHistory", 4),
         ("SimBranches", 3),
         ("SimQuantifiedBranches", 3),
+        ("SpecBranches", 3),
         ("SimDynamic", 3),
     ):
         (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")

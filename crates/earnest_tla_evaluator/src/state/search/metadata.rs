@@ -82,22 +82,35 @@ pub(crate) fn action_record(
     let name = definition.map_or("UnnamedAction", |index| {
         program.definitions[index].name.as_str()
     });
-    let mut fields = vec![
-        ("name", Value::String(table.intern(name))),
-        (
-            "location",
-            location(table, &program.module_names[module], start, end)?,
-        ),
-    ];
-    let Some(source) = definition.and_then(|index| program.action_sources.get(&index)) else {
-        return Ok(record(table, fields));
-    };
-    let bindings = source
-        .parameters
-        .iter()
+    let bindings = definition
+        .and_then(|index| program.action_sources.get(&index))
+        .into_iter()
+        .flat_map(|source| &source.parameters)
         .zip(arguments)
         .map(|(name, value)| (name.as_str(), value.clone()))
         .collect::<Vec<_>>();
+    action_descriptor(
+        table,
+        &program.module_names[module],
+        name,
+        start,
+        end,
+        bindings,
+    )
+}
+
+fn action_descriptor(
+    table: &mut InternTable,
+    module: &str,
+    name: &str,
+    start: Place,
+    end: Place,
+    bindings: Vec<(&str, Value)>,
+) -> Result<Value, EvaluationFailure> {
+    let mut fields = vec![
+        ("name", Value::String(table.intern(name))),
+        ("location", location(table, module, start, end)?),
+    ];
     if !bindings.is_empty() {
         let names = bindings
             .iter()
@@ -125,16 +138,226 @@ fn set(values: Vec<Value>) -> Value {
     Value::Set(Rc::new(SetValue::new(values)))
 }
 
-fn operator<'module>(module: &'module Module, name: &str) -> Option<(Place, &'module Expression)> {
-    module.units.iter().find_map(|unit| {
-        if let Unit::Definition(definition) = unit
-            && definition.name.text == name
-            && let Defined::Operator { body, .. } = &definition.body
-        {
-            return Some((definition.name.place, body));
-        }
-        None
+fn definition<'module>(
+    module: &'module Module,
+    name: &str,
+) -> Option<&'module earnest_tla_syntax::Definition> {
+    module.units.iter().find_map(|unit| match unit {
+        Unit::Definition(definition) if definition.name.text == name => Some(definition),
+        _ => None,
     })
+}
+
+fn operator<'module>(module: &'module Module, name: &str) -> Option<(Place, &'module Expression)> {
+    let definition = definition(module, name)?;
+    let Defined::Operator { body, .. } = &definition.body else {
+        return None;
+    };
+    Some((definition.name.place, body))
+}
+
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum Scalar {
+    Integer(i32),
+    Boolean(bool),
+    String(earnest_tla_values::Text),
+}
+
+impl Scalar {
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Integer(number) => Value::Integer(*number),
+            Self::Boolean(value) => Value::Boolean(*value),
+            Self::String(text) => Value::String(text.clone()),
+        }
+    }
+}
+
+struct ActionSet<'a> {
+    table: &'a mut InternTable,
+    module: &'a Module,
+    items: &'a mut Vec<Value>,
+    remaining: usize,
+    expanded: std::collections::BTreeSet<(String, Vec<Scalar>)>,
+}
+
+impl ActionSet<'_> {
+    fn scalar(&mut self, expression: &Expression, locals: &[(&str, Scalar)]) -> Option<Scalar> {
+        match &expression.kind {
+            ExpressionKind::Number(text) => crate::lower::number(text).ok().map(Scalar::Integer),
+            ExpressionKind::Text(text) => Some(Scalar::String(self.table.intern(text))),
+            ExpressionKind::Parens(inner) => self.scalar(inner, locals),
+            _ => match operator_name(expression)?.as_str() {
+                "TRUE" => Some(Scalar::Boolean(true)),
+                "FALSE" => Some(Scalar::Boolean(false)),
+                name => locals
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.clone()),
+            },
+        }
+    }
+
+    fn state_argument(&self, expression: &Expression) -> bool {
+        operator_name(expression).is_some_and(|name| self.module.units.iter().any(|unit| {
+            matches!(unit, Unit::Variables(names) if names.iter().any(|variable| variable.text == *name))
+        }))
+    }
+
+    fn call(
+        &mut self,
+        expression: &Expression,
+        call: &earnest_tla_syntax::Segment,
+        locals: &[(&str, Scalar)],
+        depth: usize,
+    ) -> Result<bool, EvaluationFailure> {
+        let name = &call.name.text;
+        if matches!(name.as_str(), "TRUE" | "FALSE") {
+            return self.emit(expression, name, &[]);
+        }
+        let Some(definition) = definition(self.module, name) else {
+            return Ok(false);
+        };
+        let Defined::Operator { parameters, body } = &definition.body else {
+            return Ok(false);
+        };
+        if parameters.len() != call.arguments.len() {
+            return Ok(false);
+        }
+        if call
+            .arguments
+            .iter()
+            .any(|argument| self.state_argument(argument))
+        {
+            return self.emit(expression, name, &[]);
+        }
+        let mut bindings = Vec::new();
+        for (formal, argument) in parameters.iter().zip(&call.arguments) {
+            let Some(value) = self.scalar(argument, locals) else {
+                return Ok(false);
+            };
+            bindings.push((formal.name.text.as_str(), value));
+        }
+        let key = (
+            name.clone(),
+            bindings.iter().map(|(_, value)| value.clone()).collect(),
+        );
+        if self.expanded.contains(&key) {
+            return Ok(true);
+        }
+        if !self.visit(body, name, &bindings, &bindings, depth)? {
+            return Ok(false);
+        }
+        self.expanded.insert(key);
+        Ok(true)
+    }
+
+    fn visit(
+        &mut self,
+        expression: &Expression,
+        name: &str,
+        parameters: &[(&str, Scalar)],
+        locals: &[(&str, Scalar)],
+        depth: usize,
+    ) -> Result<bool, EvaluationFailure> {
+        if depth >= crate::state::EXPANSION_LIMIT || self.remaining == 0 {
+            return Ok(false);
+        }
+        self.remaining -= 1;
+        let next = depth + 1;
+        match &expression.kind {
+            ExpressionKind::Bullets(false, items) => {
+                for item in items {
+                    if !self.visit(item, name, parameters, locals, next)? {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
+            ExpressionKind::Infix(symbol, left, right) if symbol.text == r"\/" => {
+                return Ok(self.visit(left, name, parameters, locals, next)?
+                    && self.visit(right, name, parameters, locals, next)?);
+            }
+            ExpressionKind::Parens(inner) => {
+                return self.visit(inner, name, parameters, locals, next);
+            }
+            ExpressionKind::Name(segments) => {
+                let [call] = segments.as_slice() else {
+                    return Ok(false);
+                };
+                return self.call(expression, call, locals, next);
+            }
+            ExpressionKind::Quantified(earnest_tla_syntax::Quantifier::Exists, bounds, body) => {
+                let [bound] = bounds.as_slice() else {
+                    return Ok(false);
+                };
+                let [variable] = bound.names.as_slice() else {
+                    return Ok(false);
+                };
+                let Some(Expression {
+                    kind: ExpressionKind::SetOf(items),
+                    ..
+                }) = &bound.set
+                else {
+                    return Ok(false);
+                };
+                if bound.tuple {
+                    return Ok(false);
+                }
+                if !items.is_empty() {
+                    let mut scope = locals.to_vec();
+                    for item in items {
+                        let Some(value) = self.scalar(item, locals) else {
+                            return Ok(false);
+                        };
+                        scope.push((&variable.text, value));
+                        if !self.visit(body, name, parameters, &scope, next)? {
+                            return Ok(false);
+                        }
+                        scope.pop();
+                    }
+                    return Ok(true);
+                }
+            }
+            ExpressionKind::Bullets(true, _)
+            | ExpressionKind::If(..)
+            | ExpressionKind::Case(..) => {}
+            ExpressionKind::Prefix(symbol, _) if symbol.text == "UNCHANGED" => {}
+            ExpressionKind::Infix(symbol, _, _)
+                if matches!(symbol.text.as_str(), "=" | r"\in" | r"/\") => {}
+            _ => return Ok(false),
+        }
+        self.emit(expression, name, parameters)
+    }
+
+    fn emit(
+        &mut self,
+        expression: &Expression,
+        action: &str,
+        context: &[(&str, Scalar)],
+    ) -> Result<bool, EvaluationFailure> {
+        let Some(&end) = self
+            .module
+            .disjunct_ends
+            .get(&expression.place)
+            .or_else(|| self.module.spans.get(&expression.place))
+        else {
+            return Ok(false);
+        };
+        self.items.push(action_descriptor(
+            self.table,
+            &self.module.name.text,
+            action,
+            expression.place,
+            end,
+            context
+                .iter()
+                .map(|(key, value)| (*key, value.to_value()))
+                .collect(),
+        )?);
+        Ok(true)
+    }
 }
 
 fn properties(
@@ -292,14 +515,8 @@ pub(super) fn initialize(
     source: &Specification,
     configuration: &Config,
 ) -> Result<(), EvaluationFailure> {
-    if evaluator.program.definitions.iter().any(|definition| {
-        matches!(
-            definition.body,
-            DefinitionBody::BuiltIn(
-                crate::built_in::BuiltIn::TlcGet | crate::built_in::BuiltIn::TlcGetOrDefault
-            )
-        )
-    }) && let Some(value) = specification(&mut evaluator.table, source, configuration)?
+    if evaluator.program.reads_specification
+        && let Some(value) = specification(&mut evaluator.table, source, configuration)?
     {
         evaluator.runtime.set_statistic("spec", value);
     }
@@ -351,12 +568,18 @@ fn specification(
             let Some((start, body)) = operator(module, name) else {
                 return Ok(None);
             };
-            if key == "actions"
-                && !(matches!(body.kind, ExpressionKind::Bullets(true, _))
-                    || matches!(&body.kind, ExpressionKind::Prefix(symbol, _) if symbol.text == "UNCHANGED")
-                    || matches!(&body.kind, ExpressionKind::Infix(symbol, _, _) if matches!(symbol.text.as_str(), "=" | r"\in" | r"/\")))
-            {
-                return Ok(None);
+            if key == "actions" {
+                let mut actions = ActionSet {
+                    table,
+                    module,
+                    items: &mut items,
+                    remaining: 65_536,
+                    expanded: std::collections::BTreeSet::new(),
+                };
+                if !actions.visit(body, name, &[], &[], 0)? {
+                    return Ok(None);
+                }
+                continue;
             }
             let Some(&end) = module.spans.get(&body.place) else {
                 return Ok(None);
