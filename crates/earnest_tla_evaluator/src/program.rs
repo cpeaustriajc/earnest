@@ -136,7 +136,15 @@ pub(crate) enum InstanceTarget {
 }
 
 #[derive(Debug)]
+pub(crate) struct ActionSource {
+    pub(crate) start: Place,
+    pub(crate) end: Place,
+    pub(crate) parameters: Vec<String>,
+}
+
+#[derive(Debug)]
 pub(crate) struct Program {
+    pub(crate) action_sources: HashMap<usize, ActionSource>,
     pub(crate) module_names: Vec<String>,
     pub(crate) variables: Vec<String>,
     pub(crate) range_checks: Vec<Option<Box<[RangeCheck]>>>,
@@ -230,6 +238,16 @@ impl Program {
 
     pub(crate) fn resolve_definition_index(&self, index: usize) -> (usize, OverrideStatus) {
         resolve_override(&self.definition_overrides, self.definitions.len(), index)
+    }
+
+    pub(crate) fn is_constant(&self, node: &Node) -> bool {
+        node_is_constant(
+            node,
+            &self.definitions,
+            &self.constants,
+            &self.instance_templates,
+            &self.definition_overrides,
+        )
     }
 
     pub(crate) fn compute_constancy(&mut self) {

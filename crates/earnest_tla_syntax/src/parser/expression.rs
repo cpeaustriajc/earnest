@@ -25,7 +25,10 @@ fn boxed(expression: Expression) -> Box<Expression> {
 
 impl Parser {
     pub(crate) fn expression(&mut self) -> Parse<Expression> {
-        self.expression_within(None)
+        let start = self.place();
+        let expression = self.expression_within(None)?;
+        self.spans.push((start, self.tokens[self.at - 1].end));
+        Ok(expression)
     }
 
     fn infix_here(&self) -> Option<(&'static str, Precedence)> {

@@ -126,7 +126,10 @@ pub(super) fn representative(
             match left.compare(right).map_err(|error| invalid(&error))? {
                 Ordering::Equal => {}
                 Ordering::Less => {
-                    least = State { values: candidate };
+                    least = State {
+                        values: candidate,
+                        incoming: None,
+                    };
                     break;
                 }
                 Ordering::Greater => break,

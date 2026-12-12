@@ -277,6 +277,7 @@ pub(crate) fn lower(
         root_name,
         root_context: None,
         program: Program {
+            action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
             variables,
@@ -1845,6 +1846,21 @@ impl Lowerer<'_> {
             self.program.definitions.push(lowered);
             self.program.definitions.len() - 1
         };
+        if !self.config.postconditions.is_empty()
+            && let Some(&end) = module.spans.get(&body.place)
+        {
+            self.program.action_sources.insert(
+                index,
+                crate::program::ActionSource {
+                    start: body.place,
+                    end,
+                    parameters: parameters
+                        .iter()
+                        .map(|parameter| parameter.name.text.clone())
+                        .collect(),
+                },
+            );
+        }
         Ok(Some(Symbol::Definition {
             index,
             parameters: arities,

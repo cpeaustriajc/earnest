@@ -1,3 +1,4 @@
+mod metadata;
 mod statistics;
 mod symmetry;
 mod temporal;
@@ -183,6 +184,7 @@ pub fn check_with_progress(
             "The view function {view} cannot be a constant."
         )));
     }
+    let original = configuration;
     let mut normalized = configuration.clone();
     let boxed_predicates = extract_invariants(&evaluator.program, specification, &mut normalized);
     let configuration = &normalized;
@@ -253,6 +255,12 @@ pub fn check_with_progress(
             && search.report.violation.is_some()
             && !configuration.postconditions.is_empty())
     {
+        if !configuration.postconditions.is_empty()
+            && let Some(value) =
+                metadata::specification(&mut search.evaluator.table, specification, original)?
+        {
+            search.evaluator.runtime.set_statistic("spec", value);
+        }
         search.finish()?;
     }
     Ok(search.report)
@@ -562,6 +570,7 @@ impl Search<'_> {
         let representative = symmetry::representative(state, &self.permutations)?;
         let projection = if let Some(view) = &self.configuration.view {
             State {
+                incoming: None,
                 values: vec![self.evaluator.evaluate_in_state(view, &representative)?],
             }
         } else {
@@ -770,6 +779,7 @@ fn render(
                         .map(|name| name.content().to_owned())
                         .collect::<Vec<_>>();
                     return State {
+                        incoming: None,
                         values: record.values().to_vec(),
                     }
                     .print(&names)

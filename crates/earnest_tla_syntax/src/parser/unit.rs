@@ -35,6 +35,7 @@ impl Parser {
                 extends.push(self.identifier()?);
             }
         }
+        let span_start = self.spans.len();
         let mut units = Vec::new();
         loop {
             match self.kind() {
@@ -44,6 +45,7 @@ impl Parser {
                         name,
                         extends,
                         units,
+                        spans: self.spans.split_off(span_start).into_iter().collect(),
                     });
                 }
                 Kind::Dashes if self.is_word_at(1, "MODULE") => {

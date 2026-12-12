@@ -25,6 +25,8 @@ pub struct Module {
     pub extends: Vec<Name>,
     /// Every unit of the module in the order it is written, with the separator lines left out.
     pub units: Vec<Unit>,
+    /// Inclusive end positions of complete expressions, keyed by their first token.
+    pub spans: std::collections::HashMap<Place, Place>,
 }
 
 /// One unit of a module.

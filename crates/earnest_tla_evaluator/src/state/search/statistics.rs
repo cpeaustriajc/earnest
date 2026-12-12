@@ -32,7 +32,7 @@ pub(super) fn possibilities(
         .collect()
 }
 
-fn integer(count: usize) -> Result<Value, EvaluationFailure> {
+pub(super) fn integer(count: usize) -> Result<Value, EvaluationFailure> {
     i32::try_from(count)
         .map(Value::Integer)
         .map_err(|_| unsupported("Statistic exceeds TLC integer range"))
@@ -160,7 +160,7 @@ pub(super) fn counterexample(
         )));
         states.push(Value::Tuple(vec![integer(index + 1)?, record].into()));
     }
-    let action = Value::Record(Rc::new(RecordValue::new(
+    let fallback = Value::Record(Rc::new(RecordValue::new(
         vec![engine.table.intern("name")],
         vec![Value::String(
             engine
@@ -169,14 +169,25 @@ pub(super) fn counterexample(
         )],
     )));
     let mut actions = Vec::new();
-    for (source, target) in states.iter().zip(
-        states
-            .iter()
-            .skip(1)
-            .chain(loop_start.map(|index| &states[index])),
-    ) {
+    for (index, (source, target)) in states
+        .iter()
+        .zip(
+            states
+                .iter()
+                .skip(1)
+                .chain(loop_start.map(|index| &states[index])),
+        )
+        .enumerate()
+    {
+        let action = match path
+            .get(index + 1)
+            .and_then(|state| state.incoming.as_deref())
+        {
+            Some(incoming) if loop_start.is_none() => super::metadata::action(engine, incoming)?,
+            _ => fallback.clone(),
+        };
         actions.push(Value::Tuple(
-            vec![source.clone(), action.clone(), target.clone()].into(),
+            vec![source.clone(), action, target.clone()].into(),
         ));
     }
     let graph = Value::Record(Rc::new(RecordValue::new(

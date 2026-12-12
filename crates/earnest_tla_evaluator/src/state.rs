@@ -22,10 +22,17 @@ use crate::sets;
 
 const EXPANSION_LIMIT: usize = 64;
 
+#[derive(Clone, Debug)]
+struct IncomingAction {
+    definition: usize,
+    arguments: Vec<Option<Value>>,
+}
+
 /// One assignment of a [`Value`] to each declared variable of a specification, ordered
 /// lexicographically by variable name.
 #[derive(Clone, Debug)]
 pub struct State {
+    incoming: Option<Rc<IncomingAction>>,
     values: Vec<Value>,
 }
 
@@ -335,6 +342,9 @@ impl SpecificationEvaluator {
             } => {
                 let definition = *next_definition;
                 self.explicit_next_states(definition, current, &mut next, &mut output)?;
+                if self.program.action_sources.contains_key(&definition) {
+                    attach_action(&mut output, definition, Vec::new());
+                }
             }
             SpecificationSource::Formula {
                 specification_definition,
@@ -357,6 +367,7 @@ impl SpecificationEvaluator {
                     current,
                     next: &mut next,
                     mode: ActionMode::Next,
+                    capture: !self.program.action_sources.is_empty(),
                     output: &mut output,
                 };
                 run_action(
@@ -585,6 +596,7 @@ impl SpecificationEvaluator {
             current,
             next,
             mode: ActionMode::Next,
+            capture: !self.program.action_sources.is_empty(),
             output,
         };
         match &self.program.definitions[definition].body {
@@ -2141,6 +2153,7 @@ struct ActionState<'state, 'output> {
     current: StateFrame<'state>,
     next: &'state mut [Option<Value>],
     mode: ActionMode,
+    capture: bool,
     output: &'output mut Vec<State>,
 }
 
@@ -2864,7 +2877,10 @@ fn step_initial<'program>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        state.output.push(State { values });
+        state.output.push(State {
+            values,
+            incoming: None,
+        });
         return Ok(());
     };
     if state.partial.iter().all(Option::is_some) {
@@ -2908,7 +2924,10 @@ fn step_initial<'program>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        state.output.push(State { values });
+        state.output.push(State {
+            values,
+            incoming: None,
+        });
         return Ok(());
     }
     match &entry.item {
@@ -3753,6 +3772,7 @@ fn enabled_with_change<'program>(
         current,
         next: &mut next,
         mode: ActionMode::Enabled,
+        capture: false,
         output: &mut unused_output,
     };
     let control = run_action(evaluator, action, environment.clone(), rest, &mut state)?;
@@ -3778,7 +3798,10 @@ fn step_action<'program>(
         }
         return match missing.as_slice() {
             [] => {
-                state.output.push(State { values });
+                state.output.push(State {
+                    values,
+                    incoming: None,
+                });
                 Ok(ActionControl::Continue)
             }
             [only] => Err(EvaluationError::evaluation(format!(
@@ -4330,6 +4353,33 @@ fn evaluate_unchanged_expression<'program>(
 }
 
 fn run_action<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    if !state.capture
+        || matches!(
+            node.kind,
+            NodeKind::Or(..)
+                | NodeKind::DisjunctionList(_)
+                | NodeKind::Call { .. }
+                | NodeKind::Quantified {
+                    junction: Junction::Disjunction,
+                    ..
+                }
+        )
+    {
+        return run_action_inner(evaluator, node, environment, rest, state);
+    }
+    state.capture = false;
+    let result = run_action_inner(evaluator, node, environment, rest, state);
+    state.capture = true;
+    result
+}
+
+fn run_action_inner<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
     environment: Environment<'program>,
@@ -4988,6 +5038,16 @@ fn run_action_operator_reference<'program>(
     }
 }
 
+fn attach_action(states: &mut [State], definition: usize, arguments: Vec<Option<Value>>) {
+    let action = Rc::new(IncomingAction {
+        definition,
+        arguments,
+    });
+    for state in states {
+        state.incoming.get_or_insert_with(|| Rc::clone(&action));
+    }
+}
+
 fn run_action_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     call: ActionDefinitionCall<'program, '_>,
@@ -5004,7 +5064,28 @@ fn run_action_definition<'program>(
             let target_environment = Environment::with_substitutions(body_substitutions);
             let bound =
                 Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)?;
-            run_action(evaluator, body, bound, rest, state)
+            if !state.capture || !evaluator.program().action_sources.contains_key(&resolved) {
+                return run_action(evaluator, body, bound, rest, state);
+            }
+            let arguments = call
+                .arguments
+                .iter()
+                .map(|argument| match argument {
+                    Argument::Value(node) if evaluator.program().is_constant(node) => {
+                        evaluator.evaluate(node, call.caller, States::empty()).ok()
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let start = state.output.len();
+            state.capture = arguments.iter().all(Option::is_some);
+            let result = run_action(evaluator, body, bound, rest, state);
+            state.capture = true;
+            let result = result?;
+            if state.output.len() > start {
+                attach_action(&mut state.output[start..], resolved, arguments);
+            }
+            Ok(result)
         }
         DefinitionBody::BuiltIn(built_in) => run_action_built_in(
             evaluator,

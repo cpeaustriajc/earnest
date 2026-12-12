@@ -744,7 +744,7 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
             if text.content().starts_with("s:")
                 || matches!(
                     text.content(),
-                    "generated" | "distinct" | "diameter" | "level" | "queue"
+                    "spec" | "generated" | "distinct" | "diameter" | "level" | "queue"
                 ) =>
         {
             if let Some(value) = surroundings.register_get_named(text.content()) {
