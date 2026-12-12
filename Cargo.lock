@@ -319,6 +319,8 @@ dependencies = [
  "earnest_semantic",
  "earnest_threads",
  "earnest_tla",
+ "earnest_tla_evaluator",
+ "earnest_tla_syntax",
  "earnest_ts",
  "predicates",
  "serde",

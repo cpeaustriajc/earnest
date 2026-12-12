@@ -1,0 +1,205 @@
+use super::{Fairness, FairnessKind, Formula};
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Default)]
+pub(super) struct Graph {
+    indices: HashMap<(usize, Vec<usize>, Vec<usize>), usize>,
+    vertices: Vec<Vertex>,
+}
+
+struct Vertex {
+    state: usize,
+    required: Vec<usize>,
+    events: Vec<usize>,
+    parent: Option<usize>,
+    outgoing: Vec<usize>,
+    incoming: Vec<usize>,
+}
+
+impl Graph {
+    pub(super) fn len(&self) -> usize {
+        self.vertices.len()
+    }
+    pub(super) fn state(&self, index: usize) -> usize {
+        self.vertices[index].state
+    }
+    pub(super) fn required(&self, index: usize) -> &[usize] {
+        &self.vertices[index].required
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        state: usize,
+        required: Vec<usize>,
+        events: Vec<usize>,
+        parent: Option<usize>,
+    ) {
+        let index = *self
+            .indices
+            .entry((state, required.clone(), events.clone()))
+            .or_insert_with(|| {
+                self.vertices.push(Vertex {
+                    state,
+                    required,
+                    events,
+                    parent,
+                    outgoing: Vec::new(),
+                    incoming: Vec::new(),
+                });
+                self.vertices.len() - 1
+            });
+        if let Some(source) = parent {
+            self.vertices[source].outgoing.push(index);
+            self.vertices[index].incoming.push(source);
+        }
+    }
+
+    fn finish_order(&self, excluded: &[bool]) -> Vec<usize> {
+        let mut seen = excluded.to_vec();
+        let mut order = Vec::with_capacity(self.len());
+        for root in 0..self.len() {
+            if seen[root] {
+                continue;
+            }
+            seen[root] = true;
+            let mut stack = vec![(root, self.vertices[root].outgoing.iter())];
+            while let Some((index, children)) = stack.last_mut() {
+                if let Some(&child) = children.next() {
+                    if !seen[child] {
+                        seen[child] = true;
+                        stack.push((child, self.vertices[child].outgoing.iter()));
+                    }
+                } else {
+                    order.push(*index);
+                    stack.pop();
+                }
+            }
+        }
+        order
+    }
+
+    pub(super) fn counterexample(
+        &self,
+        formulas: &[Formula<'_>],
+        fairness: &[Fairness],
+    ) -> Option<(Vec<usize>, usize)> {
+        let mut excluded = vec![false; self.len()];
+        loop {
+            let mut removed = false;
+            if let Some(trace) = self.find_cycle(formulas, fairness, &mut excluded, &mut removed) {
+                return Some(trace);
+            }
+            if !removed {
+                return None;
+            }
+        }
+    }
+
+    fn find_cycle(
+        &self,
+        formulas: &[Formula<'_>],
+        fairness: &[Fairness],
+        excluded: &mut [bool],
+        removed: &mut bool,
+    ) -> Option<(Vec<usize>, usize)> {
+        let mut component = vec![None; self.len()];
+        'component: for root in self.finish_order(excluded).into_iter().rev() {
+            if component[root].is_some() {
+                continue;
+            }
+            component[root] = Some(root);
+            let mut stack = vec![root];
+            let mut members = Vec::new();
+            while let Some(index) = stack.pop() {
+                members.push(index);
+                for &previous in &self.vertices[index].incoming {
+                    if !excluded[previous] && component[previous].is_none() {
+                        component[previous] = Some(root);
+                        stack.push(previous);
+                    }
+                }
+            }
+            if members.len() == 1 && !self.vertices[root].outgoing.contains(&root) {
+                continue;
+            }
+            let mut witnesses = Vec::new();
+            for obligation in self.required(root) {
+                if matches!(formulas[*obligation], Formula::Eventually(_)) {
+                    let Some(&witness) = members
+                        .iter()
+                        .find(|&&index| !self.required(index).contains(obligation))
+                    else {
+                        continue 'component;
+                    };
+                    witnesses.push(witness);
+                }
+            }
+            for condition in fairness {
+                let occurred =
+                    |index: usize| self.vertices[index].events.contains(&condition.taken);
+                let enabled =
+                    |index: usize| self.vertices[index].events.contains(&condition.enabled);
+                if let Some(&taken) = members.iter().find(|&&index| occurred(index)) {
+                    witnesses.push(taken);
+                } else if condition.kind == FairnessKind::Weak {
+                    let Some(&disabled) = members.iter().find(|&&index| !enabled(index)) else {
+                        continue 'component;
+                    };
+                    witnesses.push(disabled);
+                } else if members.iter().any(|&index| enabled(index)) {
+                    for &index in &members {
+                        if enabled(index) {
+                            excluded[index] = true;
+                        }
+                    }
+                    *removed = true;
+                    continue 'component;
+                }
+            }
+            let mut path = Vec::new();
+            let mut current = Some(root);
+            while let Some(index) = current {
+                path.push(self.state(index));
+                current = self.vertices[index].parent;
+            }
+            path.reverse();
+            let start = path.len() - 1;
+            let mut source = root;
+            for target in witnesses.into_iter().chain(std::iter::once(root)) {
+                if source != target || path.len() == start + 1 {
+                    path.extend(self.route(source, target, &component));
+                }
+                source = target;
+            }
+            path.pop();
+            return Some((path, start));
+        }
+        None
+    }
+
+    fn route(&self, source: usize, target: usize, component: &[Option<usize>]) -> Vec<usize> {
+        let mut queue = VecDeque::from([source]);
+        let mut parent = HashMap::new();
+        while let Some(index) = queue.pop_front() {
+            for &child in &self.vertices[index].outgoing {
+                if child == target {
+                    let mut route = vec![self.state(target)];
+                    let mut previous = index;
+                    while previous != source {
+                        route.push(self.state(previous));
+                        previous = parent[&previous];
+                    }
+                    route.reverse();
+                    return route;
+                }
+                if component[child] == component[source]
+                    && let std::collections::hash_map::Entry::Vacant(entry) = parent.entry(child)
+                {
+                    entry.insert(index);
+                    queue.push_back(child);
+                }
+            }
+        }
+        unreachable!("vertices in one strongly connected component are mutually reachable")
+    }
+}

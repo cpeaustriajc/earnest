@@ -1,3 +1,4 @@
+pub(crate) mod search;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
@@ -674,6 +675,7 @@ fn resolve_configuration_definition(program: &Program, name: &str) -> Option<usi
 }
 
 struct SpecificationParts<'program> {
+    temporal: Vec<(&'program Node, Environment<'program>)>,
     initial_predicates: Vec<(&'program Node, Environment<'program>)>,
     next_action: Option<(&'program Node, Environment<'program>)>,
 }
@@ -706,6 +708,7 @@ fn extract_specification_parts(
     specification_definition: usize,
 ) -> Result<SpecificationParts<'_>, EvaluationFailure> {
     let mut parts = SpecificationParts {
+        temporal: Vec::new(),
         initial_predicates: Vec::new(),
         next_action: None,
     };
@@ -755,12 +758,29 @@ fn split_specification_node<'program>(
         }
         NodeKind::Always(inner) => {
             if let Some((action, action_environment)) =
-                unwrap_box_square(program, inner, environment, 0)
+                unwrap_box_square(program, inner, environment.clone(), 0)
             {
+                if parts.next_action.is_some() {
+                    return Err(EvaluationError::unsupported(
+                        "Multiple next-state conjuncts".to_owned(),
+                    ));
+                }
                 parts.next_action = Some((action, action_environment));
+            } else {
+                parts.temporal.push((node, environment));
             }
         }
-        NodeKind::Fairness { .. } | NodeKind::Eventually(_) | NodeKind::LeadsTo(..) => {}
+        NodeKind::Fairness { .. } | NodeKind::Eventually(_) | NodeKind::LeadsTo(..) => {
+            parts.temporal.push((node, environment));
+        }
+        NodeKind::Quantified { .. }
+        | NodeKind::Or(..)
+        | NodeKind::Implies(..)
+        | NodeKind::DisjunctionList(_)
+            if contains_temporal_split(program, node, &environment, 0) =>
+        {
+            parts.temporal.push((node, environment));
+        }
         _ if contains_temporal_split(program, node, &environment, 0) => {
             expand_specification_node(program, node, environment, parts, depth)?;
         }
@@ -1466,11 +1486,23 @@ fn contains_temporal_split<'program>(
         | NodeKind::Fairness { .. }
         | NodeKind::Eventually(_)
         | NodeKind::LeadsTo(..) => true,
-        NodeKind::And(left, right) => {
+        NodeKind::And(left, right) | NodeKind::Or(left, right) | NodeKind::Implies(left, right) => {
             contains_temporal_split(program, left, environment, depth)
                 || contains_temporal_split(program, right, environment, depth)
         }
-        NodeKind::ConjunctionList(items) => items
+        NodeKind::Quantified { body, .. } => {
+            contains_temporal_split(program, body, environment, depth + 1)
+        }
+        NodeKind::Call {
+            callee: Callee::BuiltIn(BuiltIn::Not | BuiltIn::Equivalent),
+            arguments,
+        } => arguments.iter().any(|argument| match argument {
+            Argument::Value(value) => {
+                contains_temporal_split(program, value, environment, depth + 1)
+            }
+            Argument::Operator(_) => false,
+        }),
+        NodeKind::ConjunctionList(items) | NodeKind::DisjunctionList(items) => items
             .iter()
             .any(|item| contains_temporal_split(program, item, environment, depth)),
         NodeKind::Let { definitions, body } => {
@@ -3451,6 +3483,26 @@ pub(crate) fn is_enabled<'program>(
     environment: &Environment<'program>,
     current: StateFrame<'_>,
 ) -> Result<bool, EvaluationError> {
+    enabled_with_change(evaluator, action, environment, current, None)
+}
+
+fn enabled_with_change<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    action: &'program Node,
+    environment: &Environment<'program>,
+    current: StateFrame<'_>,
+    subscript: Option<&'program Node>,
+) -> Result<bool, EvaluationError> {
+    let mut rest = None;
+    if let Some(node) = subscript {
+        push_item(
+            &mut rest,
+            ActionItem::Changed {
+                node,
+                environment: environment.clone(),
+            },
+        );
+    }
     let mut next = vec![None; evaluator.program().variables.len()];
     let mut unused_output = Vec::new();
     let mut state = ActionState {
@@ -3459,7 +3511,7 @@ pub(crate) fn is_enabled<'program>(
         mode: ActionMode::Enabled,
         output: &mut unused_output,
     };
-    let control = run_action(evaluator, action, environment.clone(), None, &mut state)?;
+    let control = run_action(evaluator, action, environment.clone(), rest, &mut state)?;
     Ok(control == ActionControl::FoundWitness)
 }
 

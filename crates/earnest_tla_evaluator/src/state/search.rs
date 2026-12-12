@@ -1,0 +1,424 @@
+mod symmetry;
+mod temporal;
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use earnest_tla_syntax::{Config, Specification};
+use earnest_tla_values::{Fingerprint, Value, ValueError};
+
+use super::{
+    EvaluationFailure, Evaluator, SpecificationEvaluator, State, Unsupported,
+    failure_from_evaluation_error,
+};
+
+/// How to explore the state graph.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub enum Strategy {
+    /// Visit states in order of shortest path length.
+    #[default]
+    BreadthFirst,
+    /// Repeat depth-first searches with increasing depth up to the given transition count.
+    IterativeDeepening(usize),
+    /// Sample one path, which cannot establish that a property holds on every path.
+    Simulate {
+        /// Maximum transitions on the path.
+        depth: usize,
+        /// Starting value for the evaluator's random number generator.
+        seed: u64,
+    },
+}
+
+/// Bounds for a single search. Reaching a bound gives an incomplete result.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Search order or simulation parameters.
+    pub strategy: Strategy,
+    /// Maximum number of distinct states retained.
+    pub max_states: usize,
+    /// Elapsed time allowed for exploration, checked between states.
+    pub time_limit: Option<Duration>,
+}
+
+/// Outcome of checking one configuration.
+#[derive(Debug, Default)]
+pub struct Report {
+    /// Number of initial and successor states before filtering or deduplication.
+    pub generated: usize,
+    /// Number of different fingerprints admitted by the constraints.
+    pub distinct: usize,
+    /// Reason the check failed or stopped early. A successful simulation covers one path only.
+    pub failure: Option<String>,
+    /// State assignments leading to a violation, starting at an initial state.
+    pub trace: Vec<String>,
+    /// Zero-based index to return to after the last state of a repeating trace.
+    pub loop_start: Option<usize>,
+    /// Output from `Print` and `PrintT`, in evaluation order.
+    pub printed: Vec<String>,
+}
+
+struct Search<'configuration> {
+    configuration: &'configuration Config,
+    evaluator: SpecificationEvaluator,
+    limits: Limits,
+    started: Instant,
+    report: Report,
+    permutations: Vec<symmetry::Permutation>,
+    seen: HashMap<Fingerprint, usize>,
+    states: Vec<State>,
+    parents: Vec<Option<usize>>,
+    edges: Vec<Vec<usize>>,
+}
+
+fn unsupported(message: impl Into<String>) -> EvaluationFailure {
+    EvaluationFailure::Unsupported(Unsupported {
+        message: message.into(),
+    })
+}
+
+fn invalid(error: &ValueError) -> EvaluationFailure {
+    EvaluationFailure::Tlc(vec![error.to_string()])
+}
+
+/// Checks assumptions, explores reachable states breadth first and checks configured properties.
+///
+/// # Errors
+///
+/// Returns a diagnostic if the configuration cannot be checked or evaluation fails.
+pub fn check(
+    specification: &Specification,
+    configuration: &Config,
+    limits: Limits,
+) -> Result<Report, EvaluationFailure> {
+    if !matches!(limits.strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
+        return Err(unsupported(
+            "Temporal properties require breadth-first exploration",
+        ));
+    }
+    if !configuration.properties.is_empty()
+        && (configuration.symmetry.is_some() || configuration.view.is_some())
+    {
+        return Err(unsupported(
+            "Temporal properties require the full state graph without SYMMETRY or VIEW",
+        ));
+    }
+    if configuration.alias.is_some()
+        || configuration.periodic.is_some()
+        || configuration.reward.is_some()
+        || !configuration.possible.is_empty()
+        || !configuration.postconditions.is_empty()
+    {
+        return Err(unsupported(
+            "Unsupported configuration directive (ALIAS, _PERIODIC, _RL_REWARD, _POSSIBLE or POSTCONDITION)",
+        ));
+    }
+    let mut search = Search {
+        configuration,
+        evaluator: SpecificationEvaluator::new(specification, configuration)?,
+        limits,
+        started: Instant::now(),
+        report: Report::default(),
+        permutations: Vec::new(),
+        seen: HashMap::new(),
+        states: Vec::new(),
+        parents: Vec::new(),
+        edges: Vec::new(),
+    };
+    if let Strategy::Simulate { seed, .. } = limits.strategy {
+        search.evaluator.runtime.seed(seed);
+    }
+    search.explore()?;
+    search.report.printed = search.evaluator.take_printed();
+    search.report.distinct = search.seen.len();
+    Ok(search.report)
+}
+
+impl Search<'_> {
+    fn explore(&mut self) -> Result<(), EvaluationFailure> {
+        let engine = &mut self.evaluator;
+        let mut evaluator = Evaluator::new(
+            &engine.program,
+            &mut engine.table,
+            &mut engine.printed,
+            &mut engine.definition_values,
+            &mut engine.runtime,
+        );
+        for assumption in &engine.program.assumptions {
+            if !evaluator
+                .assumption(&assumption.body)
+                .map_err(|error| failure_from_evaluation_error(&error))?
+            {
+                self.report.failure = Some(format!(
+                    "Assumption {} is false.",
+                    evaluator.location(&assumption.body)
+                ));
+                return Ok(());
+            }
+        }
+        if self.expired() {
+            return Ok(());
+        }
+        if let Some(name) = &self.configuration.symmetry {
+            let value = self
+                .evaluator
+                .evaluate_operator(name, super::States::empty())?;
+            self.permutations = symmetry::group(&value)?;
+        }
+        let initial = self.evaluator.initial_states()?;
+        if initial.is_empty() {
+            self.report.failure = Some("No initial states".to_owned());
+            return Ok(());
+        }
+        if let Strategy::Simulate { depth, .. } = self.limits.strategy {
+            if !self.evaluator.has_next() {
+                return Err(unsupported("Simulation requires a next-state action"));
+            }
+            return self.simulate(initial, depth);
+        }
+        self.visit(None, initial)?;
+        if self.report.failure.is_none() && !self.evaluator.has_next() {
+            return Err(EvaluationFailure::Tlc(vec![
+                "No next state actions defined to generate successor states from.".to_owned(),
+            ]));
+        }
+        if let Strategy::IterativeDeepening(limit) = self.limits.strategy {
+            return self.deepen(limit);
+        }
+        let mut current = 0;
+        while self.report.failure.is_none() && current < self.states.len() {
+            if self.expired() {
+                return Ok(());
+            }
+            self.expand(current)?;
+            current += 1;
+        }
+        if self.report.failure.is_none() && !self.configuration.properties.is_empty() {
+            self.check_temporal()?;
+        }
+        Ok(())
+    }
+
+    fn expand(&mut self, current: usize) -> Result<(), EvaluationFailure> {
+        let successors = self.evaluator.next_states(&self.states[current])?;
+        if successors.is_empty() && self.configuration.check_deadlock.unwrap_or(true) {
+            self.report.failure = Some("Deadlock reached".to_owned());
+            return self.path(Some(current));
+        }
+        self.visit(Some(current), successors)
+    }
+
+    fn deepen(&mut self, limit: usize) -> Result<(), EvaluationFailure> {
+        let roots = self.states.len();
+        for bound in 1..=limit {
+            let mut stack: Vec<_> = (0..roots).rev().map(|index| (index, 0, None)).collect();
+            let mut shortest = HashMap::new();
+            while let Some((current, depth, parent)) = stack.pop() {
+                if self.report.failure.is_some() || self.expired() {
+                    return Ok(());
+                }
+                if depth == bound
+                    || shortest
+                        .get(&current)
+                        .is_some_and(|&previous| previous <= depth)
+                {
+                    continue;
+                }
+                shortest.insert(current, depth);
+                self.parents[current] = parent;
+                self.edges[current].clear();
+                self.expand(current)?;
+                for &child in self.edges[current].iter().rev() {
+                    stack.push((child, depth + 1, Some(current)));
+                }
+            }
+            if self.report.failure.is_some() || shortest.len() == self.states.len() {
+                return Ok(());
+            }
+        }
+        if self.report.failure.is_none() {
+            self.report.failure = Some("Incomplete: depth limit reached".to_owned());
+        }
+        Ok(())
+    }
+
+    fn simulate(
+        &mut self,
+        mut candidates: Vec<State>,
+        depth: usize,
+    ) -> Result<(), EvaluationFailure> {
+        let mut parent = None;
+        for step in 0..=depth {
+            if self.expired() {
+                return Ok(());
+            }
+            if candidates.is_empty() {
+                if self.configuration.check_deadlock.unwrap_or(true) {
+                    self.report.failure = Some("Deadlock reached".to_owned());
+                }
+                break;
+            }
+            let choice = self.evaluator.runtime.random_index(candidates.len());
+            let index = self.states.len();
+            self.visit(parent, vec![candidates.swap_remove(choice)])?;
+            if self.report.failure.is_some() {
+                return Ok(());
+            }
+            if self.states.len() == index {
+                if parent.is_none() {
+                    self.report.failure =
+                        Some("No initial state inside the constraints".to_owned());
+                }
+                break;
+            }
+            parent = Some(index);
+            if step == depth {
+                break;
+            }
+            candidates = self.evaluator.next_states(&self.states[index])?;
+        }
+        self.path(parent)
+    }
+
+    fn needs_edges(&self) -> bool {
+        !self.configuration.properties.is_empty()
+            || matches!(self.limits.strategy, Strategy::IterativeDeepening(_))
+    }
+
+    fn expired(&mut self) -> bool {
+        if self
+            .limits
+            .time_limit
+            .is_some_and(|limit| self.started.elapsed() >= limit)
+        {
+            self.report.failure = Some("Incomplete: time limit reached".to_owned());
+            return true;
+        }
+        false
+    }
+
+    fn path(&mut self, mut index: Option<usize>) -> Result<(), EvaluationFailure> {
+        while let Some(current) = index {
+            self.report.trace.push(
+                self.states[current]
+                    .print(self.evaluator.variables())
+                    .map_err(|error| invalid(&error))?,
+            );
+            index = self.parents[current];
+        }
+        self.report.trace.reverse();
+        Ok(())
+    }
+
+    fn visit(
+        &mut self,
+        parent: Option<usize>,
+        candidates: Vec<State>,
+    ) -> Result<(), EvaluationFailure> {
+        for state in candidates {
+            if self.expired() {
+                break;
+            }
+            self.report.generated += 1;
+            let admitted = self.admitted(parent, &state)?;
+            let fingerprint = if admitted {
+                let representative;
+                let canonical = if self.permutations.is_empty() {
+                    &state
+                } else {
+                    representative = symmetry::representative(&state, &self.permutations)?;
+                    &representative
+                };
+                let key = if let Some(view) = &self.configuration.view {
+                    self.evaluator
+                        .evaluate_in_state(view, canonical)?
+                        .fingerprint()
+                } else {
+                    canonical.fingerprint()
+                }
+                .map_err(|error| invalid(&error))?;
+                if let Some(&index) = self.seen.get(&key)
+                    && !matches!(self.limits.strategy, Strategy::Simulate { .. })
+                {
+                    self.connect(parent, index);
+                    continue;
+                }
+                if self.seen.len() >= self.limits.max_states && !self.seen.contains_key(&key) {
+                    self.report.failure = Some("Incomplete: state limit reached".to_owned());
+                    break;
+                }
+                Some(key)
+            } else {
+                None
+            };
+            for name in &self.configuration.invariants {
+                if !predicate(name, &self.evaluator.evaluate_in_state(name, &state)?)? {
+                    self.report.failure = Some(format!("Invariant {name} is violated."));
+                    self.path(parent)?;
+                    self.report.trace.push(
+                        state
+                            .print(self.evaluator.variables())
+                            .map_err(|error| invalid(&error))?,
+                    );
+                    break;
+                }
+            }
+            if let Some(key) = fingerprint {
+                let index = self.states.len();
+                self.seen.insert(key, index);
+                self.states.push(state);
+                self.parents.push(parent);
+                if self.needs_edges() {
+                    self.edges.push(Vec::new());
+                }
+                self.connect(parent, index);
+            }
+            if self.report.failure.is_some() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn connect(&mut self, parent: Option<usize>, index: usize) {
+        if let Some(source) = parent
+            && self.needs_edges()
+        {
+            self.edges[source].push(index);
+        }
+    }
+
+    fn admitted(
+        &mut self,
+        parent: Option<usize>,
+        state: &State,
+    ) -> Result<bool, EvaluationFailure> {
+        for name in &self.configuration.constraints {
+            if !predicate(name, &self.evaluator.evaluate_in_state(name, state)?)? {
+                return Ok(false);
+            }
+        }
+        if let Some(index) = parent {
+            for name in &self.configuration.action_constraints {
+                if !predicate(
+                    name,
+                    &self
+                        .evaluator
+                        .evaluate_in_transition(name, &self.states[index], state)?,
+                )? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn predicate(name: &str, value: &Value) -> Result<bool, EvaluationFailure> {
+    match value {
+        Value::Boolean(holds) => Ok(*holds),
+        _ => Err(EvaluationFailure::Tlc(vec![format!(
+            "{name} did not evaluate to a boolean"
+        )])),
+    }
+}

@@ -1,0 +1,302 @@
+//! Reachability and temporal verdicts compared with TLC 1.8.0.
+
+use earnest_tla_evaluator::{Limits, Report, Strategy, check};
+use earnest_tla_syntax::{parse_config, read};
+use std::time::Duration;
+
+const LIMITS: Limits = Limits {
+    strategy: Strategy::BreadthFirst,
+    max_states: 100,
+    time_limit: None,
+};
+const COUNT: &str = r"---- MODULE Count ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+Limit == x < 3
+Stop == x' < 3
+Inv == x <= 2
+Same == TRUE
+Spec == Init /\ [][Next]_x
+====";
+
+const FAIR: &str = r"
+---- MODULE Fair ----
+VARIABLE x
+Init == x = 0
+Toggle == (x = 0 /\ x' = 1) \/ (x = 1 /\ x' = 0)
+Finish == x = 1 /\ x' = 2
+Next == Toggle \/ Finish \/ (x = 2 /\ UNCHANGED x)
+Base == Init /\ [][Next]_x
+Weak == Base /\ WF_x(Toggle) /\ WF_x(Finish)
+Strong == Base /\ WF_x(Toggle) /\ SF_x(Finish)
+Done == <>(x = 2)
+Forever == <>[](x = 2)
+Often == []<>(x = 1)
+Leads == (x = 0) ~> (x = 2)
+====
+";
+
+fn run(text: &str, configuration: &str, limits: Limits) -> Report {
+    let specification = read(text, &|_| None).expect("valid module");
+    let configuration = parse_config(configuration).expect("valid configuration");
+    check(&specification, &configuration, limits).expect("supported specification")
+}
+
+#[test]
+fn constrained_successor_still_breaks_an_invariant() {
+    let report = run(
+        COUNT,
+        "SPECIFICATION Spec CONSTRAINT Limit INVARIANT Inv",
+        LIMITS,
+    );
+    assert_eq!((report.generated, report.distinct), (4, 3));
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Invariant Inv is violated.")
+    );
+    assert_eq!(report.trace, ["x = 0", "x = 1", "x = 2", "x = 3"]);
+}
+
+#[test]
+fn constraints_and_view_bound_the_search() {
+    for directive in ["ACTION_CONSTRAINT Stop", "CONSTRAINT Limit"] {
+        let report = run(COUNT, &format!("INIT Init NEXT Next {directive}"), LIMITS);
+        assert_eq!(report.failure, None);
+        assert_eq!((report.generated, report.distinct), (4, 3));
+    }
+    let report = run(COUNT, "SPECIFICATION Spec VIEW Same", LIMITS);
+    assert_eq!((report.generated, report.distinct), (2, 1));
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn deadlock_and_limits_never_pass_silently() {
+    let finite = COUNT.replace("x' = x + 1", "x < 2 /\\ x' = x + 1");
+    let report = run(&finite, "SPECIFICATION Spec", LIMITS);
+    assert_eq!(report.trace, ["x = 0", "x = 1", "x = 2"]);
+    assert_eq!(report.failure.as_deref(), Some("Deadlock reached"));
+    assert_eq!(
+        run(&finite, "SPECIFICATION Spec CHECK_DEADLOCK FALSE", LIMITS).failure,
+        None
+    );
+    for limits in [
+        LIMITS,
+        Limits {
+            time_limit: Some(Duration::ZERO),
+            ..LIMITS
+        },
+    ] {
+        let report = run(COUNT, "SPECIFICATION Spec", limits);
+        assert!(
+            report
+                .failure
+                .is_some_and(|reason| reason.starts_with("Incomplete")),
+            "unbounded counter"
+        );
+    }
+}
+
+#[test]
+fn fairness_distinguishes_continuous_and_repeated_enablement() {
+    for specification in ["Weak", "Strong"] {
+        for property in ["Done", "Forever", "Often", "Leads"] {
+            let report = run(
+                FAIR,
+                &format!("SPECIFICATION {specification} PROPERTY {property}"),
+                LIMITS,
+            );
+            assert_eq!((report.generated, report.distinct), (5, 3));
+            let violated = specification == "Weak" || property == "Often";
+            assert_eq!(
+                report.failure.is_some(),
+                violated,
+                "{specification} {property}"
+            );
+            assert_eq!(report.loop_start.is_some(), violated);
+            if let Some(start) = report.loop_start {
+                assert_eq!(report.trace[0], "x = 0");
+                assert!(start < report.trace.len(), "loop starts in the trace");
+                if property != "Often" {
+                    assert!(
+                        report.trace[start..].contains(&"x = 1".to_owned()),
+                        "toggle must run"
+                    );
+                    assert!(
+                        report.trace[start..].contains(&"x = 0".to_owned()),
+                        "finish must become disabled"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stuttering_is_a_behavior_even_when_next_changes_the_state() {
+    let report = run(FAIR, "SPECIFICATION Base PROPERTY Done", LIMITS);
+    assert!(report.loop_start.is_some(), "can stutter forever");
+    assert!(
+        !report.trace.contains(&"x = 2".to_owned()),
+        "Done never holds"
+    );
+}
+
+#[test]
+fn symmetry_renames_function_domains_and_results_together() {
+    let module = r"
+---- MODULE Sym ----
+EXTENDS TLC
+CONSTANT Actors
+VARIABLE x
+Init == x \in [Actors -> Actors]
+Next == UNCHANGED x
+Perms == Permutations(Actors)
+====
+";
+    let report = run(
+        module,
+        "CONSTANT Actors = {a, b, c} INIT Init NEXT Next SYMMETRY Perms",
+        LIMITS,
+    );
+    assert_eq!(report.failure, None);
+    assert_eq!((report.generated, report.distinct), (34, 7));
+}
+
+#[test]
+fn assumptions_run_before_exploration_and_share_output() {
+    let module = COUNT.replace(
+        "EXTENDS Naturals",
+        "EXTENDS Naturals, TLC\nASSUME PrintT(42)\nASSUME FALSE",
+    );
+    let report = run(&module, "SPECIFICATION Spec", LIMITS);
+    assert_eq!(report.printed, ["42"]);
+    assert_eq!(report.generated, 0);
+    assert!(report.failure.is_some(), "false assumption");
+}
+
+#[test]
+fn iterative_deepening_requires_a_complete_search_for_a_pass() {
+    let run_to = |depth| {
+        run(
+            FAIR,
+            "SPECIFICATION Base",
+            Limits {
+                strategy: Strategy::IterativeDeepening(depth),
+                ..LIMITS
+            },
+        )
+    };
+    assert_eq!(
+        run_to(2).failure.as_deref(),
+        Some("Incomplete: depth limit reached")
+    );
+    let complete = run_to(3);
+    assert_eq!(complete.distinct, 3);
+    assert_eq!(complete.failure, None);
+    let counter = run(
+        COUNT,
+        "SPECIFICATION Spec INVARIANT Inv",
+        Limits {
+            strategy: Strategy::IterativeDeepening(4),
+            ..LIMITS
+        },
+    );
+    assert_eq!(counter.trace, ["x = 0", "x = 1", "x = 2", "x = 3"]);
+}
+
+#[test]
+fn a_seeded_simulation_keeps_repeated_states_in_its_path() {
+    let sample = || {
+        run(
+            FAIR,
+            "SPECIFICATION Base",
+            Limits {
+                strategy: Strategy::Simulate {
+                    depth: 10,
+                    seed: 42,
+                },
+                ..LIMITS
+            },
+        )
+    };
+    let result = sample();
+    assert_eq!(result.failure, None);
+    assert_eq!(result.trace.len(), 11);
+    assert_eq!(result.trace, sample().trace);
+    assert!(
+        result.distinct <= 3,
+        "repetitions do not inflate the state count"
+    );
+}
+
+#[test]
+fn quantifies_over_temporal_operator_arguments() {
+    let module = FAIR.replace(
+        "====",
+        r"Visits(number) == <>(x = number)
+All == \A number \in {0,1,2} : Visits(number)
+====",
+    );
+    assert_eq!(
+        run(&module, "SPECIFICATION Strong PROPERTY All", LIMITS).failure,
+        None
+    );
+    assert!(
+        run(&module, "SPECIFICATION Weak PROPERTY All", LIMITS)
+            .loop_start
+            .is_some(),
+        "a fair cycle skips 2"
+    );
+}
+
+#[test]
+fn strong_fairness_allows_a_subcycle_that_never_enables_the_action() {
+    let module = FAIR.replace("WF_x(Toggle) /\\ SF_x(Finish)", "SF_x(Finish)");
+    let report = run(&module, "SPECIFICATION Strong PROPERTY Done", LIMITS);
+    let start = report.loop_start.expect("stuttering at zero is fair");
+    assert!(
+        report.trace[start..].iter().all(|state| state == "x = 0"),
+        "Finish is disabled throughout the loop"
+    );
+}
+
+#[test]
+fn checks_a_temporal_property_through_an_instance() {
+    let module = r"---- MODULE Concrete ----
+VARIABLE x
+Init == x = 0
+Next == x' = 1
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+AbstractView == INSTANCE Abstract WITH observed <- x
+Refines == AbstractView!EventuallyOne
+====";
+    let library = r"---- MODULE Abstract ----
+VARIABLE observed
+EventuallyOne == <>(observed = 1)
+====";
+    let specification = read(module, &|name| {
+        (name == "Abstract").then(|| library.to_owned())
+    })
+    .expect("valid instance");
+    let configuration =
+        parse_config("SPECIFICATION Spec PROPERTY Refines").expect("valid configuration");
+    let report =
+        check(&specification, &configuration, LIMITS).expect("property resolves through instance");
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn checks_local_temporal_definitions_and_equivalence() {
+    let module = FAIR.replace(
+        "====",
+        r"Equivalent == LET Reaches(number) == <>(x = number)
+              IN Reaches(2) <=> Forever
+====",
+    );
+    assert_eq!(
+        run(&module, "SPECIFICATION Base PROPERTY Equivalent", LIMITS).failure,
+        None
+    );
+}

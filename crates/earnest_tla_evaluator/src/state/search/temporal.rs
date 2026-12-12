@@ -1,0 +1,540 @@
+mod product;
+
+use super::{Search, invalid, unsupported};
+use crate::built_in::BuiltIn;
+use crate::evaluate::{Binding, Environment, Evaluator, States, frame};
+use crate::program::{
+    Argument, Callee, DefinitionBody, FairnessKind, InstanceTarget, Node, NodeKind, OverrideStatus,
+    Program,
+};
+use crate::state::{
+    EvaluationFailure, SpecificationSource, State, contains_temporal_split, enabled_with_change,
+    extract_specification_parts, failure_from_evaluation_error, resolve_configuration_definition,
+};
+
+impl Search<'_> {
+    pub(super) fn check_temporal(&mut self) -> Result<(), EvaluationFailure> {
+        let engine = &mut self.evaluator;
+        let program = &engine.program;
+        let mut evaluator = Evaluator::new(
+            program,
+            &mut engine.table,
+            &mut engine.printed,
+            &mut engine.definition_values,
+            &mut engine.runtime,
+        );
+        for name in &self.configuration.properties {
+            let index = resolve_configuration_definition(program, name)
+                .ok_or_else(|| unsupported(format!("Undefined property {name}")))?;
+            let definition = &program.definitions[index];
+            let DefinitionBody::Expression(body) = &definition.body else {
+                return Err(unsupported(format!("Expected a formula for {name}")));
+            };
+            if !definition.parameters.is_empty() {
+                return Err(unsupported(format!("Property {name} takes arguments")));
+            }
+            let mut formulas = Formulas {
+                program,
+                nodes: Vec::new(),
+                fairness: Vec::new(),
+            };
+            let (remaining, fairness) =
+                formulas.requirements(&mut evaluator, body, &engine.source)?;
+            let mut graph = product::Graph::default();
+            for (index, parent) in self.parents.iter().enumerate() {
+                if parent.is_none() {
+                    graph.insert(index, remaining.clone(), Vec::new(), None);
+                }
+            }
+            let mut current = 0;
+            while current < graph.len() {
+                if self
+                    .limits
+                    .time_limit
+                    .is_some_and(|limit| self.started.elapsed() >= limit)
+                {
+                    self.report.failure = Some("Incomplete: time limit reached".to_owned());
+                    return Ok(());
+                }
+                let source = graph.state(current);
+                for target in self.edges[source]
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(source))
+                {
+                    let alternatives = formulas.advance(
+                        graph.required(current),
+                        &mut evaluator,
+                        &self.states[source],
+                        &self.states[target],
+                    )?;
+                    if alternatives.is_empty() {
+                        continue;
+                    }
+                    let events = formulas.events(
+                        &fairness,
+                        &mut evaluator,
+                        States::full_transition(
+                            self.states[source].values(),
+                            self.states[target].values(),
+                        ),
+                    )?;
+                    for next in alternatives {
+                        graph.insert(target, next, events.clone(), Some(current));
+                    }
+                }
+                current += 1;
+            }
+            if let Some((path, start)) = graph.counterexample(&formulas.nodes, &fairness) {
+                self.report.failure = Some(format!("Property {name} is violated."));
+                self.report.loop_start = Some(start);
+                for index in path {
+                    self.report.trace.push(
+                        self.states[index]
+                            .print(engine.variables())
+                            .map_err(|error| invalid(&error))?,
+                    );
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Polarity {
+    Positive,
+    Negative,
+}
+
+impl Polarity {
+    fn always(self, inner: usize) -> Formula<'static> {
+        match self {
+            Self::Positive => Formula::Always(inner),
+            Self::Negative => Formula::Eventually(inner),
+        }
+    }
+
+    fn conjunction(self, items: Vec<usize>) -> Formula<'static> {
+        match self {
+            Self::Positive => Formula::All(items),
+            Self::Negative => Formula::Any(items),
+        }
+    }
+
+    fn opposite(self) -> Self {
+        match self {
+            Self::Positive => Self::Negative,
+            Self::Negative => Self::Positive,
+        }
+    }
+}
+
+enum Test<'program> {
+    Predicate(&'program Node),
+    Enabled(&'program Node, &'program Node),
+    Taken(&'program Node, &'program Node),
+}
+
+enum Formula<'program> {
+    Atom(Test<'program>, Environment<'program>, bool),
+    All(Vec<usize>),
+    Any(Vec<usize>),
+    Always(usize),
+    Eventually(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Fairness {
+    root: usize,
+    kind: FairnessKind,
+    enabled: usize,
+    taken: usize,
+}
+
+struct Formulas<'program> {
+    fairness: Vec<Fairness>,
+    program: &'program Program,
+    nodes: Vec<Formula<'program>>,
+}
+
+impl<'program> Formulas<'program> {
+    fn add(&mut self, formula: Formula<'program>) -> usize {
+        let index = self.nodes.len();
+        self.nodes.push(formula);
+        index
+    }
+
+    fn requirements(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        body: &'program Node,
+        source: &SpecificationSource,
+    ) -> Result<(Vec<usize>, Vec<Fairness>), EvaluationFailure> {
+        let mut required = vec![self.compile(
+            evaluator,
+            body,
+            &Environment::empty(),
+            Polarity::Negative,
+            0,
+        )?];
+        if let SpecificationSource::Formula {
+            specification_definition,
+        } = *source
+        {
+            let parts = extract_specification_parts(self.program, specification_definition)?;
+            for (node, environment) in parts.temporal {
+                required.push(self.compile(
+                    evaluator,
+                    node,
+                    &environment,
+                    Polarity::Positive,
+                    0,
+                )?);
+            }
+        }
+        let mut fairness = Vec::new();
+        let mut remaining = Vec::new();
+        while let Some(index) = required.pop() {
+            if let Some(condition) = self.fairness.iter().find(|item| item.root == index) {
+                fairness.push(*condition);
+            } else if let Formula::All(items) = &self.nodes[index] {
+                required.extend(items);
+            } else {
+                remaining.push(index);
+            }
+        }
+        Ok((remaining, fairness))
+    }
+
+    fn events(
+        &self,
+        fairness: &[Fairness],
+        evaluator: &mut Evaluator<'program, '_>,
+        states: States<'_>,
+    ) -> Result<Vec<usize>, EvaluationFailure> {
+        let mut events = Vec::new();
+        for condition in fairness {
+            for index in [condition.enabled, condition.taken] {
+                if let Formula::Atom(test, environment, _) = &self.nodes[index]
+                    && test.holds(evaluator, environment, states)?
+                {
+                    events.push(index);
+                }
+            }
+        }
+        Ok(events)
+    }
+
+    fn fairness(
+        &mut self,
+        kind: FairnessKind,
+        action: &'program Node,
+        subscript: &'program Node,
+        environment: &Environment<'program>,
+        polarity: Polarity,
+    ) -> Formula<'program> {
+        let positive = polarity == Polarity::Positive;
+        let disabled = self.add(Formula::Atom(
+            Test::Enabled(action, subscript),
+            environment.clone(),
+            !positive,
+        ));
+        let taken = self.add(Formula::Atom(
+            Test::Taken(action, subscript),
+            environment.clone(),
+            positive,
+        ));
+        let inactivity = if kind == FairnessKind::Weak {
+            polarity
+        } else {
+            polarity.opposite()
+        };
+        let inner = self.add(inactivity.opposite().always(disabled));
+        let inactive = self.add(inactivity.always(inner));
+        let eventual = self.add(polarity.opposite().always(taken));
+        let recurring = self.add(polarity.always(eventual));
+        if positive {
+            self.fairness.push(Fairness {
+                root: self.nodes.len(),
+                kind,
+                enabled: disabled,
+                taken,
+            });
+        }
+        polarity.opposite().conjunction(vec![inactive, recurring])
+    }
+
+    fn definition(
+        &self,
+        node: &'program Node,
+        environment: &Environment<'program>,
+    ) -> Result<(&'program Node, Environment<'program>), EvaluationFailure> {
+        let failure = |error| failure_from_evaluation_error(&error);
+        let local = match &node.kind {
+            NodeKind::Local(index) => Some((*index, &[][..])),
+            NodeKind::Call {
+                callee: Callee::Local(index),
+                arguments,
+            } => Some((*index, arguments.as_slice())),
+            _ => None,
+        };
+        if let Some((index, arguments)) = local {
+            let found = frame(environment, index).map_err(failure)?;
+            return match &found.binding {
+                Binding::Lazy(lazy) => Ok((lazy.node, lazy.environment.clone())),
+                Binding::Operator(closure) => {
+                    let bound =
+                        Evaluator::bind_arguments(arguments, environment, &closure.environment)
+                            .map_err(failure)?;
+                    Ok((closure.body, bound))
+                }
+                _ => Err(unsupported("Expected a local temporal formula")),
+            };
+        }
+        let (index, arguments, substitutions) = match &node.kind {
+            NodeKind::Call {
+                callee: Callee::Definition(index),
+                arguments,
+            } => (*index, arguments, environment.substitutions.clone()),
+            NodeKind::Instance {
+                steps,
+                target:
+                    InstanceTarget::Call {
+                        callee: Callee::Definition(index),
+                        arguments,
+                    },
+            } => {
+                let target = Evaluator::enter_instance_steps(self.program, steps, environment)
+                    .map_err(failure)?;
+                (*index, arguments, target.substitutions)
+            }
+            _ => return Err(unsupported("Expected a temporal operator")),
+        };
+        let (resolved, status) = self.program.resolve_definition_index(index);
+        let DefinitionBody::Expression(body) = &self.program.definitions[resolved].body else {
+            return Err(unsupported("Expected a temporal expression"));
+        };
+        let base = match status {
+            OverrideStatus::Original => Environment::with_substitutions(substitutions),
+            OverrideStatus::Overridden => Environment::empty(),
+        };
+        let bound = Evaluator::bind_arguments(arguments, environment, &base).map_err(failure)?;
+        Ok((body, bound))
+    }
+
+    fn quantified(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        node: &'program Node,
+        environment: &Environment<'program>,
+        polarity: Polarity,
+        depth: usize,
+    ) -> Result<Formula<'program>, EvaluationFailure> {
+        let NodeKind::Quantified {
+            junction,
+            bounds,
+            body,
+        } = &node.kind
+        else {
+            return Err(unsupported("Expected a bounded temporal quantifier"));
+        };
+        let failure = |error| failure_from_evaluation_error(&error);
+        let slots = evaluator
+            .slots(bounds, environment, States::empty())
+            .map_err(failure)?;
+        let mut items = Vec::new();
+        for choice in Evaluator::choices(&slots) {
+            let bound = Evaluator::bind_choice(&slots, &choice, environment).map_err(failure)?;
+            items.push(self.compile(evaluator, body, &bound, polarity, depth + 1)?);
+        }
+        Ok(if junction.empty_value() {
+            polarity
+        } else {
+            polarity.opposite()
+        }
+        .conjunction(items))
+    }
+
+    fn compile(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        node: &'program Node,
+        environment: &Environment<'program>,
+        polarity: Polarity,
+        depth: usize,
+    ) -> Result<usize, EvaluationFailure> {
+        if depth >= super::super::EXPANSION_LIMIT {
+            return Err(unsupported("Recursive or deeply nested temporal formula"));
+        }
+        let positive = polarity == Polarity::Positive;
+        if !contains_temporal_split(self.program, node, environment, 0) {
+            return Ok(self.add(Formula::Atom(
+                Test::Predicate(node),
+                environment.clone(),
+                positive,
+            )));
+        }
+        let mut child =
+            |operand, polarity| self.compile(evaluator, operand, environment, polarity, depth + 1);
+        let formula = match &node.kind {
+            NodeKind::Always(inner) => polarity.always(child(inner, polarity)?),
+            NodeKind::Eventually(inner) => polarity.opposite().always(child(inner, polarity)?),
+            NodeKind::LeadsTo(left, right) => {
+                let trigger = child(left, polarity.opposite())?;
+                let response = child(right, polarity)?;
+                let eventual = self.add(polarity.opposite().always(response));
+                let implication =
+                    self.add(polarity.opposite().conjunction(vec![trigger, eventual]));
+                polarity.always(implication)
+            }
+            NodeKind::And(left, right) => {
+                polarity.conjunction(vec![child(left, polarity)?, child(right, polarity)?])
+            }
+            NodeKind::Or(left, right) => polarity
+                .opposite()
+                .conjunction(vec![child(left, polarity)?, child(right, polarity)?]),
+            NodeKind::Implies(left, right) => polarity.opposite().conjunction(vec![
+                child(left, polarity.opposite())?,
+                child(right, polarity)?,
+            ]),
+            NodeKind::ConjunctionList(items) | NodeKind::DisjunctionList(items) => {
+                let operands = items
+                    .iter()
+                    .map(|item| child(item, polarity))
+                    .collect::<Result<_, _>>()?;
+                match node.kind {
+                    NodeKind::ConjunctionList(_) => polarity.conjunction(operands),
+                    _ => polarity.opposite().conjunction(operands),
+                }
+            }
+            NodeKind::Fairness {
+                kind,
+                subscript,
+                action,
+            } => self.fairness(*kind, action, subscript, environment, polarity),
+            NodeKind::Quantified { .. } => {
+                self.quantified(evaluator, node, environment, polarity, depth)?
+            }
+            NodeKind::Call {
+                callee: Callee::BuiltIn(BuiltIn::Equivalent),
+                arguments,
+            } if let [Argument::Value(left), Argument::Value(right)] = arguments.as_slice() => {
+                let first = vec![child(left, Polarity::Positive)?, child(right, polarity)?];
+                let second = vec![
+                    child(left, Polarity::Negative)?,
+                    child(right, polarity.opposite())?,
+                ];
+                Formula::Any(vec![
+                    self.add(Formula::All(first)),
+                    self.add(Formula::All(second)),
+                ])
+            }
+            NodeKind::Call {
+                callee: Callee::BuiltIn(BuiltIn::Not),
+                arguments,
+            } if let [Argument::Value(inner)] = arguments.as_slice() => {
+                return child(inner, polarity.opposite());
+            }
+            NodeKind::Let { definitions, body } => {
+                let inner = Evaluator::let_environment(definitions, environment);
+                return self.compile(evaluator, body, &inner, polarity, depth + 1);
+            }
+            NodeKind::Call {
+                callee: Callee::Definition(_) | Callee::Local(_),
+                ..
+            }
+            | NodeKind::Local(_)
+            | NodeKind::Instance { .. } => {
+                let (body, bound) = self.definition(node, environment)?;
+                return self.compile(evaluator, body, &bound, polarity, depth + 1);
+            }
+            _ => Formula::Atom(Test::Predicate(node), environment.clone(), positive),
+        };
+        Ok(self.add(formula))
+    }
+
+    fn advance(
+        &self,
+        required: &[usize],
+        evaluator: &mut Evaluator<'program, '_>,
+        source: &State,
+        target: &State,
+    ) -> Result<Vec<Vec<usize>>, EvaluationFailure> {
+        let mut alternatives = vec![(required.to_vec(), Vec::new())];
+        let mut results = Vec::new();
+        let states = States::full_transition(source.values(), target.values());
+        'branch: while let Some((mut pending, mut next)) = alternatives.pop() {
+            while let Some(index) = pending.pop() {
+                match &self.nodes[index] {
+                    Formula::Atom(test, environment, positive) => {
+                        if test.holds(evaluator, environment, states)? != *positive {
+                            continue 'branch;
+                        }
+                    }
+                    Formula::All(items) => pending.extend(items),
+                    Formula::Any(items) => {
+                        for item in items {
+                            let mut branch = pending.clone();
+                            branch.push(*item);
+                            alternatives.push((branch, next.clone()));
+                        }
+                        continue 'branch;
+                    }
+                    Formula::Always(inner) => {
+                        pending.push(*inner);
+                        next.push(index);
+                    }
+                    Formula::Eventually(inner) => {
+                        let mut deferred = next.clone();
+                        deferred.push(index);
+                        alternatives.push((pending.clone(), deferred));
+                        pending.push(*inner);
+                    }
+                }
+            }
+            next.sort_unstable();
+            next.dedup();
+            results.push(next);
+        }
+        Ok(results)
+    }
+}
+
+impl<'program> Test<'program> {
+    fn holds(
+        &self,
+        evaluator: &mut Evaluator<'program, '_>,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Result<bool, EvaluationFailure> {
+        let failure = |error| failure_from_evaluation_error(&error);
+        match self {
+            Self::Enabled(action, subscript) => enabled_with_change(
+                evaluator,
+                action,
+                environment,
+                states.current,
+                Some(subscript),
+            )
+            .map_err(failure),
+            Self::Predicate(node) | Self::Taken(node, _) => {
+                let holds = evaluator
+                    .boolean(node, environment, states)
+                    .map_err(failure)?
+                    .map_err(|_| failure(evaluator.expected_boolean(node)))?;
+                if holds && let Self::Taken(_, subscript) = self {
+                    let before = evaluator
+                        .evaluate(subscript, environment, states.unprimed())
+                        .map_err(failure)?;
+                    let after = evaluator
+                        .evaluate(subscript, environment, states.primed())
+                        .map_err(failure)?;
+                    return Ok(!before.equals(&after).map_err(|error| invalid(&error))?);
+                }
+                Ok(holds)
+            }
+        }
+    }
+}

@@ -247,6 +247,10 @@ impl RuntimeState {
         }
     }
 
+    pub(crate) fn seed(&mut self, seed: u64) {
+        self.random_state = seed;
+    }
+
     fn next_random_u64(&mut self) -> u64 {
         self.random_state = self.random_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.random_state;
@@ -255,7 +259,7 @@ impl RuntimeState {
         mixed ^ (mixed >> 31)
     }
 
-    fn random_index(&mut self, bound: usize) -> usize {
+    pub(crate) fn random_index(&mut self, bound: usize) -> usize {
         if bound == 0 {
             return 0;
         }

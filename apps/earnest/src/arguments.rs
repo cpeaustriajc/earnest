@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[command(
     name = "earnest",
     version = env!("EARNEST_VERSION"),
-    about = "Checks models written in TypeScript, Rust or Quint by visiting every reachable state"
+    about = "Checks models written in TypeScript, Rust, Quint or TLA+ by visiting every reachable state"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -15,6 +15,8 @@ pub(crate) struct Arguments {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    #[command(about = "Check a TLA+ module with its TLC configuration")]
+    Check(Check),
     #[command(about = "Check every model and print one result line for each")]
     Verify(Verify),
     #[command(about = "Print each model as a Mermaid statechart")]
@@ -175,4 +177,58 @@ pub(crate) struct Confirm {
                 Java, and `quint test`"
     )]
     pub(crate) quint: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct Check {
+    #[arg(
+        long,
+        conflicts_with = "iterative_deepening",
+        help = "Sample one path through the state graph"
+    )]
+    pub(crate) simulate: bool,
+    #[arg(
+        long,
+        requires = "simulate",
+        help = "Maximum transitions in a simulation [default: 100]"
+    )]
+    pub(crate) depth: Option<usize>,
+    #[arg(
+        long,
+        requires = "simulate",
+        help = "Seed for a reproducible simulation [default: 0]"
+    )]
+    pub(crate) seed: Option<u64>,
+    #[arg(
+        long = "dfid",
+        value_name = "DEPTH",
+        help = "Run iterative deepening depth-first search up to this many transitions"
+    )]
+    pub(crate) iterative_deepening: Option<usize>,
+    #[arg(value_name = "MODULE.tla")]
+    pub(crate) module: PathBuf,
+    #[arg(
+        long = "library",
+        value_name = "DIR",
+        help = "Also look here for imported modules. Repeat for more directories"
+    )]
+    pub(crate) libraries: Vec<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE.cfg",
+        help = "Use this configuration instead of the sibling .cfg file"
+    )]
+    pub(crate) config: Option<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 5_000_000,
+        help = "Limit the number of distinct states"
+    )]
+    pub(crate) max_states: usize,
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        help = "Stop exploration after this long"
+    )]
+    pub(crate) time_limit: Option<u64>,
 }

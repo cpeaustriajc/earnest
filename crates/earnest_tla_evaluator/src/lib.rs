@@ -22,6 +22,7 @@ use std::fmt;
 use earnest_tla_syntax::{Config, Specification};
 use earnest_tla_values::InternTable;
 
+pub use state::search::{Limits, Report, Strategy, check};
 pub use state::{EvaluationFailure, SpecificationEvaluator, State};
 
 use crate::error::ErrorKind;

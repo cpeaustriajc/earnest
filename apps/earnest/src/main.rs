@@ -21,6 +21,7 @@ mod run;
 mod select;
 #[cfg(test)]
 mod sources;
+mod tla_check;
 mod typecheck;
 mod unchanged;
 mod verify;
@@ -59,6 +60,7 @@ fn run() -> ExitCode {
         }
     };
     let ended = match &arguments.command {
+        Command::Check(check) => tla_check::run(check),
         Command::Verify(verify) => verify::verify(verify),
         Command::Chart(chart) => commands::chart_command(chart),
         Command::Report(report) => commands::report_command(report),

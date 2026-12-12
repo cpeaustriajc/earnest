@@ -16,6 +16,7 @@ earnest verify --base origin/main    # also list rule changes since that commit
 earnest chart src/cart.model.ts --model Cart
 earnest report --base origin/main    # Markdown for a PR body
 earnest tla src/cart.model.ts --out build/tla
+earnest check build/tla/Cart.tla
 earnest confirm --tlc tla2tools.jar
 earnest confirm --tla-rs ~/.cargo/bin/tla-rs
 earnest confirm --quint specs/
@@ -26,10 +27,13 @@ earnest confirm --quint specs/
 | `verify` | Check every matched model and print results as text or JSON |
 | `chart` | Print each model as a Mermaid `stateDiagram-v2` statechart |
 | `report` | Print Markdown for a pull request body: results, charts, paths, and optional rule changes |
+| `check` | [Check one TLA+ module](/reference/tla/#check-a-tla-module) with a TLC configuration |
 | `tla` | Write `<Model>.tla` and `<Model>.cfg` for each model, and `<Model>_<setup>.tla` and `.cfg` for each of its setups, into `--out` |
 | `confirm` | Export each model to TLA+ and run TLC or `tla-rs`, or run Quint's own `quint verify` and `quint test` on each Quint check, and compare state counts and verdicts with `earnest` |
 
 ## Flags
+
+For `earnest check`, see [TLA+ checking](/reference/tla/#check-a-tla-module). The table below covers the other commands.
 
 | Flag | Default | Commands | Meaning |
 |---|---|---|---|

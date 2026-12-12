@@ -4,6 +4,12 @@ TLA+ expressions, initial predicates, and next-state actions evaluated as TLC 1.
 them, with TLC's values from `earnest_tla_values` and TLC's messages word for word. It is part
 of earnest's own TLC: issue #178 keeps the rest.
 
+## Model checking
+
+Run `earnest check Model.tla` with a sibling `Model.cfg`. The [TLA+ reference](https://earnest.cpeaustriajc.dev/reference/tla/#check-a-tla-module) describes the flags and limits.
+
+Call `check` with a specification, configuration and `Limits` to get a `Report`. Breadth-first search keeps a parent for each state and records edges for temporal properties. The temporal checker combines the graph with the negated property and fairness conditions. It looks for a repeating path that fulfills every pending eventuality.
+
 ## Assumption checking
 
 `check_assumptions` takes a specification read by `earnest_tla_syntax` and its `.cfg` file, and
@@ -20,7 +26,7 @@ where an expression ends, and earnest's syntax tree keeps only where it starts.
 operators, and transition operators:
 
 - Configuration sources: `INIT` with optional `NEXT`, or `SPECIFICATION` (splitting
-  `Init /\ [][Next]_vars` and ignoring fairness and other temporal conjuncts for now).
+  `Init /\ [][Next]_vars` and keeping temporal conjuncts for property checks).
 - Canonical variables: variables collected across `EXTENDS` and sorted in lexicographical order,
   matching `State::values`, `State::print`, and `State::fingerprint` (64-bit `FP64` state
   fingerprints).
@@ -76,9 +82,7 @@ It evaluates expressions as TLC does:
 
 ## Not yet here
 
-- Invariants, state and action constraints, `VIEW`, `SYMMETRY`, `ALIAS`, deadlock checking, and
-  state-graph exploration,
-- fairness (`WF` and `SF`), temporal properties (`[]`, `<>`, `~>`), and action composition (`\cdot`),
+- `ALIAS`, `POSTCONDITION`, and action composition (`\cdot`),
 - `{x \in S : P}` and `[x \in S |-> e]` over a set that cannot be listed, such as `Nat`, which
   TLC keeps lazy,
 - `TLCGet("config")`, `TLCExt!Trace` and `TLCExt!PickSuccessor`, and community-module Java
