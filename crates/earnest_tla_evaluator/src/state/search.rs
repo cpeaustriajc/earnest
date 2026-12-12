@@ -293,7 +293,7 @@ pub fn check_with_options(
     }
     metadata::initialize(&mut evaluator, specification, configuration)?;
     let mut normalized = configuration.clone();
-    theorems::prepare(&mut evaluator, configuration)?;
+    theorems::prepare(&mut evaluator, configuration, specification)?;
     evaluator.runtime.program = Some(std::rc::Rc::clone(&evaluator.program));
     let properties = validation::predicates(&mut evaluator, specification, &mut normalized)
         .and_then(|()| properties::extract(&mut evaluator, specification, &mut normalized));

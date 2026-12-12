@@ -280,6 +280,7 @@ pub(crate) fn lower(
         root_context: None,
         program: Program {
             theorems: HashSet::new(),
+            constant_theorem_aliases: HashSet::new(),
             theorem_names: HashSet::new(),
             property_bodies: HashMap::new(),
             action_sources: HashMap::new(),

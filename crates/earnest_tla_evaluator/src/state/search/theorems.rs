@@ -11,11 +11,27 @@ const PROPERTY_EXPANSION_LIMIT: usize = 4096;
 pub(super) fn prepare(
     engine: &mut SpecificationEvaluator,
     configuration: &Config,
+    source: &earnest_tla_syntax::Specification,
 ) -> Result<(), EvaluationFailure> {
     let program = std::rc::Rc::get_mut(&mut engine.program)
         .expect("theorems are prepared before the program is shared");
     if program.theorems.is_empty() {
         return Ok(());
+    }
+    for (name, symbol) in &program.root_symbols {
+        if let crate::program::RootSymbol::Definition(index) = symbol
+            && !program.theorem_names.contains(name)
+            && source.operator_level(name) == Some(0)
+            && program.definitions[*index].parameters.is_empty()
+            && let DefinitionBody::Expression(body) = &program.definitions[*index].body
+            && let Some((target, _)) = reference(body)
+            && (program.theorems.contains(&target)
+                || program
+                    .theorem_names
+                    .contains(&program.definitions[target].name))
+        {
+            program.constant_theorem_aliases.insert(*index);
+        }
     }
     for name in &configuration.invariants {
         if program.theorem_names.contains(name) {
@@ -50,6 +66,7 @@ pub(super) fn prepare(
     );
     for name in &configuration.properties {
         if let Some(index) = resolve_configuration_definition(program, name)
+            && !program.constant_theorem_aliases.contains(&index)
             && let Some(body) = program.property_body(index)
         {
             let mut remaining = PROPERTY_EXPANSION_LIMIT;
@@ -149,6 +166,11 @@ fn validate_nested<'program>(
                 }
                 return descend(right, environment);
             }
+            if let Some((index, _)) = reference(node)
+                && program.constant_theorem_aliases.contains(&index)
+            {
+                return Ok(());
+            }
             if let Ok((inner, bound)) = temporal::definition(program, node, environment) {
                 descend(inner, &bound)?;
             }
@@ -209,6 +231,9 @@ impl Expansion<'_> {
         let DefinitionBody::Expression(node) = &self.program.definitions[index].body else {
             return Ok(None);
         };
+        if self.program.constant_theorem_aliases.contains(&index) {
+            return Ok(None);
+        }
         if let Some((target, additional)) = reference(node) {
             let mut path = steps.to_vec();
             path.extend_from_slice(additional);

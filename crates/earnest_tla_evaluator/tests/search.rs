@@ -1824,6 +1824,42 @@ Inv == i < 10000 \/ f[0]=0
 }
 
 #[test]
+fn constant_theorems_are_evaluated_through_ordinary_property_definitions() {
+    let source = r"---- MODULE ConstantFact ----
+VARIABLE flag
+Init == flag = TRUE
+Next == flag' = ~flag
+Spec == Init /\ [][Next]_flag
+THEOREM Truth == TRUE
+THEOREM Wrong == FALSE
+Good == Truth
+Bad == Wrong
+Prop == [](flag \/ ~flag) /\ Good
+Fails == [](flag \/ ~flag) /\ Bad
+Direct == [](flag \/ ~flag) /\ Truth
+====";
+    let specification = read(source, &|_| None).unwrap();
+    for name in ["Good", "Prop"] {
+        let report = run(
+            source,
+            &format!("SPECIFICATION Spec PROPERTY {name}"),
+            LIMITS,
+        );
+        assert!(report.failure.is_none(), "{report:?}");
+    }
+    for (name, reason) in [
+        ("Bad", "equal to FALSE"),
+        ("Fails", "Bad is false"),
+        ("Truth", "theorem"),
+        ("Direct", "theorem"),
+    ] {
+        let config = parse_config(&format!("SPECIFICATION Spec PROPERTY {name}")).unwrap();
+        let failure = check(&specification, &config, LIMITS).unwrap_err();
+        assert!(failure.to_string().contains(reason), "{failure}");
+    }
+}
+
+#[test]
 fn higher_order_properties_check_the_supplied_operator() {
     let source = include_str!("../../../tasks/tla/regressions/HigherAction.tla");
     let configuration = include_str!("../../../tasks/tla/regressions/HigherAction.cfg");
@@ -1838,4 +1874,29 @@ fn higher_order_properties_check_the_supplied_operator() {
         "Pass(condition) == []<>(flag \\/ ~flag)",
     );
     assert!(run(&valid, configuration, LIMITS).failure.is_none());
+}
+
+#[test]
+fn theorem_aliases_preserve_runtime_dependent_invariants() {
+    let module = r#"---- MODULE ObservedFact ----
+EXTENDS TLC
+VARIABLE x
+Init == x=TRUE
+Next == x'=~x
+THEOREM AtStart == TLCGet("level") = 0
+Inv == AtStart
+Inline == TLCGet("level") = 0
+===="#;
+    for name in ["Inv", "Inline"] {
+        let report = run(
+            module,
+            &format!("INIT Init NEXT Next INVARIANT {name}"),
+            LIMITS,
+        );
+        assert_eq!(report.trace, ["x = TRUE"]);
+        assert_eq!(
+            report.failure,
+            Some(format!("Invariant {name} is violated."))
+        );
+    }
 }

@@ -38,6 +38,7 @@ pub(super) fn expand(module: &mut Module, library: &mut dyn Library) {
         let (before, after) = module.units.split_at_mut(index);
         let mut context = Context {
             before,
+            extends: &module.extends,
             library,
             cache: &mut cache,
             preceding: &preceding,
@@ -103,6 +104,7 @@ fn valid_colons(path: &[Segment]) -> bool {
 
 struct Context<'scope> {
     before: &'scope [Unit],
+    extends: &'scope [Name],
     library: &'scope mut dyn Library,
     cache: &'scope mut HashMap<SelectorPath, String>,
     preceding: &'scope HashMap<String, usize>,
@@ -255,12 +257,43 @@ impl Context<'_> {
             extra.extend(helper);
             return Some(vec![result]);
         }
+        for module in self.extends {
+            if let Some(found) = self.imported(module, path, 0) {
+                return Some(found);
+            }
+        }
         for unit in self.before {
             if let Unit::Instance(instance) = unit
                 && let Some(found) = self.imported(&instance.module, path, 0)
             {
                 return Some(found);
             }
+        }
+        None
+    }
+
+    fn exported(&mut self, source: &Name, symbol: &str) -> Option<(Name, usize)> {
+        let mut pending = vec![source.clone()];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(target) = pending.pop() {
+            if !visited.insert(target.text.clone()) {
+                continue;
+            }
+            let Some(module) = self.library.module_source(&target) else {
+                continue;
+            };
+            if let Some(index) = module
+                .units
+                .iter()
+                .position(|unit| declared_name(unit).is_some_and(|name| name.text == symbol))
+            {
+                return Some((target, index));
+            }
+            pending.extend(module.extends.iter().cloned());
+            pending.extend(module.units.iter().filter_map(|unit| match unit {
+                Unit::Instance(instance) if !instance.local => Some(instance.module.clone()),
+                _ => None,
+            }));
         }
         None
     }
@@ -273,10 +306,8 @@ impl Context<'_> {
     ) -> Option<Vec<Segment>> {
         let mut target = source.clone();
         while start + 1 < path.len() {
-            let module = self.library.module_source(&target)?;
-            let index = module.units.iter().position(|unit| {
-                declared_name(unit).is_some_and(|name| name.text == path[start].name.text)
-            })?;
+            let (owner, index) = self.exported(&target, &path[start].name.text)?;
+            let module = self.library.module_source(&owner)?;
             let unit = &module.units[index];
             if matches!(unit,Unit::Definition(definition) if definition.local) {
                 return None;

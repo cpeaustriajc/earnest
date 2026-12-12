@@ -146,6 +146,7 @@ pub(crate) struct ActionSource {
 #[derive(Debug)]
 pub(crate) struct Program {
     pub(crate) theorems: HashSet<usize>,
+    pub(crate) constant_theorem_aliases: HashSet<usize>,
     pub(crate) theorem_names: HashSet<String>,
     pub(crate) property_bodies: HashMap<usize, Node>,
     pub(crate) action_sources: HashMap<usize, ActionSource>,

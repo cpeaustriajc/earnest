@@ -349,6 +349,21 @@ fn split(
         }
         *remaining -= 1;
         let (node, environment) = part.resolve(program)?;
+        if let Some((index, [])) = super::theorems::reference(node)
+            && program.definitions[index].constant
+            && program.constant_theorem_aliases.contains(&index)
+        {
+            let value = evaluator
+                .evaluate(node, &environment, States::empty())
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+            if !matches!(value, Value::Boolean(true)) {
+                let name = &program.definitions[index].name;
+                return Err(EvaluationFailure::Configuration(format!(
+                    "The spec is trivially false because {name} is false."
+                )));
+            }
+            continue;
+        }
         match &node.kind {
             NodeKind::Implies(left, _)
                 if environment.substitutions.is_none()
