@@ -91,6 +91,8 @@ impl State {
 pub enum EvaluationFailure {
     /// TLC refused the configuration, formula, or value, with TLC's message lines.
     Tlc(Vec<String>),
+    /// A configuration directive cannot be applied to the specified module.
+    Configuration(String),
     /// The specification uses a part of TLA+ that earnest cannot evaluate yet.
     Unsupported(Unsupported),
 }
@@ -102,7 +104,7 @@ impl EvaluationFailure {
     pub fn tlc_lines(&self) -> Option<&[String]> {
         match self {
             EvaluationFailure::Tlc(lines) => Some(lines),
-            EvaluationFailure::Unsupported(_) => None,
+            EvaluationFailure::Unsupported(_) | EvaluationFailure::Configuration(_) => None,
         }
     }
 
@@ -110,7 +112,7 @@ impl EvaluationFailure {
     #[must_use]
     pub fn unsupported(&self) -> Option<&Unsupported> {
         match self {
-            EvaluationFailure::Tlc(_) => None,
+            EvaluationFailure::Tlc(_) | EvaluationFailure::Configuration(_) => None,
             EvaluationFailure::Unsupported(unsupported) => Some(unsupported),
         }
     }
@@ -120,6 +122,7 @@ impl fmt::Display for EvaluationFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EvaluationFailure::Tlc(lines) => formatter.write_str(&lines.join("\n")),
+            EvaluationFailure::Configuration(message) => formatter.write_str(message),
             EvaluationFailure::Unsupported(unsupported) => unsupported.fmt(formatter),
         }
     }
@@ -129,6 +132,7 @@ impl std::error::Error for EvaluationFailure {}
 
 #[derive(Debug)]
 enum SpecificationSource {
+    Assumptions,
     Explicit {
         initial_definition: usize,
         next_definition: Option<usize>,
@@ -205,6 +209,7 @@ impl SpecificationEvaluator {
         let mut partial = vec![None; self.program.variables.len()];
         let mut output = Vec::new();
         match &self.source {
+            SpecificationSource::Assumptions => return Ok(output),
             SpecificationSource::Explicit {
                 initial_definition, ..
             } => {
@@ -269,6 +274,7 @@ impl SpecificationEvaluator {
         let mut output = Vec::new();
         let current = StateFrame::Full(state.values());
         match &self.source {
+            SpecificationSource::Assumptions => return Ok(output),
             SpecificationSource::Explicit {
                 next_definition: None,
                 ..
@@ -589,6 +595,14 @@ fn resolve_specification_source(
             },
             has_next,
         ));
+    }
+    if program.variables.is_empty()
+        && configuration.init.is_none()
+        && configuration.next.is_none()
+        && configuration.invariants.is_empty()
+        && configuration.properties.is_empty()
+    {
+        return Ok((SpecificationSource::Assumptions, false));
     }
     resolve_explicit_source(program, configuration)
 }

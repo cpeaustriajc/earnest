@@ -1,0 +1,227 @@
+use earnest_tla_evaluator::{EvaluationFailure, Limits, Report, Strategy, Violation, check};
+use earnest_tla_syntax::{parse_config, read};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+enum Output {
+    Text,
+    Tool,
+}
+
+impl Output {
+    fn message(&self, code: u16, class: u8, message: &str) {
+        let mut output = io::stdout().lock();
+        match self {
+            Self::Text => {
+                let prefix = match class {
+                    1 => "Error: ",
+                    4 => "State ",
+                    _ => "",
+                };
+                drop(writeln!(output, "{prefix}{message}"));
+            }
+            Self::Tool => drop(writeln!(
+                output,
+                "@!@!@STARTMSG {code}:{class} @!@!@\n{message}\n@!@!@ENDMSG {code} @!@!@"
+            )),
+        }
+    }
+
+    fn trace(&self, report: &Report) {
+        if report.trace.is_empty() {
+            return;
+        }
+        if matches!(report.violation, Some(Violation::Temporal(_))) {
+            self.message(
+                2264,
+                1,
+                "The following behavior constitutes a counter-example:",
+            );
+        } else {
+            self.message(2121, 1, "The behavior up to this point is:");
+        }
+        for (index, state) in report.trace.iter().enumerate() {
+            let label = if index == 0 {
+                "Initial predicate"
+            } else {
+                "Next"
+            };
+            self.message(2217, 4, &format!("{}: <{label}>\n{state}\n", index + 1));
+        }
+        if let Some(index) = report.loop_start {
+            if index + 1 == report.trace.len() {
+                self.message(2218, 4, &format!("{}: Stuttering", index + 2));
+            } else {
+                self.message(2122, 0, &format!("Back to state {}", index + 1));
+            }
+        }
+    }
+
+    fn report(&self, report: &Report) -> u8 {
+        for line in &report.printed {
+            drop(writeln!(io::stdout().lock(), "{line}"));
+        }
+        let exit = if let Some(reason) = &report.failure {
+            let (code, exit, message) = match &report.violation {
+                Some(Violation::Assumption) => {
+                    self.message(2104, 1, reason);
+                    return 10;
+                }
+                Some(Violation::Invariant(name)) if report.trace.len() == 1 => {
+                    self.message(
+                        2107,
+                        1,
+                        &format!(
+                            "Invariant {name} is violated by the initial state:\n{}",
+                            report.trace[0]
+                        ),
+                    );
+                    return 12;
+                }
+                Some(Violation::Invariant(_)) => (2110, 12, reason.clone()),
+                Some(Violation::Deadlock) => (2114, 11, "Deadlock reached.".to_owned()),
+                Some(Violation::Temporal(name)) => {
+                    (2116, 13, format!("Temporal property {name} was violated."))
+                }
+                Some(Violation::Postcondition(_)) => (2404, 10, reason.clone()),
+                Some(Violation::Unwitnessed(_)) => (2780, 10, reason.clone()),
+                _ => (1000, 75, reason.clone()),
+            };
+            self.message(code, 1, &message);
+            self.trace(report);
+            exit
+        } else {
+            self.message(
+                2193,
+                0,
+                "Model checking completed. No error has been found.",
+            );
+            0
+        };
+        self.message(
+            2199,
+            0,
+            &format!(
+                "{} states generated, {} distinct states found, {} states left on queue.",
+                report.generated, report.distinct, report.remaining
+            ),
+        );
+        self.message(
+            2194,
+            0,
+            &format!(
+                "The depth of the complete state graph search is {}.",
+                report.depth
+            ),
+        );
+        exit
+    }
+}
+
+fn extension(name: &str, suffix: &str) -> PathBuf {
+    if name.ends_with(suffix) {
+        PathBuf::from(name)
+    } else {
+        PathBuf::from(format!("{name}{suffix}"))
+    }
+}
+
+fn source(path: &Path, status: u8) -> Result<String, (u8, String)> {
+    fs::read_to_string(path).map_err(|error| (status, format!("{}: {error}", path.display())))
+}
+
+fn execute(arguments: &[String]) -> Result<Report, (u8, String)> {
+    let mut arguments = arguments.iter();
+    let mut module = None;
+    let mut configuration = None;
+    let mut deadlock = None;
+    while let Some(argument) = arguments.next() {
+        let mut value = || {
+            arguments
+                .next()
+                .ok_or_else(|| (1, format!("Missing value for {argument}")))
+        };
+        match argument.as_str() {
+            "-config" => configuration = Some(extension(value()?, ".cfg")),
+            "-deadlock" => deadlock = Some(false),
+            "-workers" => {
+                if value()? != "1" {
+                    return Err((1, "Native TLC currently supports -workers 1".to_owned()));
+                }
+            }
+            "-tool" | "-noGenerateSpecTE" | "-nowarning" => {}
+            option if option.starts_with('-') => {
+                return Err((1, format!("Unsupported TLC option {option}")));
+            }
+            name if module.is_none() => module = Some(extension(name, ".tla")),
+            _ => return Err((1, "Expected one module".to_owned())),
+        }
+    }
+    let module =
+        module.ok_or_else(|| (1, "Missing module. Use tlc -help for usage.".to_owned()))?;
+    let directory = module.parent().unwrap_or_else(|| Path::new("."));
+    let configuration = configuration.map_or_else(
+        || module.with_extension("cfg"),
+        |path| {
+            if path.exists() {
+                path
+            } else {
+                directory.join(path)
+            }
+        },
+    );
+    let libraries = std::env::var_os("TLA_LIBRARY").unwrap_or_default();
+    let specification = read(&source(&module, 150)?, &|name| {
+        std::iter::once(directory.to_owned())
+            .chain(std::env::split_paths(&libraries))
+            .find_map(|folder| fs::read_to_string(folder.join(format!("{name}.tla"))).ok())
+    })
+    .map_err(|error| (150, error.to_string()))?;
+    let mut configuration =
+        parse_config(&source(&configuration, 151)?).map_err(|error| (151, error.to_string()))?;
+    configuration.check_deadlock = deadlock.or(configuration.check_deadlock);
+    check(
+        &specification,
+        &configuration,
+        Limits {
+            strategy: Strategy::BreadthFirst,
+            max_states: usize::MAX,
+            time_limit: None,
+        },
+    )
+    .map_err(|error| {
+        let status = match error {
+            EvaluationFailure::Configuration(_) => 151,
+            EvaluationFailure::Unsupported(_) => 255,
+            _ => 75,
+        };
+        (status, error.to_string())
+    })
+}
+
+pub(crate) fn run(arguments: &[String]) -> ExitCode {
+    let output = if arguments.iter().any(|argument| argument == "-tool") {
+        Output::Tool
+    } else {
+        Output::Text
+    };
+    if arguments
+        .iter()
+        .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
+    {
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-deadlock] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        return ExitCode::SUCCESS;
+    }
+    output.message(2185, 0, "Starting Earnest native TLC");
+    let status = match execute(arguments) {
+        Ok(report) => output.report(&report),
+        Err((status, message)) => {
+            output.message(1000, 1, message.strip_prefix("Error: ").unwrap_or(&message));
+            status
+        }
+    };
+    output.message(2186, 0, "Finished");
+    ExitCode::from(status)
+}

@@ -33,7 +33,7 @@ earnest confirm --quint specs/
 
 ## Flags
 
-For `earnest check`, see [TLA+ checking](/reference/tla/#check-a-tla-module). The table below covers the other commands.
+For `earnest check` and [`earnest tlc`](/reference/tla/#run-with-tlc-arguments), see [TLA+ checking](/reference/tla/#check-a-tla-module). The table below covers the other commands.
 
 | Flag | Default | Commands | Meaning |
 |---|---|---|---|

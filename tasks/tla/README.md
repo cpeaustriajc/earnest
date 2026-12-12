@@ -134,3 +134,24 @@ folder and runs `tlc2.TLC` with `-nowarning -noGenerateSpecTE -cleanup -workers 
   `state <model>` when the `.cfg` assigns model values) with variables ordered lexicographically.
 - When TLC stops with an error, `states.py` writes `error` followed by TLC's semantic error
   lines, without nested-position, trace or summary noise.
+
+## Compare the native command with Java TLC
+
+Use a matching tools JAR and tlaplus checkout. The initial comparison used TLC 1.8.0
+build 2026.12.11.044615 and tlaplus commit `308bdb6df1b3f4e3cea97d274c9624d41c70d884`.
+
+```sh
+cargo build -p earnest-cli --bin tlc
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
+  --models /path/to/tlaplus/tlatools/org.lamport.tlatools/test-model
+```
+
+The runner copies the top-level modules and configurations to a temporary directory.
+It runs 37 selected cases with one worker and a 15-second timeout per process.
+Use `--case DieHard` to repeat one case or `--timeout 60` to allow more time.
+Differences and timeouts produce a nonzero exit. Each difference lists Java first.
+
+The comparison covers exit status, selected diagnostics, generated and distinct states,
+queue size, depth, single-line safety trace assignments and the argument evaluation
+marker in Github1515DoubleEval. Temporal checks compare verdicts without requiring
+the same cycle. A match does not establish full output or language compatibility.

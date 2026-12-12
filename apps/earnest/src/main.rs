@@ -22,6 +22,7 @@ mod select;
 #[cfg(test)]
 mod sources;
 mod tla_check;
+mod tlc;
 mod typecheck;
 mod unchanged;
 mod verify;
@@ -61,6 +62,7 @@ fn run() -> ExitCode {
     };
     let ended = match &arguments.command {
         Command::Check(check) => tla_check::run(check),
+        Command::Tlc { arguments } => return tlc::run(arguments),
         Command::Verify(verify) => verify::verify(verify),
         Command::Chart(chart) => commands::chart_command(chart),
         Command::Report(report) => commands::report_command(report),

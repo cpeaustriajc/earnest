@@ -1,5 +1,6 @@
 [package]
 name = "earnest-cli"
+default-run = "earnest"
 version.workspace = true
 edition.workspace = true
 description = "The earnest model checker: checks every reachable state of a model written in TypeScript or Rust"

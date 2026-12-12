@@ -82,7 +82,7 @@ It evaluates expressions as TLC does:
 
 ## Not yet here
 
-- `POSTCONDITION` and action composition (`\cdot`),
+- postconditions on counterexamples and action composition (`\cdot`),
 - `{x \in S : P}` and `[x \in S |-> e]` over a set that cannot be listed, such as `Nat`, which
   TLC keeps lazy,
 - `TLCGet("config")`, `TLCExt!Trace` and `TLCExt!PickSuccessor`, and community-module Java

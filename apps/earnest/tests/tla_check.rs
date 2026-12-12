@@ -72,3 +72,75 @@ fn loads_a_module_from_an_extra_library() {
         .success()
         .stdout(contains("Passed"));
 }
+
+#[test]
+fn native_tlc_checks_witnesses_before_deduplication() {
+    let directory = tempfile::tempdir().expect("test folder");
+    fs::write(
+        directory.path().join("Cycle.tla"),
+        r#"---- MODULE Cycle ----
+EXTENDS TLC, _Possible
+VARIABLE flag
+Init == flag = FALSE
+Next == flag' = ~flag
+Off == ~flag
+Reset == flag /\ ~flag'
+Counts == _Counts["Off"] = 2 /\ _Counts["Reset"] = 1 /\ TLCGet("diameter") = 2
+===="#,
+    )
+    .expect("write module");
+    let configuration = directory.path().join("sample.cfg");
+    fs::write(
+        &configuration,
+        "INIT Init NEXT Next _POSSIBLE Off Reset POSTCONDITION Counts",
+    )
+    .expect("write configuration");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tlc"));
+    command
+        .current_dir(directory.path())
+        .args(["-workers", "1", "-config", "sample", "Cycle"]);
+    command.assert().success().stdout(contains(
+        "3 states generated, 2 distinct states found, 0 states left on queue.",
+    ));
+    fs::write(&configuration, "INIT Init NEXT Next PROPERTY Reset").expect("invalid property");
+    command
+        .assert()
+        .code(151)
+        .stdout(contains("action-level formula"));
+    fs::write(&configuration, "INIT Init NEXT Next INVARIANT Off").expect("violated invariant");
+    Command::new(env!("CARGO_BIN_EXE_earnest"))
+        .current_dir(directory.path())
+        .args(["tlc", "-tool", "-config", "sample.cfg", "Cycle.tla"])
+        .assert()
+        .code(12)
+        .stdout(contains(
+            "@!@!@STARTMSG 2110:1 @!@!@\nInvariant Off is violated.",
+        ));
+}
+
+#[test]
+fn native_tlc_applies_updated_functions_over_infinite_domains() {
+    let directory = tempfile::tempdir().expect("test folder");
+    fs::write(
+        directory.path().join("Updated.tla"),
+        r"---- MODULE Updated ----
+EXTENDS Naturals
+VARIABLE flag
+Init == flag = TRUE
+Next == UNCHANGED flag
+Mapping == [[index \in Nat |-> index] EXCEPT ![2] = @ + 1]
+Correct == Mapping[2] = 3 /\ Mapping[4] = 4
+====",
+    )
+    .expect("write module");
+    fs::write(
+        directory.path().join("Updated.cfg"),
+        "INIT Init NEXT Next INVARIANT Correct",
+    )
+    .expect("write configuration");
+    Command::new(env!("CARGO_BIN_EXE_tlc"))
+        .current_dir(directory.path())
+        .arg("Updated")
+        .assert()
+        .success();
+}

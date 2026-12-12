@@ -17,6 +17,14 @@ pub(crate) struct Arguments {
 pub(crate) enum Command {
     #[command(about = "Check a TLA+ module with its TLC configuration")]
     Check(Check),
+    #[command(
+        about = "Run the native checker with TLC arguments",
+        disable_help_flag = true
+    )]
+    Tlc {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<String>,
+    },
     #[command(about = "Check every model and print one result line for each")]
     Verify(Verify),
     #[command(about = "Print each model as a Mermaid statechart")]

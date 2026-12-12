@@ -60,7 +60,7 @@ impl Search<'_> {
                 for target in self.edges[source]
                     .iter()
                     .copied()
-                    .chain(std::iter::once(source))
+                    .chain((!self.edges[source].contains(&source)).then_some(source))
                 {
                     let alternatives = formulas.advance(
                         graph.required(current),
@@ -86,6 +86,7 @@ impl Search<'_> {
                 current += 1;
             }
             if let Some((path, start)) = graph.counterexample(&formulas.nodes, &fairness) {
+                self.report.violation = Some(super::Violation::Temporal(name.clone()));
                 self.report.failure = Some(format!("Property {name} is violated."));
                 self.report.loop_start = Some(start);
                 let trace = path

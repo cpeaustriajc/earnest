@@ -1,3 +1,4 @@
+mod statistics;
 mod symmetry;
 mod temporal;
 
@@ -41,9 +42,33 @@ pub struct Limits {
     pub time_limit: Option<Duration>,
 }
 
+/// Classification of a failed model check.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Violation {
+    /// An assumption was false.
+    Assumption,
+    /// A reachable state has no successors.
+    Deadlock,
+    /// A state violates the named invariant.
+    Invariant(String),
+    /// A behavior violates the named property.
+    Temporal(String),
+    /// The named postcondition was false.
+    Postcondition(String),
+    /// No witness was found for the named predicate.
+    Unwitnessed(String),
+}
+
 /// Outcome of checking one configuration.
 #[derive(Debug, Default)]
 pub struct Report {
+    /// Maximum breadth-first level reached, counting initial states as level one.
+    pub depth: usize,
+    /// States still awaiting expansion when breadth-first search stopped.
+    pub remaining: usize,
+    /// The model violation, if any. Resource limits are reported separately in failure.
+    pub violation: Option<Violation>,
     /// Number of initial and successor states before filtering or deduplication.
     pub generated: usize,
     /// Number of different fingerprints admitted by the constraints.
@@ -68,6 +93,7 @@ struct Search<'configuration> {
     seen: HashMap<Fingerprint, usize>,
     reduced: Option<HashSet<Fingerprint>>,
     states: Vec<State>,
+    possibilities: Vec<statistics::Possibility>,
     parents: Vec<Option<usize>>,
     edges: Vec<Vec<usize>>,
 }
@@ -99,13 +125,23 @@ pub fn check(
     }
     let full_graph = !configuration.properties.is_empty()
         && (configuration.symmetry.is_some() || configuration.view.is_some());
-    if configuration.periodic.is_some()
-        || configuration.reward.is_some()
-        || !configuration.possible.is_empty()
-        || !configuration.postconditions.is_empty()
+    if configuration.periodic.is_some() || configuration.reward.is_some() {
+        return Err(unsupported(
+            "Unsupported configuration directive (_PERIODIC or _RL_REWARD)",
+        ));
+    }
+    for name in &configuration.properties {
+        if specification.operator_level(name) == Some(2) {
+            return Err(EvaluationFailure::Configuration(format!(
+                "The formula {name} is an action-level formula. Use a temporal formula such as [][A]_vars."
+            )));
+        }
+    }
+    if !matches!(limits.strategy, Strategy::BreadthFirst)
+        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty())
     {
         return Err(unsupported(
-            "Unsupported configuration directive (_PERIODIC, _RL_REWARD, _POSSIBLE or POSTCONDITION)",
+            "Possibility checks and postconditions require breadth-first exploration",
         ));
     }
     let mut search = Search {
@@ -118,6 +154,7 @@ pub fn check(
         seen: HashMap::new(),
         reduced: full_graph.then(HashSet::new),
         states: Vec::new(),
+        possibilities: statistics::possibilities(specification, configuration)?,
         parents: Vec::new(),
         edges: Vec::new(),
     };
@@ -135,6 +172,11 @@ pub fn check(
         .reduced
         .as_ref()
         .map_or(search.seen.len(), HashSet::len);
+    if search.report.failure.is_none()
+        && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty())
+    {
+        search.finish()?;
+    }
     Ok(search.report)
 }
 
@@ -153,6 +195,7 @@ impl Search<'_> {
                 .assumption(&assumption.body)
                 .map_err(|error| failure_from_evaluation_error(&error))?
             {
+                self.report.violation = Some(Violation::Assumption);
                 self.report.failure = Some(format!(
                     "Assumption {} is false.",
                     evaluator.location(&assumption.body)
@@ -168,6 +211,12 @@ impl Search<'_> {
                 .evaluator
                 .evaluate_operator(name, super::States::empty())?;
             self.permutations = symmetry::group(&value)?;
+        }
+        if matches!(
+            self.evaluator.source,
+            super::SpecificationSource::Assumptions
+        ) {
+            return Ok(());
         }
         let initial = self.evaluator.initial_states()?;
         if initial.is_empty() {
@@ -190,11 +239,22 @@ impl Search<'_> {
             return self.deepen(limit);
         }
         let mut current = 0;
+        let mut frontier = self.states.len();
+        let mut level = 1;
+        self.report.depth = usize::from(frontier > 0);
         while self.report.failure.is_none() && current < self.states.len() {
             if self.expired() {
                 return Ok(());
             }
+            if current == frontier {
+                level += 1;
+                frontier = self.states.len();
+            }
+            self.report.remaining = self.states.len() - current - 1;
             self.expand(current)?;
+            if self.states.len() > frontier {
+                self.report.depth = level + 1;
+            }
             current += 1;
         }
         if self.report.failure.is_none() && !self.configuration.properties.is_empty() {
@@ -206,6 +266,7 @@ impl Search<'_> {
     fn expand(&mut self, current: usize) -> Result<(), EvaluationFailure> {
         let successors = self.evaluator.next_states(&self.states[current])?;
         if successors.is_empty() && self.configuration.check_deadlock.unwrap_or(true) {
+            self.report.violation = Some(Violation::Deadlock);
             self.report.failure = Some("Deadlock reached".to_owned());
             return self.path(Some(current), None);
         }
@@ -258,6 +319,7 @@ impl Search<'_> {
             }
             if candidates.is_empty() {
                 if self.configuration.check_deadlock.unwrap_or(true) {
+                    self.report.violation = Some(Violation::Deadlock);
                     self.report.failure = Some("Deadlock reached".to_owned());
                 }
                 break;
@@ -327,6 +389,7 @@ impl Search<'_> {
                 break;
             }
             self.report.generated += 1;
+            self.witness(parent, &state)?;
             let admitted = self.admitted(parent, &state)?;
             let fingerprint = if admitted {
                 let representative;
@@ -369,6 +432,7 @@ impl Search<'_> {
             };
             for name in &self.configuration.invariants {
                 if !predicate(name, &self.evaluator.evaluate_in_state(name, &state)?)? {
+                    self.report.violation = Some(Violation::Invariant(name.clone()));
                     self.report.failure = Some(format!("Invariant {name} is violated."));
                     self.path(parent, Some(&state))?;
                     break;
@@ -377,6 +441,11 @@ impl Search<'_> {
             if let Some(key) = fingerprint {
                 let index = self.states.len();
                 self.seen.insert(key, index);
+                if self.report.failure.is_none()
+                    && matches!(self.limits.strategy, Strategy::BreadthFirst)
+                {
+                    self.report.remaining += 1;
+                }
                 self.states.push(state);
                 self.parents.push(parent);
                 if self.needs_edges() {

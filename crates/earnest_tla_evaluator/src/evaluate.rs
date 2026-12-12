@@ -251,6 +251,10 @@ impl RuntimeState {
         self.random_state = seed;
     }
 
+    pub(crate) fn set_statistic(&mut self, name: &str, value: Value) {
+        self.named_registers.insert(name.to_owned(), value);
+    }
+
     fn next_random_u64(&mut self) -> u64 {
         self.random_state = self.random_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.random_state;
@@ -2463,6 +2467,28 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     self.apply_defined_function(target, None, values, argument, node, states)
                 })
             }
+            NodeKind::Except {
+                function: base,
+                changes,
+            } if matches!(base.kind, NodeKind::Function { .. })
+                && changes.iter().all(|change| change.path.len() == 1) =>
+            {
+                let original =
+                    self.apply_direct(base, values, argument, environment, node, states)?;
+                Some(original.and_then(|mut result| {
+                    for change in changes {
+                        let key = self.selector_key(&change.path[0], environment, states)?;
+                        if key.equals(argument)? {
+                            result = self.evaluate(
+                                &change.value,
+                                &bind(environment, Binding::Value(result)),
+                                states,
+                            )?;
+                        }
+                    }
+                    Ok(result)
+                }))
+            }
             NodeKind::Function { bounds, body } => {
                 Some(self.apply_definition(bounds, body, environment, argument, states))
             }
@@ -2521,6 +2547,13 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 states,
             )),
             DefinitionBody::Expression(body) => {
+                if matches!(
+                    body.kind,
+                    NodeKind::Function { .. } | NodeKind::Except { .. }
+                ) {
+                    let wrapper = Environment::with_substitutions(body_substitutions);
+                    return self.apply_direct(body, values, argument, &wrapper, node, states);
+                }
                 if let NodeKind::Instance {
                     steps,
                     target: InstanceTarget::DefinedFunction(inner_index),
@@ -2690,6 +2723,25 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         Ok(Value::Lazy(Rc::new(LazySet::records(names, sets))))
     }
 
+    fn selector_key(
+        &mut self,
+        selector: &'program SelectorNode,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        Ok(match selector {
+            SelectorNode::Field(name) => Value::String(name.clone()),
+            SelectorNode::Index(indices) => {
+                let values = self.evaluate_all(indices, environment, states)?;
+                if values.len() == 1 {
+                    values[0].clone()
+                } else {
+                    Value::Tuple(values.into())
+                }
+            }
+        })
+    }
+
     fn except(
         &mut self,
         function: &'program Node,
@@ -2701,17 +2753,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         for change in changes {
             let mut path = Vec::with_capacity(change.path.len());
             for selector in &change.path {
-                let key = match selector {
-                    SelectorNode::Field(name) => Value::String(name.clone()),
-                    SelectorNode::Index(indices) => {
-                        let values = self.evaluate_all(indices, environment, states)?;
-                        if values.len() == 1 {
-                            values[0].clone()
-                        } else {
-                            Value::Tuple(values.into())
-                        }
-                    }
-                };
+                let key = self.selector_key(selector, environment, states)?;
                 path.push(key);
             }
             let Some(old) = select_path(&result, &path)? else {

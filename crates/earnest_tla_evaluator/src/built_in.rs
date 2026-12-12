@@ -726,7 +726,13 @@ fn tlc_get(key: &Value, surroundings: &dyn Surroundings) -> Result<Value, Evalua
                 "TLCGet({index}) was undefined."
             )))
         }
-        Value::String(text) if text.content().starts_with("s:") => {
+        Value::String(text)
+            if text.content().starts_with("s:")
+                || matches!(
+                    text.content(),
+                    "all:named" | "generated" | "distinct" | "diameter"
+                ) =>
+        {
             if let Some(value) = surroundings.register_get_named(text.content()) {
                 return Ok(value);
             }

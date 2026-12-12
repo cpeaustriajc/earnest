@@ -60,6 +60,7 @@ const STANDARD_MODULES: &[(&str, &str)] = &[
     ("TLC", include_str!("../modules/TLC.tla")),
     ("TLCExt", include_str!("../modules/TLCExt.tla")),
     ("Toolbox", include_str!("../modules/Toolbox.tla")),
+    ("_Possible", include_str!("../modules/_Possible.tla")),
 ];
 
 /// The text of one of TLC's standard modules, such as `Naturals` or `TLC`, as TLC 1.8.0 ships it.
@@ -78,6 +79,15 @@ pub struct Specification {
     /// Every other top-level module reached through `EXTENDS` or `INSTANCE`, in the order first
     /// reached.
     pub modules: Vec<Module>,
+    levels: HashMap<String, u8>,
+}
+
+impl Specification {
+    /// Semantic level of a root operator, from 0 (constant) through 3 (temporal).
+    #[must_use]
+    pub fn operator_level(&self, name: &str) -> Option<u8> {
+        self.levels.get(name).copied()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -197,12 +207,22 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
     };
     resolver.in_progress.insert(root.name.text.clone());
     resolver.context = resolver.built_in_context();
-    resolver
+    let exports = resolver
         .module(&root)
         .map_err(|problem| problem.in_module(&root.name.text))?;
     Ok(Specification {
         root,
         modules: resolver.reached,
+        levels: exports
+            .symbols
+            .iter()
+            .map(|(name, symbol)| {
+                (
+                    name.clone(),
+                    symbol.levels.level.max(symbol.declared_level()),
+                )
+            })
+            .collect(),
     })
 }
 

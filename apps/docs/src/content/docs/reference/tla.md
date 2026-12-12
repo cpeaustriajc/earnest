@@ -20,7 +20,7 @@ Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earn
 
 The result counts generated states before filtering and distinct states after constraints and fingerprinting. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
 
-With `PROPERTY`, Earnest keeps the full graph for liveness and applies the state limit to that graph. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `POSTCONDITION` remain unsupported.
+With `PROPERTY`, Earnest keeps the full graph for liveness and applies the state limit to that graph. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `_PERIODIC` remain unsupported.
 
 By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time between states. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
 
@@ -30,6 +30,23 @@ For safety checks, you can also choose one of these modes.
 |---|---|
 | `earnest check Counter.tla --dfid 20` | Repeats depth-first search up to 20 transitions. A pass requires exploring the entire reachable graph. |
 | `earnest check Counter.tla --simulate --depth 100 --seed 0` | Samples one path and prints it. The defaults are 100 transitions and seed 0. Exit 0 covers only that sample. |
+
+## Run with TLC arguments
+
+Build both commands with `cargo build -p earnest-cli --bins`. These invocations run the same native breadth-first search.
+
+```sh
+target/debug/tlc -workers 1 -config small.cfg Counter
+target/debug/earnest tlc -workers 1 -config small.cfg Counter.tla
+```
+
+Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
+
+Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After successful exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")` and the witness counts from `_Possible`.
+
+Exit 0 means the check passed. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exits 11, 12 and 13 indicate deadlock, invariant violation and temporal violation respectively.
+
+Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module. It does not yet run postconditions on counterexamples or support every TLC option and diagnostic.
 
 ## Export TLA+
 
