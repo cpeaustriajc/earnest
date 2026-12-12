@@ -4976,14 +4976,27 @@ fn run_action_quantified<'program>(
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
-    let slots = evaluator.slots(bounds, environment, states)?;
+    let mut selection = state.choice.take().filter(|_| {
+        matches!(junction, Junction::Disjunction)
+            && bounds
+                .iter()
+                .all(|bound| evaluator.program().is_constant(&bound.set))
+    });
+    let slots = if selection.is_some() {
+        match evaluator.slots(bounds, environment, States::empty()) {
+            Ok(slots) => slots,
+            Err(error) if error.kind == ErrorKind::MissingState => {
+                selection = None;
+                evaluator.slots(bounds, environment, states)?
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        evaluator.slots(bounds, environment, states)?
+    };
     match junction {
         Junction::Disjunction => {
-            if let Some(selection) = state.choice.take()
-                && bounds
-                    .iter()
-                    .all(|bound| evaluator.program().is_constant(&bound.set))
-            {
+            if let Some(selection) = selection {
                 for choice in Evaluator::sampled_choices(&slots, selection)? {
                     evaluator.check_deadline()?;
                     let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
