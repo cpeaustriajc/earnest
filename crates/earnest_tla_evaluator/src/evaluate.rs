@@ -1123,6 +1123,18 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             DefinitionBody::Expression(body) => {
                 let target_environment = Environment::with_substitutions(body_substitutions);
                 if arguments.is_empty() {
+                    if let Some(checks) = &program.range_checks[index]
+                        && target_environment.substitutions.is_none()
+                        && let StateFrame::Full(values) = states.current
+                        && values.len() == program.variables.len()
+                    {
+                        for check in checks {
+                            if !check.holds(values)? {
+                                return Ok(Value::Boolean(false));
+                            }
+                        }
+                        return Ok(Value::Boolean(true));
+                    }
                     if definition.constant && target_environment.substitutions.is_none() {
                         if let Some(value) = self.definition_values.get(&index) {
                             return Ok(value.clone());

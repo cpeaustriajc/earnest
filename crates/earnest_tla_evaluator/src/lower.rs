@@ -277,6 +277,7 @@ pub(crate) fn lower(
         root_name,
         root_context: None,
         program: Program {
+            range_checks: Vec::new(),
             module_names: Vec::new(),
             variables,
             definitions: Vec::new(),
@@ -294,6 +295,7 @@ pub(crate) fn lower(
     lowerer.populate_root_symbols();
     lowerer.apply_config_and_overrides()?;
     lowerer.program.compute_constancy();
+    lowerer.program.prepare_range_checks();
     Ok(lowerer.program)
 }
 

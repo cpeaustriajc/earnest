@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use earnest_tla_syntax::Place;
-use earnest_tla_values::{Text, Value, ValueError};
+use earnest_tla_values::{Interval, Text, Value, ValueError};
 
 use crate::built_in::BuiltIn;
 use crate::error::EvaluationError;
@@ -139,6 +139,7 @@ pub(crate) enum InstanceTarget {
 pub(crate) struct Program {
     pub(crate) module_names: Vec<String>,
     pub(crate) variables: Vec<String>,
+    pub(crate) range_checks: Vec<Option<Box<[RangeCheck]>>>,
     pub(crate) definitions: Vec<DefinitionNode>,
     pub(crate) constants: Vec<ConstantNode>,
     pub(crate) parameters: Vec<ModuleParameter>,
@@ -148,7 +149,85 @@ pub(crate) struct Program {
     pub(crate) definition_overrides: HashMap<usize, usize>,
 }
 
+#[derive(Debug)]
+pub(crate) struct RangeCheck {
+    variable: usize,
+    interval: Interval,
+}
+
+impl RangeCheck {
+    fn read(program: &Program, node: &Node) -> Option<Self> {
+        let NodeKind::Call {
+            callee: Callee::BuiltIn(BuiltIn::In),
+            arguments,
+        } = &node.kind
+        else {
+            return None;
+        };
+        let [Argument::Value(element), Argument::Value(set)] = arguments.as_slice() else {
+            return None;
+        };
+        let NodeKind::Variable(variable) = element.kind else {
+            return None;
+        };
+        let NodeKind::Call { callee, arguments } = &set.kind else {
+            return None;
+        };
+        match callee {
+            Callee::BuiltIn(BuiltIn::Range) => {}
+            Callee::Definition(index) => {
+                let (resolved, _) = program.resolve_definition_index(*index);
+                if !matches!(
+                    program.definitions[resolved].body,
+                    DefinitionBody::BuiltIn(BuiltIn::Range)
+                ) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        let [Argument::Value(lower), Argument::Value(upper)] = arguments.as_slice() else {
+            return None;
+        };
+        let (NodeKind::Number { value: low, .. }, NodeKind::Number { value: high, .. }) =
+            (&lower.kind, &upper.kind)
+        else {
+            return None;
+        };
+        Some(Self {
+            variable,
+            interval: Interval {
+                low: *low,
+                high: *high,
+            },
+        })
+    }
+
+    pub(crate) fn holds(&self, values: &[Value]) -> Result<bool, EvaluationError> {
+        crate::sets::member(&values[self.variable], &Value::Interval(self.interval))
+    }
+}
+
 impl Program {
+    pub(crate) fn prepare_range_checks(&mut self) {
+        self.range_checks = self
+            .definitions
+            .iter()
+            .map(|definition| {
+                let DefinitionBody::Expression(node) = &definition.body else {
+                    return None;
+                };
+                let NodeKind::ConjunctionList(items) = &node.kind else {
+                    return None;
+                };
+                items
+                    .iter()
+                    .map(|item| RangeCheck::read(self, item))
+                    .collect()
+            })
+            .collect();
+    }
+
     pub(crate) fn resolve_definition_index(&self, index: usize) -> (usize, OverrideStatus) {
         resolve_override(&self.definition_overrides, self.definitions.len(), index)
     }

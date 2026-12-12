@@ -198,3 +198,37 @@ Wrong == ~TraceMatches
         .stdout(contains("Postcondition Wrong is false."))
         .stdout(contains("Postcondition ").count(1));
 }
+
+#[test]
+fn checked_ranges_short_circuit_before_an_invalid_value() {
+    let directory = tempfile::tempdir().expect("test folder");
+    fs::write(
+        directory.path().join("Bounds.tla"),
+        r#"---- MODULE Bounds ----
+EXTENDS Naturals
+VARIABLES first, second
+Init == first = 2 /\ second = "invalid"
+Next == UNCHANGED <<first, second>>
+Inside ==
+    /\ first \in 0..1
+    /\ second \in 0..1
+Outside == ~Inside
+===="#,
+    )
+    .expect("write module");
+    fs::write(
+        directory.path().join("Bounds.cfg"),
+        "INIT Init NEXT Next INVARIANT Outside",
+    )
+    .expect("write configuration");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tlc"));
+    command.current_dir(directory.path()).arg("Bounds");
+    command.assert().success();
+    let module = directory.path().join("Bounds.tla");
+    let source = fs::read_to_string(&module).expect("read module");
+    fs::write(&module, source.replace("first = 2", "first = 1")).expect("enable second check");
+    command
+        .assert()
+        .code(75)
+        .stdout(contains("is in the integer interval 0..1"));
+}
