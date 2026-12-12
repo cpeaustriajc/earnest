@@ -353,3 +353,31 @@ Next == x' = x + 1
             .code(1);
     }
 }
+
+#[test]
+fn simulation_seed_matches_the_signed_configuration_value() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Seed.tla");
+    fs::write(
+        &module,
+        r#"---- MODULE Seed ----
+EXTENDS TLC
+VARIABLE x
+ASSUME TLCGet("config").seed = "-9223372036854775808"
+Init == x = 0
+Next == UNCHANGED x
+===="#,
+    )
+    .expect("write model");
+    fs::write(module.with_extension("cfg"), "INIT Init NEXT Next").expect("write config");
+    let run = |seed: &str| {
+        Command::new(env!("CARGO_BIN_EXE_tlc"))
+            .args(["-simulate", "num=1", "-depth", "1", "-seed", seed])
+            .arg(&module)
+            .assert()
+    };
+    run("-9223372036854775808").success().stdout(contains(
+        "Simulation using seed -9223372036854775808 and aril 0",
+    ));
+    run("9223372036854775808").code(1);
+}

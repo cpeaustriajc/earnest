@@ -147,6 +147,7 @@ impl Output {
             self.message(2405, 1, message);
         }
         if let Strategy::SimulateTraces { seed, .. } = strategy {
+            let seed = seed.cast_signed();
             self.message(
                 2210,
                 0,
@@ -292,7 +293,8 @@ fn execute(arguments: &[String], output: &Output) -> Result<(Report, Strategy), 
             "-seed" => {
                 seed = Some(
                     value()?
-                        .parse::<u64>()
+                        .parse::<i64>()
+                        .map(i64::cast_unsigned)
                         .map_err(|_| (1, "Invalid simulation seed".to_owned()))?,
                 );
             }

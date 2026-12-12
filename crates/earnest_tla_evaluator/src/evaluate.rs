@@ -405,7 +405,7 @@ impl RuntimeState {
                 ),
                 ("traces", Value::Integer(i32::try_from(traces).ok()?)),
                 ("deadlock", deadlock),
-                ("seed", string(&seed.to_string())),
+                ("seed", string(&seed.cast_signed().to_string())),
                 ("aril", string("0")),
                 ("worker", Value::Integer(1)),
                 ("install", string(&installation)),

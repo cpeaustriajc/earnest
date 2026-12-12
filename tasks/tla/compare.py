@@ -183,6 +183,9 @@ def regression_cases(directory):
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"
         ], status
+    yield "CountNegativeSeed", [
+        *flags, "-simulate", "num=3", "-seed", "-9223372036854775808", "-depth", "2", "Count"
+    ], 0
     yield "CountThreeTraces", [
         *flags, "-simulate", "num=3", "-seed", "1", "-depth", "2", "Count"
     ], 0
