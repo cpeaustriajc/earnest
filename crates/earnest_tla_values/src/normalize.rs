@@ -7,9 +7,8 @@ use crate::value::{FunctionDomain, FunctionValue, RecordValue, SetValue, Value};
 impl SetValue {
     /// The set sorted in TLC's order with each element once.
     ///
-    /// Each element is placed by a binary search among those placed before it, comparing it
-    /// with them as TLC does, so an element equal to one already placed is dropped and the first
-    /// stays.
+    /// Integers sort by their numeric value. Other sets use TLC's binary insertion order
+    /// so that comparisons report the same errors and the first equal element stays.
     ///
     /// # Errors
     ///
@@ -27,6 +26,18 @@ impl SetValue {
 }
 
 fn sorted_without_repeats(mut elements: Vec<Value>) -> Result<Vec<Value>, ValueError> {
+    if elements
+        .iter()
+        .all(|value| matches!(value, Value::Integer(_)))
+    {
+        let integer = |value: &Value| match value {
+            Value::Integer(number) => *number,
+            _ => unreachable!("all elements are integers"),
+        };
+        elements.sort_unstable_by_key(integer);
+        elements.dedup_by_key(|value| integer(value));
+        return Ok(elements);
+    }
     let mut placed = usize::from(!elements.is_empty());
     for i in 1..elements.len() {
         let element = elements[i].clone();

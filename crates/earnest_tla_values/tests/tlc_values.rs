@@ -480,3 +480,17 @@ fn is_finite_matches_tlc_rules_and_errors() {
         "integer is_finite error matches TLC"
     );
 }
+
+#[test]
+fn integer_sets_normalize_in_signed_order_with_duplicate_extremes() {
+    let mut numbers = vec![i32::MAX, i32::MIN, i32::MAX];
+    numbers.extend((-1024..=1024).rev().flat_map(|number| [number, number]));
+    numbers.push(i32::MIN);
+    let values = set(numbers.into_iter().map(Value::Integer).collect());
+    let normalized = values.enumerate().expect("integer set");
+    let expected = [i32::MIN].into_iter().chain(-1024..=1024).chain([i32::MAX]);
+    assert_eq!(normalized.len(), 2051);
+    for (actual, expected) in normalized.iter().zip(expected) {
+        assert!(matches!(actual, Value::Integer(value) if *value == expected));
+    }
+}
