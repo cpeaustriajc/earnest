@@ -80,9 +80,17 @@ pub struct Specification {
     /// reached.
     pub modules: Vec<Module>,
     levels: HashMap<String, u8>,
+    constant_arguments: HashSet<Place>,
 }
 
 impl Specification {
+    /// Positions of constant-level value arguments in the root module, excluding parentheses.
+    /// An argument can still depend on formal parameters or locally bound names.
+    #[must_use]
+    pub fn constant_arguments(&self) -> &HashSet<Place> {
+        &self.constant_arguments
+    }
+
     /// Semantic level of a root operator, from 0 (constant) through 3 (temporal).
     #[must_use]
     pub fn operator_level(&self, name: &str) -> Option<u8> {
@@ -196,6 +204,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
             .collect(),
         finished: HashMap::new(),
         reached: Vec::new(),
+        constant_arguments: HashSet::new(),
         in_progress: HashSet::new(),
         nested: Vec::new(),
         context: HashMap::new(),
@@ -213,6 +222,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
     Ok(Specification {
         root,
         modules: resolver.reached,
+        constant_arguments: resolver.constant_arguments,
         levels: exports
             .symbols
             .iter()
@@ -231,6 +241,7 @@ struct Resolver<'load> {
     written_beside: HashMap<String, Module>,
     finished: HashMap<String, Rc<Exports>>,
     reached: Vec<Module>,
+    constant_arguments: HashSet<Place>,
     in_progress: HashSet<String>,
     nested: Vec<HashMap<String, Rc<Exports>>>,
     context: HashMap<String, Symbol>,
@@ -1301,7 +1312,16 @@ impl Resolver<'_> {
         }
         let mut levels = Vec::new();
         for (argument, arity) in segment.arguments.iter().zip(&symbol.parameters) {
-            levels.push(self.argument(argument, *arity)?);
+            let operand = self.argument(argument, *arity)?;
+            if *arity == 0
+                && operand.level == CONSTANT_LEVEL
+                && self.in_progress.len() == 1
+                && self.nested.len() == 1
+            {
+                self.constant_arguments
+                    .insert(Self::without_parentheses(argument).place);
+            }
+            levels.push(operand);
         }
         Ok(levels)
     }

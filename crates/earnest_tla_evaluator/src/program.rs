@@ -146,6 +146,7 @@ pub(crate) struct ActionSource {
 pub(crate) struct Program {
     pub(crate) action_sources: HashMap<usize, ActionSource>,
     pub(crate) module_names: Vec<String>,
+    pub(crate) constant_arguments: std::collections::HashSet<Place>,
     pub(crate) variables: Vec<String>,
     pub(crate) range_checks: Vec<Option<Box<[RangeCheck]>>>,
     pub(crate) definitions: Vec<DefinitionNode>,

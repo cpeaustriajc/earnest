@@ -234,6 +234,7 @@ impl<'state> States<'state> {
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
     integer_registers: HashMap<i32, Value>,
+    cached_arguments: HashMap<earnest_tla_syntax::Place, Vec<(Value, Value)>>,
     named_registers: HashMap<String, Value>,
     pub(crate) exit_requested: bool,
     pub(crate) level: usize,
@@ -244,6 +245,7 @@ impl RuntimeState {
     pub(crate) fn new() -> Self {
         Self {
             integer_registers: HashMap::new(),
+            cached_arguments: HashMap::new(),
             named_registers: HashMap::new(),
             exit_requested: false,
             level: 0,
@@ -1255,9 +1257,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 BuiltIn::TlcEvalDefinition,
                 self.tlc_eval_definition(name_argument, environment, states),
             ),
-            (BuiltIn::TlcEval, [value_argument]) => {
-                let value = self.evaluate_value_argument(value_argument, environment, states)?;
-                built_in::evaluate_tlc_value(&value)
+            (BuiltIn::TlcEval, [Argument::Value(node)]) => {
+                self.cached_argument(node, None, environment, states)
+            }
+            (BuiltIn::TlcCache, [Argument::Value(node), key]) => {
+                self.cached_argument(node, Some(key), environment, states)
             }
             (_, [Argument::Value(left), Argument::Value(right)]) => {
                 let operands = [
@@ -1271,6 +1275,47 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 built_in::apply(built_in, &values, self)
             }
         }
+    }
+
+    fn cached_argument(
+        &mut self,
+        node: &'program Node,
+        closure: Option<&'program Argument>,
+        environment: &Environment<'program>,
+        states: States<'_>,
+    ) -> Evaluated {
+        let cacheable = node.module == 0
+            && self.program.constant_arguments.contains(&node.place)
+            && environment.substitutions.is_none()
+            && (closure.is_some() || environment.locals.is_none());
+        let key = if cacheable {
+            let key = match closure {
+                Some(argument) => self.evaluate_value_argument(argument, environment, states)?,
+                None => Value::Boolean(false),
+            };
+            if let Some(entries) = self.runtime.cached_arguments.get(&node.place) {
+                for (previous, value) in entries {
+                    if previous.equals(&key)? {
+                        return Ok(value.clone());
+                    }
+                }
+            }
+            Some(key)
+        } else {
+            None
+        };
+        let mut value = self.evaluate(node, environment, states)?;
+        if closure.is_none() {
+            value = built_in::evaluate_tlc_value(&value)?;
+        }
+        if let Some(key) = key {
+            self.runtime
+                .cached_arguments
+                .entry(node.place)
+                .or_default()
+                .push((key, value.clone()));
+        }
+        Ok(value)
     }
 
     fn evaluate_value_argument(

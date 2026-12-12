@@ -73,6 +73,7 @@ pub(crate) enum BuiltIn {
     SortSeq,
     Any,
     TlcEval,
+    TlcCache,
     TlcGet,
     TlcSet,
     RandomElement,
@@ -150,6 +151,7 @@ impl BuiltIn {
             ("TLC", "TLCSet") => BuiltIn::TlcSet,
             ("TLC", "RandomElement") => BuiltIn::RandomElement,
             ("TLC", "JavaTime") => BuiltIn::JavaTime,
+            ("TLCExt", "TLCCache") => BuiltIn::TlcCache,
             ("TLCExt", "AssertError") => BuiltIn::AssertError,
             ("TLCExt", "CounterExample") => BuiltIn::CounterExample,
             ("TLCExt", "ToTrace") => BuiltIn::ToTrace,
@@ -255,6 +257,7 @@ impl BuiltIn {
             BuiltIn::SortSeq => "SortSeq",
             BuiltIn::Any => "Any",
             BuiltIn::TlcEval => "TLCEval",
+            BuiltIn::TlcCache => "TLCCache",
             BuiltIn::TlcGet => "TLCGet",
             BuiltIn::TlcSet => "TLCSet",
             BuiltIn::RandomElement => "RandomElement",
@@ -654,7 +657,7 @@ fn apply_extended_values(
         (BuiltIn::TlcGetOrDefault, [key, default]) => {
             Ok(tlc_get_or_default(key, default, surroundings))
         }
-        (BuiltIn::TlcNoOp, [value]) => Ok(value.clone()),
+        (BuiltIn::TlcCache, [value, _]) | (BuiltIn::TlcNoOp, [value]) => Ok(value.clone()),
         (BuiltIn::TlcModelValue, [value]) => tlc_model_value(value, surroundings),
         (BuiltIn::TlcFingerprint, [value]) => tlc_fingerprint(value),
         (BuiltIn::ToJson, [value]) => Ok(surroundings.intern(&crate::json::to_json(value)?)),
