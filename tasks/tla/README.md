@@ -114,3 +114,23 @@ python3 -I tasks/tla/assumptions.py target/assumptions
 
 A probe that stops with an error needs a module of its own, as TLC stops at the first assumption
 that fails.
+
+## States compared with TLC
+
+`crates/earnest_tla_evaluator/tests/states` holds 48 probe modules with `.cfg` files (19
+reachable state graphs and 29 error cases), `BaseVars.tla`, and a `.out` file beside each probe.
+`states.py` runs every probe through `tlc2.TLC` and `StateDump.java` to write the `.out` files:
+
+```sh
+python3 -I tasks/tla/states.py target/states
+```
+
+For each probe with a `.cfg` file, `states.py` copies helper modules without a `.cfg` into a clean
+folder and runs `tlc2.TLC` with `-nowarning -noGenerateSpecTE -cleanup -workers 1 -fp 0`:
+
+- When TLC succeeds, `StateDump.java` runs breadth-first search with `FastTool` and `FP64.Init(0)`,
+  and confirms its `generated`, `distinct` and `depth` counts match TLC. It writes
+  `generated=<N> distinct=<M> depth=<D>`, then sorted `state <16-hex-fingerprint>` blocks (or
+  `state <model>` when the `.cfg` assigns model values) with variables ordered lexicographically.
+- When TLC stops with an error, `states.py` writes `error` followed by TLC's semantic error
+  lines, without nested-position, trace or summary noise.

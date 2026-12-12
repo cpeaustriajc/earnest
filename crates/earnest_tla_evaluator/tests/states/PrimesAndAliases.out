@@ -1,0 +1,10 @@
+generated=3 distinct=3 depth=3
+state 3120f23bfe5ff2a2
+/\ x = 0
+/\ y = 1
+state 2d6525598965715c
+/\ x = 1
+/\ y = 2
+state 92a1e9e1be4e819e
+/\ x = 2
+/\ y = 3

@@ -1,0 +1,2922 @@
+use std::collections::HashMap;
+use std::fmt;
+use std::rc::Rc;
+
+use earnest_tla_syntax::{Config, Specification};
+use earnest_tla_values::{Fingerprint, InternTable, Value, ValueError};
+
+use crate::Unsupported;
+use crate::built_in::BuiltIn;
+use crate::error::{ErrorKind, EvaluationError};
+use crate::evaluate::{
+    Binding, Environment, Evaluator, StateFrame, States, frame, kind_string, shown,
+};
+use crate::lower::{self, Refusal};
+use crate::program::{
+    Argument, BoundNode, Callee, DefinitionBody, Junction, Node, NodeKind, Program, RootSymbol,
+};
+use crate::sets;
+
+const EXPANSION_LIMIT: usize = 64;
+
+/// One assignment of a [`Value`] to each declared variable of a specification, ordered
+/// lexicographically by variable name.
+#[derive(Clone, Debug)]
+pub struct State {
+    values: Vec<Value>,
+}
+
+impl State {
+    /// The assigned values in the order of [`SpecificationEvaluator::variables`].
+    #[must_use]
+    pub fn values(&self) -> &[Value] {
+        &self.values
+    }
+
+    /// The value assigned to the variable at `index`, if `index` is within bounds.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&Value> {
+        self.values.get(index)
+    }
+
+    /// Computes TLC's 64-bit `FP64` fingerprint across all variable values in variable order.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when any variable's value contains an infinite set, `Seq(S)`, or a set
+    /// whose elements cannot be listed or compared.
+    pub fn fingerprint(&self) -> Result<Fingerprint, ValueError> {
+        let mut fingerprint = Fingerprint::new();
+        for value in &self.values {
+            fingerprint = fingerprint.extend(value)?;
+        }
+        Ok(fingerprint)
+    }
+
+    /// Formats each variable assignment as TLC formats a state, using [`Value::print_pretty`].
+    ///
+    /// Gives an empty string for zero variables, `name = value` for one variable, and
+    /// `/\ name = value` lines for two or more.
+    ///
+    /// # Errors
+    ///
+    /// Gives TLC's error when any variable's value contains a set or function domain that cannot
+    /// be normalized.
+    pub fn print(&self, variables: &[String]) -> Result<String, ValueError> {
+        let mut pairs = variables.iter().zip(&self.values);
+        let Some((first_name, first_value)) = pairs.next() else {
+            return Ok(String::new());
+        };
+        if variables.len() == 1 || self.values.len() == 1 {
+            return Ok(format!("{first_name} = {}", first_value.print_pretty()?));
+        }
+        let mut lines = Vec::with_capacity(variables.len());
+        lines.push(format!(
+            "/\\ {first_name} = {}",
+            first_value.print_pretty()?
+        ));
+        for (name, value) in pairs {
+            lines.push(format!("/\\ {name} = {}", value.print_pretty()?));
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+/// Why specification setup or state evaluation failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EvaluationFailure {
+    /// TLC refused the configuration, formula, or value, with TLC's message lines.
+    Tlc(Vec<String>),
+    /// The specification uses a part of TLA+ that earnest cannot evaluate yet.
+    Unsupported(Unsupported),
+}
+
+impl EvaluationFailure {
+    /// TLC's error lines when the failure came from TLC semantics rather than an unimplemented
+    /// feature.
+    #[must_use]
+    pub fn tlc_lines(&self) -> Option<&[String]> {
+        match self {
+            EvaluationFailure::Tlc(lines) => Some(lines),
+            EvaluationFailure::Unsupported(_) => None,
+        }
+    }
+
+    /// The unsupported-feature report when earnest could not evaluate the specification.
+    #[must_use]
+    pub fn unsupported(&self) -> Option<&Unsupported> {
+        match self {
+            EvaluationFailure::Tlc(_) => None,
+            EvaluationFailure::Unsupported(unsupported) => Some(unsupported),
+        }
+    }
+}
+
+impl fmt::Display for EvaluationFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EvaluationFailure::Tlc(lines) => formatter.write_str(&lines.join("\n")),
+            EvaluationFailure::Unsupported(unsupported) => unsupported.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for EvaluationFailure {}
+
+#[derive(Debug)]
+enum SpecificationSource {
+    Explicit {
+        initial_definition: usize,
+        next_definition: Option<usize>,
+    },
+    Formula {
+        specification_definition: usize,
+    },
+}
+
+/// Evaluates initial states, successor states, and state or transition expressions for one TLA+
+/// specification and configuration as TLC 1.8.0 does.
+#[derive(Debug)]
+pub struct SpecificationEvaluator {
+    program: Program,
+    table: InternTable,
+    printed: Vec<String>,
+    definition_values: HashMap<usize, Value>,
+    source: SpecificationSource,
+    has_next: bool,
+}
+
+impl SpecificationEvaluator {
+    /// Prepares `specification` with `configuration` for state and action evaluation.
+    ///
+    /// # Errors
+    ///
+    /// Gives [`EvaluationFailure::Tlc`] when TLC refuses the configuration, overrides, or formula
+    /// definitions, or [`EvaluationFailure::Unsupported`] when the specification uses an
+    /// unsupported TLA+ feature.
+    pub fn new(
+        specification: &Specification,
+        configuration: &Config,
+    ) -> Result<Self, EvaluationFailure> {
+        let mut table = InternTable::new();
+        let program = match lower::lower(specification, configuration, &mut table) {
+            Ok(lowered) => lowered,
+            Err(Refusal::Tlc(lines)) => return Err(EvaluationFailure::Tlc(lines)),
+            Err(Refusal::Unsupported(message)) => {
+                return Err(EvaluationFailure::Unsupported(Unsupported { message }));
+            }
+        };
+        let (source, has_next) = resolve_specification_source(&program, configuration)?;
+        Ok(Self {
+            program,
+            table,
+            printed: Vec::new(),
+            definition_values: HashMap::new(),
+            source,
+            has_next,
+        })
+    }
+
+    /// Declared specification variable names in lexicographical order, matching [`State::values`].
+    #[must_use]
+    pub fn variables(&self) -> &[String] {
+        &self.program.variables
+    }
+
+    /// Whether the configuration or `SPECIFICATION` formula defines a next-state action.
+    #[must_use]
+    pub fn has_next(&self) -> bool {
+        self.has_next
+    }
+
+    /// Generates every initial state in TLC's enumeration order without deduplicating.
+    ///
+    /// # Errors
+    ///
+    /// Gives [`EvaluationFailure::Tlc`] when computing initial states fails in TLC, or
+    /// [`EvaluationFailure::Unsupported`] when an unsupported TLA+ feature is reached.
+    pub fn initial_states(&mut self) -> Result<Vec<State>, EvaluationFailure> {
+        let mut partial = vec![None; self.program.variables.len()];
+        let mut output = Vec::new();
+        match &self.source {
+            SpecificationSource::Explicit {
+                initial_definition, ..
+            } => {
+                let definition = *initial_definition;
+                let mut evaluator = Evaluator::new(
+                    &self.program,
+                    &mut self.table,
+                    &mut self.printed,
+                    &mut self.definition_values,
+                );
+                let mut initial_state = InitialState {
+                    partial: &mut partial,
+                    output: &mut output,
+                };
+                match &self.program.definitions[definition].body {
+                    DefinitionBody::Expression(body) => {
+                        run_initial(&mut evaluator, body, None, None, &mut initial_state)
+                            .map_err(|error| failure_from_evaluation_error(&error))?;
+                    }
+                    DefinitionBody::BuiltIn(built_in) => {
+                        run_initial_built_in_root(
+                            &mut evaluator,
+                            *built_in,
+                            None,
+                            &mut initial_state,
+                        )
+                        .map_err(|error| failure_from_evaluation_error(&error))?;
+                    }
+                    DefinitionBody::Function { .. } => {
+                        return Err(EvaluationFailure::Tlc(vec![
+                            "Error: The init state relation is not a boolean expression."
+                                .to_owned(),
+                        ]));
+                    }
+                    DefinitionBody::Unsupported(message) => {
+                        return Err(EvaluationFailure::Unsupported(Unsupported {
+                            message: message.clone(),
+                        }));
+                    }
+                }
+            }
+            SpecificationSource::Formula {
+                specification_definition,
+            } => {
+                let parts = extract_specification_parts(&self.program, *specification_definition)?;
+                let Some(((first_node, first_environment), rest_items)) =
+                    parts.initial_predicates.split_first()
+                else {
+                    return Err(EvaluationFailure::Tlc(vec![
+                        "Error: The configuration file did not specify the initial state predicate."
+                            .to_owned(),
+                    ]));
+                };
+                let mut rest = None;
+                for (node, environment) in rest_items.iter().rev() {
+                    push_item(
+                        &mut rest,
+                        ActionItem::Predicate {
+                            node,
+                            environment: environment.clone(),
+                        },
+                    );
+                }
+                let mut evaluator = Evaluator::new(
+                    &self.program,
+                    &mut self.table,
+                    &mut self.printed,
+                    &mut self.definition_values,
+                );
+                let mut initial_state = InitialState {
+                    partial: &mut partial,
+                    output: &mut output,
+                };
+                run_initial(
+                    &mut evaluator,
+                    first_node,
+                    first_environment.clone(),
+                    rest,
+                    &mut initial_state,
+                )
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+            }
+        }
+        Ok(output)
+    }
+
+    /// Generates every successor state from `state` in TLC's enumeration order without
+    /// deduplicating.
+    ///
+    /// # Errors
+    ///
+    /// Gives [`EvaluationFailure::Tlc`] when no next-state action is defined or evaluation fails
+    /// in TLC, or [`EvaluationFailure::Unsupported`] when an unsupported TLA+ feature is reached.
+    pub fn next_states(&mut self, state: &State) -> Result<Vec<State>, EvaluationFailure> {
+        let mut next = vec![None; self.program.variables.len()];
+        let mut output = Vec::new();
+        let current = StateFrame::Full(state.values());
+        match &self.source {
+            SpecificationSource::Explicit {
+                next_definition: None,
+                ..
+            } => {
+                return Err(EvaluationFailure::Tlc(vec![
+                    "Error: No next state actions defined to generate successor states from."
+                        .to_owned(),
+                ]));
+            }
+            SpecificationSource::Explicit {
+                next_definition: Some(next_definition),
+                ..
+            } => {
+                let definition = *next_definition;
+                let mut evaluator = Evaluator::new(
+                    &self.program,
+                    &mut self.table,
+                    &mut self.printed,
+                    &mut self.definition_values,
+                );
+                let mut action_state = ActionState {
+                    current,
+                    next: &mut next,
+                    mode: ActionMode::Next,
+                    output: &mut output,
+                };
+                match &self.program.definitions[definition].body {
+                    DefinitionBody::Expression(body) => {
+                        run_action(&mut evaluator, body, None, None, &mut action_state)
+                            .map_err(|error| failure_from_evaluation_error(&error))?;
+                    }
+                    DefinitionBody::BuiltIn(built_in) => {
+                        run_action_built_in_root(
+                            &mut evaluator,
+                            *built_in,
+                            None,
+                            &mut action_state,
+                        )
+                        .map_err(|error| failure_from_evaluation_error(&error))?;
+                    }
+                    DefinitionBody::Function { .. } => {
+                        return Err(EvaluationFailure::Tlc(vec![
+                            "Error: The next state relation is not a boolean expression."
+                                .to_owned(),
+                        ]));
+                    }
+                    DefinitionBody::Unsupported(message) => {
+                        return Err(EvaluationFailure::Unsupported(Unsupported {
+                            message: message.clone(),
+                        }));
+                    }
+                }
+            }
+            SpecificationSource::Formula {
+                specification_definition,
+            } => {
+                let parts = extract_specification_parts(&self.program, *specification_definition)?;
+                let Some((action_node, action_environment)) = parts.next_action else {
+                    return Err(EvaluationFailure::Tlc(vec![
+                        "Error: No next state actions defined to generate successor states from."
+                            .to_owned(),
+                    ]));
+                };
+                let mut evaluator = Evaluator::new(
+                    &self.program,
+                    &mut self.table,
+                    &mut self.printed,
+                    &mut self.definition_values,
+                );
+                let mut action_state = ActionState {
+                    current,
+                    next: &mut next,
+                    mode: ActionMode::Next,
+                    output: &mut output,
+                };
+                run_action(
+                    &mut evaluator,
+                    action_node,
+                    action_environment,
+                    None,
+                    &mut action_state,
+                )
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+            }
+        }
+        Ok(output)
+    }
+
+    /// Evaluates the zero-argument operator or symbol `operator_name` in `state`.
+    ///
+    /// # Errors
+    ///
+    /// Gives [`EvaluationFailure::Tlc`] when `operator_name` is missing, takes arguments, or fails
+    /// during evaluation, or [`EvaluationFailure::Unsupported`] when an unsupported feature is
+    /// reached.
+    pub fn evaluate_in_state(
+        &mut self,
+        operator_name: &str,
+        state: &State,
+    ) -> Result<Value, EvaluationFailure> {
+        self.evaluate_operator(operator_name, States::full_current(state.values()))
+    }
+
+    /// Evaluates the zero-argument operator or symbol `operator_name` over the transition from
+    /// `current` to `next`.
+    ///
+    /// # Errors
+    ///
+    /// Gives [`EvaluationFailure::Tlc`] when `operator_name` is missing, takes arguments, or fails
+    /// during evaluation, or [`EvaluationFailure::Unsupported`] when an unsupported feature is
+    /// reached.
+    pub fn evaluate_in_transition(
+        &mut self,
+        operator_name: &str,
+        current: &State,
+        next: &State,
+    ) -> Result<Value, EvaluationFailure> {
+        self.evaluate_operator(
+            operator_name,
+            States::full_transition(current.values(), next.values()),
+        )
+    }
+
+    /// Takes the lines printed by `Print` and `PrintT` since the previous call.
+    pub fn take_printed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.printed)
+    }
+
+    fn evaluate_operator(
+        &mut self,
+        operator_name: &str,
+        states: States<'_>,
+    ) -> Result<Value, EvaluationFailure> {
+        let symbol = self.program.root_symbols.get(operator_name).copied();
+        let mut evaluator = Evaluator::new(
+            &self.program,
+            &mut self.table,
+            &mut self.printed,
+            &mut self.definition_values,
+        );
+        let result = match symbol {
+            Some(RootSymbol::Definition(index) | RootSymbol::Function(index)) => {
+                let resolved = self.program.resolve_definition_index(index);
+                if !self.program.definitions[resolved].parameters.is_empty() {
+                    return Err(EvaluationFailure::Tlc(vec![format!(
+                        "Error: TLC requires operator {operator_name} not to take any argument."
+                    )]));
+                }
+                evaluator.call_definition(resolved, &[], &None, states)
+            }
+            Some(RootSymbol::Constant(index)) => {
+                if self.program.constants[index].arity != 0 {
+                    return Err(EvaluationFailure::Tlc(vec![format!(
+                        "Error: TLC requires operator {operator_name} not to take any argument."
+                    )]));
+                }
+                evaluator.constant(index, states)
+            }
+            Some(RootSymbol::Variable(index)) => states
+                .current
+                .lookup(index)
+                .cloned()
+                .ok_or_else(|| {
+                    EvaluationError::evaluation(format!(
+                        "In evaluation, the identifier {operator_name} is either undefined or not an operator."
+                    ))
+                }),
+            None => Err(EvaluationError::evaluation(format!(
+                "The identifier {operator_name} is not defined in the specification."
+            ))),
+        };
+        result.map_err(|error| failure_from_evaluation_error(&error))
+    }
+}
+
+fn resolve_specification_source(
+    program: &Program,
+    configuration: &Config,
+) -> Result<(SpecificationSource, bool), EvaluationFailure> {
+    if configuration.specification.is_some()
+        && (configuration.init.is_some() || configuration.next.is_some())
+    {
+        return Err(EvaluationFailure::Tlc(vec![
+            "Error: The configuration file cannot specify both INIT/NEXT and SPECIFICATION fields."
+                .to_owned(),
+        ]));
+    }
+    if let Some(specification_name) = &configuration.specification {
+        let Some(resolved) = resolve_configuration_definition(program, specification_name) else {
+            return Err(EvaluationFailure::Tlc(vec![
+                format!("Error: The name {specification_name} specified in the configuration file"),
+                "is not defined in the specification.".to_owned(),
+            ]));
+        };
+        if !program.definitions[resolved].parameters.is_empty() {
+            return Err(EvaluationFailure::Tlc(vec![format!(
+                "Error: TLC requires specification formula not to take any argument, but one was given: {specification_name}"
+            )]));
+        }
+        let parts = extract_specification_parts(program, resolved)?;
+        if parts.initial_predicates.is_empty() {
+            return Err(EvaluationFailure::Tlc(vec![
+                "Error: The configuration file did not specify the initial state predicate."
+                    .to_owned(),
+            ]));
+        }
+        let has_next = parts.next_action.is_some();
+        return Ok((
+            SpecificationSource::Formula {
+                specification_definition: resolved,
+            },
+            has_next,
+        ));
+    }
+    resolve_explicit_source(program, configuration)
+}
+
+fn resolve_explicit_source(
+    program: &Program,
+    configuration: &Config,
+) -> Result<(SpecificationSource, bool), EvaluationFailure> {
+    let Some(initial_name) = &configuration.init else {
+        return Err(EvaluationFailure::Tlc(vec![
+            "Error: The configuration file did not specify the initial state predicate.".to_owned(),
+        ]));
+    };
+    let Some(initial_definition) = resolve_configuration_definition(program, initial_name) else {
+        return Err(EvaluationFailure::Tlc(vec![
+            format!(
+                "Error: The initial predicate {initial_name} specified in the configuration file"
+            ),
+            "is not defined in the specification.".to_owned(),
+        ]));
+    };
+    if !program.definitions[initial_definition]
+        .parameters
+        .is_empty()
+    {
+        return Err(EvaluationFailure::Tlc(vec![format!(
+            "Error: TLC requires initial predicate not to take any argument, but one was given: {initial_name}"
+        )]));
+    }
+    let next_definition = match &configuration.next {
+        Some(next_name) => {
+            let Some(resolved) = resolve_configuration_definition(program, next_name) else {
+                return Err(EvaluationFailure::Tlc(vec![
+                    format!(
+                        "Error: The next state action {next_name} specified in the configuration file"
+                    ),
+                    "is not defined in the specification.".to_owned(),
+                ]));
+            };
+            if !program.definitions[resolved].parameters.is_empty() {
+                return Err(EvaluationFailure::Tlc(vec![format!(
+                    "Error: TLC requires next state action not to take any argument, but one was given: {next_name}"
+                )]));
+            }
+            Some(resolved)
+        }
+        None => None,
+    };
+    let has_next = next_definition.is_some();
+    Ok((
+        SpecificationSource::Explicit {
+            initial_definition,
+            next_definition,
+        },
+        has_next,
+    ))
+}
+
+fn failure_from_evaluation_error(error: &EvaluationError) -> EvaluationFailure {
+    if error.kind == ErrorKind::Unsupported {
+        return EvaluationFailure::Unsupported(Unsupported {
+            message: error.message().to_owned(),
+        });
+    }
+    let mut lines: Vec<String> = error.message().lines().map(str::to_owned).collect();
+    match lines.first_mut() {
+        Some(first) if first.starts_with("Error: ") => {}
+        Some(first) => *first = format!("Error: {first}"),
+        None => lines.push("Error: ".to_owned()),
+    }
+    EvaluationFailure::Tlc(lines)
+}
+
+fn resolve_configuration_definition(program: &Program, name: &str) -> Option<usize> {
+    match program.root_symbols.get(name).copied() {
+        Some(RootSymbol::Definition(index) | RootSymbol::Function(index)) => {
+            Some(program.resolve_definition_index(index))
+        }
+        Some(RootSymbol::Constant(index)) => program.constants[index]
+            .override_definition
+            .map(|target| program.resolve_definition_index(target)),
+        Some(RootSymbol::Variable(_)) | None => None,
+    }
+}
+
+struct SpecificationParts<'program> {
+    initial_predicates: Vec<(&'program Node, Environment<'program>)>,
+    next_action: Option<(&'program Node, Environment<'program>)>,
+}
+
+fn extract_specification_parts(
+    program: &Program,
+    specification_definition: usize,
+) -> Result<SpecificationParts<'_>, EvaluationFailure> {
+    let mut parts = SpecificationParts {
+        initial_predicates: Vec::new(),
+        next_action: None,
+    };
+    let resolved = program.resolve_definition_index(specification_definition);
+    match &program.definitions[resolved].body {
+        DefinitionBody::Expression(body) => {
+            split_specification_node(program, body, None, &mut parts, 0)
+                .map_err(|error| failure_from_evaluation_error(&error))?;
+        }
+        DefinitionBody::Unsupported(message) => {
+            return Err(EvaluationFailure::Unsupported(Unsupported {
+                message: message.clone(),
+            }));
+        }
+        DefinitionBody::BuiltIn(_) | DefinitionBody::Function { .. } => {}
+    }
+    Ok(parts)
+}
+
+fn split_specification_node<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: Environment<'program>,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        parts.initial_predicates.push((node, environment));
+        return Ok(());
+    }
+    match &node.kind {
+        NodeKind::And(left, right) => {
+            split_specification_node(program, left, environment.clone(), parts, depth)?;
+            split_specification_node(program, right, environment, parts, depth)?;
+        }
+        NodeKind::ConjunctionList(items) => {
+            for item in items {
+                split_specification_node(program, item, environment.clone(), parts, depth)?;
+            }
+        }
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, &environment);
+            split_specification_node(program, body, inner, parts, depth + 1)?;
+        }
+        NodeKind::Always(inner) => {
+            if let Some((action, action_environment)) =
+                unwrap_box_square(program, inner, environment, 0)
+            {
+                parts.next_action = Some((action, action_environment));
+            }
+        }
+        NodeKind::Fairness { .. } | NodeKind::Eventually(_) | NodeKind::LeadsTo(..) => {}
+        _ if contains_temporal_split(program, node, &environment, 0) => {
+            expand_specification_node(program, node, environment, parts, depth)?;
+        }
+        _ => {
+            parts.initial_predicates.push((node, environment));
+        }
+    }
+    Ok(())
+}
+
+fn expand_specification_node<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: Environment<'program>,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    match &node.kind {
+        NodeKind::Local(local_depth) => {
+            let found = Rc::clone(frame(&environment, *local_depth)?);
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    split_specification_node(
+                        program,
+                        closure.body,
+                        closure.environment.clone(),
+                        parts,
+                        depth + 1,
+                    )?;
+                }
+                Binding::Lazy(lazy) => {
+                    split_specification_node(
+                        program,
+                        lazy.node,
+                        lazy.environment.clone(),
+                        parts,
+                        depth + 1,
+                    )?;
+                }
+                Binding::Definition(index) => {
+                    expand_specification_definition(program, *index, parts, depth + 1)?;
+                }
+                Binding::Constant(index) => {
+                    if let Some(target) = program.constants[*index].override_definition {
+                        expand_specification_definition(program, target, parts, depth + 1)?;
+                    }
+                }
+                _ => parts.initial_predicates.push((node, environment)),
+            }
+        }
+        NodeKind::Constant(index) => {
+            if let Some(target) = program.constants[*index].override_definition {
+                expand_specification_definition(program, target, parts, depth + 1)?;
+            } else {
+                parts.initial_predicates.push((node, environment));
+            }
+        }
+        NodeKind::Call { callee, arguments } if arguments.is_empty() => match callee {
+            Callee::Definition(index) => {
+                expand_specification_definition(program, *index, parts, depth + 1)?;
+            }
+            Callee::Constant(index) => {
+                if let Some(target) = program.constants[*index].override_definition {
+                    expand_specification_definition(program, target, parts, depth + 1)?;
+                } else {
+                    parts.initial_predicates.push((node, environment));
+                }
+            }
+            Callee::Local(local_depth) => {
+                let found = Rc::clone(frame(&environment, *local_depth)?);
+                match &found.binding {
+                    Binding::Operator(closure) => {
+                        split_specification_node(
+                            program,
+                            closure.body,
+                            closure.environment.clone(),
+                            parts,
+                            depth + 1,
+                        )?;
+                    }
+                    Binding::Definition(index) => {
+                        expand_specification_definition(program, *index, parts, depth + 1)?;
+                    }
+                    Binding::Constant(index) => {
+                        if let Some(target) = program.constants[*index].override_definition {
+                            expand_specification_definition(program, target, parts, depth + 1)?;
+                        }
+                    }
+                    _ => parts.initial_predicates.push((node, environment)),
+                }
+            }
+            Callee::BuiltIn(_) => parts.initial_predicates.push((node, environment)),
+        },
+        _ => parts.initial_predicates.push((node, environment)),
+    }
+    Ok(())
+}
+
+fn expand_specification_definition<'program>(
+    program: &'program Program,
+    index: usize,
+    parts: &mut SpecificationParts<'program>,
+    depth: usize,
+) -> Result<(), EvaluationError> {
+    let resolved = program.resolve_definition_index(index);
+    let definition = &program.definitions[resolved];
+    if !definition.parameters.is_empty() {
+        return Ok(());
+    }
+    match &definition.body {
+        DefinitionBody::Expression(body) => {
+            split_specification_node(program, body, None, parts, depth)
+        }
+        DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
+        DefinitionBody::BuiltIn(_) | DefinitionBody::Function { .. } => Ok(()),
+    }
+}
+
+fn unwrap_box_square<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: Environment<'program>,
+    depth: usize,
+) -> Option<(&'program Node, Environment<'program>)> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match &node.kind {
+        NodeKind::Square { action, .. } => Some((action, environment)),
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, &environment);
+            unwrap_box_square(program, body, inner, depth + 1)
+        }
+        NodeKind::Local(local_depth) => {
+            let found = frame(&environment, *local_depth).ok()?;
+            match &found.binding {
+                Binding::Operator(closure) => unwrap_box_square(
+                    program,
+                    closure.body,
+                    closure.environment.clone(),
+                    depth + 1,
+                ),
+                Binding::Lazy(lazy) => {
+                    unwrap_box_square(program, lazy.node, lazy.environment.clone(), depth + 1)
+                }
+                Binding::Definition(index) => unwrap_box_square_definition(program, *index, depth),
+                Binding::Constant(index) => program.constants[*index]
+                    .override_definition
+                    .and_then(|target| unwrap_box_square_definition(program, target, depth)),
+                _ => None,
+            }
+        }
+        NodeKind::Constant(index) => program.constants[*index]
+            .override_definition
+            .and_then(|target| unwrap_box_square_definition(program, target, depth)),
+        NodeKind::Call { callee, arguments } if arguments.is_empty() => match callee {
+            Callee::Definition(index) => unwrap_box_square_definition(program, *index, depth),
+            Callee::Constant(index) => program.constants[*index]
+                .override_definition
+                .and_then(|target| unwrap_box_square_definition(program, target, depth)),
+            Callee::Local(local_depth) => {
+                let found = frame(&environment, *local_depth).ok()?;
+                match &found.binding {
+                    Binding::Operator(closure) => unwrap_box_square(
+                        program,
+                        closure.body,
+                        closure.environment.clone(),
+                        depth + 1,
+                    ),
+                    Binding::Definition(index) => {
+                        unwrap_box_square_definition(program, *index, depth)
+                    }
+                    Binding::Constant(index) => program.constants[*index]
+                        .override_definition
+                        .and_then(|target| unwrap_box_square_definition(program, target, depth)),
+                    _ => None,
+                }
+            }
+            Callee::BuiltIn(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn unwrap_box_square_definition(
+    program: &Program,
+    index: usize,
+    depth: usize,
+) -> Option<(&Node, Environment<'_>)> {
+    let resolved = program.resolve_definition_index(index);
+    let definition = &program.definitions[resolved];
+    if !definition.parameters.is_empty() {
+        return None;
+    }
+    match &definition.body {
+        DefinitionBody::Expression(body) => unwrap_box_square(program, body, None, depth + 1),
+        _ => None,
+    }
+}
+
+fn contains_temporal_split<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    depth: usize,
+) -> bool {
+    if depth >= EXPANSION_LIMIT {
+        return false;
+    }
+    match &node.kind {
+        NodeKind::Always(_)
+        | NodeKind::Square { .. }
+        | NodeKind::Fairness { .. }
+        | NodeKind::Eventually(_)
+        | NodeKind::LeadsTo(..) => true,
+        NodeKind::And(left, right) => {
+            contains_temporal_split(program, left, environment, depth)
+                || contains_temporal_split(program, right, environment, depth)
+        }
+        NodeKind::ConjunctionList(items) => items
+            .iter()
+            .any(|item| contains_temporal_split(program, item, environment, depth)),
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, environment);
+            contains_temporal_split(program, body, &inner, depth + 1)
+        }
+        NodeKind::Local(local_depth) => {
+            let Ok(found) = frame(environment, *local_depth) else {
+                return false;
+            };
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    contains_temporal_split(program, closure.body, &closure.environment, depth + 1)
+                }
+                Binding::Lazy(lazy) => {
+                    contains_temporal_split(program, lazy.node, &lazy.environment, depth + 1)
+                }
+                Binding::Definition(index) => {
+                    definition_contains_temporal(program, *index, depth + 1)
+                }
+                Binding::Constant(index) => program.constants[*index]
+                    .override_definition
+                    .is_some_and(|target| definition_contains_temporal(program, target, depth + 1)),
+                _ => false,
+            }
+        }
+        NodeKind::Constant(index) => program.constants[*index]
+            .override_definition
+            .is_some_and(|target| definition_contains_temporal(program, target, depth + 1)),
+        NodeKind::Call { callee, arguments } if arguments.is_empty() => match callee {
+            Callee::Definition(index) => definition_contains_temporal(program, *index, depth + 1),
+            Callee::Constant(index) => program.constants[*index]
+                .override_definition
+                .is_some_and(|target| definition_contains_temporal(program, target, depth + 1)),
+            Callee::Local(local_depth) => {
+                let Ok(found) = frame(environment, *local_depth) else {
+                    return false;
+                };
+                match &found.binding {
+                    Binding::Operator(closure) => contains_temporal_split(
+                        program,
+                        closure.body,
+                        &closure.environment,
+                        depth + 1,
+                    ),
+                    Binding::Definition(index) => {
+                        definition_contains_temporal(program, *index, depth + 1)
+                    }
+                    Binding::Constant(index) => program.constants[*index]
+                        .override_definition
+                        .is_some_and(|target| {
+                            definition_contains_temporal(program, target, depth + 1)
+                        }),
+                    _ => false,
+                }
+            }
+            Callee::BuiltIn(_) => false,
+        },
+        _ => false,
+    }
+}
+
+fn definition_contains_temporal(program: &Program, index: usize, depth: usize) -> bool {
+    let resolved = program.resolve_definition_index(index);
+    let definition = &program.definitions[resolved];
+    if !definition.parameters.is_empty() {
+        return false;
+    }
+    match &definition.body {
+        DefinitionBody::Expression(body) => contains_temporal_split(program, body, &None, depth),
+        _ => false,
+    }
+}
+
+type ActionList<'program> = Option<Rc<ActionEntry<'program>>>;
+
+struct ActionEntry<'program> {
+    item: ActionItem<'program>,
+    rest: ActionList<'program>,
+}
+
+enum ActionItem<'program> {
+    Predicate {
+        node: &'program Node,
+        environment: Environment<'program>,
+    },
+    Unchanged {
+        node: &'program Node,
+        environment: Environment<'program>,
+    },
+    Changed {
+        node: &'program Node,
+        environment: Environment<'program>,
+    },
+}
+
+fn push_item<'program>(list: &mut ActionList<'program>, item: ActionItem<'program>) {
+    *list = Some(Rc::new(ActionEntry {
+        item,
+        rest: list.take(),
+    }));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrimeContext {
+    Unprimed,
+    Primed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionMode {
+    Next,
+    Enabled,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionControl {
+    Continue,
+    FoundWitness,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RelationKind {
+    Initial,
+    Next,
+}
+
+impl RelationKind {
+    fn computing_phrase(self) -> &'static str {
+        match self {
+            RelationKind::Initial => "initial states",
+            RelationKind::Next => "next states",
+        }
+    }
+
+    fn not_boolean_message(self) -> &'static str {
+        match self {
+            RelationKind::Initial => "The init state relation is not a boolean expression.",
+            RelationKind::Next => "The next state relation is not a boolean expression.",
+        }
+    }
+}
+
+struct InitialState<'state, 'output> {
+    partial: &'state mut [Option<Value>],
+    output: &'output mut Vec<State>,
+}
+
+struct ActionState<'state, 'output> {
+    current: StateFrame<'state>,
+    next: &'state mut [Option<Value>],
+    mode: ActionMode,
+    output: &'output mut Vec<State>,
+}
+
+fn resolve_initial_variable<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match &node.kind {
+        NodeKind::Variable(index) => Some(*index),
+        NodeKind::Local(local_depth) => {
+            let found = frame(environment, *local_depth).ok()?;
+            match &found.binding {
+                Binding::Lazy(lazy) => {
+                    resolve_initial_variable(program, lazy.node, &lazy.environment, depth + 1)
+                }
+                Binding::Operator(closure) => {
+                    resolve_initial_variable(program, closure.body, &closure.environment, depth + 1)
+                }
+                Binding::Definition(index) => {
+                    resolve_initial_definition(program, *index, &[], environment, depth + 1)
+                }
+                Binding::Constant(index) => {
+                    let target = program.constants[*index].override_definition?;
+                    resolve_initial_definition(program, target, &[], environment, depth + 1)
+                }
+                _ => None,
+            }
+        }
+        NodeKind::Constant(index) => {
+            let target = program.constants[*index].override_definition?;
+            resolve_initial_definition(program, target, &[], environment, depth + 1)
+        }
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, environment);
+            resolve_initial_variable(program, body, &inner, depth + 1)
+        }
+        NodeKind::Call { callee, arguments } => {
+            resolve_initial_call(program, callee, arguments, environment, depth)
+        }
+        _ => None,
+    }
+}
+
+fn resolve_initial_call<'program>(
+    program: &'program Program,
+    callee: &Callee,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    depth: usize,
+) -> Option<usize> {
+    match callee {
+        Callee::Definition(index) => {
+            resolve_initial_definition(program, *index, arguments, environment, depth + 1)
+        }
+        Callee::Constant(index) => {
+            let target = program.constants[*index].override_definition?;
+            resolve_initial_definition(program, target, arguments, environment, depth + 1)
+        }
+        Callee::Local(local_depth) => {
+            let found = frame(environment, *local_depth).ok()?;
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    let bound =
+                        Evaluator::bind_arguments(arguments, environment, &closure.environment)
+                            .ok()?;
+                    resolve_initial_variable(program, closure.body, &bound, depth + 1)
+                }
+                Binding::Definition(index) => {
+                    resolve_initial_definition(program, *index, arguments, environment, depth + 1)
+                }
+                Binding::Constant(index) => {
+                    let target = program.constants[*index].override_definition?;
+                    resolve_initial_definition(program, target, arguments, environment, depth + 1)
+                }
+                _ => None,
+            }
+        }
+        Callee::BuiltIn(_) => None,
+    }
+}
+
+fn resolve_initial_definition<'program>(
+    program: &'program Program,
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    depth: usize,
+) -> Option<usize> {
+    let resolved = program.resolve_definition_index(index);
+    let definition = &program.definitions[resolved];
+    if definition.parameters.len() != arguments.len() {
+        return None;
+    }
+    let DefinitionBody::Expression(body) = &definition.body else {
+        return None;
+    };
+    let bound = if arguments.is_empty() {
+        None
+    } else {
+        Evaluator::bind_arguments(arguments, caller, &None).ok()?
+    };
+    resolve_initial_variable(program, body, &bound, depth)
+}
+
+fn resolve_primed_variable<'program>(
+    program: &'program Program,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    prime_context: PrimeContext,
+    depth: usize,
+) -> Option<usize> {
+    if depth >= EXPANSION_LIMIT {
+        return None;
+    }
+    match &node.kind {
+        NodeKind::Prime(inner) => match prime_context {
+            PrimeContext::Unprimed => resolve_primed_variable(
+                program,
+                inner,
+                environment,
+                PrimeContext::Primed,
+                depth + 1,
+            ),
+            PrimeContext::Primed => None,
+        },
+        NodeKind::Variable(index) => match prime_context {
+            PrimeContext::Primed => Some(*index),
+            PrimeContext::Unprimed => None,
+        },
+        NodeKind::Local(local_depth) => {
+            let found = frame(environment, *local_depth).ok()?;
+            match &found.binding {
+                Binding::Lazy(lazy) => resolve_primed_variable(
+                    program,
+                    lazy.node,
+                    &lazy.environment,
+                    prime_context,
+                    depth + 1,
+                ),
+                Binding::Operator(closure) => resolve_primed_variable(
+                    program,
+                    closure.body,
+                    &closure.environment,
+                    prime_context,
+                    depth + 1,
+                ),
+                Binding::Definition(index) => resolve_primed_definition(
+                    program,
+                    *index,
+                    &[],
+                    environment,
+                    prime_context,
+                    depth + 1,
+                ),
+                Binding::Constant(index) => {
+                    let target = program.constants[*index].override_definition?;
+                    resolve_primed_definition(
+                        program,
+                        target,
+                        &[],
+                        environment,
+                        prime_context,
+                        depth + 1,
+                    )
+                }
+                _ => None,
+            }
+        }
+        NodeKind::Constant(index) => {
+            let target = program.constants[*index].override_definition?;
+            resolve_primed_definition(program, target, &[], environment, prime_context, depth + 1)
+        }
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, environment);
+            resolve_primed_variable(program, body, &inner, prime_context, depth + 1)
+        }
+        NodeKind::Call { callee, arguments } => resolve_primed_call(
+            program,
+            callee,
+            arguments,
+            environment,
+            prime_context,
+            depth,
+        ),
+        _ => None,
+    }
+}
+
+fn resolve_primed_call<'program>(
+    program: &'program Program,
+    callee: &Callee,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    prime_context: PrimeContext,
+    depth: usize,
+) -> Option<usize> {
+    match callee {
+        Callee::Definition(index) => resolve_primed_definition(
+            program,
+            *index,
+            arguments,
+            environment,
+            prime_context,
+            depth + 1,
+        ),
+        Callee::Constant(index) => {
+            let target = program.constants[*index].override_definition?;
+            resolve_primed_definition(
+                program,
+                target,
+                arguments,
+                environment,
+                prime_context,
+                depth + 1,
+            )
+        }
+        Callee::Local(local_depth) => {
+            let found = frame(environment, *local_depth).ok()?;
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    let bound =
+                        Evaluator::bind_arguments(arguments, environment, &closure.environment)
+                            .ok()?;
+                    resolve_primed_variable(program, closure.body, &bound, prime_context, depth + 1)
+                }
+                Binding::Definition(index) => resolve_primed_definition(
+                    program,
+                    *index,
+                    arguments,
+                    environment,
+                    prime_context,
+                    depth + 1,
+                ),
+                Binding::Constant(index) => {
+                    let target = program.constants[*index].override_definition?;
+                    resolve_primed_definition(
+                        program,
+                        target,
+                        arguments,
+                        environment,
+                        prime_context,
+                        depth + 1,
+                    )
+                }
+                _ => None,
+            }
+        }
+        Callee::BuiltIn(_) => None,
+    }
+}
+
+fn resolve_primed_definition<'program>(
+    program: &'program Program,
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    prime_context: PrimeContext,
+    depth: usize,
+) -> Option<usize> {
+    let resolved = program.resolve_definition_index(index);
+    let definition = &program.definitions[resolved];
+    if definition.parameters.len() != arguments.len() {
+        return None;
+    }
+    let DefinitionBody::Expression(body) = &definition.body else {
+        return None;
+    };
+    let bound = if arguments.is_empty() {
+        None
+    } else {
+        Evaluator::bind_arguments(arguments, caller, &None).ok()?
+    };
+    resolve_primed_variable(program, body, &bound, prime_context, depth)
+}
+
+fn expected_boolean_error(
+    evaluator: &Evaluator<'_, '_>,
+    relation: RelationKind,
+    value: &Value,
+    node: &Node,
+) -> Result<EvaluationError, EvaluationError> {
+    Ok(EvaluationError::evaluation(format!(
+        "In computing {}, TLC expected a boolean expression,\nbut instead found {}.\n{}",
+        relation.computing_phrase(),
+        shown(value)?,
+        evaluator.location(node)
+    )))
+}
+
+fn evaluate_predicate<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    states: States<'_>,
+    relation: RelationKind,
+) -> Result<ActionControl, EvaluationError> {
+    match evaluator.evaluate(node, environment, states)? {
+        Value::Boolean(true) => Ok(ActionControl::FoundWitness),
+        Value::Boolean(false) => Ok(ActionControl::Continue),
+        other => Err(expected_boolean_error(evaluator, relation, &other, node)?),
+    }
+}
+
+fn step_initial<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    items: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let Some(entry) = items else {
+        let values = state
+            .partial
+            .iter()
+            .map(|slot| {
+                slot.clone().ok_or_else(|| {
+                    EvaluationError::evaluation("current state is not a legal state".to_owned())
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        state.output.push(State { values });
+        return Ok(());
+    };
+    if state.partial.iter().all(Option::is_some) {
+        let mut cursor = Some(entry.as_ref());
+        while let Some(current_entry) = cursor {
+            let states = States::partial_current(state.partial);
+            let holds = match &current_entry.item {
+                ActionItem::Predicate { node, environment } => {
+                    evaluate_predicate(evaluator, node, environment, states, RelationKind::Initial)?
+                }
+                ActionItem::Unchanged { node, environment } => {
+                    let before = evaluator.evaluate(node, environment, states.unprimed())?;
+                    let after = evaluator.evaluate(node, environment, states.primed())?;
+                    if before.equals(&after)? {
+                        ActionControl::FoundWitness
+                    } else {
+                        ActionControl::Continue
+                    }
+                }
+                ActionItem::Changed { node, environment } => {
+                    let before = evaluator.evaluate(node, environment, states.unprimed())?;
+                    let after = evaluator.evaluate(node, environment, states.primed())?;
+                    if before.equals(&after)? {
+                        ActionControl::Continue
+                    } else {
+                        ActionControl::FoundWitness
+                    }
+                }
+            };
+            if holds == ActionControl::Continue {
+                return Ok(());
+            }
+            cursor = current_entry.rest.as_deref();
+        }
+        let values = state
+            .partial
+            .iter()
+            .map(|slot| {
+                slot.clone().ok_or_else(|| {
+                    EvaluationError::evaluation("current state is not a legal state".to_owned())
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        state.output.push(State { values });
+        return Ok(());
+    }
+    match &entry.item {
+        ActionItem::Predicate { node, environment } => run_initial(
+            evaluator,
+            node,
+            environment.clone(),
+            entry.rest.clone(),
+            state,
+        ),
+        ActionItem::Unchanged { node, environment } => {
+            let states = States::partial_current(state.partial);
+            let before = evaluator.evaluate(node, environment, states.unprimed())?;
+            let after = evaluator.evaluate(node, environment, states.primed())?;
+            if before.equals(&after)? {
+                step_initial(evaluator, entry.rest.clone(), state)
+            } else {
+                Ok(())
+            }
+        }
+        ActionItem::Changed { node, environment } => {
+            let states = States::partial_current(state.partial);
+            let before = evaluator.evaluate(node, environment, states.unprimed())?;
+            let after = evaluator.evaluate(node, environment, states.primed())?;
+            if before.equals(&after)? {
+                Ok(())
+            } else {
+                step_initial(evaluator, entry.rest.clone(), state)
+            }
+        }
+    }
+}
+
+fn run_initial<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    match &node.kind {
+        NodeKind::And(left, right) => {
+            let mut extended = rest;
+            push_item(
+                &mut extended,
+                ActionItem::Predicate {
+                    node: right,
+                    environment: environment.clone(),
+                },
+            );
+            run_initial(evaluator, left, environment, extended, state)
+        }
+        NodeKind::ConjunctionList(items) => {
+            let Some((first, tail)) = items.split_first() else {
+                return step_initial(evaluator, rest, state);
+            };
+            let mut extended = rest;
+            for item in tail.iter().rev() {
+                push_item(
+                    &mut extended,
+                    ActionItem::Predicate {
+                        node: item,
+                        environment: environment.clone(),
+                    },
+                );
+            }
+            run_initial(evaluator, first, environment, extended, state)
+        }
+        NodeKind::Or(left, right) => {
+            run_initial(evaluator, left, environment.clone(), rest.clone(), state)?;
+            run_initial(evaluator, right, environment, rest, state)
+        }
+        NodeKind::DisjunctionList(items) => {
+            for item in items {
+                run_initial(evaluator, item, environment.clone(), rest.clone(), state)?;
+            }
+            Ok(())
+        }
+        NodeKind::Implies(..) | NodeKind::If { .. } | NodeKind::Case { .. } => {
+            run_initial_conditional(evaluator, node, environment, rest, state)
+        }
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, &environment);
+            run_initial(evaluator, body, inner, rest, state)
+        }
+        NodeKind::Quantified {
+            junction,
+            bounds,
+            body,
+        } => run_initial_quantified(
+            evaluator,
+            *junction,
+            bounds,
+            body,
+            &environment,
+            rest,
+            state,
+        ),
+        NodeKind::Call { callee, arguments } => run_initial_call(
+            evaluator,
+            callee,
+            arguments,
+            &environment,
+            node,
+            rest,
+            state,
+        ),
+        NodeKind::Local(depth) => {
+            run_initial_local(evaluator, *depth, &environment, node, rest, state)
+        }
+        NodeKind::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_initial_definition(evaluator, target, &[], &environment, node, rest, state)
+            } else {
+                evaluate_initial_boolean(evaluator, node, &environment, rest, state)
+            }
+        }
+        NodeKind::Literal(Value::Boolean(holds)) => {
+            if *holds {
+                step_initial(evaluator, rest, state)
+            } else {
+                Ok(())
+            }
+        }
+        NodeKind::Number { .. }
+        | NodeKind::Literal(_)
+        | NodeKind::SetOf(_)
+        | NodeKind::Tuple(_)
+        | NodeKind::Record(_)
+        | NodeKind::Records(_)
+        | NodeKind::Function { .. }
+        | NodeKind::Functions(..)
+        | NodeKind::Image { .. }
+        | NodeKind::Filter { .. }
+        | NodeKind::Product(_)
+        | NodeKind::Except { .. } => {
+            Err(evaluator.located(RelationKind::Initial.not_boolean_message(), node))
+        }
+        _ => evaluate_initial_boolean(evaluator, node, &environment, rest, state),
+    }
+}
+
+fn evaluate_initial_boolean<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let states = States::partial_current(state.partial);
+    if evaluate_predicate(evaluator, node, environment, states, RelationKind::Initial)?
+        == ActionControl::FoundWitness
+    {
+        step_initial(evaluator, rest, state)
+    } else {
+        Ok(())
+    }
+}
+
+fn run_initial_conditional<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let states = States::partial_current(state.partial);
+    match &node.kind {
+        NodeKind::Implies(left, right) => match evaluator.boolean(left, &environment, states)? {
+            Err(value) => Err(evaluator.connective("P => Q", "P", &value, node)),
+            Ok(false) => step_initial(evaluator, rest, state),
+            Ok(true) => run_initial(evaluator, right, environment, rest, state),
+        },
+        NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } => match evaluator.boolean(condition, &environment, states)? {
+            Err(value) => Err(evaluator.located(
+                &format!(
+                    "A non-boolean expression ({}) was used as the condition of an IF.",
+                    kind_string(&value)
+                ),
+                node,
+            )),
+            Ok(true) => run_initial(evaluator, then, environment, rest, state),
+            Ok(false) => run_initial(evaluator, otherwise, environment, rest, state),
+        },
+        NodeKind::Case { arms, other } => {
+            for (condition, body) in arms {
+                match evaluator.boolean(condition, &environment, states)? {
+                    Err(found) => {
+                        return Err(EvaluationError::evaluation(format!(
+                            "A non-boolean expression ({}) was used as a condition of a CASE. {}",
+                            kind_string(&found),
+                            evaluator.location(condition)
+                        )));
+                    }
+                    Ok(true) => return run_initial(evaluator, body, environment, rest, state),
+                    Ok(false) => {}
+                }
+            }
+            match other {
+                Some(fallback) => run_initial(evaluator, fallback, environment, rest, state),
+                None => Err(evaluator.located(
+                    "Attempted to evaluate a CASE with no conditions true.",
+                    node,
+                )),
+            }
+        }
+        _ => evaluate_initial_boolean(evaluator, node, &environment, rest, state),
+    }
+}
+
+fn run_initial_quantified<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    junction: Junction,
+    bounds: &'program [BoundNode],
+    body: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let slots = evaluator.slots(bounds, environment, States::partial_current(state.partial))?;
+    let choices = Evaluator::choices(&slots);
+    match junction {
+        Junction::Disjunction => {
+            for choice in choices {
+                let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
+                run_initial(evaluator, body, bound, rest.clone(), state)?;
+            }
+            Ok(())
+        }
+        Junction::Conjunction => {
+            let mut list = rest;
+            for choice in choices.iter().rev() {
+                let bound = Evaluator::bind_choice(&slots, choice, environment)?;
+                push_item(
+                    &mut list,
+                    ActionItem::Predicate {
+                        node: body,
+                        environment: bound,
+                    },
+                );
+            }
+            step_initial(evaluator, list, state)
+        }
+    }
+}
+
+fn run_initial_call<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    callee: &Callee,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    match callee {
+        Callee::BuiltIn(built_in) => run_initial_built_in(
+            evaluator,
+            *built_in,
+            arguments,
+            environment,
+            node,
+            rest,
+            state,
+        ),
+        Callee::Definition(index) => {
+            run_initial_definition(evaluator, *index, arguments, environment, node, rest, state)
+        }
+        Callee::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_initial_definition(evaluator, target, arguments, environment, node, rest, state)
+            } else {
+                evaluate_initial_boolean(evaluator, node, environment, rest, state)
+            }
+        }
+        Callee::Local(depth) => {
+            let found = Rc::clone(frame(environment, *depth)?);
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    let bound =
+                        Evaluator::bind_arguments(arguments, environment, &closure.environment)?;
+                    run_initial(evaluator, closure.body, bound, rest, state)
+                }
+                Binding::Definition(index) => run_initial_definition(
+                    evaluator,
+                    *index,
+                    arguments,
+                    environment,
+                    node,
+                    rest,
+                    state,
+                ),
+                Binding::Constant(index) => {
+                    if let Some(target) = evaluator.program().constants[*index].override_definition
+                    {
+                        run_initial_definition(
+                            evaluator,
+                            target,
+                            arguments,
+                            environment,
+                            node,
+                            rest,
+                            state,
+                        )
+                    } else {
+                        evaluate_initial_boolean(evaluator, node, environment, rest, state)
+                    }
+                }
+                Binding::BuiltIn(built_in) => run_initial_built_in(
+                    evaluator,
+                    *built_in,
+                    arguments,
+                    environment,
+                    node,
+                    rest,
+                    state,
+                ),
+                _ => Err(evaluator.located("Attempted to apply a value as an operator.", node)),
+            }
+        }
+    }
+}
+
+fn run_initial_definition<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let resolved = evaluator.program().resolve_definition_index(index);
+    match &evaluator.program().definitions[resolved].body {
+        DefinitionBody::Expression(body) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, &None)?;
+            run_initial(evaluator, body, bound, rest, state)
+        }
+        DefinitionBody::BuiltIn(built_in) => {
+            run_initial_built_in(evaluator, *built_in, arguments, caller, node, rest, state)
+        }
+        DefinitionBody::Function { .. } => {
+            evaluate_initial_boolean(evaluator, node, caller, rest, state)
+        }
+        DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
+    }
+}
+
+fn run_initial_local<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    depth: usize,
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    let found = Rc::clone(frame(environment, depth)?);
+    match &found.binding {
+        Binding::Lazy(lazy) => {
+            run_initial(evaluator, lazy.node, lazy.environment.clone(), rest, state)
+        }
+        Binding::Operator(closure) => run_initial(
+            evaluator,
+            closure.body,
+            closure.environment.clone(),
+            rest,
+            state,
+        ),
+        Binding::Definition(index) => {
+            run_initial_definition(evaluator, *index, &[], environment, node, rest, state)
+        }
+        Binding::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_initial_definition(evaluator, target, &[], environment, node, rest, state)
+            } else {
+                evaluate_initial_boolean(evaluator, node, environment, rest, state)
+            }
+        }
+        Binding::BuiltIn(built_in) => run_initial_built_in_root(evaluator, *built_in, rest, state),
+        Binding::Value(Value::Boolean(holds)) => {
+            if *holds {
+                step_initial(evaluator, rest, state)
+            } else {
+                Ok(())
+            }
+        }
+        Binding::Value(other) => Err(expected_boolean_error(
+            evaluator,
+            RelationKind::Initial,
+            other,
+            node,
+        )?),
+        Binding::Function { .. } => {
+            evaluate_initial_boolean(evaluator, node, environment, rest, state)
+        }
+    }
+}
+
+fn run_initial_built_in_root<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    built_in: BuiltIn,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    match built_in {
+        BuiltIn::True => step_initial(evaluator, rest, state),
+        BuiltIn::False => Ok(()),
+        _ => Err(EvaluationError::evaluation(
+            RelationKind::Initial.not_boolean_message().to_owned(),
+        )),
+    }
+}
+
+fn run_initial_built_in<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    built_in: BuiltIn,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut InitialState<'_, '_>,
+) -> Result<(), EvaluationError> {
+    match (built_in, arguments) {
+        (BuiltIn::True, []) => step_initial(evaluator, rest, state),
+        (BuiltIn::False, []) => Ok(()),
+        (BuiltIn::Equal, [Argument::Value(left), Argument::Value(right)]) => {
+            if let Some(index) = resolve_initial_variable(evaluator.program(), left, environment, 0)
+                && state.partial[index].is_none()
+            {
+                let value = evaluator.evaluate(
+                    right,
+                    environment,
+                    States::partial_current(state.partial),
+                )?;
+                state.partial[index] = Some(value);
+                let result = step_initial(evaluator, rest, state);
+                state.partial[index] = None;
+                return result;
+            }
+            evaluate_initial_boolean(evaluator, node, environment, rest, state)
+        }
+        (BuiltIn::In, [Argument::Value(left), Argument::Value(right)]) => {
+            if let Some(index) = resolve_initial_variable(evaluator.program(), left, environment, 0)
+                && state.partial[index].is_none()
+            {
+                let set = evaluator.evaluate(
+                    right,
+                    environment,
+                    States::partial_current(state.partial),
+                )?;
+                if !set.is_enumerable() {
+                    return Err(evaluator.located(
+                        "In computing initial states, the right side of \\IN is not enumerable.",
+                        node,
+                    ));
+                }
+                let elements = sets::elements(&set)?;
+                for element in elements {
+                    state.partial[index] = Some(element);
+                    let result = step_initial(evaluator, rest.clone(), state);
+                    state.partial[index] = None;
+                    result?;
+                }
+                return Ok(());
+            }
+            evaluate_initial_boolean(evaluator, node, environment, rest, state)
+        }
+        (BuiltIn::SubsetOf, [Argument::Value(left), Argument::Value(right)]) => {
+            if let Some(index) = resolve_initial_variable(evaluator.program(), left, environment, 0)
+                && state.partial[index].is_none()
+            {
+                let set = evaluator.evaluate(
+                    right,
+                    environment,
+                    States::partial_current(state.partial),
+                )?;
+                let power_set = set.power_set();
+                let _ = power_set.size()?;
+                let elements = sets::elements(&power_set)?;
+                for element in elements {
+                    state.partial[index] = Some(element);
+                    let result = step_initial(evaluator, rest.clone(), state);
+                    state.partial[index] = None;
+                    result?;
+                }
+                return Ok(());
+            }
+            evaluate_initial_boolean(evaluator, node, environment, rest, state)
+        }
+        _ => evaluate_initial_boolean(evaluator, node, environment, rest, state),
+    }
+}
+
+pub(crate) fn is_enabled<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    action: &'program Node,
+    environment: &Environment<'program>,
+    current: StateFrame<'_>,
+) -> Result<bool, EvaluationError> {
+    let mut next = vec![None; evaluator.program().variables.len()];
+    let mut unused_output = Vec::new();
+    let mut state = ActionState {
+        current,
+        next: &mut next,
+        mode: ActionMode::Enabled,
+        output: &mut unused_output,
+    };
+    let control = run_action(evaluator, action, environment.clone(), None, &mut state)?;
+    Ok(control == ActionControl::FoundWitness)
+}
+
+fn step_action<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    items: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let Some(entry) = items else {
+        if state.mode == ActionMode::Enabled {
+            return Ok(ActionControl::FoundWitness);
+        }
+        let mut values = Vec::with_capacity(state.next.len());
+        let mut missing = Vec::new();
+        for (index, slot) in state.next.iter().enumerate() {
+            match slot {
+                Some(value) => values.push(value.clone()),
+                None => missing.push(evaluator.program().variables[index].as_str()),
+            }
+        }
+        return match missing.as_slice() {
+            [] => {
+                state.output.push(State { values });
+                Ok(ActionControl::Continue)
+            }
+            [only] => Err(EvaluationError::evaluation(format!(
+                "Successor state is not completely specified by the next-state action. The following variable is not defined: {only}."
+            ))),
+            several => Err(EvaluationError::evaluation(format!(
+                "Successor state is not completely specified by the next-state action. The following variables are not defined: {}.",
+                several.join(", ")
+            ))),
+        };
+    };
+    match &entry.item {
+        ActionItem::Predicate { node, environment } => run_action(
+            evaluator,
+            node,
+            environment.clone(),
+            entry.rest.clone(),
+            state,
+        ),
+        ActionItem::Unchanged { node, environment } => {
+            process_unchanged(evaluator, node, environment, entry.rest.clone(), state, 0)
+        }
+        ActionItem::Changed { node, environment } => {
+            let states = States::transition(state.current, state.next);
+            let before = evaluator.evaluate(node, environment, states.unprimed())?;
+            let after = evaluator.evaluate(node, environment, states.primed())?;
+            if before.equals(&after)? {
+                Ok(ActionControl::Continue)
+            } else {
+                step_action(evaluator, entry.rest.clone(), state)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct UnchangedCall<'program> {
+    index: usize,
+    arguments: &'program [Argument],
+    node: &'program Node,
+}
+
+fn process_unchanged<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    if depth >= EXPANSION_LIMIT {
+        return evaluate_unchanged_expression(evaluator, node, environment, rest, state);
+    }
+    match &node.kind {
+        NodeKind::Variable(index) => {
+            let index = *index;
+            let expected = state.current.lookup(index).cloned().ok_or_else(|| {
+                evaluator.located(
+                    &format!(
+                        "In evaluation, the identifier {} is either undefined or not an operator.",
+                        evaluator.program().variables[index]
+                    ),
+                    node,
+                )
+            })?;
+            if let Some(existing) = &state.next[index] {
+                if !existing.equals(&expected)? {
+                    return Ok(ActionControl::Continue);
+                }
+                return step_action(evaluator, rest, state);
+            }
+            state.next[index] = Some(expected);
+            let control = step_action(evaluator, rest, state);
+            state.next[index] = None;
+            control
+        }
+        NodeKind::Tuple(items) => {
+            let Some((first, tail)) = items.split_first() else {
+                return step_action(evaluator, rest, state);
+            };
+            let mut extended = rest;
+            for item in tail.iter().rev() {
+                push_item(
+                    &mut extended,
+                    ActionItem::Unchanged {
+                        node: item,
+                        environment: environment.clone(),
+                    },
+                );
+            }
+            process_unchanged(evaluator, first, environment, extended, state, depth + 1)
+        }
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, environment);
+            process_unchanged(evaluator, body, &inner, rest, state, depth + 1)
+        }
+        NodeKind::Local(local_depth) => process_unchanged_local(
+            evaluator,
+            *local_depth,
+            environment,
+            node,
+            rest,
+            state,
+            depth,
+        ),
+        NodeKind::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                process_unchanged_definition(
+                    evaluator,
+                    UnchangedCall {
+                        index: target,
+                        arguments: &[],
+                        node,
+                    },
+                    environment,
+                    rest,
+                    state,
+                    depth + 1,
+                )
+            } else {
+                evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+            }
+        }
+        NodeKind::Call { callee, arguments } => process_unchanged_call(
+            evaluator,
+            UnchangedCallTarget {
+                callee,
+                arguments,
+                node,
+            },
+            environment,
+            rest,
+            state,
+            depth,
+        ),
+        _ => evaluate_unchanged_expression(evaluator, node, environment, rest, state),
+    }
+}
+
+fn process_unchanged_local<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    local_depth: usize,
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    let found = Rc::clone(frame(environment, local_depth)?);
+    match &found.binding {
+        Binding::Operator(closure) => process_unchanged(
+            evaluator,
+            closure.body,
+            &closure.environment,
+            rest,
+            state,
+            depth + 1,
+        ),
+        Binding::Lazy(lazy) => process_unchanged(
+            evaluator,
+            lazy.node,
+            &lazy.environment,
+            rest,
+            state,
+            depth + 1,
+        ),
+        Binding::Definition(index) => process_unchanged_definition(
+            evaluator,
+            UnchangedCall {
+                index: *index,
+                arguments: &[],
+                node,
+            },
+            environment,
+            rest,
+            state,
+            depth + 1,
+        ),
+        Binding::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                process_unchanged_definition(
+                    evaluator,
+                    UnchangedCall {
+                        index: target,
+                        arguments: &[],
+                        node,
+                    },
+                    environment,
+                    rest,
+                    state,
+                    depth + 1,
+                )
+            } else {
+                evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+            }
+        }
+        _ => evaluate_unchanged_expression(evaluator, node, environment, rest, state),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct UnchangedCallTarget<'program> {
+    callee: &'program Callee,
+    arguments: &'program [Argument],
+    node: &'program Node,
+}
+
+fn process_unchanged_call<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    target: UnchangedCallTarget<'program>,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    let node = target.node;
+    let arguments = target.arguments;
+    match target.callee {
+        Callee::Definition(index) => process_unchanged_definition(
+            evaluator,
+            UnchangedCall {
+                index: *index,
+                arguments,
+                node,
+            },
+            environment,
+            rest,
+            state,
+            depth + 1,
+        ),
+        Callee::Constant(index) => {
+            if let Some(override_index) = evaluator.program().constants[*index].override_definition
+            {
+                process_unchanged_definition(
+                    evaluator,
+                    UnchangedCall {
+                        index: override_index,
+                        arguments,
+                        node,
+                    },
+                    environment,
+                    rest,
+                    state,
+                    depth + 1,
+                )
+            } else {
+                evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+            }
+        }
+        Callee::Local(local_depth) => {
+            let found = Rc::clone(frame(environment, *local_depth)?);
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    let bound =
+                        Evaluator::bind_arguments(arguments, environment, &closure.environment)?;
+                    process_unchanged(evaluator, closure.body, &bound, rest, state, depth + 1)
+                }
+                Binding::Definition(index) => process_unchanged_definition(
+                    evaluator,
+                    UnchangedCall {
+                        index: *index,
+                        arguments,
+                        node,
+                    },
+                    environment,
+                    rest,
+                    state,
+                    depth + 1,
+                ),
+                Binding::Constant(index) => {
+                    if let Some(override_index) =
+                        evaluator.program().constants[*index].override_definition
+                    {
+                        process_unchanged_definition(
+                            evaluator,
+                            UnchangedCall {
+                                index: override_index,
+                                arguments,
+                                node,
+                            },
+                            environment,
+                            rest,
+                            state,
+                            depth + 1,
+                        )
+                    } else {
+                        evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+                    }
+                }
+                _ => evaluate_unchanged_expression(evaluator, node, environment, rest, state),
+            }
+        }
+        Callee::BuiltIn(_) => {
+            evaluate_unchanged_expression(evaluator, node, environment, rest, state)
+        }
+    }
+}
+
+fn process_unchanged_definition<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    call: UnchangedCall<'program>,
+    caller: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+    depth: usize,
+) -> Result<ActionControl, EvaluationError> {
+    let resolved = evaluator.program().resolve_definition_index(call.index);
+    let definition = &evaluator.program().definitions[resolved];
+    if definition.parameters.len() != call.arguments.len() {
+        return evaluate_unchanged_expression(evaluator, call.node, caller, rest, state);
+    }
+    match &definition.body {
+        DefinitionBody::Expression(body) => {
+            let bound = Evaluator::bind_arguments(call.arguments, caller, &None)?;
+            process_unchanged(evaluator, body, &bound, rest, state, depth)
+        }
+        DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
+        DefinitionBody::BuiltIn(_) | DefinitionBody::Function { .. } => {
+            evaluate_unchanged_expression(evaluator, call.node, caller, rest, state)
+        }
+    }
+}
+
+fn evaluate_unchanged_expression<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let states = States::transition(state.current, state.next);
+    let before = evaluator.evaluate(node, environment, states.unprimed())?;
+    let after = evaluator.evaluate(node, environment, states.primed())?;
+    if before.equals(&after)? {
+        step_action(evaluator, rest, state)
+    } else {
+        Ok(ActionControl::Continue)
+    }
+}
+
+fn run_action<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    match &node.kind {
+        NodeKind::And(left, right) => {
+            let mut extended = rest;
+            push_item(
+                &mut extended,
+                ActionItem::Predicate {
+                    node: right,
+                    environment: environment.clone(),
+                },
+            );
+            run_action(evaluator, left, environment, extended, state)
+        }
+        NodeKind::ConjunctionList(items) => {
+            let Some((first, tail)) = items.split_first() else {
+                return step_action(evaluator, rest, state);
+            };
+            let mut extended = rest;
+            for item in tail.iter().rev() {
+                push_item(
+                    &mut extended,
+                    ActionItem::Predicate {
+                        node: item,
+                        environment: environment.clone(),
+                    },
+                );
+            }
+            run_action(evaluator, first, environment, extended, state)
+        }
+        NodeKind::Or(left, right) => {
+            if run_action(evaluator, left, environment.clone(), rest.clone(), state)?
+                == ActionControl::FoundWitness
+            {
+                return Ok(ActionControl::FoundWitness);
+            }
+            run_action(evaluator, right, environment, rest, state)
+        }
+        NodeKind::DisjunctionList(items) => {
+            for item in items {
+                if run_action(evaluator, item, environment.clone(), rest.clone(), state)?
+                    == ActionControl::FoundWitness
+                {
+                    return Ok(ActionControl::FoundWitness);
+                }
+            }
+            Ok(ActionControl::Continue)
+        }
+        NodeKind::Implies(..) | NodeKind::If { .. } | NodeKind::Case { .. } => {
+            run_action_conditional(evaluator, node, environment, rest, state)
+        }
+        NodeKind::Let { definitions, body } => {
+            let inner = Evaluator::let_environment(definitions, &environment);
+            run_action(evaluator, body, inner, rest, state)
+        }
+        NodeKind::Quantified {
+            junction,
+            bounds,
+            body,
+        } => run_action_quantified(
+            evaluator,
+            *junction,
+            bounds,
+            body,
+            &environment,
+            rest,
+            state,
+        ),
+        NodeKind::Unchanged(inner) => {
+            process_unchanged(evaluator, inner, &environment, rest, state, 0)
+        }
+        NodeKind::Square { action, subscript } => {
+            if run_action(evaluator, action, environment.clone(), rest.clone(), state)?
+                == ActionControl::FoundWitness
+            {
+                return Ok(ActionControl::FoundWitness);
+            }
+            process_unchanged(evaluator, subscript, &environment, rest, state, 0)
+        }
+        NodeKind::Angle { action, subscript } => {
+            let mut with_changed = rest;
+            push_item(
+                &mut with_changed,
+                ActionItem::Changed {
+                    node: subscript,
+                    environment: environment.clone(),
+                },
+            );
+            run_action(evaluator, action, environment, with_changed, state)
+        }
+        _ => run_action_leaf(evaluator, node, &environment, rest, state),
+    }
+}
+
+fn run_action_leaf<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    match &node.kind {
+        NodeKind::Call { callee, arguments } => {
+            run_action_call(evaluator, callee, arguments, environment, node, rest, state)
+        }
+        NodeKind::Local(depth) => {
+            run_action_local(evaluator, *depth, environment, node, rest, state)
+        }
+        NodeKind::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_action_definition(evaluator, target, &[], environment, node, rest, state)
+            } else {
+                evaluate_action_boolean(evaluator, node, environment, rest, state)
+            }
+        }
+        NodeKind::Literal(Value::Boolean(holds)) => {
+            if *holds {
+                step_action(evaluator, rest, state)
+            } else {
+                Ok(ActionControl::Continue)
+            }
+        }
+        NodeKind::Number { .. }
+        | NodeKind::Literal(_)
+        | NodeKind::SetOf(_)
+        | NodeKind::Tuple(_)
+        | NodeKind::Record(_)
+        | NodeKind::Records(_)
+        | NodeKind::Function { .. }
+        | NodeKind::Functions(..)
+        | NodeKind::Image { .. }
+        | NodeKind::Filter { .. }
+        | NodeKind::Product(_)
+        | NodeKind::Except { .. } => {
+            Err(evaluator.located(RelationKind::Next.not_boolean_message(), node))
+        }
+        _ => evaluate_action_boolean(evaluator, node, environment, rest, state),
+    }
+}
+
+fn run_action_conditional<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let states = States::transition(state.current, state.next);
+    match &node.kind {
+        NodeKind::Implies(left, right) => match evaluator.boolean(left, &environment, states)? {
+            Err(value) => Err(evaluator.connective("P => Q", "P", &value, node)),
+            Ok(false) => step_action(evaluator, rest, state),
+            Ok(true) => run_action(evaluator, right, environment, rest, state),
+        },
+        NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } => match evaluator.boolean(condition, &environment, states)? {
+            Err(value) => Err(evaluator.located(
+                &format!(
+                    "A non-boolean expression ({}) was used as the condition of an IF.",
+                    kind_string(&value)
+                ),
+                node,
+            )),
+            Ok(true) => run_action(evaluator, then, environment, rest, state),
+            Ok(false) => run_action(evaluator, otherwise, environment, rest, state),
+        },
+        NodeKind::Case { arms, other } => {
+            for (condition, body) in arms {
+                match evaluator.boolean(condition, &environment, states)? {
+                    Err(found) => {
+                        return Err(EvaluationError::evaluation(format!(
+                            "A non-boolean expression ({}) was used as a condition of a CASE. {}",
+                            kind_string(&found),
+                            evaluator.location(condition)
+                        )));
+                    }
+                    Ok(true) => return run_action(evaluator, body, environment, rest, state),
+                    Ok(false) => {}
+                }
+            }
+            match other {
+                Some(fallback) => run_action(evaluator, fallback, environment, rest, state),
+                None => Err(evaluator.located(
+                    "Attempted to evaluate a CASE with no conditions true.",
+                    node,
+                )),
+            }
+        }
+        _ => evaluate_action_boolean(evaluator, node, &environment, rest, state),
+    }
+}
+
+fn evaluate_action_boolean<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    node: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let states = States::transition(state.current, state.next);
+    if evaluate_predicate(evaluator, node, environment, states, RelationKind::Next)?
+        == ActionControl::FoundWitness
+    {
+        step_action(evaluator, rest, state)
+    } else {
+        Ok(ActionControl::Continue)
+    }
+}
+
+fn run_action_quantified<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    junction: Junction,
+    bounds: &'program [BoundNode],
+    body: &'program Node,
+    environment: &Environment<'program>,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let states = States::transition(state.current, state.next);
+    let slots = evaluator.slots(bounds, environment, states)?;
+    let choices = Evaluator::choices(&slots);
+    match junction {
+        Junction::Disjunction => {
+            for choice in choices {
+                let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
+                if run_action(evaluator, body, bound, rest.clone(), state)?
+                    == ActionControl::FoundWitness
+                {
+                    return Ok(ActionControl::FoundWitness);
+                }
+            }
+            Ok(ActionControl::Continue)
+        }
+        Junction::Conjunction => {
+            let mut list = rest;
+            for choice in choices.iter().rev() {
+                let bound = Evaluator::bind_choice(&slots, choice, environment)?;
+                push_item(
+                    &mut list,
+                    ActionItem::Predicate {
+                        node: body,
+                        environment: bound,
+                    },
+                );
+            }
+            step_action(evaluator, list, state)
+        }
+    }
+}
+
+fn run_action_call<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    callee: &Callee,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    match callee {
+        Callee::BuiltIn(built_in) => run_action_built_in(
+            evaluator,
+            *built_in,
+            arguments,
+            environment,
+            node,
+            rest,
+            state,
+        ),
+        Callee::Definition(index) => {
+            run_action_definition(evaluator, *index, arguments, environment, node, rest, state)
+        }
+        Callee::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_action_definition(evaluator, target, arguments, environment, node, rest, state)
+            } else {
+                evaluate_action_boolean(evaluator, node, environment, rest, state)
+            }
+        }
+        Callee::Local(depth) => {
+            let found = Rc::clone(frame(environment, *depth)?);
+            match &found.binding {
+                Binding::Operator(closure) => {
+                    let bound =
+                        Evaluator::bind_arguments(arguments, environment, &closure.environment)?;
+                    run_action(evaluator, closure.body, bound, rest, state)
+                }
+                Binding::Definition(index) => run_action_definition(
+                    evaluator,
+                    *index,
+                    arguments,
+                    environment,
+                    node,
+                    rest,
+                    state,
+                ),
+                Binding::Constant(index) => {
+                    if let Some(target) = evaluator.program().constants[*index].override_definition
+                    {
+                        run_action_definition(
+                            evaluator,
+                            target,
+                            arguments,
+                            environment,
+                            node,
+                            rest,
+                            state,
+                        )
+                    } else {
+                        evaluate_action_boolean(evaluator, node, environment, rest, state)
+                    }
+                }
+                Binding::BuiltIn(built_in) => run_action_built_in(
+                    evaluator,
+                    *built_in,
+                    arguments,
+                    environment,
+                    node,
+                    rest,
+                    state,
+                ),
+                _ => Err(evaluator.located("Attempted to apply a value as an operator.", node)),
+            }
+        }
+    }
+}
+
+fn run_action_definition<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    index: usize,
+    arguments: &'program [Argument],
+    caller: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let resolved = evaluator.program().resolve_definition_index(index);
+    match &evaluator.program().definitions[resolved].body {
+        DefinitionBody::Expression(body) => {
+            let bound = Evaluator::bind_arguments(arguments, caller, &None)?;
+            run_action(evaluator, body, bound, rest, state)
+        }
+        DefinitionBody::BuiltIn(built_in) => {
+            run_action_built_in(evaluator, *built_in, arguments, caller, node, rest, state)
+        }
+        DefinitionBody::Function { .. } => {
+            evaluate_action_boolean(evaluator, node, caller, rest, state)
+        }
+        DefinitionBody::Unsupported(message) => Err(EvaluationError::unsupported(message.clone())),
+    }
+}
+
+fn run_action_local<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    depth: usize,
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    let found = Rc::clone(frame(environment, depth)?);
+    match &found.binding {
+        Binding::Lazy(lazy) => {
+            run_action(evaluator, lazy.node, lazy.environment.clone(), rest, state)
+        }
+        Binding::Operator(closure) => run_action(
+            evaluator,
+            closure.body,
+            closure.environment.clone(),
+            rest,
+            state,
+        ),
+        Binding::Definition(index) => {
+            run_action_definition(evaluator, *index, &[], environment, node, rest, state)
+        }
+        Binding::Constant(index) => {
+            if let Some(target) = evaluator.program().constants[*index].override_definition {
+                run_action_definition(evaluator, target, &[], environment, node, rest, state)
+            } else {
+                evaluate_action_boolean(evaluator, node, environment, rest, state)
+            }
+        }
+        Binding::BuiltIn(built_in) => run_action_built_in_root(evaluator, *built_in, rest, state),
+        Binding::Value(Value::Boolean(holds)) => {
+            if *holds {
+                step_action(evaluator, rest, state)
+            } else {
+                Ok(ActionControl::Continue)
+            }
+        }
+        Binding::Value(other) => Err(expected_boolean_error(
+            evaluator,
+            RelationKind::Next,
+            other,
+            node,
+        )?),
+        Binding::Function { .. } => {
+            evaluate_action_boolean(evaluator, node, environment, rest, state)
+        }
+    }
+}
+
+fn run_action_built_in_root<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    built_in: BuiltIn,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    match built_in {
+        BuiltIn::True => step_action(evaluator, rest, state),
+        BuiltIn::False => Ok(ActionControl::Continue),
+        _ => Err(EvaluationError::evaluation(
+            RelationKind::Next.not_boolean_message().to_owned(),
+        )),
+    }
+}
+
+fn run_action_built_in<'program>(
+    evaluator: &mut Evaluator<'program, '_>,
+    built_in: BuiltIn,
+    arguments: &'program [Argument],
+    environment: &Environment<'program>,
+    node: &'program Node,
+    rest: ActionList<'program>,
+    state: &mut ActionState<'_, '_>,
+) -> Result<ActionControl, EvaluationError> {
+    match (built_in, arguments) {
+        (BuiltIn::True, []) => step_action(evaluator, rest, state),
+        (BuiltIn::False, []) => Ok(ActionControl::Continue),
+        (BuiltIn::Equal, [Argument::Value(left), Argument::Value(right)]) => {
+            if let Some(index) = resolve_primed_variable(
+                evaluator.program(),
+                left,
+                environment,
+                PrimeContext::Unprimed,
+                0,
+            ) && state.next[index].is_none()
+            {
+                let states = States::transition(state.current, state.next);
+                let value = evaluator.evaluate(right, environment, states)?;
+                state.next[index] = Some(value);
+                let control = step_action(evaluator, rest, state);
+                state.next[index] = None;
+                return control;
+            }
+            evaluate_action_boolean(evaluator, node, environment, rest, state)
+        }
+        (BuiltIn::In, [Argument::Value(left), Argument::Value(right)]) => {
+            if let Some(index) = resolve_primed_variable(
+                evaluator.program(),
+                left,
+                environment,
+                PrimeContext::Unprimed,
+                0,
+            ) && state.next[index].is_none()
+            {
+                let states = States::transition(state.current, state.next);
+                let set = evaluator.evaluate(right, environment, states)?;
+                if !set.is_enumerable() {
+                    return Err(evaluator.located(
+                        "In computing next states, the right side of \\IN is not enumerable.",
+                        node,
+                    ));
+                }
+                let elements = sets::elements(&set)?;
+                for element in elements {
+                    state.next[index] = Some(element);
+                    let control = step_action(evaluator, rest.clone(), state);
+                    state.next[index] = None;
+                    if control? == ActionControl::FoundWitness {
+                        return Ok(ActionControl::FoundWitness);
+                    }
+                }
+                return Ok(ActionControl::Continue);
+            }
+            evaluate_action_boolean(evaluator, node, environment, rest, state)
+        }
+        (BuiltIn::SubsetOf, [Argument::Value(left), Argument::Value(right)]) => {
+            if let Some(index) = resolve_primed_variable(
+                evaluator.program(),
+                left,
+                environment,
+                PrimeContext::Unprimed,
+                0,
+            ) && state.next[index].is_none()
+            {
+                let states = States::transition(state.current, state.next);
+                let set = evaluator.evaluate(right, environment, states)?;
+                let power_set = set.power_set();
+                let _ = power_set.size()?;
+                let elements = sets::elements(&power_set)?;
+                for element in elements {
+                    state.next[index] = Some(element);
+                    let control = step_action(evaluator, rest.clone(), state);
+                    state.next[index] = None;
+                    if control? == ActionControl::FoundWitness {
+                        return Ok(ActionControl::FoundWitness);
+                    }
+                }
+                return Ok(ActionControl::Continue);
+            }
+            evaluate_action_boolean(evaluator, node, environment, rest, state)
+        }
+        _ => evaluate_action_boolean(evaluator, node, environment, rest, state),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use earnest_tla_syntax::{parse_config, read};
+    use earnest_tla_values::Value;
+
+    use super::SpecificationEvaluator;
+
+    #[test]
+    fn evaluates_in_state_and_transition_and_collects_prints_without_memoizing() {
+        let module_text = "\
+---- MODULE SideEffects ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Log == PrintT(\"tick\")
+Check == Assert(x < 2, \"limit\")
+Inv == x >= 0
+Step == x' > x
+Init == x = 0 /\\ Log
+Next == x < 2 /\\ x' = x + 1 /\\ Log /\\ Check
+====";
+        let configuration_text = "INIT Init\nNEXT Next\n";
+        let load = |_: &str| None;
+        let specification = read(module_text, &load).expect("spec reads");
+        let configuration = parse_config(configuration_text).expect("config reads");
+        let mut evaluator = SpecificationEvaluator::new(&specification, &configuration)
+            .expect("evaluator initializes");
+
+        assert_eq!(
+            evaluator.variables(),
+            &["x".to_owned()],
+            "variable names match"
+        );
+        assert!(evaluator.has_next(), "next action is present");
+
+        let initial = evaluator.initial_states().expect("initial states compute");
+        assert_eq!(initial.len(), 1, "one initial state");
+        assert_eq!(evaluator.take_printed(), vec!["\"tick\""], "Init printed");
+        assert_eq!(
+            initial[0].get(0).and_then(|value| match value {
+                Value::Integer(number) => Some(*number),
+                _ => None,
+            }),
+            Some(0),
+            "x starts at 0"
+        );
+
+        let invariant = evaluator
+            .evaluate_in_state("Inv", &initial[0])
+            .expect("Inv evaluates in state");
+        assert!(
+            matches!(invariant, Value::Boolean(true)),
+            "Inv holds on x = 0"
+        );
+
+        let successors = evaluator
+            .next_states(&initial[0])
+            .expect("successors compute from x = 0");
+        assert_eq!(successors.len(), 1, "one successor state");
+        assert_eq!(
+            evaluator.take_printed(),
+            vec!["\"tick\""],
+            "zero-arity Log re-executed in Next"
+        );
+
+        let step = evaluator
+            .evaluate_in_transition("Step", &initial[0], &successors[0])
+            .expect("Step evaluates on transition");
+        assert!(
+            matches!(step, Value::Boolean(true)),
+            "Step holds from 0 to 1"
+        );
+
+        let second = evaluator
+            .next_states(&successors[0])
+            .expect("successors compute from x = 1");
+        assert_eq!(second.len(), 1, "one successor from x = 1");
+        assert_eq!(
+            evaluator.take_printed(),
+            vec!["\"tick\""],
+            "zero-arity Log re-executed again"
+        );
+
+        let failure = evaluator
+            .next_states(&second[0])
+            .expect("x < 2 short-circuits before Check");
+        assert!(failure.is_empty(), "x = 2 stops at x < 2");
+        assert!(
+            evaluator.take_printed().is_empty(),
+            "short-circuited step did not print"
+        );
+    }
+
+    #[test]
+    fn assert_in_zero_arity_definition_is_not_memoized() {
+        let module_text = "\
+---- MODULE AssertSideEffect ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Guard == Assert(x = 0, \"failed\")
+Init == x = 0 /\\ Guard
+Next == x' = 1 /\\ Guard
+====";
+        let configuration_text = "INIT Init\nNEXT Next\n";
+        let load = |_: &str| None;
+        let specification = read(module_text, &load).expect("spec reads");
+        let configuration = parse_config(configuration_text).expect("config reads");
+        let mut evaluator = SpecificationEvaluator::new(&specification, &configuration)
+            .expect("evaluator initializes");
+
+        let initial = evaluator.initial_states().expect("Init succeeds");
+        assert_eq!(initial.len(), 1, "one initial state");
+        let next_from_zero = evaluator
+            .next_states(&initial[0])
+            .expect("Guard passes when current x = 0");
+        assert_eq!(next_from_zero.len(), 1, "one successor state");
+
+        let failure = evaluator
+            .next_states(&next_from_zero[0])
+            .expect_err("Guard must re-run and fail when x = 1");
+        assert!(
+            failure.unsupported().is_none(),
+            "failure is a TLC assertion error"
+        );
+        let lines = failure.tlc_lines().expect("has TLC error lines");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("The first argument of Assert evaluated to FALSE")),
+            "unexpected assertion lines: {lines:?}"
+        );
+    }
+}

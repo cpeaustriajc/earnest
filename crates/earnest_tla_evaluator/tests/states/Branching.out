@@ -1,0 +1,13 @@
+generated=4 distinct=4 depth=4
+state 17e25f7c55c6ef92
+/\ x = 0
+/\ y = 0
+state 39597e38c960ed71
+/\ x = 1
+/\ y = 10
+state 4a941df56c8aea54
+/\ x = 2
+/\ y = 20
+state 14b07fc435e5b4ec
+/\ x = 3
+/\ y = 99

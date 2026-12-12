@@ -1,0 +1,19 @@
+generated=20 distinct=6 depth=3
+state cf4f618d9b9ab798
+/\ f = <<1, 2>>
+/\ r = [a |-> 0, b |-> (1 :> 10 @@ 3 :> 30)]
+state 7fb70f2a976c4cfb
+/\ f = <<1, 2>>
+/\ r = [a |-> 0, b |-> {{}, {1}}]
+state 290f0ff86a0c8dec
+/\ f = <<1, 2>>
+/\ r = [a |-> 1, b |-> {"x", "y"}]
+state f776ad35bab4a6d9
+/\ f = <<1, 2>>
+/\ r = [a |-> 2, b |-> <<1, 2>>]
+state f698cd78f629b1d3
+/\ f = <<>>
+/\ r = [a |-> 0, b |-> (1 :> 10 @@ 3 :> 30)]
+state 12a6e174c6ded5bc
+/\ f = [p |-> 1, q |-> 1]
+/\ r = [a |-> 0, b |-> {{}, {1}}]

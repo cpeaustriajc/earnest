@@ -1,0 +1,4 @@
+error
+Error: In computing initial states, TLC expected a boolean expression,
+but instead found 2.
+2

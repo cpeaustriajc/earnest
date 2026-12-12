@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use earnest_tla_syntax::{
@@ -10,8 +10,8 @@ use earnest_tla_values::{InternTable, ModelValue, SetValue, Value};
 use crate::built_in::BuiltIn;
 use crate::program::{
     Argument, AssumptionNode, BoundNode, Callee, ChangeNode, ConstantNode, DefinitionBody,
-    DefinitionNode, Junction, LetBody, LetDefinition, Node, NodeKind, OperatorReference, Program,
-    SelectorNode,
+    DefinitionNode, FairnessKind, Junction, LetBody, LetDefinition, Node, NodeKind,
+    OperatorReference, Program, RootSymbol, SelectorNode,
 };
 
 /// Why a spec can't be lowered: TLC refuses it, or earnest can't evaluate it yet.
@@ -30,8 +30,11 @@ enum Symbol {
         parameters: Vec<usize>,
     },
     Function(usize),
-    Constant(usize),
-    Variable,
+    Constant {
+        index: usize,
+        parameters: Vec<usize>,
+    },
+    Variable(usize),
 }
 
 type Context = HashMap<String, Symbol>;
@@ -72,12 +75,38 @@ impl Scope<'_> {
     }
 }
 
-struct Lowerer<'spec> {
-    modules: HashMap<&'spec str, &'spec Module>,
+struct Lowerer<'specification> {
+    modules: HashMap<&'specification str, &'specification Module>,
     exports: HashMap<String, Rc<Context>>,
+    root_name: &'specification str,
+    root_context: Option<Context>,
     program: Program,
-    table: &'spec mut InternTable,
-    config: &'spec Config,
+    table: &'specification mut InternTable,
+    config: &'specification Config,
+}
+
+fn collect_variables(
+    name: &str,
+    modules: &HashMap<&str, &Module>,
+    visited: &mut HashSet<String>,
+    variables: &mut Vec<String>,
+) {
+    if !visited.insert(name.to_owned()) {
+        return;
+    }
+    let Some(module) = modules.get(name) else {
+        return;
+    };
+    for extended in &module.extends {
+        collect_variables(&extended.text, modules, visited, variables);
+    }
+    for unit in &module.units {
+        if let Unit::Variables(names) = unit {
+            for variable in names {
+                variables.push(variable.text.clone());
+            }
+        }
+    }
 }
 
 /// Lowers a spec read by `earnest_tla_syntax` into a program, with the constants the
@@ -96,19 +125,38 @@ pub(crate) fn lower(
     for module in parse_order(specification, &modules) {
         intern_names(module, table);
     }
+    let mut variables = Vec::new();
+    let mut visited = HashSet::new();
+    collect_variables(
+        &specification.root.name.text,
+        &modules,
+        &mut visited,
+        &mut variables,
+    );
+    variables.sort();
+    variables.dedup();
+    let root_name = specification.root.name.text.as_str();
     let mut lowerer = Lowerer {
         modules,
         exports: HashMap::new(),
+        root_name,
+        root_context: None,
         program: Program {
             module_names: Vec::new(),
+            variables,
             definitions: Vec::new(),
             constants: Vec::new(),
             assumptions: Vec::new(),
+            root_symbols: HashMap::new(),
+            definition_overrides: HashMap::new(),
         },
         table,
         config,
     };
-    lowerer.module(&specification.root.name.text)?;
+    lowerer.module(root_name)?;
+    lowerer.populate_root_symbols();
+    lowerer.apply_overrides()?;
+    lowerer.program.compute_constancy();
     Ok(lowerer.program)
 }
 
@@ -138,10 +186,10 @@ fn intern_config_value(value: &ConfigValue, table: &mut InternTable) {
     }
 }
 
-fn parse_order<'spec>(
-    specification: &'spec Specification,
-    modules: &HashMap<&str, &'spec Module>,
-) -> Vec<&'spec Module> {
+fn parse_order<'specification>(
+    specification: &'specification Specification,
+    modules: &HashMap<&str, &'specification Module>,
+) -> Vec<&'specification Module> {
     let mut order = vec![&specification.root];
     let mut at = 0;
     while at < order.len() {
@@ -370,9 +418,158 @@ impl Lowerer<'_> {
         for unit in &module.units {
             self.unit(unit, module, module_index, &mut context, &mut exported)?;
         }
+        if name == self.root_name {
+            self.root_context = Some(context);
+        }
         let exported = Rc::new(exported);
         self.exports.insert(name.to_owned(), Rc::clone(&exported));
         Ok(exported)
+    }
+
+    fn populate_root_symbols(&mut self) {
+        let Some(context) = self.root_context.take() else {
+            return;
+        };
+        for (name, symbol) in context {
+            let root_symbol = match symbol {
+                Symbol::Definition { index, .. } => RootSymbol::Definition(index),
+                Symbol::Function(index) => RootSymbol::Function(index),
+                Symbol::Constant { index, .. } => RootSymbol::Constant(index),
+                Symbol::Variable(index) => RootSymbol::Variable(index),
+            };
+            self.program.root_symbols.insert(name, root_symbol);
+        }
+    }
+
+    fn apply_overrides(&mut self) -> Lowered<()> {
+        for override_entry in &self.config.overrides {
+            if override_entry.module.is_some() {
+                return Err(Refusal::Unsupported(
+                    "earnest can't apply module-specific overrides yet".to_owned(),
+                ));
+            }
+            let Some(source) = self.program.root_symbols.get(&override_entry.name).copied() else {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: In the configuration file, the identifier {} does not appear in the specification.",
+                    override_entry.name
+                )]));
+            };
+            let Some(source_shape) = self.symbol_shape(source) else {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: In the configuration file, the identifier {} does not appear in the specification.",
+                    override_entry.name
+                )]));
+            };
+            let Some((target, target_shape)) =
+                self.override_target(override_entry, source, source_shape)?
+            else {
+                continue;
+            };
+            if source_shape.incompatible_with(target_shape) {
+                return Err(Refusal::Tlc(vec![format!(
+                    "Error: The configuration file substitutes for {} with {} of different number of arguments.",
+                    override_entry.name, override_entry.with
+                )]));
+            }
+            match source {
+                RootSymbol::Constant(index) => {
+                    self.program.constants[index].override_definition = Some(target);
+                }
+                RootSymbol::Definition(index) | RootSymbol::Function(index) => {
+                    self.program.definition_overrides.insert(index, target);
+                }
+                RootSymbol::Variable(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn symbol_shape(&self, symbol: RootSymbol) -> Option<SymbolShape> {
+        match symbol {
+            RootSymbol::Constant(index) => Some(SymbolShape::Operator {
+                arity: self.program.constants[index].arity,
+            }),
+            RootSymbol::Definition(index) => {
+                let definition = &self.program.definitions[index];
+                if matches!(definition.body, DefinitionBody::Function { .. }) {
+                    Some(SymbolShape::Function)
+                } else {
+                    Some(SymbolShape::Operator {
+                        arity: definition.parameters.len(),
+                    })
+                }
+            }
+            RootSymbol::Function(_) => Some(SymbolShape::Function),
+            RootSymbol::Variable(_) => None,
+        }
+    }
+
+    fn override_target(
+        &mut self,
+        override_entry: &earnest_tla_syntax::Override,
+        source: RootSymbol,
+        source_shape: SymbolShape,
+    ) -> Lowered<Option<(usize, SymbolShape)>> {
+        match self.program.root_symbols.get(&override_entry.with).copied() {
+            Some(RootSymbol::Definition(index) | RootSymbol::Function(index)) => {
+                let definition = &self.program.definitions[index];
+                let shape = if matches!(definition.body, DefinitionBody::Function { .. }) {
+                    SymbolShape::Function
+                } else {
+                    SymbolShape::Operator {
+                        arity: definition.parameters.len(),
+                    }
+                };
+                Ok(Some((index, shape)))
+            }
+            Some(RootSymbol::Constant(target_constant)) => {
+                let target_shape = SymbolShape::Operator {
+                    arity: self.program.constants[target_constant].arity,
+                };
+                if source_shape.incompatible_with(target_shape) {
+                    return Err(Refusal::Tlc(vec![format!(
+                        "Error: The configuration file substitutes for {} with {} of different number of arguments.",
+                        override_entry.name, override_entry.with
+                    )]));
+                }
+                if matches!(
+                    source,
+                    RootSymbol::Constant(source_constant) if source_constant == target_constant
+                ) {
+                    return Ok(None);
+                }
+                let arity = self.program.constants[target_constant].arity;
+                let node = constant_override_node(target_constant, arity, override_entry.place);
+                self.program.definitions.push(DefinitionNode {
+                    parameters: vec![0; arity],
+                    body: DefinitionBody::Expression(node),
+                    constant: true,
+                });
+                Ok(Some((self.program.definitions.len() - 1, target_shape)))
+            }
+            Some(RootSymbol::Variable(_)) => Err(Refusal::Tlc(vec![format!(
+                "Error: The configuration file substitutes for {} with the undefined identifier {}.",
+                override_entry.name, override_entry.with
+            )])),
+            None => {
+                let Some(built_in) = BuiltIn::of_language(&override_entry.with) else {
+                    return Err(Refusal::Tlc(vec![format!(
+                        "Error: The configuration file substitutes for {} with the undefined identifier {}.",
+                        override_entry.name, override_entry.with
+                    )]));
+                };
+                let arity = built_in_arity(built_in);
+                self.program.definitions.push(DefinitionNode {
+                    parameters: vec![0; arity],
+                    body: DefinitionBody::BuiltIn(built_in),
+                    constant: true,
+                });
+                Ok(Some((
+                    self.program.definitions.len() - 1,
+                    SymbolShape::Operator { arity },
+                )))
+            }
+        }
     }
 
     fn unit(
@@ -386,16 +583,30 @@ impl Lowerer<'_> {
         match unit {
             Unit::Constants(declared) => {
                 for constant in declared {
-                    let index = self.constant(&constant.name.text)?;
-                    let symbol = Symbol::Constant(index);
+                    let index = self.constant(&constant.name.text, constant.arity)?;
+                    let symbol = Symbol::Constant {
+                        index,
+                        parameters: vec![0; constant.arity],
+                    };
                     context.insert(constant.name.text.clone(), symbol.clone());
                     exported.insert(constant.name.text.clone(), symbol);
                 }
             }
             Unit::Variables(names) => {
                 for name in names {
-                    context.insert(name.text.clone(), Symbol::Variable);
-                    exported.insert(name.text.clone(), Symbol::Variable);
+                    let index = self
+                        .program
+                        .variables
+                        .binary_search(&name.text)
+                        .ok()
+                        .ok_or_else(|| {
+                            Refusal::Unsupported(format!(
+                                "earnest could not place the variable {}",
+                                name.text
+                            ))
+                        })?;
+                    context.insert(name.text.clone(), Symbol::Variable(index));
+                    exported.insert(name.text.clone(), Symbol::Variable(index));
                 }
             }
             Unit::Recursive(declared) => {
@@ -467,11 +678,12 @@ impl Lowerer<'_> {
         self.program.definitions.push(DefinitionNode {
             parameters: Vec::new(),
             body: DefinitionBody::BuiltIn(BuiltIn::True),
+            constant: true,
         });
         self.program.definitions.len() - 1
     }
 
-    fn constant(&mut self, name: &str) -> Lowered<usize> {
+    fn constant(&mut self, name: &str, arity: usize) -> Lowered<usize> {
         let assigned = self
             .config
             .constants
@@ -483,7 +695,9 @@ impl Lowerer<'_> {
         };
         self.program.constants.push(ConstantNode {
             name: name.to_owned(),
+            arity,
             value,
+            override_definition: None,
         });
         Ok(self.program.constants.len() - 1)
     }
@@ -550,6 +764,7 @@ impl Lowerer<'_> {
                 let lowered = DefinitionNode {
                     parameters: arities.clone(),
                     body: lowered_body,
+                    constant: true,
                 };
                 let index = if let Some(index) = reserved {
                     self.program.definitions[index] = lowered;
@@ -581,6 +796,7 @@ impl Lowerer<'_> {
                 self.program.definitions[index] = DefinitionNode {
                     parameters: Vec::new(),
                     body: lowered_body,
+                    constant: true,
                 };
                 Ok(Some(Symbol::Function(index)))
             }
@@ -766,9 +982,30 @@ impl Lowerer<'_> {
                 NodeKind::Field(self.boxed(scope, record)?, self.table.intern(&name.text))
             }
             ExpressionKind::Lambda(..) => return unsupported("LAMBDA outside an argument", place),
-            ExpressionKind::Postfix(operator, _) => {
-                return unsupported(&format!("the operator {}", operator.text), place);
+            ExpressionKind::Postfix(operator, operand) => {
+                if operator.text == "'" {
+                    NodeKind::Prime(self.boxed(scope, operand)?)
+                } else {
+                    return unsupported(&format!("the operator {}", operator.text), place);
+                }
             }
+            ExpressionKind::Square(action, subscript) => NodeKind::Square {
+                action: self.boxed(scope, action)?,
+                subscript: self.boxed(scope, subscript)?,
+            },
+            ExpressionKind::Angle(action, subscript) => NodeKind::Angle {
+                action: self.boxed(scope, action)?,
+                subscript: self.boxed(scope, subscript)?,
+            },
+            ExpressionKind::Fair(strong, subscript, action) => NodeKind::Fairness {
+                kind: if *strong {
+                    FairnessKind::Strong
+                } else {
+                    FairnessKind::Weak
+                },
+                subscript: self.boxed(scope, subscript)?,
+                action: self.boxed(scope, action)?,
+            },
             _ => return unsupported("this expression", place),
         };
         Ok(Self::node(scope, kind, place))
@@ -921,10 +1158,20 @@ impl Lowerer<'_> {
             Some(Symbol::Function(index)) => {
                 Ok(Self::node(scope, NodeKind::DefinedFunction(index), place))
             }
-            Some(Symbol::Constant(index)) => {
-                Ok(Self::node(scope, NodeKind::Constant(index), place))
+            Some(Symbol::Constant { index, parameters }) => {
+                if arguments.is_empty() && parameters.is_empty() {
+                    return Ok(Self::node(scope, NodeKind::Constant(index), place));
+                }
+                let arguments = self.arguments(scope, &parameters, arguments)?;
+                let kind = NodeKind::Call {
+                    callee: Callee::Constant(index),
+                    arguments,
+                };
+                Ok(Self::node(scope, kind, place))
             }
-            Some(Symbol::Variable) => unsupported("a variable", place),
+            Some(Symbol::Variable(index)) => {
+                Ok(Self::node(scope, NodeKind::Variable(index), place))
+            }
             None => self.built_in_call(scope, &name.text, arguments, place),
         }
     }
@@ -995,6 +1242,9 @@ impl Lowerer<'_> {
                     Some(Symbol::Definition { index, .. }) => {
                         Ok(OperatorReference::Callee(Callee::Definition(*index)))
                     }
+                    Some(Symbol::Constant { index, .. }) => {
+                        Ok(OperatorReference::Callee(Callee::Constant(*index)))
+                    }
                     _ => match BuiltIn::of_language(text) {
                         Some(built_in) => Ok(OperatorReference::Callee(Callee::BuiltIn(built_in))),
                         None => unsupported("this operator argument", argument.place),
@@ -1043,12 +1293,17 @@ impl Lowerer<'_> {
         operand: &Expression,
         place: Place,
     ) -> Lowered<Node> {
-        let symbol = if operator.text == "-" {
-            "-."
-        } else {
-            synonym(&operator.text)
+        let kind = match synonym(&operator.text) {
+            "UNCHANGED" => NodeKind::Unchanged(self.boxed(scope, operand)?),
+            "ENABLED" => NodeKind::Enabled(self.boxed(scope, operand)?),
+            "[]" => NodeKind::Always(self.boxed(scope, operand)?),
+            "<>" => NodeKind::Eventually(self.boxed(scope, operand)?),
+            symbol => {
+                let symbol = if symbol == "-" { "-." } else { symbol };
+                return self.operator_call(scope, symbol, &[operand], place);
+            }
         };
-        self.operator_call(scope, symbol, &[operand], place)
+        Ok(Self::node(scope, kind, place))
     }
 
     fn infix(
@@ -1063,6 +1318,10 @@ impl Lowerer<'_> {
             "/\\" => NodeKind::And(self.boxed(scope, left)?, self.boxed(scope, right)?),
             "\\/" => NodeKind::Or(self.boxed(scope, left)?, self.boxed(scope, right)?),
             "=>" => NodeKind::Implies(self.boxed(scope, left)?, self.boxed(scope, right)?),
+            "~>" => NodeKind::LeadsTo(self.boxed(scope, left)?, self.boxed(scope, right)?),
+            "\\cdot" => {
+                NodeKind::ActionComposition(self.boxed(scope, left)?, self.boxed(scope, right)?)
+            }
             symbol => return self.operator_call(scope, symbol, &[left, right], place),
         };
         Ok(Self::node(scope, kind, place))
@@ -1117,4 +1376,59 @@ fn number(text: &str) -> Lowered<i32> {
             shown,
         ])
     })
+}
+
+fn built_in_arity(built_in: BuiltIn) -> usize {
+    match built_in {
+        BuiltIn::True | BuiltIn::False | BuiltIn::Booleans | BuiltIn::Strings => 0,
+        BuiltIn::Not | BuiltIn::PowerSet | BuiltIn::BigUnion | BuiltIn::Domain => 1,
+        _ => 2,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SymbolShape {
+    Operator { arity: usize },
+    Function,
+}
+
+impl SymbolShape {
+    fn incompatible_with(self, target: SymbolShape) -> bool {
+        match (self, target) {
+            (SymbolShape::Operator { arity: source }, SymbolShape::Operator { arity: dest }) => {
+                source != dest
+            }
+            (SymbolShape::Operator { arity }, SymbolShape::Function)
+            | (SymbolShape::Function, SymbolShape::Operator { arity }) => arity != 0,
+            (SymbolShape::Function, SymbolShape::Function) => false,
+        }
+    }
+}
+
+fn constant_override_node(target_constant: usize, arity: usize, place: Place) -> Node {
+    if arity == 0 {
+        return Node {
+            kind: NodeKind::Constant(target_constant),
+            place,
+            module: 0,
+        };
+    }
+    let arguments = (0..arity)
+        .rev()
+        .map(|depth| {
+            Argument::Value(Node {
+                kind: NodeKind::Local(depth),
+                place,
+                module: 0,
+            })
+        })
+        .collect();
+    Node {
+        kind: NodeKind::Call {
+            callee: Callee::Constant(target_constant),
+            arguments,
+        },
+        place,
+        module: 0,
+    }
 }

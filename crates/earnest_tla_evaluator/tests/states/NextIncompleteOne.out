@@ -1,0 +1,2 @@
+error
+Error: Successor state is not completely specified by the next-state action. The following variable is not defined: y.

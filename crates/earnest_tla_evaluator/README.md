@@ -1,17 +1,45 @@
 # earnest_tla_evaluator
 
-TLA+ expressions evaluated as TLC 1.8.0 evaluates them, with TLC's values from
-`earnest_tla_values` and TLC's messages word for word. It is part of earnest's own TLC: issue
-#178 keeps the rest.
+TLA+ expressions, initial predicates, and next-state actions evaluated as TLC 1.8.0 evaluates
+them, with TLC's values from `earnest_tla_values` and TLC's messages word for word. It is part
+of earnest's own TLC: issue #178 keeps the rest.
 
-This first part checks a spec's assumptions, the work TLC does before it computes any state.
-`check_assumptions` takes a spec read by `earnest_tla_syntax` and its `.cfg` file, and gives the
-lines TLC prints: what `Print` and `PrintT` print, then TLC's error when an assumption is false
-or fails.
+## Assumption checking
 
-It evaluates as TLC does:
+`check_assumptions` takes a specification read by `earnest_tla_syntax` and its `.cfg` file, and
+gives the lines TLC prints before computing any state: what `Print` and `PrintT` print, then
+TLC's error when an assumption is false or fails.
 
-- `/\`, `\/`, `=>`, `IF` and `CASE` evaluate only the parts they need, and stop with TLC's
+`tests/assumptions` holds 60 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
+records it again. The test compares every line, with each place written `<place>`: TLC names
+where an expression ends, and earnest's syntax tree keeps only where it starts.
+
+## State and action evaluation
+
+`SpecificationEvaluator` evaluates a specification's initial states, successor states, state
+operators, and transition operators:
+
+- Configuration sources: `INIT` with optional `NEXT`, or `SPECIFICATION` (splitting
+  `Init /\ [][Next]_vars` and ignoring fairness and other temporal conjuncts for now).
+- Canonical variables: variables collected across `EXTENDS` and sorted in lexicographical order,
+  matching `State::values`, `State::print`, and `State::fingerprint` (64-bit `FP64` state
+  fingerprints).
+- Initial and next-state relations: `=`, `\in`, `\subseteq`, primes (`'`), `UNCHANGED`,
+  `ENABLED`, `[A]_v`, `<<A>>_v`, operator variable parameters, aliases, quantifiers (`\E` and `\A`),
+  `IF`, `CASE`, and `LET`.
+- Overrides and output: global `<-` configuration overrides, and `Print`/`PrintT` lines
+  collected across evaluations without memoizing side-effecting zero-argument definitions.
+- Failure reporting: `EvaluationFailure` separates TLC errors (`Tlc`) from unimplemented TLA+
+  features (`Unsupported`).
+
+`tests/states` holds 48 state probe modules with TLC's output beside each; `tasks/tla/states.py`
+records their counts, depth, printed states, `FP64` fingerprints, and errors from TLC 1.8.0.
+
+## Evaluation rules
+
+It evaluates expressions as TLC does:
+
+- `/\`, `\/`, `=>`, `IF`, and `CASE` evaluate only the parts they need, and stop with TLC's
   message when a part is not a boolean.
 - An argument of a defined operator is evaluated when the body first uses it, so
   `F(x) == TRUE` accepts `F(1 \div 0)`.
@@ -25,23 +53,23 @@ It evaluates as TLC does:
 - Strings are interned in TLC's order: the configuration first, then each module's names in the
   order SANY parses the modules, then string literals as each definition is reached.
 - `INSTANCE M` and `LOCAL INSTANCE M` work for a module `M` with no constants or variables.
-- `SUBSET S`, `[S -> T]`, `[a : S]` and `S \X T` stay unlisted until they must be listed, as
-  TLC keeps them; `\cup`, `\cap` and `\` are listed at once only when a set given by its
+- `SUBSET S`, `[S -> T]`, `[a : S]`, and `S \X T` stay unlisted until they must be listed, as
+  TLC keeps them; `\cup`, `\cap`, and `\` are listed at once only when a set given by its
   elements or an interval allows it, and `UNION` only when every set in it is given by its
-  elements. `Nat`, `Int`, `STRING` and `Seq(S)` answer only membership. Each prints, compares
+  elements. `Nat`, `Int`, `STRING`, and `Seq(S)` answer only membership. Each prints, compares,
   and fails as in TLC, including the lists TLC prints for small lazy sets.
 
-`tests/assumptions` holds 60 probe modules with TLC's output beside each; `tasks/tla/assumptions.py`
-records it again. The test compares every line, with each place written `<place>`: TLC names
-where an expression ends, and earnest's syntax tree keeps only where it starts.
+## Not yet here
 
-Not yet here:
-
-- `{x \in S : P}` and `[x \in S |-> e]` over a set that can't be listed, such as `Nat`, which
-  TLC keeps lazy, and the message for `S \subseteq T` when `S` can't be listed,
+- Invariants, state and action constraints, `VIEW`, `SYMMETRY`, `ALIAS`, deadlock checking, and
+  state-graph exploration,
+- fairness (`WF` and `SF`), temporal properties (`[]`, `<>`, `~>`), and action composition (`\cdot`),
+- module-specific `<-` and `=` overrides (`[Module]`), parameterized constant assignments
+  (`F(a, b) = ...`), and `INSTANCE` with substitutions or names reached through an instance
+  (`M!F`),
+- `{x \in S : P}` and `[x \in S |-> e]` over a set that cannot be listed, such as `Nat`, which
+  TLC keeps lazy, and the message for `S \subseteq T` when `S` cannot be listed,
 - decimals, unbounded quantifiers and `CHOOSE`, and the other operators of the standard modules
   that TLC implements in Java,
-- `INSTANCE` with substitutions, and names reached through an instance, such as `M!F`,
-- variables, primes, `ENABLED` and the temporal operators,
 - the exact message when a recursive function is applied outside its domain, which prints the
   function.
