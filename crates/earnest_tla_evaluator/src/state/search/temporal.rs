@@ -118,7 +118,7 @@ impl<'search> TemporalGraph<'search> {
             let index = resolve_configuration_definition(program, name)
                 .ok_or_else(|| unsupported(format!("Undefined property {name}")))?;
             let definition = &program.definitions[index];
-            let DefinitionBody::Expression(body) = &definition.body else {
+            let Some(body) = program.property_body(index) else {
                 return Err(unsupported(format!("Expected a formula for {name}")));
             };
             if !definition.parameters.is_empty() {

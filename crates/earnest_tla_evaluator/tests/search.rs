@@ -1136,3 +1136,36 @@ Invalid == Init /\ Number /\ [][Next]_x
         );
     }
 }
+
+#[test]
+fn theorem_properties_require_the_configured_premise_and_valid_conclusions() {
+    let module = r"---- MODULE Verify ----
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Spec == Init /\ [][Next]_x
+THEOREM Start == x = 0
+THEOREM Unconditional == [](x = 0)
+Pair == Unconditional /\ [](x = 0)
+Alias == Pair
+THEOREM Nested == Spec => Pair
+THEOREM NoNext == Init => [](x = 0)
+THEOREM Action == Init => (x' = x)
+====";
+    let specification = read(module, &|_| None).expect("valid module");
+    for (config, reason) in [
+        ("INIT Start NEXT Next", "initial predicate"),
+        ("SPECIFICATION Spec PROPERTY Alias", "Unconditional"),
+        ("SPECIFICATION Spec PROPERTY Nested", "Unconditional"),
+        ("SPECIFICATION Spec PROPERTY NoNext", "theorem"),
+        ("SPECIFICATION Init PROPERTY NoNext", "next-state"),
+        ("SPECIFICATION Init PROPERTY Action", "action-level"),
+    ] {
+        let configuration = parse_config(config).expect("valid configuration");
+        let error = check(&specification, &configuration, LIMITS).expect_err(config);
+        assert!(
+            matches!(error, earnest_tla_evaluator::EvaluationFailure::Configuration(ref message) if message.contains(reason)),
+            "{config} gave {error}"
+        );
+    }
+}

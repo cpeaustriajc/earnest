@@ -2,6 +2,7 @@ mod metadata;
 mod statistics;
 mod symmetry;
 mod temporal;
+mod theorems;
 mod validation;
 mod visited;
 
@@ -238,6 +239,7 @@ pub fn check_with_successor_policy(
     }
     let original = configuration;
     let mut normalized = configuration.clone();
+    theorems::prepare(&mut evaluator, configuration)?;
     let validation = validation::predicates(&mut evaluator, specification, &mut normalized);
     if evaluator.runtime.timed_out {
         return Ok(Report {
@@ -344,7 +346,7 @@ fn extract_invariants(
             return true;
         };
         let definition = &program.definitions[index];
-        let super::DefinitionBody::Expression(body) = &definition.body else {
+        let Some(body) = program.property_body(index) else {
             return true;
         };
         let super::NodeKind::Always(inner) = &body.kind else {

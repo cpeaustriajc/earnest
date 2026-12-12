@@ -277,6 +277,9 @@ pub(crate) fn lower(
         root_name,
         root_context: None,
         program: Program {
+            theorems: HashSet::new(),
+            theorem_names: HashSet::new(),
+            property_bodies: HashMap::new(),
             action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
@@ -510,6 +513,11 @@ fn intern_names(module: &Module, table: &mut InternTable) {
                 for (name, expression) in &instance.substitutions {
                     table.intern(&name.text);
                     intern_expression(expression, table);
+                }
+            }
+            Unit::Theorem(theorem) => {
+                if let earnest_tla_syntax::Statement::Formula(body) = &theorem.body {
+                    intern_expression(body, table);
                 }
             }
             Unit::Assume(assumption) => intern_expression(&assumption.body, table),
@@ -900,6 +908,9 @@ impl Lowerer<'_> {
         module_index: usize,
         place: Place,
     ) -> usize {
+        if self.program.theorems.contains(&index) {
+            self.program.theorem_names.insert(wrapper_name.clone());
+        }
         let signature = if let Some(open) = self.program.definitions[index].signature.find('(') {
             format!(
                 "{wrapper_name}{}",
@@ -1087,6 +1098,9 @@ impl Lowerer<'_> {
                     parameters,
                     prefix_steps,
                 } => {
+                    if self.program.theorems.contains(&index) {
+                        self.program.theorem_names.insert(name.clone());
+                    }
                     let resolved = if prefix_steps.is_empty() {
                         index
                     } else {
@@ -1535,6 +1549,7 @@ impl Lowerer<'_> {
                     }
                 }
             }
+            Unit::Theorem(theorem) => self.unit_theorem(theorem, module, builder)?,
             Unit::Assume(assumption) => {
                 let mut scope = Scope {
                     context: &builder.context,
@@ -1564,6 +1579,44 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn unit_theorem(
+        &mut self,
+        theorem: &earnest_tla_syntax::Theorem,
+        module: &Module,
+        builder: &mut ModuleBuilder,
+    ) -> Lowered<()> {
+        let Some(name) = &theorem.name else {
+            return Ok(());
+        };
+        let symbol = if let earnest_tla_syntax::Statement::Formula(body) = &theorem.body {
+            self.operator_definition(
+                &name.text,
+                &[],
+                body,
+                module,
+                builder.module_index,
+                &builder.context,
+            )?
+        } else {
+            let index = self.reserve();
+            self.program.definitions[index].name.clone_from(&name.text);
+            self.program.definitions[index].body =
+                DefinitionBody::Unsupported("ASSUME PROVE theorem".to_owned());
+            Some(Symbol::Definition {
+                index,
+                parameters: Vec::new(),
+                prefix_steps: Vec::new(),
+            })
+        };
+        if let Some(symbol @ Symbol::Definition { index, .. }) = symbol {
+            self.program.theorems.insert(index);
+            builder.context.insert(name.text.clone(), symbol.clone());
+            builder.exported.insert(name.text.clone(), symbol);
+        }
+
         Ok(())
     }
 

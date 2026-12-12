@@ -450,7 +450,7 @@ impl SpecificationEvaluator {
         index: usize,
         state: &State,
     ) -> Result<Value, EvaluationFailure> {
-        let DefinitionBody::Expression(body) = &self.program.definitions[index].body else {
+        let Some(body) = self.program.property_body(index) else {
             unreachable!("boxed properties have an expression body")
         };
         let NodeKind::Always(inner) = &body.kind else {
@@ -722,6 +722,19 @@ fn resolve_specification_source(
     program: &Program,
     configuration: &Config,
 ) -> Result<(SpecificationSource, bool), EvaluationFailure> {
+    for (kind, name) in [
+        ("name", &configuration.specification),
+        ("initial predicate", &configuration.init),
+        ("next state action", &configuration.next),
+    ] {
+        if let Some(name) = name
+            && program.theorem_names.contains(name)
+        {
+            return Err(EvaluationFailure::Configuration(format!(
+                "The {kind} {name} specified in the configuration file\nis not defined in the specification."
+            )));
+        }
+    }
     if configuration.specification.is_some()
         && (configuration.init.is_some() || configuration.next.is_some())
     {

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use earnest_tla_syntax::Place;
 use earnest_tla_values::{Interval, Text, Value, ValueError};
@@ -145,6 +145,9 @@ pub(crate) struct ActionSource {
 
 #[derive(Debug)]
 pub(crate) struct Program {
+    pub(crate) theorems: HashSet<usize>,
+    pub(crate) theorem_names: HashSet<String>,
+    pub(crate) property_bodies: HashMap<usize, Node>,
     pub(crate) action_sources: HashMap<usize, ActionSource>,
     pub(crate) module_names: Vec<String>,
     pub(crate) argument_levels: HashMap<Place, u8>,
@@ -219,6 +222,15 @@ impl RangeCheck {
 }
 
 impl Program {
+    pub(crate) fn property_body(&self, index: usize) -> Option<&Node> {
+        self.property_bodies
+            .get(&index)
+            .or_else(|| match &self.definitions[index].body {
+                DefinitionBody::Expression(body) => Some(body),
+                _ => None,
+            })
+    }
+
     pub(crate) fn prepare_range_checks(&mut self) {
         self.range_checks = self
             .definitions

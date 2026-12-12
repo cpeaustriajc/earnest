@@ -407,6 +407,9 @@ impl Resolver<'_> {
                 self.facts.level = self.facts.level.max(levels.level);
                 if let Some(name) = &theorem.name {
                     self.declare_in_module(name, Kind::Fact, Vec::new())?;
+                    if let Some(symbol) = self.context.get_mut(&name.text) {
+                        symbol.levels = Rc::new(OperatorLevels::of_definition(&levels, &[]));
+                    }
                 }
                 if let Some(proof) = &theorem.proof {
                     self.scoped(|resolver| {
