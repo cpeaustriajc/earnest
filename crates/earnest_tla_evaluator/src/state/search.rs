@@ -280,9 +280,10 @@ pub fn check_with_options(
     metadata::initialize(&mut evaluator, specification, configuration)?;
     let mut normalized = configuration.clone();
     theorems::prepare(&mut evaluator, configuration)?;
+    evaluator.runtime.program = Some(std::rc::Rc::clone(&evaluator.program));
     let properties = validation::predicates(&mut evaluator, specification, &mut normalized)
         .and_then(|()| properties::extract(&mut evaluator, specification, &mut normalized));
-    if evaluator.runtime.timed_out {
+    if evaluator.runtime.timed_out.get() {
         return Ok(Report {
             failure: Some("Incomplete: time limit reached".to_owned()),
             ..Report::default()
@@ -378,7 +379,7 @@ impl Search<'_> {
     fn explore_with_limits(&mut self) -> Result<(), EvaluationFailure> {
         let result = self.explore();
         self.evaluator.runtime.deadline = None;
-        let reason = if self.evaluator.runtime.timed_out {
+        let reason = if self.evaluator.runtime.timed_out.get() {
             "Incomplete: time limit reached"
         } else if self.evaluator.runtime.memory.exhausted() {
             crate::memory::INCOMPLETE
@@ -490,7 +491,9 @@ impl Search<'_> {
                 statistics.queue = self.report.remaining;
             }
             if let Err(error) = self.expand(generator, current, level) {
-                if self.evaluator.runtime.timed_out || self.evaluator.runtime.memory.exhausted() {
+                if self.evaluator.runtime.timed_out.get()
+                    || self.evaluator.runtime.memory.exhausted()
+                {
                     return Ok(());
                 }
                 self.report.failure =

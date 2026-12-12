@@ -40,6 +40,9 @@ impl Value {
             Value::Tuple(elements) => compare_tuple(elements, other),
             Value::Record(record) => compare_record(record, self, other),
             Value::Function(function) => compare_function(function, self, other),
+            Value::DeferredFunction(_) | Value::DeferredFilter(_) => {
+                self.equals(other).map(|_| Ordering::Equal)
+            }
             Value::Infinite(_) | Value::Sequences(_) => compare_overridden(self, other),
             Value::Lazy(lazy) => compare_lazy(lazy, self, other),
         }
@@ -74,6 +77,17 @@ impl Value {
             Value::Tuple(elements) => equals_tuple(elements, other),
             Value::Record(record) => equals_record(record, self, other),
             Value::Function(function) => equals_function(function, self, other),
+            Value::DeferredFunction(_) | Value::DeferredFilter(_) => match (self, other) {
+                (Value::DeferredFunction(left), Value::DeferredFunction(right))
+                | (Value::DeferredFilter(left), Value::DeferredFilter(right))
+                    if Rc::ptr_eq(left, right) =>
+                {
+                    Ok(true)
+                }
+                _ => Err(ValueError::new(
+                    "Cannot decide equality over a non-enumerable domain".to_owned(),
+                )),
+            },
             Value::Infinite(_) | Value::Sequences(_) => {
                 Ok(compare_overridden(self, other)? == Ordering::Equal)
             }

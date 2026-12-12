@@ -27,6 +27,10 @@ pub enum Value {
     Record(Rc<RecordValue>),
     /// Any other function with a finite domain.
     Function(Rc<FunctionValue>),
+    /// A function over a domain that cannot be enumerated.
+    DeferredFunction(Rc<crate::Deferred>),
+    /// The elements of a non-enumerable set satisfying a predicate.
+    DeferredFilter(Rc<crate::Deferred>),
     /// A set TLC can't list, such as `Nat`, that only answers whether a value is in it.
     Infinite(InfiniteSet),
     /// `Seq(S)`, the sequences of elements of `S`, which TLC implements in Java and which only

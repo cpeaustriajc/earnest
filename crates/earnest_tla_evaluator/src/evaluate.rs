@@ -1,3 +1,4 @@
+mod deferred;
 mod membership;
 mod projection;
 
@@ -409,6 +410,7 @@ impl SearchStatistics {
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
+    pub(crate) program: Option<Rc<Program>>,
     pub(crate) polynomial: earnest_tla_values::FingerprintPolynomial,
     pub(crate) memory: crate::memory::MemoryLimit,
     pub(crate) statistics: Option<SearchStatistics>,
@@ -418,7 +420,7 @@ pub(crate) struct RuntimeState {
     pub(crate) exit_requested: bool,
     pub(crate) level: usize,
     pub(crate) deadline: Option<std::time::Instant>,
-    pub(crate) timed_out: bool,
+    pub(crate) timed_out: Rc<std::cell::Cell<bool>>,
     pub(crate) configuration: Option<(crate::Strategy, bool)>,
     random_state: u64,
     pub(crate) elements: Option<crate::randomization::ElementRandom>,
@@ -429,6 +431,7 @@ impl RuntimeState {
 
     pub(crate) fn new() -> Self {
         Self {
+            program: None,
             polynomial: earnest_tla_values::FingerprintPolynomial::default(),
             memory: crate::memory::MemoryLimit::default(),
             statistics: None,
@@ -438,7 +441,7 @@ impl RuntimeState {
             exit_requested: false,
             level: 0,
             deadline: None,
-            timed_out: false,
+            timed_out: Rc::default(),
             configuration: None,
             random_state: Self::DEFAULT_SEED,
             elements: None,
@@ -515,7 +518,7 @@ impl RuntimeState {
         self.polynomial.extend_while(fingerprint, value, || {
             traversed = traversed.wrapping_add(1);
             if traversed.is_multiple_of(1024) && std::time::Instant::now() >= end {
-                self.timed_out = true;
+                self.timed_out.set(true);
                 return false;
             }
             true
@@ -906,7 +909,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             .deadline
             .is_some_and(|end| std::time::Instant::now() >= end)
         {
-            self.runtime.timed_out = true;
+            self.runtime.timed_out.set(true);
             return Err(EvaluationError::evaluation(
                 "Incomplete: time limit reached".to_owned(),
             ));
@@ -2862,6 +2865,14 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 _ => {}
             }
         }
+        if matches!(
+            set,
+            Value::Infinite(_) | Value::Sequences(_) | Value::DeferredFilter(_)
+        ) {
+            return self
+                .defer(set, bound, body, environment)
+                .map(Value::DeferredFilter);
+        }
         if !set.is_enumerable() {
             return Err(EvaluationError::evaluation(format!(
                 "Attempted to enumerate {{ x \\in S : p(x) }} when S:\n{}\nis not enumerable",
@@ -2929,13 +2940,32 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         environment: &Environment<'program>,
         states: States<'_>,
     ) -> Evaluated {
-        let slots = self.slots(bounds, environment, states)?;
-        let interval = match (bounds, slots.as_slice()) {
-            ([bound], [_]) => match self.evaluate(&bound.set, environment, states)? {
+        let (slots, interval) = if let [bound] = bounds
+            && (bound.tuple || bound.names.len() == 1)
+        {
+            let domain = self.evaluate(&bound.set, environment, states)?;
+            let parts = bound.tuple.then_some(bound.names.len());
+            if matches!(
+                domain,
+                Value::Infinite(_) | Value::Sequences(_) | Value::DeferredFilter(_)
+            ) {
+                return self
+                    .defer(domain, bound, body, environment)
+                    .map(Value::DeferredFunction);
+            }
+            let interval = match domain {
                 Value::Interval(interval) if !bound.tuple => Some(interval),
                 _ => None,
-            },
-            _ => None,
+            };
+            (
+                vec![Slot {
+                    elements: sets::Domain::new(&domain)?,
+                    parts,
+                }],
+                interval,
+            )
+        } else {
+            (self.slots(bounds, environment, states)?, None)
         };
         let single = slots.len() == 1;
         let mut domain = Vec::new();
@@ -3417,6 +3447,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     ))),
                 }
             }
+            Value::DeferredFunction(function) => function.select(argument)?.ok_or_else(|| EvaluationError::evaluation("Argument outside the deferred function domain".to_owned())),
             Value::Function(table) => match select(table, argument)? {
                 Some(value) => Ok(value),
                 None => Err(EvaluationError::evaluation(format!(
@@ -3537,7 +3568,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
 fn is_function(value: &Value) -> bool {
     matches!(
         value,
-        Value::Tuple(_) | Value::Record(_) | Value::Function(_)
+        Value::Tuple(_) | Value::Record(_) | Value::Function(_) | Value::DeferredFunction(_)
     )
 }
 
@@ -3598,6 +3629,7 @@ fn select_one(value: &Value, key: &Value) -> Result<Option<Value>, EvaluationErr
             _ => None,
         },
         Value::Function(function) => select(function, key)?,
+        Value::DeferredFunction(function) => function.select(key)?,
         _ => None,
     };
     Ok(selected)
@@ -3646,6 +3678,9 @@ fn replace_path(value: &Value, path: &[Value], replacement: Value) -> Evaluated 
             Value::Record(Rc::new(RecordValue::new(record.names().to_vec(), values)))
         }
         Value::Function(function) => replace_in_function(function, key, changed)?,
+        Value::DeferredFunction(function) => {
+            Value::DeferredFunction(Rc::new(function.updated(key, changed)?))
+        }
         other => other.clone(),
     };
     Ok(replaced)

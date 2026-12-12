@@ -66,6 +66,9 @@ impl EvaluationError {
 impl From<ValueError> for EvaluationError {
     fn from(error: ValueError) -> Self {
         let message = error.message().to_owned();
+        if error.is_unsupported() {
+            return Self::unsupported(message);
+        }
         if error.is_raised_by_override() {
             return Self::evaluation(message);
         }

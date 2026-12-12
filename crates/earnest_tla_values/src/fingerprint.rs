@@ -238,6 +238,31 @@ impl Table {
         Ok(state)
     }
 
+    fn extend_lazy(
+        &self,
+        mut state: u64,
+        value: &Value,
+        lazy: &crate::value::LazySet,
+        proceed: &mut impl FnMut() -> bool,
+    ) -> Result<u64, ValueError> {
+        if let crate::value::LazySet::PowerSet(base) = lazy {
+            state = self.extend_byte(state, TAG_SET);
+            state = self.extend_integer(state, i32::try_from(value.size()?).unwrap_or(i32::MAX));
+            crate::sets::visit_subsets(base, |elements, indices| {
+                state = self.extend_byte(state, TAG_SET);
+                state =
+                    self.extend_integer(state, i32::try_from(indices.len()).unwrap_or(i32::MAX));
+                for &index in indices {
+                    state = self.extend_value(state, &elements[index], proceed)?;
+                }
+                Ok(())
+            })?;
+            return Ok(state);
+        }
+        let listed = listed_lazy(lazy, value)?;
+        self.extend_set_elements(state, &listed.elements, proceed)
+    }
+
     fn extend_value(
         &self,
         mut state: u64,
@@ -318,27 +343,10 @@ impl Table {
                 }
                 Ok(state)
             }
-            Value::Lazy(lazy) => {
-                if let crate::value::LazySet::PowerSet(base) = lazy.as_ref() {
-                    state = self.extend_byte(state, TAG_SET);
-                    state = self
-                        .extend_integer(state, i32::try_from(value.size()?).unwrap_or(i32::MAX));
-                    crate::sets::visit_subsets(base, |elements, indices| {
-                        state = self.extend_byte(state, TAG_SET);
-                        state = self.extend_integer(
-                            state,
-                            i32::try_from(indices.len()).unwrap_or(i32::MAX),
-                        );
-                        for &index in indices {
-                            state = self.extend_value(state, &elements[index], proceed)?;
-                        }
-                        Ok(())
-                    })?;
-                    return Ok(state);
-                }
-                let listed = listed_lazy(lazy, value)?;
-                self.extend_set_elements(state, &listed.elements, proceed)
-            }
+            Value::Lazy(lazy) => self.extend_lazy(state, value, lazy, proceed),
+            Value::DeferredFunction(_) | Value::DeferredFilter(_) => Err(ValueError::new(
+                "Cannot fingerprint a deferred value over a non-enumerable domain".to_owned(),
+            )),
             Value::Infinite(_) | Value::Sequences(_) => Err(ValueError::new(format!(
                 "TLC has found a state in which the value of a variable contains {}",
                 value.describe()?

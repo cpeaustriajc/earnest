@@ -194,11 +194,13 @@ impl SpecificationEvaluator {
         specification: &Specification,
         configuration: &Config,
     ) -> Result<Self, EvaluationFailure> {
-        Self::with_polynomial(
+        let mut evaluator = Self::with_polynomial(
             specification,
             configuration,
             crate::FingerprintPolynomial::default(),
-        )
+        )?;
+        evaluator.runtime.program = Some(Rc::clone(&evaluator.program));
+        Ok(evaluator)
     }
 
     fn with_polynomial(
@@ -218,8 +220,9 @@ impl SpecificationEvaluator {
         let mut runtime = Box::new(RuntimeState::new());
         runtime.polynomial = polynomial;
         let (source, has_next) = resolve_specification_source(&program, configuration)?;
+        let program = Rc::new(program);
         Ok(Self {
-            program: Rc::new(program),
+            program,
             table,
             printed: Vec::new(),
             definition_values: HashMap::new(),

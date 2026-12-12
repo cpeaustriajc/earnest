@@ -11,6 +11,7 @@
 
 mod compare;
 mod convert;
+mod deferred;
 mod error;
 mod fingerprint;
 mod normalize;
@@ -22,6 +23,7 @@ mod sets;
 mod text;
 mod value;
 
+pub use deferred::Deferred;
 pub use error::ValueError;
 pub use fingerprint::{Fingerprint, FingerprintPolynomial};
 pub use pretty::pretty;

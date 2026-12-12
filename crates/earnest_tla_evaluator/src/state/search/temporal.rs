@@ -114,6 +114,8 @@ impl Search<'_> {
         if expanded < self.states.len() {
             let mut runtime = Box::new(crate::evaluate::RuntimeState::new());
             runtime.deadline = engine.runtime.deadline;
+            runtime.program = Some(std::rc::Rc::clone(&engine.program));
+            runtime.memory = engine.runtime.memory.clone();
             runtime.polynomial = engine.runtime.polynomial;
             let mut table = engine.table.clone();
             let mut definitions = engine.definition_values.clone();

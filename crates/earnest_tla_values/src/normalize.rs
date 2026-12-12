@@ -220,6 +220,8 @@ impl Value {
             | Value::Model(_)
             | Value::Interval(_)
             | Value::Infinite(_)
+            | Value::DeferredFunction(_)
+            | Value::DeferredFilter(_)
             | Value::Sequences(_)
             | Value::Lazy(_) => self.clone(),
         };

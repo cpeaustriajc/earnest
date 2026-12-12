@@ -70,6 +70,40 @@ impl Value {
         Ok(crate::pretty(&self.print()?))
     }
 
+    fn write_deferred(
+        &self,
+        value: &crate::Deferred,
+        output: &mut String,
+        check: Check,
+    ) -> Result<(), ValueError> {
+        if !value.changes.is_empty() {
+            output.push('[');
+        }
+        let (open, separator, close) = match self {
+            Value::DeferredFunction(_) => ('[', " |-> ", "]"),
+            _ => ('{', " : ", " }"),
+        };
+        output.push(open);
+        output.push_str(&value.binder);
+        output.push_str(" \\in ");
+        value.domain().write_to(output, check)?;
+        output.push_str(separator);
+        output.push_str("<expression ");
+        output.push_str(&value.location);
+        output.push('>');
+        output.push_str(close);
+        for (index, (key, result)) in value.changes.iter().enumerate() {
+            output.push_str(if index == 0 { " EXCEPT ![" } else { ", ![" });
+            key.write_to(output, check)?;
+            output.push_str("] = ");
+            result.write_to(output, check)?;
+        }
+        if !value.changes.is_empty() {
+            output.push(']');
+        }
+        Ok(())
+    }
+
     fn write_to(&self, output: &mut String, check: Check) -> Result<(), ValueError> {
         match self {
             Value::Boolean(true) => output.push_str("TRUE"),
@@ -110,6 +144,9 @@ impl Value {
                 output.push(']');
             }
             Value::Function(function) => write_function(function, output, check)?,
+            Value::DeferredFunction(value) | Value::DeferredFilter(value) => {
+                self.write_deferred(value, output, check)?;
+            }
             Value::Infinite(set) => output.push_str(set.name()),
             Value::Sequences(range) => {
                 output.push_str("Seq(");

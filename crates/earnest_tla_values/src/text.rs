@@ -66,7 +66,7 @@ impl fmt::Display for Text {
 /// string literals of the modules as SANY reads them, then the values TLC makes while it runs.
 #[derive(Clone, Debug, Default)]
 pub struct InternTable {
-    texts: HashMap<Rc<str>, Text>,
+    texts: Rc<HashMap<Rc<str>, Text>>,
 }
 
 impl InternTable {
@@ -92,7 +92,7 @@ impl InternTable {
             content: Rc::clone(&shared),
             token,
         };
-        self.texts.insert(shared, text.clone());
+        Rc::make_mut(&mut self.texts).insert(shared, text.clone());
         text
     }
 

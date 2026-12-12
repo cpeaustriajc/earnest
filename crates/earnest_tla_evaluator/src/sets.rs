@@ -136,6 +136,7 @@ pub(crate) fn subset_of(left: &Value, right: &Value) -> Result<Value, Evaluation
 
 pub(crate) fn domain(function: &Value) -> Result<Value, EvaluationError> {
     match function {
+        Value::DeferredFunction(function) => Ok(function.domain().clone()),
         Value::Tuple(elements) => {
             let length = i32::try_from(elements.len()).unwrap_or(i32::MAX);
             Ok(Value::Interval(earnest_tla_values::Interval {

@@ -5,14 +5,36 @@ use std::fmt;
 pub struct ValueError {
     message: String,
     raised_by_override: bool,
+    unsupported: bool,
 }
 
 impl ValueError {
     pub(crate) fn new(message: String) -> Self {
         Self {
             message,
+            unsupported: false,
             raised_by_override: false,
         }
+    }
+
+    /// An operation the checker cannot decide on a symbolic value.
+    pub fn unsupported(message: String) -> Self {
+        Self {
+            message,
+            raised_by_override: false,
+            unsupported: true,
+        }
+    }
+
+    /// An error computing the body of a symbolic value.
+    pub fn evaluation(message: String) -> Self {
+        Self::new(message)
+    }
+
+    /// Whether the operation needs support beyond the current evaluator.
+    #[must_use]
+    pub fn is_unsupported(&self) -> bool {
+        self.unsupported
     }
 
     /// An error a standard module's Java code raises, such as asking whether a string is in
@@ -20,6 +42,7 @@ impl ValueError {
     pub(crate) fn from_override(message: String) -> Self {
         Self {
             message,
+            unsupported: false,
             raised_by_override: true,
         }
     }

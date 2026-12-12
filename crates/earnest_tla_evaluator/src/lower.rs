@@ -285,6 +285,7 @@ pub(crate) fn lower(
             action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
+            bound_ends: HashMap::new(),
             argument_levels: specification.argument_levels().clone(),
             variables,
             definitions: Vec::new(),
@@ -2123,6 +2124,16 @@ impl Lowerer<'_> {
 
     fn expression(&mut self, scope: &mut Scope<'_>, expression: &Expression) -> Lowered<Node> {
         let place = expression.place;
+        if let ExpressionKind::Function(_, body) | ExpressionKind::Filter(_, body) =
+            &expression.kind
+            && let Some(name) = self.program.module_names.get(scope.module)
+            && let Some(module) = self.modules.get(name.as_str())
+            && let Some(&end) = module.spans.get(&body.place)
+        {
+            self.program
+                .bound_ends
+                .insert((scope.module, body.place), end);
+        }
         let kind = match &expression.kind {
             ExpressionKind::Name(segments) => return self.qualified_name(scope, segments, place),
             ExpressionKind::Number(text) => NodeKind::Number {

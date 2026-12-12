@@ -126,6 +126,9 @@ impl Value {
             | Value::Tuple(_)
             | Value::Record(_)
             | Value::Function(_) => Ok(true),
+            Value::DeferredFunction(_) | Value::DeferredFilter(_) => Err(error(
+                "Cannot determine finiteness without enumerating the domain".to_owned(),
+            )),
             Value::Infinite(_) => Ok(false),
             Value::Sequences(range) => Ok(range.is_finite()? && range.is_empty_set()?),
             Value::Lazy(lazy) => is_finite_lazy(lazy, self),
@@ -171,6 +174,13 @@ impl Value {
                 }
                 Ok(false)
             }
+            Value::DeferredFilter(filter) => match filter.select(element)? {
+                None => Ok(false),
+                Some(Value::Boolean(member)) => Ok(member),
+                Some(_) => Err(error(
+                    "Set predicate did not evaluate to a Boolean".to_owned(),
+                )),
+            },
             Value::Infinite(infinite) => contains_infinite(*infinite, self, element),
             Value::Sequences(range) => contains_sequence(range, self, element),
             Value::Lazy(lazy) => contains_lazy(lazy, self, element),

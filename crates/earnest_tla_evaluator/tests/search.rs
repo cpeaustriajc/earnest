@@ -1667,3 +1667,102 @@ fn invalid_selector_chains_do_not_become_true_assumptions() {
         }
     }
 }
+
+#[test]
+fn views_keep_deferred_functions_and_filters_available_for_invariants() {
+    let module = include_str!("../../../tasks/tla/regressions/DeferredView.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/DeferredView.cfg");
+    let report = run(module, configuration, LIMITS);
+    assert!(report.failure.is_none(), "{report:?}");
+    assert_eq!((report.generated, report.distinct, report.depth), (8, 8, 4));
+    let failing = module.replace("f[i] = i*i", "f[i] = i");
+    let report = run(&failing, configuration, LIMITS);
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Invariant Inv is violated.")
+    );
+    assert_eq!(report.trace.len(), 3);
+    assert!(report.trace[2].contains("i = 2"));
+    assert!(
+        report.trace[2].contains(r"n \in Nat |-> <expression line 7, col 33 to line 7, col 46")
+    );
+    assert!(report.trace[2].contains(r"n \in Int : <expression line 8, col 38 to line 8, col 47"));
+    let missing = module.replace("key + 1 \\in positive", "key \\in positive");
+    let report = run(&missing, configuration, LIMITS);
+    assert_eq!(report.trace.len(), 1);
+    let specification = read(module, &|_| None).unwrap();
+    let no_view = parse_config(&configuration.replace("VIEW View", "")).unwrap();
+    let failure = check(&specification, &no_view, LIMITS).unwrap_err();
+    assert!(
+        failure.to_string().contains("Cannot fingerprint"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn deferred_updates_preserve_other_arguments_and_original_functions() {
+    let source = r"---- MODULE Updates ----
+EXTENDS Naturals
+VARIABLES f,i
+Init == f=[n \in Nat |-> <<n, n>>] /\ i=0
+Next == f'=[f EXCEPT ![0][1]=@+1] /\ i'=i+1
+View == i
+Inv == f[0] = <<i,0>> /\ f[1] = <<1,1>> /\ i < 2
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next VIEW View INVARIANT Inv",
+        LIMITS,
+    );
+    assert_eq!(report.trace.len(), 3, "{report:?}");
+    assert!(
+        report.trace[2].contains("EXCEPT ![0] = <<2, 0>>"),
+        "{report:?}"
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Invariant Inv is violated.")
+    );
+}
+
+#[test]
+fn deferred_work_respects_deadlines_and_nesting_limits() {
+    let source = r"---- MODULE Chain ----
+EXTENDS Naturals
+VARIABLES s,i
+Init == s=Nat /\ i=0
+Next == s'={n \in s : n # 1000001} /\ i'=i+1
+View == i
+Inv == 0 \in s
+====";
+    let config = "INIT Init NEXT Next VIEW View INVARIANT Inv";
+    let failure = check(
+        &read(source, &|_| None).unwrap(),
+        &parse_config(config).unwrap(),
+        Limits {
+            max_states: 1000,
+            ..LIMITS
+        },
+    )
+    .unwrap_err();
+    assert!(
+        failure.to_string().contains("Deferred domain nesting"),
+        "{failure}"
+    );
+    let expensive = source
+        .replace("s=Nat", r"s=[n \in Nat |-> \A k \in 1..2147483647 : k=k]")
+        .replace(r"0 \in s", "s[0]");
+    let report = run(
+        &expensive,
+        config,
+        Limits {
+            time_limit: Some(Duration::from_millis(10)),
+            ..LIMITS
+        },
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Incomplete: time limit reached"),
+        "{report:?}"
+    );
+}
