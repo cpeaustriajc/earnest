@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES)
     options = parser.parse_args()
     cases = options.case or CASES
-    reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC"]
+    reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC", "-fp", "71"]
     native = [str(options.binary.resolve())]
     matched = 0
     with tempfile.TemporaryDirectory() as directory:

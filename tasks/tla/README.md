@@ -147,6 +147,7 @@ python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
 ```
 
 The runner copies the top-level modules and configurations to a temporary directory.
+It fixes Java TLC’s fingerprint polynomial at index 71 for repeatable trace selection.
 It runs 37 selected cases with one worker and a 15-second timeout per process.
 Use `--case DieHard` to repeat one case or `--timeout 60` to allow more time.
 Differences and timeouts produce a nonzero exit. Each difference lists Java first.
