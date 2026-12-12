@@ -115,6 +115,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `a45b0682`, 6 seconds | 430 | 70 | 48 | 63 | 1 |
 | `f50cd067`, 6 seconds | 428 | 67 | 51 | 65 | 1 |
 | `ebf5becc`, 6 seconds | 429 | 68 | 50 | 64 | 1 |
+| `1776b9bf`, 6 seconds | 431 | 66 | 49 | 65 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -880,6 +881,34 @@ a shared LET cache with a string from its private intern table. The real
 check reused that identifier for another string. Probes now copy the
 cached cells. The regression checks a single state and a path of 1,026
 states, and requires a cyclic counterexample in both.
+
+## Initial temporal diagnostics at `a792a668`
+
+The unfiltered run at `1776b9bf` retained 428 CLI matches and added three.
+Of 431 matches, 254 were shared zero exits. TLCExtTraceAlias now matches.
+Github1445f and EnvironmentController recovered from timeouts. Github1445j
+timed out, then matched with 32,776 generated and 16,392 distinct states
+at 45 seconds. The rerun does not change the six-second result.
+Suite/test212 moved from different to unclassified after both rejected it.
+
+At `a792a668` the new initial check probes state predicates on each
+admitted root before checking safety. Action branches wait for a transition.
+Guarded errors still require a behavior selecting that branch. Probes
+discard results involving runtime effects or new interned strings.
+InitialLivenessEvaluationError now agrees on exit 151 and counts 1/1/1.
+[InitialTemporal](regressions/InitialTemporal.tla) fails on the second
+initial state, before the later invariant violation. An ordinary invariant
+reading an unassigned variable still returns 75.
+
+All 221 focused tests and 18 CLI tests passed with Clippy and `just check`.
+The original harness classified 112/114 regressions as matches, left
+InitialTemporal unclassified and recorded Java's refusal of Restrict.
+The reruns repeated 87/87 selected upstream, 192/192 two-state safety,
+13/13 DiffTrace, 14/16 exact cyclic traces, 4/5 seeded and 10/10 extra
+CLI checks. The independent collision, symmetry and three-state oracles
+repeated their previous results. Five-run medians including startup were
+0.7549 seconds Java and 0.0021 native for Count, 0.7873 and 0.0022 for Fair,
+and 1.6175 and 1.0087 for Ring.
 
 ## Remaining work
 
