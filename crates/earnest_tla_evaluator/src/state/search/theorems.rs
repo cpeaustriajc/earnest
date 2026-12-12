@@ -12,7 +12,8 @@ pub(super) fn prepare(
     engine: &mut SpecificationEvaluator,
     configuration: &Config,
 ) -> Result<(), EvaluationFailure> {
-    let program = &mut engine.program;
+    let program = std::rc::Rc::get_mut(&mut engine.program)
+        .expect("theorems are prepared before the program is shared");
     if program.theorems.is_empty() {
         return Ok(());
     }

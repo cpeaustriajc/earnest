@@ -1,0 +1,70 @@
+use super::{EvaluationFailure, Evaluator, Search, SpecificationEvaluator, State};
+use crate::error::EvaluationError;
+use crate::state::Candidates;
+
+struct AdmissionStream<'search, 'configuration> {
+    search: &'search mut Search<'configuration>,
+    parent: Option<usize>,
+    level: usize,
+    stopped: Option<Result<(), EvaluationFailure>>,
+}
+
+impl Search<'_> {
+    pub(super) fn generate(
+        &mut self,
+        generator: &mut SpecificationEvaluator,
+        parent: Option<usize>,
+        level: usize,
+    ) -> Result<(), EvaluationFailure> {
+        let current = parent.map(|index| self.states[index].clone());
+        std::mem::swap(generator, &mut self.evaluator);
+        let mut stream = AdmissionStream {
+            search: self,
+            parent,
+            level,
+            stopped: None,
+        };
+        let result = match current {
+            None => generator.generate_initial(&mut stream),
+            Some(state) => generator.generate_next(&state, &mut stream),
+        };
+        let result = stream.stopped.unwrap_or(result);
+        std::mem::swap(generator, &mut self.evaluator);
+        result
+    }
+}
+
+impl Candidates for AdmissionStream<'_, '_> {
+    fn emit(
+        &mut self,
+        engine: &mut Evaluator<'_, '_>,
+        state: State,
+    ) -> Result<(), EvaluationError> {
+        let search = &mut *self.search;
+        let session = &mut search.evaluator;
+        engine.exchange_session(
+            &mut session.table,
+            &mut session.printed,
+            &mut session.definition_values,
+            &mut session.runtime,
+        );
+        let previous = std::mem::replace(&mut session.runtime.level, self.level);
+        let result = search.visit(self.parent, [state]);
+        let session = &mut search.evaluator;
+        session.runtime.level = previous;
+        let exiting = session.runtime.exit_requested;
+        engine.exchange_session(
+            &mut session.table,
+            &mut session.printed,
+            &mut session.definition_values,
+            &mut session.runtime,
+        );
+        if exiting || result.is_err() || search.report.failure.is_some() {
+            self.stopped = Some(result);
+            return Err(EvaluationError::evaluation(
+                "State exploration stopped".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}

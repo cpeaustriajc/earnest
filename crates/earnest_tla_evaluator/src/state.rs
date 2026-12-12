@@ -150,7 +150,7 @@ impl fmt::Display for EvaluationFailure {
 
 impl std::error::Error for EvaluationFailure {}
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum SpecificationSource {
     Assumptions,
     Explicit {
@@ -166,7 +166,7 @@ enum SpecificationSource {
 /// specification and configuration as TLC 1.8.0 does.
 #[derive(Debug)]
 pub struct SpecificationEvaluator {
-    program: Program,
+    program: Rc<Program>,
     table: InternTable,
     printed: Vec<String>,
     definition_values: HashMap<usize, Value>,
@@ -199,7 +199,7 @@ impl SpecificationEvaluator {
         validate_substitutions(specification, &program, &mut table)?;
         let (source, has_next) = resolve_specification_source(&program, configuration)?;
         Ok(Self {
-            program,
+            program: Rc::new(program),
             table,
             printed: Vec::new(),
             definition_values: HashMap::new(),
@@ -208,6 +208,19 @@ impl SpecificationEvaluator {
             has_next,
             successor_policy: SuccessorPolicy::Enumerate,
         })
+    }
+
+    fn empty_session(&self) -> Self {
+        Self {
+            program: Rc::clone(&self.program),
+            table: InternTable::new(),
+            printed: Vec::new(),
+            definition_values: HashMap::new(),
+            runtime: RuntimeState::new(),
+            source: self.source,
+            has_next: self.has_next,
+            successor_policy: self.successor_policy,
+        }
     }
 
     fn subscript_warnings(&self) -> Result<Vec<String>, EvaluationFailure> {
@@ -265,15 +278,20 @@ impl SpecificationEvaluator {
     /// Gives [`EvaluationFailure::Tlc`] when computing initial states fails in TLC, or
     /// [`EvaluationFailure::Unsupported`] when an unsupported TLA+ feature is reached.
     pub fn initial_states(&mut self) -> Result<Vec<State>, EvaluationFailure> {
-        let mut partial = vec![None; self.program.variables.len()];
         let mut output = Vec::new();
+        self.generate_initial(&mut output)?;
+        Ok(output)
+    }
+
+    fn generate_initial(&mut self, output: &mut dyn Candidates) -> Result<(), EvaluationFailure> {
+        let mut partial = vec![None; self.program.variables.len()];
         match &self.source {
-            SpecificationSource::Assumptions => return Ok(output),
+            SpecificationSource::Assumptions => return Ok(()),
             SpecificationSource::Explicit {
                 initial_definition, ..
             } => {
                 let definition = *initial_definition;
-                self.explicit_initial_states(definition, &mut partial, &mut output)?;
+                self.explicit_initial_states(definition, &mut partial, output)?;
             }
             SpecificationSource::Formula {
                 specification_definition,
@@ -306,7 +324,7 @@ impl SpecificationEvaluator {
                 );
                 let mut initial_state = InitialState {
                     partial: &mut partial,
-                    output: &mut output,
+                    output,
                 };
                 run_initial(
                     &mut evaluator,
@@ -321,7 +339,7 @@ impl SpecificationEvaluator {
         if let Some(statistics) = &mut self.runtime.statistics {
             statistics.pending = false;
         }
-        Ok(output)
+        Ok(())
     }
 
     /// Generates every successor state from `state` in TLC's enumeration order without
@@ -332,11 +350,20 @@ impl SpecificationEvaluator {
     /// Gives [`EvaluationFailure::Tlc`] when no next-state action is defined or evaluation fails
     /// in TLC, or [`EvaluationFailure::Unsupported`] when an unsupported TLA+ feature is reached.
     pub fn next_states(&mut self, state: &State) -> Result<Vec<State>, EvaluationFailure> {
-        let mut next = vec![None; self.program.variables.len()];
         let mut output = Vec::new();
+        self.generate_next(state, &mut output)?;
+        Ok(output)
+    }
+
+    fn generate_next(
+        &mut self,
+        state: &State,
+        output: &mut dyn Candidates,
+    ) -> Result<(), EvaluationFailure> {
+        let mut next = vec![None; self.program.variables.len()];
         let current = StateFrame::Full(state.values());
         match &self.source {
-            SpecificationSource::Assumptions => return Ok(output),
+            SpecificationSource::Assumptions => return Ok(()),
             SpecificationSource::Explicit {
                 next_definition: None,
                 ..
@@ -351,10 +378,7 @@ impl SpecificationEvaluator {
                 ..
             } => {
                 let definition = *next_definition;
-                self.explicit_next_states(definition, current, &mut next, &mut output)?;
-                if self.program.action_sources.contains_key(&definition) {
-                    attach_action(&mut output, definition, Vec::new());
-                }
+                self.explicit_next_states(definition, current, &mut next, output)?;
             }
             SpecificationSource::Formula {
                 specification_definition,
@@ -378,8 +402,9 @@ impl SpecificationEvaluator {
                     next: &mut next,
                     scope: &[],
                     mode: ActionMode::Next(self.successor_policy),
+                    incoming: None,
                     capture: !self.program.action_sources.is_empty(),
-                    output: &mut output,
+                    output,
                 };
                 run_action(
                     &mut evaluator,
@@ -394,7 +419,7 @@ impl SpecificationEvaluator {
         if let Some(statistics) = &mut self.runtime.statistics {
             statistics.pending = false;
         }
-        Ok(output)
+        Ok(())
     }
 
     /// Evaluates the zero-argument operator or symbol `operator_name` in `state`.
@@ -502,7 +527,7 @@ impl SpecificationEvaluator {
         &mut self,
         definition: usize,
         partial: &mut [Option<Value>],
-        output: &mut Vec<State>,
+        output: &mut dyn Candidates,
     ) -> Result<(), EvaluationFailure> {
         let mut evaluator = Evaluator::new(
             &self.program,
@@ -571,7 +596,7 @@ impl SpecificationEvaluator {
         definition: usize,
         current: StateFrame<'_>,
         next: &mut [Option<Value>],
-        output: &mut Vec<State>,
+        output: &mut dyn Candidates,
     ) -> Result<(), EvaluationFailure> {
         let mut evaluator = Evaluator::new(
             &self.program,
@@ -586,6 +611,16 @@ impl SpecificationEvaluator {
             scope: &[],
             mode: ActionMode::Next(self.successor_policy),
             capture: !self.program.action_sources.is_empty(),
+            incoming: self
+                .program
+                .action_sources
+                .contains_key(&definition)
+                .then(|| {
+                    Rc::new(IncomingAction {
+                        definition,
+                        arguments: Vec::new(),
+                    })
+                }),
             output,
         };
         match &self.program.definitions[definition].body {
@@ -2192,7 +2227,7 @@ impl RelationKind {
 
 struct InitialState<'state, 'output> {
     partial: &'state mut [Option<Value>],
-    output: &'output mut Vec<State>,
+    output: &'output mut dyn Candidates,
 }
 
 struct ActionState<'state, 'output> {
@@ -2201,7 +2236,8 @@ struct ActionState<'state, 'output> {
     scope: &'state [Rc<()>],
     mode: ActionMode,
     capture: bool,
-    output: &'output mut Vec<State>,
+    incoming: Option<Rc<IncomingAction>>,
+    output: &'output mut dyn Candidates,
 }
 
 #[derive(Clone, Copy)]
@@ -2932,12 +2968,13 @@ fn step_initial<'program>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        evaluator.candidate_generated(state.output)?;
-        state.output.push(State {
-            values,
-            incoming: None,
-        });
-        return Ok(());
+        return state.output.emit(
+            evaluator,
+            State {
+                values,
+                incoming: None,
+            },
+        );
     };
     if state.partial.iter().all(Option::is_some) {
         let mut cursor = Some(entry.as_ref());
@@ -2980,12 +3017,13 @@ fn step_initial<'program>(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        evaluator.candidate_generated(state.output)?;
-        state.output.push(State {
-            values,
-            incoming: None,
-        });
-        return Ok(());
+        return state.output.emit(
+            evaluator,
+            State {
+                values,
+                incoming: None,
+            },
+        );
     }
     match &entry.item {
         ActionItem::Predicate { node, environment } => run_initial(
@@ -3869,6 +3907,7 @@ fn enabled_with_change<'program>(
         scope: &frames,
         mode: ActionMode::Enabled,
         capture: false,
+        incoming: None,
         output: &mut unused_output,
     };
     let control = run_action(evaluator, action, environment.clone(), rest, &mut state);
@@ -3895,11 +3934,13 @@ fn step_action<'program>(
         }
         return match missing.as_slice() {
             [] => {
-                evaluator.candidate_generated(state.output)?;
-                state.output.push(State {
-                    values,
-                    incoming: None,
-                });
+                state.output.emit(
+                    evaluator,
+                    State {
+                        values,
+                        incoming: state.incoming.clone(),
+                    },
+                )?;
                 Ok(ActionControl::Continue)
             }
             [only] => Err(EvaluationError::evaluation(format!(
@@ -5180,13 +5221,23 @@ fn run_action_operator_reference<'program>(
     }
 }
 
-fn attach_action(states: &mut [State], definition: usize, arguments: Vec<Option<Value>>) {
-    let action = Rc::new(IncomingAction {
-        definition,
-        arguments,
-    });
-    for state in states {
-        state.incoming.get_or_insert_with(|| Rc::clone(&action));
+trait Candidates {
+    fn emit(
+        &mut self,
+        evaluator: &mut Evaluator<'_, '_>,
+        state: State,
+    ) -> Result<(), EvaluationError>;
+}
+
+impl Candidates for Vec<State> {
+    fn emit(
+        &mut self,
+        evaluator: &mut Evaluator<'_, '_>,
+        state: State,
+    ) -> Result<(), EvaluationError> {
+        evaluator.candidate_generated(self)?;
+        self.push(state);
+        Ok(())
     }
 }
 
@@ -5230,15 +5281,15 @@ fn run_action_definition<'program>(
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let start = state.output.len();
             state.capture = arguments.iter().all(Option::is_some);
+            let previous = state.incoming.replace(Rc::new(IncomingAction {
+                definition: resolved,
+                arguments,
+            }));
             let result = run_action(evaluator, body, bound, rest, state);
             state.capture = true;
-            let result = result?;
-            if state.output.len() > start {
-                attach_action(&mut state.output[start..], resolved, arguments);
-            }
-            Ok(result)
+            state.incoming = previous;
+            result
         }
         DefinitionBody::BuiltIn(built_in) => run_action_built_in(
             evaluator,

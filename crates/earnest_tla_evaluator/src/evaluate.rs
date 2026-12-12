@@ -868,6 +868,19 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         Ok(Environment::with_substitutions(current_substitutions))
     }
 
+    pub(crate) fn exchange_session(
+        &mut self,
+        table: &mut InternTable,
+        printed: &mut Vec<String>,
+        definitions: &mut HashMap<usize, Value>,
+        runtime: &mut RuntimeState,
+    ) {
+        std::mem::swap(self.table, table);
+        std::mem::swap(self.printed, printed);
+        std::mem::swap(self.definition_values, definitions);
+        std::mem::swap(self.runtime, runtime);
+    }
+
     pub(crate) fn candidate_generated(
         &mut self,
         output: &mut Vec<crate::State>,

@@ -1,6 +1,7 @@
 mod metadata;
 mod properties;
 mod statistics;
+mod stream;
 mod symmetry;
 mod temporal;
 mod theorems;
@@ -394,7 +395,7 @@ impl Search<'_> {
                 return Ok(());
             }
         }
-        if self.expired() {
+        if self.expired() || self.evaluator.runtime.exit_requested {
             return Ok(());
         }
         if let Some(name) = &self.configuration.symmetry {
@@ -409,33 +410,42 @@ impl Search<'_> {
         ) {
             return Ok(());
         }
-        let initial = self.evaluator.initial_states()?;
-        if initial.is_empty() {
-            if self.limits.strategy.simulation().is_some() {
-                self.report.failure = Some("No initial states".to_owned());
-            }
-            return Ok(());
-        }
         if let Some((depth, traces, _)) = self.limits.strategy.simulation() {
+            let initial = self.evaluator.initial_states()?;
+            if initial.is_empty() {
+                self.report.failure = Some("No initial states".to_owned());
+                return Ok(());
+            }
             if !self.evaluator.has_next() {
                 return Err(unsupported("Simulation requires a next-state action"));
             }
             return self.simulate(initial, depth, traces);
         }
+        let mut generator = self.evaluator.empty_session();
+        self.generate(&mut generator, None, 1)?;
+        if self.evaluator.runtime.exit_requested {
+            self.report.depth = usize::from(!self.states.is_empty());
+            return Ok(());
+        }
+        if self.report.generated == 0 {
+            return Ok(());
+        }
         self.evaluator.runtime.level = 1;
-        self.visit(None, initial)?;
         if self.report.failure.is_none() && !self.evaluator.has_next() {
             return Err(EvaluationFailure::Tlc(vec![
                 "No next state actions defined to generate successor states from.".to_owned(),
             ]));
         }
         if let Strategy::IterativeDeepening(limit) = self.limits.strategy {
-            return self.deepen(limit);
+            return self.deepen(&mut generator, limit);
         }
-        self.breadth_first()
+        self.breadth_first(&mut generator)
     }
 
-    fn breadth_first(&mut self) -> Result<(), EvaluationFailure> {
+    fn breadth_first(
+        &mut self,
+        generator: &mut SpecificationEvaluator,
+    ) -> Result<(), EvaluationFailure> {
         let mut current = 0;
         let mut frontier = self.states.len();
         let mut level = 1;
@@ -452,7 +462,7 @@ impl Search<'_> {
             if let Some(statistics) = &mut self.evaluator.runtime.statistics {
                 statistics.queue = self.report.remaining;
             }
-            if let Err(error) = self.expand(current, level) {
+            if let Err(error) = self.expand(generator, current, level) {
                 if self.evaluator.runtime.timed_out || self.evaluator.runtime.memory.exhausted() {
                     return Ok(());
                 }
@@ -484,19 +494,32 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn expand(&mut self, current: usize, level: usize) -> Result<(), EvaluationFailure> {
+    fn expand(
+        &mut self,
+        generator: &mut SpecificationEvaluator,
+        current: usize,
+        level: usize,
+    ) -> Result<(), EvaluationFailure> {
         self.evaluator.runtime.level = level;
-        let successors = self.evaluator.next_states(&self.states[current])?;
-        if successors.is_empty() && self.configuration.check_deadlock.unwrap_or(true) {
+        let before = self.report.generated;
+        self.generate(generator, Some(current), level + 1)?;
+        if self.report.generated == before
+            && self.report.failure.is_none()
+            && self.configuration.check_deadlock.unwrap_or(true)
+        {
             self.report.violation = Some(Violation::Deadlock);
             self.report.failure = Some("Deadlock reached".to_owned());
             return self.path(Some(current), None);
         }
         self.evaluator.runtime.level = level + 1;
-        self.visit(Some(current), successors)
+        Ok(())
     }
 
-    fn deepen(&mut self, limit: usize) -> Result<(), EvaluationFailure> {
+    fn deepen(
+        &mut self,
+        generator: &mut SpecificationEvaluator,
+        limit: usize,
+    ) -> Result<(), EvaluationFailure> {
         let roots = self.states.len();
         for bound in 1..=limit {
             let mut stack: Vec<_> = (0..roots).rev().map(|index| (index, 0, None)).collect();
@@ -518,7 +541,7 @@ impl Search<'_> {
                 shortest.insert(current, depth);
                 self.parents[current] = parent;
                 self.edges[current].clear();
-                self.expand(current, depth + 1)?;
+                self.expand(generator, current, depth + 1)?;
                 for &child in self.edges[current].iter().rev() {
                     stack.push((child, depth + 1, Some(current)));
                 }
@@ -707,7 +730,7 @@ impl Search<'_> {
     fn visit(
         &mut self,
         parent: Option<usize>,
-        candidates: Vec<State>,
+        candidates: impl IntoIterator<Item = State>,
     ) -> Result<(), EvaluationFailure> {
         for state in candidates {
             if self.expired() {

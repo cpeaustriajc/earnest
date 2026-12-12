@@ -767,6 +767,7 @@ Next == x' \in 1..2147483647
             source,
             configuration,
             Limits {
+                max_states: usize::MAX,
                 time_limit: Some(Duration::from_millis(5)),
                 ..LIMITS
             },
@@ -1201,14 +1202,9 @@ fn live_statistics_never_hide_an_unvisited_sibling() {
         );
         let specification = read(&module, &|_| None).expect("valid module");
         let configuration = parse_config("INIT Init NEXT Next").expect("valid configuration");
-        let failure = check(&specification, &configuration, LIMITS).expect_err("stale statistics");
-        assert!(
-            matches!(
-                failure,
-                earnest_tla_evaluator::EvaluationFailure::Unsupported(_)
-            ),
-            "{failure}"
-        );
+        let report = check(&specification, &configuration, LIMITS).expect("live statistics");
+        assert!(report.failure.is_none(), "{report:?}");
+        assert_eq!(report.distinct, if initial == "x = 0" { 3 } else { 2 });
     }
 }
 
@@ -1467,5 +1463,80 @@ fn proof_axioms_are_not_runtime_assumptions() {
                 .failure
                 .is_some()
         );
+    }
+}
+
+#[test]
+fn state_limits_interrupt_generation_without_waiting_for_a_deadline() {
+    let source = r"---- MODULE StateLimit ----
+EXTENDS Naturals
+VARIABLE x
+Many == x \in 1..2147483647
+One == x = 0
+Next == x' \in 1..2147483647
+====";
+    for configuration in ["INIT Many NEXT Next", "INIT One NEXT Next"] {
+        let report = run(
+            source,
+            configuration,
+            Limits {
+                max_states: 3,
+                time_limit: Some(Duration::from_secs(5)),
+                ..LIMITS
+            },
+        );
+        assert_eq!(
+            report.failure.as_deref(),
+            Some("Incomplete: state limit reached")
+        );
+        assert_eq!((report.generated, report.distinct), (4, 3));
+        assert!(report.violation.is_none());
+    }
+}
+
+#[test]
+fn an_earlier_violation_precedes_later_sibling_evaluation() {
+    let module = include_str!("../../../tasks/tla/regressions/EarlyFailure.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/EarlyFailure.cfg");
+    let report = run(module, configuration, LIMITS);
+    assert_eq!(report.trace, ["x = 0", "x = 1"]);
+    assert!(report.evaluation_error.is_none());
+}
+
+#[test]
+fn registers_are_shared_between_admission_and_generation() {
+    let module = r"---- MODULE Shared ----
+EXTENDS TLC
+VARIABLE x
+Init == x = 0
+Next == (x' = 1) \/ (TLCGet(0) = 1 /\ x' = 2)
+Inv == TLCSet(0,x)
+====";
+    let report = run(module, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.distinct, 3);
+    assert!(report.failure.is_none());
+}
+
+#[test]
+fn exit_requests_stop_generation_before_later_siblings_or_temporal_checks() {
+    let source = r#"---- MODULE Stop ----
+EXTENDS TLC, Naturals
+VARIABLE x
+Init == x = 0
+Next == x' \in 1..2147483647
+Inv == TLCSet("exit",x = 1)
+Live == <>(x = 2)
+===="#;
+    for target in [0, 1] {
+        let module = source.replace("x = 1)", &format!("x = {target})"));
+        let report = run(
+            &module,
+            "INIT Init NEXT Next INVARIANT Inv PROPERTY Live",
+            LIMITS,
+        );
+        assert!(report.exit_requested);
+        assert!(report.failure.is_none(), "{report:?}");
+        assert_eq!(report.generated, 1 + target);
+        assert_eq!(report.distinct, 1 + target);
     }
 }

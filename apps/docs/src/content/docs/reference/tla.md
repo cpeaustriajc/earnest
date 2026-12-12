@@ -62,7 +62,7 @@ Compatibility is partial. `-tool` frames the main results and traces, with gener
 
 Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. Coverage counters and some action shapes are unavailable.
 
-For breadth-first search, `TLCGet("stats")` includes `worker`, `duration`, `initial`, `generated`, `distinct`, `diameter` and `queue`. Duration is in seconds. Earnest generates a batch of candidates before admitting them to the queue. If a later candidate asks for counts that depend on earlier candidates in the batch, Earnest reports an unsupported operation.
+For breadth-first search, `TLCGet("stats")` includes `worker`, `duration`, `initial`, `generated`, `distinct`, `diameter` and `queue`. Duration is in seconds. Earnest checks each candidate before generating the next one. A later branch of the same action can read counts that include its earlier siblings.
 
 Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.
 
