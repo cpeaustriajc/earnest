@@ -2729,6 +2729,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut kept = Vec::new();
         for element in sets::Domain::new(set)?.iter() {
             if self.filter_element(&element, bound, body, environment, states)? {
+                if self.runtime.memory.exhausted() || !self.runtime.memory.reserve(&mut kept) {
+                    return Err(EvaluationError::evaluation(
+                        crate::memory::INCOMPLETE.to_owned(),
+                    ));
+                }
                 kept.push(element);
             }
         }

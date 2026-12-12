@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use earnest_tla_values::{FunctionDomain, FunctionValue, SetValue, Value};
+use earnest_tla_values::{FunctionDomain, FunctionValue, LazySet, SetValue, Value};
 
 use crate::built_in::function_domain_values;
 use crate::error::EvaluationError;
@@ -13,6 +13,61 @@ fn shown(value: &Value) -> Result<String, EvaluationError> {
 pub(crate) enum Domain {
     Interval(earnest_tla_values::Interval),
     Listed(Rc<[Value]>),
+    Subsets(Rc<Subsets>),
+}
+
+pub(crate) struct Subsets {
+    elements: Vec<Value>,
+    counts: Vec<Vec<usize>>,
+}
+
+impl Subsets {
+    fn new(base: &Value) -> Result<Self, EvaluationError> {
+        if u32::try_from(base.size()?).unwrap_or(u32::MAX) >= usize::BITS {
+            return Err(EvaluationError::unsupported(
+                "Power set length exceeds platform capacity".to_owned(),
+            ));
+        }
+        let Some(listed) = base.enumerated()? else {
+            return Err(EvaluationError::evaluation(format!(
+                "Attempted to compute the value of an expression of form\nSUBSET S, but S is a non-enumerable value:\n{}",
+                shown(base)?
+            )));
+        };
+        let elements = listed.elements().to_vec();
+        let mut counts = vec![vec![1usize]];
+        for size in 1..=elements.len() {
+            let mut row = vec![1; size + 1];
+            for (position, pair) in counts[size - 1].windows(2).enumerate() {
+                row[position + 1] = pair[0] + pair[1];
+            }
+            counts.push(row);
+        }
+        Ok(Self { elements, counts })
+    }
+
+    fn at(&self, mut index: usize) -> Value {
+        let total = self.elements.len();
+        let mut size = 0;
+        while index >= self.counts[total][size] {
+            index -= self.counts[total][size];
+            size += 1;
+        }
+        let mut chosen = Vec::with_capacity(size);
+        for (position, element) in self.elements.iter().enumerate() {
+            if size == 0 {
+                break;
+            }
+            let with_element = self.counts[total - position - 1][size - 1];
+            if index < with_element {
+                chosen.push(element.clone());
+                size -= 1;
+            } else {
+                index -= with_element;
+            }
+        }
+        Value::Set(Rc::new(SetValue::new(chosen)))
+    }
 }
 
 impl Domain {
@@ -26,6 +81,9 @@ impl Domain {
                 }
                 Ok(Self::Interval(*interval))
             }
+            Value::Lazy(lazy) if let LazySet::PowerSet(base) = lazy.as_ref() => {
+                Ok(Self::Subsets(Rc::new(Subsets::new(base)?)))
+            }
             _ => Ok(Self::Listed(set.enumerate()?.into())),
         }
     }
@@ -34,6 +92,7 @@ impl Domain {
         match self {
             Self::Interval(interval) => interval.size(),
             Self::Listed(values) => values.len(),
+            Self::Subsets(subsets) => 1 << subsets.elements.len(),
         }
     }
 
@@ -45,6 +104,7 @@ impl Domain {
                     .wrapping_add_unsigned(u32::try_from(index).unwrap_or(u32::MAX)),
             ),
             Self::Listed(values) => values[index].clone(),
+            Self::Subsets(subsets) => subsets.at(index),
         }
     }
 
@@ -269,4 +329,25 @@ pub(crate) fn sub_sequence(
     let start = usize::try_from(*begin - 1).unwrap_or(0);
     let stop = usize::try_from(*end).unwrap_or(0);
     Ok(Value::Tuple(elements[start..stop].to_vec().into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_subsets_follow_enumeration_order() {
+        for size in 0..=9 {
+            let base = Value::Set(Rc::new(SetValue::new(
+                (0..size).rev().map(Value::Integer).collect(),
+            )));
+            let power = base.power_set();
+            let expected = power.enumerate().expect("small power set");
+            let domain = Domain::new(&power).expect("indexed power set");
+            assert_eq!(domain.len(), expected.len());
+            for (index, item) in expected.iter().enumerate() {
+                assert!(domain.at(index).equals(item).expect("comparable subsets"));
+            }
+        }
+    }
 }

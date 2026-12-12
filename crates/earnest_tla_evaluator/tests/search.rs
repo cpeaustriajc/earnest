@@ -749,10 +749,15 @@ fn deadlines_interrupt_initial_and_successor_generation() {
 EXTENDS Naturals
 VARIABLE x
 Many == x \in 1..2147483647
+Subsets == x \in SUBSET (1..30)
 One == x = 0
 Next == x' \in 1..2147483647
 ====";
-    for configuration in ["INIT Many NEXT Next", "INIT One NEXT Next"] {
+    for configuration in [
+        "INIT Many NEXT Next",
+        "INIT One NEXT Next",
+        "INIT Subsets NEXT Next",
+    ] {
         let report = run(
             source,
             configuration,
