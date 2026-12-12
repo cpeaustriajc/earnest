@@ -98,6 +98,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `85048321`, 6 seconds | 402 | 102 | 54 | 53 | 1 |
 | `0e3702ee`, 6 seconds | 409 | 96 | 52 | 54 | 1 |
 | `ef5fdf7a`, 6 seconds | 415 | 87 | 57 | 52 | 1 |
+| `3b34414e`, 6 seconds | 424 | 84 | 50 | 53 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -434,6 +435,26 @@ excluded from matches even though both processes exited 12.
 Five-run release medians in seconds were 0.7614/0.0021 for Count,
 0.7568/0.0024 for Fair and 1.5165/0.7970 for Ring (Java/native).
 The full repository check passed without policy changes.
+
+## Nested simulation actions and selectors at `3b34414e`
+
+The 612-configuration sweep retained all 415 earlier CLI matches. Of the
+424 matches, 251 were pairs of zero exits. The nine additions were five
+Github1445 configurations (b, f, h, j and k), suite/etest12 through etest14
+and suite/test209. These are observations under a six-second budget with
+three jobs and concurrent builds. The remaining 188 rows include 84
+differences, 50 incomplete runs, 53 unclassified outcomes and one unresolved
+module. Individual outcomes are in [rechecks.tsv](rechecks.tsv).
+
+SimLocal guards against splitting a simulation action on a state-dependent
+domain hidden by LET. SimNested checks selection within a quantified
+disjunction. Selectors checks selection by position and binder, including
+scope inside LET. All 90 local and 87 selected upstream comparisons matched.
+The 192 safety comparisons, 12,288 three-state expectations (8,880 traces),
+four collision checks and seven symmetry checks passed. The focused Rust
+run passed 170 tests including the external fixtures. The repository check
+passed. Five-run Java/native medians in seconds were 0.7479/0.0027 for
+Count, 0.8169/0.0020 for Fair and 1.4998/0.9963 for Ring.
 
 ## Remaining work
 
