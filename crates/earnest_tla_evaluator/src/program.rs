@@ -153,6 +153,7 @@ pub(crate) struct Program {
     pub(crate) bound_ends: HashMap<(usize, Place), Place>,
     pub(crate) argument_levels: HashMap<Place, u8>,
     pub(crate) variables: Vec<String>,
+    pub(crate) variable_locations: HashMap<usize, (usize, Place)>,
     pub(crate) range_checks: Vec<Option<Box<[RangeCheck]>>>,
     pub(crate) definitions: Vec<DefinitionNode>,
     pub(crate) constants: Vec<ConstantNode>,

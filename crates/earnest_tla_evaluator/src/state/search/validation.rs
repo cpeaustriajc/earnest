@@ -80,6 +80,34 @@ pub(super) fn predicates(
     validate_specification(evaluator)
 }
 
+fn variable_conjunct(
+    program: &state::Program,
+    node: &state::Node,
+    environment: &state::Environment<'_>,
+) -> Option<EvaluationFailure> {
+    let index = match node.kind {
+        state::NodeKind::Variable(index) => index,
+        state::NodeKind::Parameter(identity) if environment.substitution(identity).is_none() => {
+            let crate::program::RootFallback::Variable(index) =
+                program.parameters[identity].root_fallback?
+            else {
+                return None;
+            };
+            index
+        }
+        _ => return None,
+    };
+    let (module, start) = program.variable_locations.get(&index)?;
+    let name = &program.variables[index];
+    let line = start.line;
+    let column = start.column;
+    let end = column + name.chars().count() - 1;
+    let module = &program.module_names[*module];
+    Some(EvaluationFailure::Configuration(format!(
+        "The operator {name}, which equals line {line}, col {column} to line {line}, col {end} of module {module},\ncannot be used as a spec"
+    )))
+}
+
 fn validate_specification(engine: &mut SpecificationEvaluator) -> Result<(), EvaluationFailure> {
     let state::SpecificationSource::Formula {
         specification_definition,
@@ -97,6 +125,9 @@ fn validate_specification(engine: &mut SpecificationEvaluator) -> Result<(), Eva
         &mut engine.runtime,
     );
     for (node, environment) in parts.initial_predicates {
+        if let Some(failure) = variable_conjunct(program, node, &environment) {
+            return Err(failure);
+        }
         let state::NodeKind::Call {
             callee: state::Callee::Definition(index),
             arguments,

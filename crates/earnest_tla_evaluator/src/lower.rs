@@ -286,6 +286,7 @@ pub(crate) fn lower(
             range_checks: Vec::new(),
             module_names: Vec::new(),
             bound_ends: HashMap::new(),
+            variable_locations: HashMap::new(),
             argument_levels: specification.argument_levels().clone(),
             variables,
             definitions: Vec::new(),
@@ -1675,6 +1676,11 @@ impl Lowerer<'_> {
                 ModuleMode::RootOrExtended => Some(self.ensure_root_variable(&name.text)?),
                 ModuleMode::Instanced => None,
             };
+            if let Some(index) = variable_index {
+                self.program
+                    .variable_locations
+                    .insert(index, (builder.module_index, name.place));
+            }
             let fallback = variable_index.map(RootFallback::Variable);
             let identity = self.allocate_parameter(&name.text, ParameterKind::Variable, fallback);
             builder.record_parameter(&name.text, 0, ParameterKind::Variable, &[identity]);
