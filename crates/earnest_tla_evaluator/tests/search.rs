@@ -2218,3 +2218,85 @@ Nested == <>(\E i \in 1..100 : \A j \in 1..100 : [](x # i+j))
         assert!(error.to_string().contains("Too many"), "{error}");
     }
 }
+
+#[test]
+fn temporal_conditions_only_evaluate_the_selected_state_branch() {
+    let source = include_str!("../../../tasks/tla/divergences/Branches.tla");
+    for property in ["Safe", "Lazy", "Guard", "Switch", "Cover"] {
+        let report = run(
+            source,
+            &format!("SPECIFICATION Spec PROPERTY {property}"),
+            LIMITS,
+        );
+        assert_eq!(report.failure, None, "{property}");
+        assert_eq!(report.distinct, 2);
+    }
+    let report = run(source, "SPECIFICATION Spec PROPERTY Wrong", LIMITS);
+    let start = report.loop_start.unwrap();
+    assert_eq!(report.trace[0], "x = 0");
+    assert!(report.trace[start..].iter().all(|state| state == "x = 1"));
+    let parsed = read(source, &|_| None).unwrap();
+    let config = parse_config("SPECIFICATION Spec PROPERTY Partial").unwrap();
+    let failure = check(&parsed, &config, LIMITS).unwrap_err();
+    assert!(failure.to_string().contains("CASE with no conditions true"));
+}
+
+#[test]
+fn temporal_guards_track_the_same_behavior_as_their_result() {
+    let sets = ["{}", "{0}", "{1}", "{0,1}"];
+    for initial in 1..4 {
+        for left in 0..4 {
+            for right in 0..4 {
+                let reachable = initial
+                    | if initial & 1 != 0 { left } else { 0 }
+                    | if initial & 2 != 0 { right } else { 0 };
+                for goal in 0..4 {
+                    let source = format!(
+                        r"---- MODULE Branch ----
+VARIABLE x
+Init == x \in {}
+Next == x' \in IF x=0 THEN {} ELSE {}
+Spec == Init /\ [][Next]_x
+Goal == x \in {}
+Once == <>Goal
+Eventually == IF Once THEN TRUE ELSE FALSE
+Never == CASE Once -> FALSE [] OTHER -> TRUE
+Agree == IF Once THEN <>Goal ELSE []~Goal
+Dual == CASE Once -> []~Goal [] OTHER -> <>Goal
+====",
+                        sets[initial], sets[left], sets[right], sets[goal]
+                    );
+                    for (property, violated) in [
+                        ("Eventually", initial & !goal != 0),
+                        ("Never", reachable & goal != 0),
+                        ("Agree", false),
+                        ("Dual", true),
+                    ] {
+                        let configuration =
+                            format!("SPECIFICATION Spec PROPERTY {property} CHECK_DEADLOCK FALSE");
+                        let report = run(&source, &configuration, LIMITS);
+                        assert_eq!(report.failure.is_some(), violated, "{source} {property}");
+                        if violated {
+                            assert!(matches!(
+                                report.violation,
+                                Some(earnest_tla_evaluator::Violation::Temporal(_))
+                            ));
+                            let visits = report.trace.iter().any(|state| {
+                                if state == "x = 0" {
+                                    goal & 1 != 0
+                                } else {
+                                    goal & 2 != 0
+                                }
+                            });
+                            match property {
+                                "Eventually" => assert!(!visits),
+                                "Never" => assert!(visits),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

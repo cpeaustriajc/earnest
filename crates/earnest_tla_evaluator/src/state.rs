@@ -1012,6 +1012,8 @@ fn split_specification_node<'program>(
             parts.temporal.push((node, environment));
         }
         NodeKind::Quantified { .. }
+        | NodeKind::If { .. }
+        | NodeKind::Case { .. }
         | NodeKind::Or(..)
         | NodeKind::Implies(..)
         | NodeKind::DisjunctionList(_)
@@ -1772,11 +1774,21 @@ impl<'program> TemporalClassification<'program> {
             | NodeKind::Eventually(_)
             | NodeKind::LeadsTo(..) => true,
             NodeKind::If {
-                then: left,
-                otherwise: right,
-                ..
+                condition,
+                then,
+                otherwise,
+            } => [condition, then, otherwise]
+                .iter()
+                .any(|child| self.contains_temporal_split(program, child, environment, depth + 1)),
+            NodeKind::Case { arms, other } => {
+                arms.iter().any(|(guard, branch)| {
+                    self.contains_temporal_split(program, guard, environment, depth + 1)
+                        || self.contains_temporal_split(program, branch, environment, depth + 1)
+                }) || other.as_ref().is_some_and(|item| {
+                    self.contains_temporal_split(program, item, environment, depth + 1)
+                })
             }
-            | NodeKind::And(left, right)
+            NodeKind::And(left, right)
             | NodeKind::Or(left, right)
             | NodeKind::Implies(left, right) => {
                 self.contains_temporal_split(program, left, environment, depth)

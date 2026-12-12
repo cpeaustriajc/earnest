@@ -323,6 +323,8 @@ enum Test<'program> {
 
 enum Formula<'program> {
     Atom(Test<'program>, Environment<'program>, bool),
+    Branch(&'program Node, Environment<'program>, usize, usize),
+    NoMatch(&'program Node),
     All(Vec<usize>),
     Any(Vec<usize>),
     Always(usize),
@@ -524,7 +526,8 @@ impl<'program> Formulas<'program> {
         let recursive = self.program.definitions.iter().enumerate().any(|(index, definition)| {
             matches!(&definition.body, DefinitionBody::Expression(body) if std::ptr::eq(body, node) && crate::program::references_definition(body, index))
         });
-        if recursive || self.program.is_constant(condition) {
+        let temporal_guard = contains_temporal_split(self.program, condition, environment, 0);
+        if !temporal_guard && (recursive || self.program.is_constant(condition)) {
             let observed = std::mem::take(&mut evaluator.observed_runtime);
             let result = evaluator.boolean(condition, environment, States::empty());
             let dynamic = evaluator.observed_runtime;
@@ -550,17 +553,69 @@ impl<'program> Formulas<'program> {
                 "Recursive temporal guard depends on a state variable",
             ));
         }
-        let mut alternatives = Vec::new();
-        for (positive, branch) in [(true, then), (false, otherwise)] {
-            let guard = self.add(Formula::Atom(
-                Test::Predicate(condition),
-                environment.clone(),
-                positive,
-            ));
-            let consequence = self.compile(evaluator, branch, environment, polarity, depth + 1)?;
-            alternatives.push(self.add(Formula::All(vec![guard, consequence])));
+        let yes = self.compile(evaluator, then, environment, polarity, depth + 1)?;
+        let no = self.compile(evaluator, otherwise, environment, polarity, depth + 1)?;
+        self.branch(evaluator, condition, environment, yes, no, depth)
+    }
+
+    fn branch(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        condition: &'program Node,
+        environment: &Environment<'program>,
+        yes: usize,
+        no: usize,
+        depth: usize,
+    ) -> Result<usize, EvaluationFailure> {
+        if !contains_temporal_split(self.program, condition, environment, 0) {
+            return Ok(self.add(Formula::Branch(condition, environment.clone(), yes, no)));
         }
-        Ok(self.add(Formula::Any(alternatives)))
+        let guard = self.compile(
+            evaluator,
+            condition,
+            environment,
+            Polarity::Positive,
+            depth + 1,
+        )?;
+        let negated = self.compile(
+            evaluator,
+            condition,
+            environment,
+            Polarity::Negative,
+            depth + 1,
+        )?;
+        let left = self.add(Formula::All(vec![yes, guard]));
+        let right = self.add(Formula::All(vec![no, negated]));
+        Ok(self.add(Formula::Any(vec![left, right])))
+    }
+
+    fn case(
+        &mut self,
+        evaluator: &mut Evaluator<'program, '_>,
+        node: &'program Node,
+        environment: &Environment<'program>,
+        polarity: Polarity,
+        depth: usize,
+    ) -> Result<usize, EvaluationFailure> {
+        let NodeKind::Case { arms, other } = &node.kind else {
+            unreachable!("expected CASE")
+        };
+        let mut result = if let Some(other) = other {
+            self.compile(evaluator, other, environment, polarity, depth + 1)?
+        } else {
+            if arms
+                .iter()
+                .any(|(guard, _)| contains_temporal_split(self.program, guard, environment, 0))
+            {
+                return Err(unsupported("A temporal CASE guard requires OTHER"));
+            }
+            self.add(Formula::NoMatch(node))
+        };
+        for (guard, value) in arms.iter().rev() {
+            let yes = self.compile(evaluator, value, environment, polarity, depth + 1)?;
+            result = self.branch(evaluator, guard, environment, yes, result, depth)?;
+        }
+        Ok(result)
     }
 
     fn compile(
@@ -584,6 +639,9 @@ impl<'program> Formulas<'program> {
                 environment.clone(),
                 positive,
             )));
+        }
+        if matches!(node.kind, NodeKind::Case { .. }) {
+            return self.case(evaluator, node, environment, polarity, depth);
         }
         if matches!(node.kind, NodeKind::If { .. }) {
             return self.conditional(evaluator, node, environment, polarity, depth);
@@ -690,6 +748,21 @@ impl<'program> Formulas<'program> {
                     continue 'branch;
                 }
                 match &self.nodes[index] {
+                    Formula::Branch(guard, environment, yes, no) => {
+                        pending.push(
+                            if Test::Predicate(guard).holds(evaluator, environment, states)? {
+                                *yes
+                            } else {
+                                *no
+                            },
+                        );
+                    }
+                    Formula::NoMatch(node) => {
+                        return Err(failure_from_evaluation_error(&evaluator.located(
+                            "Attempted to evaluate a CASE with no conditions true.",
+                            node,
+                        )));
+                    }
                     Formula::Atom(test, environment, positive) => {
                         if matches!(
                             test,
