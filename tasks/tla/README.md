@@ -159,12 +159,19 @@ CLI tests also check the low 32 bits of a tuple fingerprint at indices 0, 1,
 71 and 130 and require the checker to distinguish "A" from "Ł" at each index.
 It runs 87 selected cases with one worker and a 15-second timeout per process.
 Use `--case DieHard` or `--case Continue/continue` to repeat one case or `--timeout 60` to allow more time.
-Differences and timeouts produce a nonzero exit. Each difference lists Java first.
+Differences, unsupported runs, internal failures and timeouts produce a nonzero exit.
+Each difference lists Java first. The regression set includes `Restrict`, where Java
+refuses the specification. Its native deadlock is checked independently in Rust.
+The refusal stays in the regression denominator and makes that command exit nonzero.
 
 The comparison covers exit status, selected diagnostics, generated and distinct states,
 queue size, depth, single-line safety trace assignments and the argument evaluation
 marker in Github1515DoubleEval. Temporal checks compare verdicts without requiring
-the same cycle. A match does not establish full output or language compatibility.
+the same cycle. Add `--temporal-traces` to compare single-line state assignments
+and the loop target or stuttering marker as well. This option rejects missing or
+malformed loop closures. Two valid witnesses can differ, so report this stricter
+comparison separately from verdicts. Neither mode compares all action labels,
+multiline values or full output.
 
 
 ### Check every two-state safety model

@@ -65,6 +65,28 @@ def arguments(case):
     return [*flags, "-config", name + ".cfg", module]
 
 
+def temporal_trace(output):
+    states = []
+    closing = None
+    for line in output.splitlines():
+        if match := re.fullmatch(r"State (\d+): (.*)", line):
+            if closing or int(match[1]) != len(states) + 1:
+                return None
+            if match[2] == "Stuttering":
+                closing = ("stutter", len(states))
+            else:
+                states.append([])
+        elif match := re.fullmatch(r"Back to state (\d+)(?::.*)?", line):
+            if closing:
+                return None
+            closing = ("back", int(match[1]))
+        elif states and not closing and (assignment := re.fullmatch(r"(?:/\\ )?(\w+ = .*)", line)):
+            states[-1].append(assignment[1])
+    if not closing or not 1 <= closing[1] <= len(states):
+        return None
+    return [sorted(state) for state in states], closing
+
+
 def outcome(process):
     output = process.stdout
     result = {"exit": process.returncode}
@@ -275,6 +297,14 @@ def compare(name, flags, commands, directory, options, status):
                 print(name, checker, "aborted or failed internally", process.returncode, flush=True)
                 aborted = True
             results[checker] = outcome(process)
+            if options.temporal_traces and any(
+                error.startswith("Temporal property ") for error in results[checker]["errors"]
+            ):
+                trace = temporal_trace(process.stdout)
+                if trace is None:
+                    print(name, checker, "missing or malformed temporal trace", flush=True)
+                    aborted = True
+                results[checker]["temporal trace"] = trace
         if aborted:
             return False
         expected = results["java"]
@@ -310,6 +340,8 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("target/debug/tlc"))
     parser.add_argument("--timeout", type=float, default=15)
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--temporal-traces", action="store_true",
+                        help="also compare temporal state assignments and loop closure")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", choices=CASES)
     selection.add_argument("--module", action="append")
