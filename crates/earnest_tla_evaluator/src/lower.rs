@@ -206,6 +206,7 @@ struct Lowerer<'specification> {
     modules: HashMap<&'specification str, &'specification Module>,
     module_templates: HashMap<String, Rc<ModuleTemplate>>,
     module_symbols: HashMap<String, Context>,
+    qualified_bodies: HashMap<usize, usize>,
     nested_templates: Vec<HashMap<String, Rc<ModuleTemplate>>>,
     extended_modules: HashSet<String>,
     root_constants_by_name: HashMap<String, usize>,
@@ -271,6 +272,7 @@ pub(crate) fn lower(
         modules,
         module_templates: HashMap::new(),
         module_symbols: HashMap::new(),
+        qualified_bodies: HashMap::new(),
         nested_templates: Vec::new(),
         extended_modules: HashSet::new(),
         root_constants_by_name: HashMap::new(),
@@ -1173,6 +1175,13 @@ impl Lowerer<'_> {
             self.apply_config_value_to_symbol(&symbol, &symbol_name, assigned);
         }
         self.apply_module_overrides()?;
+        for (&original, &qualified) in &self.qualified_bodies {
+            if let Some(&replacement) = self.program.definition_overrides.get(&original) {
+                self.program
+                    .definition_overrides
+                    .insert(qualified, replacement);
+            }
+        }
         self.apply_global_values(collected.global);
         self.apply_global_overrides()
     }
@@ -1995,6 +2004,46 @@ impl Lowerer<'_> {
         }))
     }
 
+    fn named_exports(&mut self, template: &ModuleTemplate) -> Rc<Context> {
+        let mut exports = template.exported.clone();
+        for name in self
+            .config
+            .overrides
+            .iter()
+            .filter(|entry| entry.module.is_none())
+            .map(|entry| &entry.name)
+            .chain(
+                self.config
+                    .constants
+                    .iter()
+                    .filter(|entry| entry.module.is_none())
+                    .map(|entry| &entry.name),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let Some(Symbol::Definition { index, .. } | Symbol::Function { index, .. }) =
+                exports.get_mut(name)
+            else {
+                continue;
+            };
+            let original = *index;
+            *index = *self.qualified_bodies.entry(original).or_insert_with(|| {
+                let qualified = self.program.definitions.len();
+                self.program
+                    .definitions
+                    .push(self.program.definitions[original].clone());
+                if let Some(source) = self.program.action_sources.get(&original).cloned() {
+                    self.program.action_sources.insert(qualified, source);
+                }
+                if self.program.theorems.contains(&original) {
+                    self.program.theorems.insert(qualified);
+                }
+                qualified
+            });
+        }
+        Rc::new(exports)
+    }
+
     fn instance_definition(
         &mut self,
         name: &str,
@@ -2020,7 +2069,7 @@ impl Lowerer<'_> {
             .push(InstanceTemplate { substitutions });
         let arities: Vec<usize> = parameters.iter().map(|parameter| parameter.arity).collect();
         let source = InstanceSource::Static(template_index);
-        let exports = Rc::new(template.exported.clone());
+        let exports = self.named_exports(&template);
         let mut root_wrappers = HashMap::new();
         if root_flag == RootFlag::Root && arities.is_empty() {
             let base_steps = [InstanceStep {
@@ -2435,7 +2484,7 @@ impl Lowerer<'_> {
                             parameters: arities,
                             source: InstanceSource::Local(0),
                             prefix_steps: Vec::new(),
-                            exports: Rc::new(template.exported.clone()),
+                            exports: self.named_exports(&template),
                             root_wrappers: HashMap::new(),
                         }),
                     );

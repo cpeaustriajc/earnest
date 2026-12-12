@@ -136,7 +136,7 @@ pub(crate) enum InstanceTarget {
     DefinedFunction(usize),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ActionSource {
     pub(crate) start: Place,
     pub(crate) end: Place,

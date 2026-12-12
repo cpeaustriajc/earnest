@@ -1562,3 +1562,22 @@ fn successor_invariant_evaluation_errors_retain_the_failing_state() {
         assert_eq!(report.depth, 2);
     }
 }
+
+#[test]
+fn global_overrides_distinguish_direct_qualified_names_from_calls_inside_bodies() {
+    let source = include_str!("../../../tasks/tla/regressions/QualifiedBody.tla");
+    let base = include_str!("../../../tasks/tla/regressions/OriginalBody.tla");
+    let specification = read(source, &|name| {
+        (name == "OriginalBody").then(|| base.to_owned())
+    })
+    .unwrap();
+    for assignment in ["Read <- Always", "Read = TRUE"] {
+        let configuration = parse_config(&format!(
+            "INIT Init NEXT Next INVARIANT Inv CONSTANTS {assignment} Step <- Both"
+        ))
+        .unwrap();
+        let report = check(&specification, &configuration, LIMITS).unwrap();
+        assert_eq!(report.trace, ["x = FALSE", "x = TRUE"]);
+        assert_eq!(report.generated, 3);
+    }
+}
