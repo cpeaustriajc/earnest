@@ -88,14 +88,12 @@ impl Search<'_> {
             if let Some((path, start)) = graph.counterexample(&formulas.nodes, &fairness) {
                 self.report.failure = Some(format!("Property {name} is violated."));
                 self.report.loop_start = Some(start);
-                for index in path {
-                    self.report.trace.push(
-                        self.states[index]
-                            .print(engine.variables())
-                            .map_err(|error| invalid(&error))?,
-                    );
-                }
-                break;
+                let trace = path
+                    .iter()
+                    .map(|&index| &self.states[index])
+                    .collect::<Vec<_>>();
+                self.report.trace = super::render(engine, self.configuration, &trace, Some(start))?;
+                return Ok(());
             }
         }
         Ok(())

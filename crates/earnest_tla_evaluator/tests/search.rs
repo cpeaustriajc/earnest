@@ -300,3 +300,28 @@ fn checks_local_temporal_definitions_and_equivalence() {
         None
     );
 }
+
+#[test]
+fn a_view_can_collapse_states_without_losing_the_temporal_counterexample() {
+    let module = FAIR.replace(
+        "====",
+        r"One == TRUE
+Safe == [](x /= 2)
+Display == [position |-> x]
+====",
+    );
+    let report = run(
+        &module,
+        "SPECIFICATION Strong PROPERTY Safe VIEW One ALIAS Display",
+        LIMITS,
+    );
+    assert_eq!(report.distinct, 1);
+    assert!(
+        report.trace.contains(&"position = 2".to_owned()),
+        "reached the hidden state"
+    );
+    assert!(
+        report.loop_start.is_some(),
+        "trace includes the fair suffix"
+    );
+}

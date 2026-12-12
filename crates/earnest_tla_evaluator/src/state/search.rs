@@ -1,7 +1,7 @@
 mod symmetry;
 mod temporal;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use earnest_tla_syntax::{Config, Specification};
@@ -66,6 +66,7 @@ struct Search<'configuration> {
     report: Report,
     permutations: Vec<symmetry::Permutation>,
     seen: HashMap<Fingerprint, usize>,
+    reduced: Option<HashSet<Fingerprint>>,
     states: Vec<State>,
     parents: Vec<Option<usize>>,
     edges: Vec<Vec<usize>>,
@@ -96,21 +97,15 @@ pub fn check(
             "Temporal properties require breadth-first exploration",
         ));
     }
-    if !configuration.properties.is_empty()
-        && (configuration.symmetry.is_some() || configuration.view.is_some())
-    {
-        return Err(unsupported(
-            "Temporal properties require the full state graph without SYMMETRY or VIEW",
-        ));
-    }
-    if configuration.alias.is_some()
-        || configuration.periodic.is_some()
+    let full_graph = !configuration.properties.is_empty()
+        && (configuration.symmetry.is_some() || configuration.view.is_some());
+    if configuration.periodic.is_some()
         || configuration.reward.is_some()
         || !configuration.possible.is_empty()
         || !configuration.postconditions.is_empty()
     {
         return Err(unsupported(
-            "Unsupported configuration directive (ALIAS, _PERIODIC, _RL_REWARD, _POSSIBLE or POSTCONDITION)",
+            "Unsupported configuration directive (_PERIODIC, _RL_REWARD, _POSSIBLE or POSTCONDITION)",
         ));
     }
     let mut search = Search {
@@ -121,6 +116,7 @@ pub fn check(
         report: Report::default(),
         permutations: Vec::new(),
         seen: HashMap::new(),
+        reduced: full_graph.then(HashSet::new),
         states: Vec::new(),
         parents: Vec::new(),
         edges: Vec::new(),
@@ -128,9 +124,17 @@ pub fn check(
     if let Strategy::Simulate { seed, .. } = limits.strategy {
         search.evaluator.runtime.seed(seed);
     }
+    if let Some(alias) = &configuration.alias
+        && !search.evaluator.program.root_symbols.contains_key(alias)
+    {
+        return Err(unsupported(format!("Undefined trace alias {alias}")));
+    }
     search.explore()?;
     search.report.printed = search.evaluator.take_printed();
-    search.report.distinct = search.seen.len();
+    search.report.distinct = search
+        .reduced
+        .as_ref()
+        .map_or(search.seen.len(), HashSet::len);
     Ok(search.report)
 }
 
@@ -203,7 +207,7 @@ impl Search<'_> {
         let successors = self.evaluator.next_states(&self.states[current])?;
         if successors.is_empty() && self.configuration.check_deadlock.unwrap_or(true) {
             self.report.failure = Some("Deadlock reached".to_owned());
-            return self.path(Some(current));
+            return self.path(Some(current), None);
         }
         self.visit(Some(current), successors)
     }
@@ -277,7 +281,7 @@ impl Search<'_> {
             }
             candidates = self.evaluator.next_states(&self.states[index])?;
         }
-        self.path(parent)
+        self.path(parent, None)
     }
 
     fn needs_edges(&self) -> bool {
@@ -297,16 +301,19 @@ impl Search<'_> {
         false
     }
 
-    fn path(&mut self, mut index: Option<usize>) -> Result<(), EvaluationFailure> {
+    fn path(
+        &mut self,
+        mut index: Option<usize>,
+        last: Option<&State>,
+    ) -> Result<(), EvaluationFailure> {
+        let mut path = Vec::new();
         while let Some(current) = index {
-            self.report.trace.push(
-                self.states[current]
-                    .print(self.evaluator.variables())
-                    .map_err(|error| invalid(&error))?,
-            );
+            path.push(&self.states[current]);
             index = self.parents[current];
         }
-        self.report.trace.reverse();
+        path.reverse();
+        path.extend(last);
+        self.report.trace = render(&mut self.evaluator, self.configuration, &path, None)?;
         Ok(())
     }
 
@@ -337,6 +344,15 @@ impl Search<'_> {
                     canonical.fingerprint()
                 }
                 .map_err(|error| invalid(&error))?;
+                let key = if let Some(reduced) = &mut self.reduced {
+                    let concrete = state.fingerprint().map_err(|error| invalid(&error))?;
+                    if self.seen.len() < self.limits.max_states {
+                        reduced.insert(key);
+                    }
+                    concrete
+                } else {
+                    key
+                };
                 if let Some(&index) = self.seen.get(&key)
                     && !matches!(self.limits.strategy, Strategy::Simulate { .. })
                 {
@@ -354,12 +370,7 @@ impl Search<'_> {
             for name in &self.configuration.invariants {
                 if !predicate(name, &self.evaluator.evaluate_in_state(name, &state)?)? {
                     self.report.failure = Some(format!("Invariant {name} is violated."));
-                    self.path(parent)?;
-                    self.report.trace.push(
-                        state
-                            .print(self.evaluator.variables())
-                            .map_err(|error| invalid(&error))?,
-                    );
+                    self.path(parent, Some(&state))?;
                     break;
                 }
             }
@@ -421,4 +432,40 @@ fn predicate(name: &str, value: &Value) -> Result<bool, EvaluationFailure> {
             "{name} did not evaluate to a boolean"
         )])),
     }
+}
+
+fn render(
+    engine: &mut SpecificationEvaluator,
+    configuration: &Config,
+    path: &[&State],
+    loop_start: Option<usize>,
+) -> Result<Vec<String>, EvaluationFailure> {
+    path.iter()
+        .enumerate()
+        .map(|(index, state)| {
+            if let Some(alias) = &configuration.alias {
+                let next = path
+                    .get(index + 1)
+                    .or_else(|| loop_start.map(|start| &path[start]))
+                    .unwrap_or(state);
+                let view = engine.evaluate_in_transition(alias, state, next)?;
+                if let Some(record) = view.as_record().map_err(|error| invalid(&error))? {
+                    let names = record
+                        .names()
+                        .iter()
+                        .map(|name| name.content().to_owned())
+                        .collect::<Vec<_>>();
+                    return State {
+                        values: record.values().to_vec(),
+                    }
+                    .print(&names)
+                    .map_err(|error| invalid(&error));
+                }
+                return view.print_pretty().map_err(|error| invalid(&error));
+            }
+            state
+                .print(engine.variables())
+                .map_err(|error| invalid(&error))
+        })
+        .collect()
 }

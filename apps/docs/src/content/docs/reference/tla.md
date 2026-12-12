@@ -16,11 +16,11 @@ earnest check Counter.tla --config small.cfg --max-states 10000 --time-limit 30
 
 The first command reads `Counter.cfg` beside `Counter.tla`. Earnest looks beside the module for imports. Repeat `--library DIR` to search additional directories in order. Earnest includes the standard modules.
 
-Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earnest checks assumptions, then explores states breadth first. It checks each `INVARIANT` and reports deadlocks unless the configuration sets `CHECK_DEADLOCK FALSE`. A violation includes the path from an initial state.
+Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earnest checks assumptions, then explores states breadth first. It checks each `INVARIANT` and reports deadlocks unless the configuration sets `CHECK_DEADLOCK FALSE`. A violation includes the path from an initial state. Use `ALIAS` to choose what each trace step displays.
 
 The result counts generated states before filtering and distinct states after constraints and fingerprinting. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
 
-For `PROPERTY`, use the full graph without reductions. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `ALIAS` and `POSTCONDITION` remain unsupported.
+With `PROPERTY`, Earnest keeps the full graph for liveness and applies the state limit to that graph. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `POSTCONDITION` remain unsupported.
 
 By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time between states. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
 
