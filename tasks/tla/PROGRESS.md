@@ -916,6 +916,47 @@ the initial state or changing the name, line or assignment made the
 comparison fail. The reference still refuses Restrict. The upstream
 InitialLivenessEvaluationError and its invariant-only control both match.
 
+## Simulation histories, action context and counters
+
+At `46ec451c` the simulator started keeping the incoming action with each
+selected state. The first and second branches of a disjunction can now
+share the parent expression's start without sharing its end. SimHistory
+checks the initial record, earlier states and deferred effects across traces.
+Repeated remains a separate stuttering check as described in the README.
+
+This exposed a regression. ActionContext lost a parameter passed through
+another call and the upstream ViewMap postcondition failed. The local
+run matched 113/115. At `4a474bdd` argument capture follows lazy caller
+bindings and rejects observable expressions. Both affected comparisons
+matched again. At `4ac9e315` comparing an expression under UNCHANGED
+uses the target level for the primed evaluation, including in constraints.
+The level increases even when the state variables stay equal.
+
+At `679defc0` SimMetrics checks candidate counts, selected actions,
+completed trace lengths and the current and primed action descriptors.
+A model reading just the level or statistics can ignore an unused
+billion-element operand. At `2f703cfd` Unbounded exercises bare
+`-simulate`. The model asks to stop on trace two and both engines
+generate five states. Open-ended runs can still accumulate distinct
+projections. Extended coverage counters remain unavailable.
+
+The release at `2f703cfd` matched 87/87 selected, 116/117 local
+(Restrict refused by Java), 13/13 DiffTrace and 14/16 exact cycles.
+Test3 and Github1389ViolatedC retained different witnesses. The seeded
+comparisons matched 4/5 with the reference failure in RandomElementXandY.
+The ten extra CLI checks matched, as did the three suite
+checks (206, 209, 219) and the separate infinite-domain case. The seven targeted reruns
+matched four, with Github525 and both Github1389 recursion cases incomplete.
+TLCGetLevel, ViewMap and TLCGetNamedUndefined all matched.
+
+The collision checks passed 4/4. All 192 two-state safety cases matched.
+The three-state oracle accepted 12,288/12,288 results and verified 8,880
+traces. The focused run passed 233 tests including external fixtures,
+and 19 CLI tests passed. Focused Clippy, the documentation build and
+`just check` passed. Five-run release medians in seconds including startup
+were 0.7439 Java and 0.0019 native for Count, 0.7832 and 0.0024 for Fair,
+and 1.3769 and 1.0959 for the million-state Ring.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
