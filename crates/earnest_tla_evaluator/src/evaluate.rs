@@ -2630,7 +2630,9 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let set = self.evaluate(&bound.set, environment, states)?;
-        let elements = if matches!(set, Value::Interval(_)) {
+        let elements = if matches!(set, Value::Interval(_))
+            || matches!(&set, Value::Lazy(lazy) if matches!(lazy.as_ref(), LazySet::PowerSet(_)))
+        {
             sets::Domain::new(&set)?
         } else {
             let Some(listed) = set.enumerated()? else {

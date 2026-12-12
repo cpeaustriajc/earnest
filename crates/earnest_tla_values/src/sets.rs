@@ -630,6 +630,22 @@ fn tuples(sets: &[Value]) -> Answer<Vec<Value>> {
 /// The subsets of a set by size, then in TLC's order of their elements: the normalized order of
 /// a set of sets.
 fn power_set(base: &Value) -> Answer<Vec<Value>> {
+    let mut subsets = Vec::new();
+    visit_subsets(base, |elements, indices| {
+        let chosen = indices.iter().map(|&i| elements[i].clone()).collect();
+        subsets.push(Value::Set(Rc::new(SetValue {
+            elements: chosen,
+            normalized: true,
+        })));
+        Ok(())
+    })?;
+    Ok(subsets)
+}
+
+pub(crate) fn visit_subsets(
+    base: &Value,
+    mut visit: impl FnMut(&[Value], &[usize]) -> Answer<()>,
+) -> Answer<()> {
     let _ = base.size()?;
     let Some(listed) = base.enumerated()? else {
         return Err(error(format!(
@@ -639,15 +655,10 @@ fn power_set(base: &Value) -> Answer<Vec<Value>> {
     };
     let elements = &listed.elements;
     let count = elements.len();
-    let mut subsets = Vec::new();
     for size in 0..=count {
         let mut indices: Vec<usize> = (0..size).collect();
         loop {
-            let chosen = indices.iter().map(|&i| elements[i].clone()).collect();
-            subsets.push(Value::Set(Rc::new(SetValue {
-                elements: chosen,
-                normalized: true,
-            })));
+            visit(elements, &indices)?;
             let Some(position) = (0..size).rev().find(|&i| indices[i] != i + count - size) else {
                 break;
             };
@@ -657,7 +668,7 @@ fn power_set(base: &Value) -> Answer<Vec<Value>> {
             }
         }
     }
-    Ok(subsets)
+    Ok(())
 }
 
 fn functions(domain: &Value, range: &Value) -> Answer<Vec<Value>> {

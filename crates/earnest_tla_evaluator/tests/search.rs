@@ -736,6 +736,7 @@ Next == UNCHANGED x
 Inv == /\ \E a, b, c \in 1..2147483647 : a + b + c = 3
        /\ ENABLED (x' \in 1..2147483647)
        /\ (CHOOSE n \in 1..2147483647 : n = 1) = 1
+       /\ (CHOOSE s \in SUBSET (1..30) : s # {}) = {1}
        /\ ~ (\E a \in 1..2147483647, b \in {} : TRUE)
 ====";
     let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);

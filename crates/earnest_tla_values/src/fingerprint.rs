@@ -211,8 +211,18 @@ fn extend_value(mut state: u64, value: &Value) -> Result<u64, ValueError> {
             Ok(state)
         }
         Value::Lazy(lazy) => {
-            if matches!(lazy.as_ref(), crate::value::LazySet::PowerSet(_)) {
-                let _ = value.size()?;
+            if let crate::value::LazySet::PowerSet(base) = lazy.as_ref() {
+                state = extend_byte(state, TAG_SET);
+                state = extend_integer(state, i32::try_from(value.size()?).unwrap_or(i32::MAX));
+                crate::sets::visit_subsets(base, |elements, indices| {
+                    state = extend_byte(state, TAG_SET);
+                    state = extend_integer(state, i32::try_from(indices.len()).unwrap_or(i32::MAX));
+                    for &index in indices {
+                        state = extend_value(state, &elements[index])?;
+                    }
+                    Ok(())
+                })?;
+                return Ok(state);
             }
             let listed = listed_lazy(lazy, value)?;
             extend_set_elements(state, &listed.elements)
