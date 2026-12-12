@@ -125,6 +125,9 @@ pub(crate) fn member(element: &Value, set: &Value) -> Result<bool, EvaluationErr
 
 /// `left \subseteq right`, which TLC decides only for a set it can go through.
 pub(crate) fn subset_of(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
+    if let Some(result) = sequence_subset(left, right)? {
+        return Ok(result);
+    }
     if !left.is_enumerable() {
         return Err(EvaluationError::evaluation(
             "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable."
@@ -391,6 +394,125 @@ pub(crate) fn sub_sequence(
             .to_vec()
             .into(),
     ))
+}
+
+fn known_empty(set: &Value, remaining: &mut usize) -> Option<bool> {
+    *remaining = remaining.checked_sub(1)?;
+    match set {
+        Value::Set(list) => Some(list.elements().is_empty()),
+        Value::Interval(interval) => Some(interval.size() == 0),
+        Value::Sequences(_) | Value::Infinite(_) => Some(false),
+        Value::Lazy(lazy) => match lazy.as_ref() {
+            LazySet::PowerSet(_) => Some(false),
+            LazySet::Product(sets) | LazySet::Records { sets, .. } => {
+                let mut result = Some(false);
+                for factor in sets {
+                    match known_empty(factor, remaining) {
+                        Some(true) => return Some(true),
+                        Some(false) => {}
+                        None => result = None,
+                    }
+                }
+                result
+            }
+            LazySet::Functions { domain, range } => {
+                if known_empty(range, remaining)? {
+                    known_empty(domain, remaining).map(|empty| !empty)
+                } else {
+                    Some(false)
+                }
+            }
+            LazySet::Union(left, right) => {
+                Some(known_empty(left, remaining)? && known_empty(right, remaining)?)
+            }
+            LazySet::Intersection(left, right) => (known_empty(left, remaining) == Some(true)
+                || known_empty(right, remaining) == Some(true))
+            .then_some(true),
+            LazySet::Difference(left, _) | LazySet::BigUnion(left) => {
+                known_empty(left, remaining).filter(|empty| *empty)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn sequences(range: &Value) -> Value {
+    let mut remaining = crate::state::EXPANSION_LIMIT;
+    if known_empty(range, &mut remaining) == Some(true) {
+        Value::Set(Rc::new(SetValue::new(vec![Value::Tuple(Rc::from([]))])))
+    } else {
+        Value::Sequences(Rc::new(range.clone()))
+    }
+}
+
+fn alphabet(value: &Value) -> Option<Value> {
+    match value {
+        Value::Interval(_) => Some(value.clone()),
+        Value::Set(set)
+            if set.elements().iter().all(|element| {
+                matches!(
+                    element,
+                    Value::Boolean(_) | Value::Integer(_) | Value::String(_) | Value::Model(_)
+                )
+            }) =>
+        {
+            Some(Value::Set(set.normalized().ok()?))
+        }
+        _ => None,
+    }
+}
+
+fn common_alphabet(first: &Value, second: &Value) -> Option<Value> {
+    match (alphabet(first)?, alphabet(second)?) {
+        (Value::Interval(left), Value::Interval(right)) => {
+            Some(Value::Interval(earnest_tla_values::Interval {
+                low: left.low.max(right.low),
+                high: left.high.min(right.high),
+            }))
+        }
+        (set @ Value::Set(_), other) | (other, set @ Value::Set(_)) => {
+            set.intersection(&other).ok()
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn intersection(left: &Value, right: &Value) -> Result<Value, EvaluationError> {
+    if let (Value::Sequences(first), Value::Sequences(second)) = (left, right)
+        && let Some(common) = common_alphabet(first, second)
+    {
+        return Ok(sequences(&common));
+    }
+    Ok(left.intersection(right)?)
+}
+
+pub(crate) fn sequence_subset(
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, EvaluationError> {
+    let Value::Sequences(first) = left else {
+        return Ok(None);
+    };
+    let Value::Sequences(second) = right else {
+        let mut remaining = crate::state::EXPANSION_LIMIT;
+        return Ok(
+            (right.is_reducible() && known_empty(first, &mut remaining) == Some(false))
+                .then_some(Value::Boolean(false)),
+        );
+    };
+    let (Some(first), Some(second)) = (alphabet(first), alphabet(second)) else {
+        return Ok(None);
+    };
+    let result = match (&first, &second) {
+        (Value::Interval(left), Value::Interval(right)) => {
+            left.size() == 0 || (right.low <= left.low && left.high <= right.high)
+        }
+        (Value::Interval(left), Value::Set(right)) if left.size() > right.elements().len() => false,
+        (Value::Interval(_), Value::Set(_)) | (Value::Set(_), _) => first.is_subset_of(&second)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(Value::Boolean(result)))
 }
 
 #[cfg(test)]

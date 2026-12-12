@@ -1223,6 +1223,20 @@ no print differences, 3/3 suite cases and 1/1 infinite-domain case.
 The seven targeted runs matched 4/7 with Github525 and both recursive
 guards incomplete. The documentation build and `just check` passed.
 
+## Sequence sets
+
+EmptySequenceSet and SequenceRelations each visit one state and generate
+two under a 1 GiB address-space cap. Reference TLC exits 75 and 10
+respectively. The tests cover twelve empty alphabets, four nonempty
+controls and all 64 ordered pairs of subsets of a three-element alphabet.
+Review found that reducing arbitrary alphabet intersections could force a
+comparison between different types or enumerate a nested interval. The
+reduction now handles scalar sets and intervals, leaving other intersections
+lazy. The empty tuple belongs even to the intersection of sequence sets
+over incompatible alphabets. The mixed-type and nested interval checks
+pass in both engines. All 266 focused tests including the external fixtures,
+23 CLI tests and focused Clippy passed.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

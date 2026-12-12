@@ -3927,3 +3927,46 @@ fn composition_quantifies_separate_middle_values_before_substitution() {
     assert_eq!(report.failure.as_deref(), Some("Deadlock reached"));
     assert_eq!(report.generated, 1);
 }
+
+#[test]
+fn sequences_over_an_empty_set_have_one_element() {
+    let source = include_str!("../../../tasks/tla/divergences/EmptySequenceSet.tla");
+    let configuration = include_str!("../../../tasks/tla/divergences/EmptySequenceSet.cfg");
+    for alphabet in [
+        "{}",
+        "2..1",
+        r"{1} \ {1}",
+        r"{1} \cap {2}",
+        r"{} \X Nat",
+        "[a : {}]",
+        "[Nat -> {}]",
+        r"{n \in Nat : FALSE}",
+        "UNION {}",
+        r"{} \cup {}",
+        r"Nat \cap {}",
+        r"({} \X Nat) \cup (Nat \X {})",
+    ] {
+        let module = source.replace("Empty == Seq({})", &format!("Empty == Seq({alphabet})"));
+        let report = run(&module, configuration, LIMITS);
+        assert!(report.failure.is_none(), "{alphabet}: {report:?}");
+        assert_eq!((report.generated, report.distinct), (2, 1));
+    }
+    for alphabet in ["{1}", "Nat", "SUBSET {}", "[{} -> {}]"] {
+        let module = source.replace("Empty == Seq({})", &format!("Empty == Seq({alphabet})"));
+        let specification = read(&module, &|_| None).unwrap();
+        let config = parse_config(configuration).unwrap();
+        let error = check(&specification, &config, LIMITS).unwrap_err();
+        assert!(error.to_string().contains("not enumerable"), "{error}");
+    }
+}
+
+#[test]
+fn sequence_intersections_and_inclusion_follow_the_alphabets() {
+    let report = run(
+        include_str!("../../../tasks/tla/divergences/SequenceRelations.tla"),
+        include_str!("../../../tasks/tla/divergences/SequenceRelations.cfg"),
+        LIMITS,
+    );
+    assert!(report.failure.is_none(), "{report:?}");
+    assert_eq!((report.generated, report.distinct), (2, 1));
+}

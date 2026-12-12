@@ -2666,6 +2666,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 ),
                 node,
             )),
+            (BuiltIn::SubsetOf, [left, right]) if let Some(result) = sets::sequence_subset(left, right)? => Ok(result),
             (BuiltIn::SubsetOf, [left, _right]) if !left.is_enumerable() => Err(self.located(
                 "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable.",
                 node,

@@ -577,6 +577,28 @@ ValueSemanticsAssume checks for that diagnostic with `AssertError`. This row
 remains a difference. The Rust test also replaces `FALSE` with `TRUE` to
 check the infinite case.
 
+### Check sequence sets with finite alphabets
+
+[EmptySequenceSet](divergences/EmptySequenceSet.tla) starts with a sequence
+over the empty set. Every nonempty sequence would need a first element,
+so `Seq({}) = {<<>>}`. The only state stutters. Java exits 75 when asked
+to enumerate the initial domain. The Rust tests use twelve empty alphabets,
+including products, records and function sets. They also require refusal
+to enumerate sequences over four nonempty alphabets.
+
+[SequenceRelations](divergences/SequenceRelations.tla) checks all 64 pairs
+of subsets of a three-element alphabet. A sequence belongs to both sets
+of sequences exactly when every element belongs to both alphabets.
+Inclusion of alphabets implies inclusion of their sequence sets. Conversely,
+any missing element gives a length-one counterexample. An intersection of
+two sequence sets is finite exactly when the alphabets are disjoint.
+Java exits 10 on the inclusion assumption. Earnest also checks disjoint
+billion-element intervals by comparing their endpoints.
+
+These reductions cover explicit alphabets and intervals. The checker also
+recognizes some empty composite alphabets without enumerating their domains.
+Other symbolic sets can still require a decision the checker cannot make.
+
 ### Check an iterative depth cutoff
 
 Run `tlc -dfid 3 tasks/tla/models/Count` and repeat with `-dfid 4`.
