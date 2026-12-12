@@ -1,4 +1,4 @@
-use super::expression::Sets;
+use super::expression::{ArgumentContext, Sets};
 use super::{Parse, Parser};
 use crate::lexer::Kind;
 use crate::{
@@ -268,6 +268,37 @@ impl Parser {
         })
     }
 
+    pub(super) fn ends_substitution(&mut self) -> bool {
+        self.at += 1;
+        let boundary = match self.kind() {
+            Kind::ModuleEnd | Kind::End | Kind::Dashes | Kind::Step(_) => true,
+            Kind::Word(word)
+                if ASSUMPTIONS.contains(&word.as_str()) || THEOREMS.contains(&word.as_str()) =>
+            {
+                true
+            }
+            Kind::Word(word)
+                if matches!(
+                    word.as_str(),
+                    "IN" | "LOCAL"
+                        | "VARIABLE"
+                        | "VARIABLES"
+                        | "CONSTANT"
+                        | "CONSTANTS"
+                        | "RECURSIVE"
+                        | "INSTANCE"
+                        | "USE"
+                        | "HIDE"
+                ) =>
+            {
+                true
+            }
+            _ => self.is_definition_start(),
+        };
+        self.at -= 1;
+        boundary
+    }
+
     pub(crate) fn instance(&mut self) -> Parse<Instance> {
         self.expect_word("INSTANCE")?;
         let module = self.identifier()?;
@@ -286,7 +317,7 @@ impl Parser {
                     _ => self.identifier()?,
                 };
                 self.expect_operator("<-")?;
-                let value = self.argument()?;
+                let value = self.argument(ArgumentContext::Substitution)?;
                 substitutions.push((name, value));
                 if !self.eat_operator(",") {
                     break;

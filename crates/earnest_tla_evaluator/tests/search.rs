@@ -1311,3 +1311,20 @@ Inv == TLCEval(Apply(M(x)!Pick,x)) = 0
     let report = check(&specification, &configuration, LIMITS).expect("supported evaluation");
     assert_eq!(report.trace, ["x = 0", "x = 1"]);
 }
+
+#[test]
+fn domain_as_an_instance_substitution_returns_the_original_keys() {
+    let inner = include_str!("../../../tasks/tla/divergences/UnaryModule.tla");
+    let outer = include_str!("../../../tasks/tla/divergences/UnaryInstance.tla");
+    let specification = read(outer, &|name| {
+        (name == "UnaryModule").then(|| inner.to_owned())
+    })
+    .expect("unary instance");
+    let configuration = parse_config(include_str!(
+        "../../../tasks/tla/divergences/UnaryInstance.cfg"
+    ))
+    .expect("valid config");
+    let report = check(&specification, &configuration, LIMITS).expect("supported substitution");
+    assert!(report.failure.is_none());
+    assert_eq!((report.generated, report.distinct), (2, 1));
+}

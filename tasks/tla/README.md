@@ -259,6 +259,15 @@ accepts it. SANY rejects the assumption as state-level and TLC exits 150.
 Both examples test whether an operator's result depends on its operand.
 The operator still limits the level of expressions it can accept.
 
+### Pass DOMAIN to an instance
+
+[UnaryInstance](divergences/UnaryInstance.tla) substitutes `DOMAIN` for the
+operator parameter of [UnaryModule](divergences/UnaryModule.tla). The domain
+of `[i \in BOOLEAN |-> i]` is `BOOLEAN`, so the initial state satisfies the
+invariant and the only transition preserves it. Earnest generates two states
+and visits one. SANY accepts the modules, then TLC 1.8.0 exits 255 with a
+`NullPointerException`. This case is outside the Java match count.
+
 ### Check fingerprint collisions independently
 
 ```sh

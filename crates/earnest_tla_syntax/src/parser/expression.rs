@@ -8,6 +8,12 @@ use crate::{
 type Outer = Option<(Precedence, &'static str)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ArgumentContext {
+    List,
+    Substitution,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Calls {
     Allowed,
     Forbidden,
@@ -213,15 +219,16 @@ impl Parser {
     }
 
     pub(crate) fn comma_list(&mut self, close: &str) -> Parse<Vec<Expression>> {
-        let mut items = vec![self.argument()?];
+        let mut items = vec![self.argument(ArgumentContext::List)?];
         while self.eat_operator(",") {
-            items.push(self.argument()?);
+            items.push(self.argument(ArgumentContext::List)?);
         }
         self.expect_operator(close)?;
         Ok(items)
     }
 
-    pub(crate) fn argument(&mut self) -> Parse<Expression> {
+    pub(super) fn argument(&mut self, context: ArgumentContext) -> Parse<Expression> {
+        let boundary = context == ArgumentContext::Substitution && self.ends_substitution();
         let operand_follows = matches!(
             self.kind_at(1),
             Kind::Word(_)
@@ -232,11 +239,11 @@ impl Parser {
         let operator = match self.kind() {
             Kind::Word(word)
                 if operators::prefix_word(word).is_some()
-                    && matches!(self.kind_at(1), Kind::Operator("," | ")")) =>
+                    && (boundary || matches!(self.kind_at(1), Kind::Operator("," | ")"))) =>
             {
                 Some(word.clone())
             }
-            _ if !operand_follows => self.operator_symbol_at(0).map(str::to_owned),
+            _ if boundary || !operand_follows => self.operator_symbol_at(0).map(str::to_owned),
             _ => None,
         };
         if let Some(symbol) = operator {
