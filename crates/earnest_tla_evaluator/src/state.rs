@@ -93,6 +93,8 @@ pub enum EvaluationFailure {
     Tlc(Vec<String>),
     /// A configuration directive cannot be applied to the specified module.
     Configuration(String),
+    /// TLC found no temporal obligations after simplifying the negated property.
+    TemporalTautology,
     /// The specification uses a part of TLA+ that earnest cannot evaluate yet.
     Unsupported(Unsupported),
 }
@@ -104,7 +106,9 @@ impl EvaluationFailure {
     pub fn tlc_lines(&self) -> Option<&[String]> {
         match self {
             EvaluationFailure::Tlc(lines) => Some(lines),
-            EvaluationFailure::Unsupported(_) | EvaluationFailure::Configuration(_) => None,
+            EvaluationFailure::Unsupported(_)
+            | EvaluationFailure::Configuration(_)
+            | EvaluationFailure::TemporalTautology => None,
         }
     }
 
@@ -112,7 +116,9 @@ impl EvaluationFailure {
     #[must_use]
     pub fn unsupported(&self) -> Option<&Unsupported> {
         match self {
-            EvaluationFailure::Tlc(_) | EvaluationFailure::Configuration(_) => None,
+            EvaluationFailure::Tlc(_)
+            | EvaluationFailure::Configuration(_)
+            | EvaluationFailure::TemporalTautology => None,
             EvaluationFailure::Unsupported(unsupported) => Some(unsupported),
         }
     }
@@ -122,6 +128,8 @@ impl fmt::Display for EvaluationFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EvaluationFailure::Tlc(lines) => formatter.write_str(&lines.join("\n")),
+            EvaluationFailure::TemporalTautology => formatter
+                .write_str("Temporal formula is a tautology (its negation is unsatisfiable)."),
             EvaluationFailure::Configuration(message) => formatter.write_str(message),
             EvaluationFailure::Unsupported(unsupported) => unsupported.fmt(formatter),
         }
@@ -583,6 +591,12 @@ fn resolve_specification_source(
         }
         let parts = extract_specification_parts(program, resolved)?;
         if parts.initial_predicates.is_empty() {
+            if program.variables.is_empty()
+                && configuration.properties.is_empty()
+                && configuration.invariants.is_empty()
+            {
+                return Ok((SpecificationSource::Assumptions, false));
+            }
             return Err(EvaluationFailure::Tlc(vec![
                 "Error: The configuration file did not specify the initial state predicate."
                     .to_owned(),

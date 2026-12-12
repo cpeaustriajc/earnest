@@ -42,11 +42,11 @@ target/debug/earnest tlc -workers 1 -config small.cfg Counter.tla
 
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 
-Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After successful exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")` and the witness counts from `_Possible`.
+Earnest counts `_POSSIBLE` witnesses before removing duplicate states. After exploration, `POSTCONDITION` can read `TLCGet("generated")`, `TLCGet("distinct")`, `TLCGet("diameter")` and the witness counts from `_Possible`.
 
-Exit 0 means the check passed. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exits 11, 12 and 13 indicate deadlock, invariant violation and temporal violation respectively.
+By default, exit 0 means the check passed. With `-continue`, Earnest prints invariant violations as it finds them and keeps exploring. A completed search can then exit 0 even if invariants failed. Deadlocks still stop the search. Exit 10 covers false assumptions, missing witnesses and failed postconditions. Exits 11, 12 and 13 indicate deadlock, invariant violation and temporal violation respectively.
 
-Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module. It does not yet run postconditions on counterexamples or support every TLC option and diagnostic.
+Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records have a name but lack source locations. In-memory exploration accepts `-metadir` without writing a checkpoint. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module.
 
 ## Export TLA+
 

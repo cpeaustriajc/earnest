@@ -2,7 +2,9 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+import statistics
 import subprocess
+import time
 import tempfile
 
 
@@ -16,18 +18,25 @@ EmptySetEqStates EmptySubsetEq EmptySetEqAssume Test2 Test3 Test4
 Github1515DoubleEval Github1515Enabled Github1515EnabledSafe Github1515Initial
 Github1515InitialSafe Github1515Liveness Github1515LivenessSafe Github1515Nested
 Github1515Successor Github1515SuccessorSafe
+AssignmentInitNeg Continue DepthFirstTerminate EmptyOrderOfSolutions BagsTest
+Continue/continue Github1515Enabled/continue AssignmentInit/continue
+NoFairnessButLivePropA NoFairnessButLivePropB NoFairnessButLivePropD
+NoFairnessButLivePropG NoFairnessButLivePropH NoFairnessButLivePropO NoFairnessButLivePropP
 """.split()
 
 
-def arguments(name):
+def arguments(case):
+    name, _, mode = case.partition("/")
     module = {
         "DieHardTLAPA": "DieHardTLA",
         "PostConditionsFailTest": "PostConditionsTest",
     }.get(name, name)
-    for prefix in ("ActionLevelProp", "PossibleFail"):
+    for prefix in ("ActionLevelProp", "PossibleFail", "NoFairnessButLiveProp"):
         if name.startswith(prefix):
             module = prefix
     flags = ["-workers", "1", "-noGenerateSpecTE"]
+    if mode == "continue":
+        flags.extend(["-continue", "-metadir", "states"])
     if name.startswith(("PostConditions", "ActionLevelProp", "PossibleFailNoTrans")):
         flags.append("-deadlock")
     return [*flags, "-config", name + ".cfg", module]
@@ -39,17 +48,49 @@ def outcome(process):
     for field, pattern in {
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula)",
+        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|Temporal formula is a tautology)",
         "success": r"^Model checking completed. No error has been found",
         "prints": r'^"ARG-EVALUATED"',
     }.items():
         result[field] = re.findall(pattern, output, re.MULTILINE)
-    if process.returncode in (11, 12):
+    if process.returncode == 75:
+        result["evaluation"] = sorted(set(re.findall(
+            r"Attempted to check if the value:\n[^\n]+\nis in the integer interval [^\n]+", output
+        )))
+    if process.returncode in (11, 12, 75) or any(error.startswith("Invariant ") for error in result["errors"]):
         result["trace"] = [
             sorted(re.findall(r"^(?:/\\ )?(\w+ = .*)$", state, re.MULTILINE))
             for state in re.split(r"^State \d+:|violated by the initial state:", output, flags=re.MULTILINE)[1:]
         ]
     return result
+
+
+def compare(name, flags, commands, directory, options):
+    durations = {checker: [] for checker in commands}
+    for trial in range(options.runs):
+        results = {}
+        for checker in reversed(commands) if trial % 2 else commands:
+            started = time.perf_counter()
+            process = subprocess.run(
+                commands[checker] + flags, cwd=directory, timeout=options.timeout,
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            durations[checker].append(time.perf_counter() - started)
+            results[checker] = outcome(process)
+        expected = results["java"]
+        actual = results["native"]
+        differences = {
+            key: (value, actual[key]) for key, value in expected.items()
+            if value != actual[key]
+        }
+        if differences or not (expected["success"] or expected["errors"] or expected.get("evaluation")):
+            print(name, differences or "unclassified reference result", flush=True)
+            return False
+    medians = " ".join(
+        f"{checker}={statistics.median(times):.4f}s" for checker, times in durations.items()
+    )
+    print(name, "match", actual["exit"], medians, flush=True)
+    return True
 
 
 def main():
@@ -58,9 +99,14 @@ def main():
     parser.add_argument("--models", required=True, type=Path)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/tlc"))
     parser.add_argument("--timeout", type=float, default=15)
-    parser.add_argument("--case", action="append", choices=CASES)
+    parser.add_argument("--runs", type=int, default=1)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--case", action="append", choices=CASES)
+    selection.add_argument("--module", action="append")
     options = parser.parse_args()
-    cases = options.case or CASES
+    if options.runs < 1:
+        parser.error("--runs must be positive")
+    cases = options.module or options.case or CASES
     reference = ["java", "-Xmx512m", "-cp", str(options.jar.resolve()), "tlc2.TLC", "-fp", "71"]
     native = [str(options.binary.resolve())]
     matched = 0
@@ -69,23 +115,12 @@ def main():
             for source in options.models.glob(pattern):
                 shutil.copyfile(source, Path(directory) / source.name)
         for name in cases:
+            flags = ["-workers", "1", "-noGenerateSpecTE", name] if options.module else arguments(name)
             try:
-                expected, actual = [
-                    outcome(subprocess.run(
-                        command + arguments(name), cwd=directory, timeout=options.timeout,
-                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    ))
-                    for command in (reference, native)
-                ]
+                if compare(name, flags, {"java": reference, "native": native}, directory, options):
+                    matched += 1
             except subprocess.TimeoutExpired as error:
                 print(name, "timeout", error.cmd[0], flush=True)
-                continue
-            differences = {key: (value, actual[key]) for key, value in expected.items() if value != actual[key]}
-            if differences or not (expected["success"] or expected["errors"]):
-                print(name, differences or "unclassified reference result", flush=True)
-            else:
-                matched += 1
-                print(name, "match", actual["exit"], flush=True)
     print(f"{matched}/{len(cases)} matched")
     return int(matched != len(cases))
 

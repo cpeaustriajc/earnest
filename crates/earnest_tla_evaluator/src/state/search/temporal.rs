@@ -40,6 +40,11 @@ impl Search<'_> {
             };
             let (remaining, fairness) =
                 formulas.requirements(&mut evaluator, body, &engine.source)?;
+            if self.configuration.properties.len() == 1
+                && remaining.iter().any(|&index| formulas.impossible(index))
+            {
+                return Err(EvaluationFailure::TemporalTautology);
+            }
             let mut graph = product::Graph::default();
             for (index, parent) in self.parents.iter().enumerate() {
                 if parent.is_none() {
@@ -171,6 +176,26 @@ impl<'program> Formulas<'program> {
         let index = self.nodes.len();
         self.nodes.push(formula);
         index
+    }
+
+    fn impossible(&self, index: usize) -> bool {
+        match &self.nodes[index] {
+            Formula::All(items) => items.iter().any(|&item| self.impossible(item)),
+            Formula::Any(items) => items.iter().all(|&item| self.impossible(item)),
+            Formula::Atom(Test::Predicate(node), _, positive) => match node.kind {
+                NodeKind::Call {
+                    callee: Callee::BuiltIn(BuiltIn::True),
+                    ..
+                } => !positive,
+                NodeKind::Call {
+                    callee: Callee::BuiltIn(BuiltIn::False),
+                    ..
+                } => *positive,
+                NodeKind::Literal(earnest_tla_values::Value::Boolean(value)) => value != *positive,
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     fn requirements(

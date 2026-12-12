@@ -1,5 +1,5 @@
 use earnest_tla_evaluator::{
-    EvaluationFailure, Limits, Report, Strategy, Violation, check_with_progress,
+    EvaluationFailure, InvariantPolicy, Limits, Report, Strategy, Violation, check_with_progress,
 };
 use earnest_tla_syntax::{parse_config, read};
 use std::fs;
@@ -61,28 +61,32 @@ impl Output {
         }
     }
 
+    fn invariant(&self, name: &str, report: &Report) {
+        if let [initial] = report.trace.as_slice() {
+            self.message(
+                2107,
+                1,
+                &format!("Invariant {name} is violated by the initial state:\n{initial}"),
+            );
+        } else {
+            self.message(2110, 1, &format!("Invariant {name} is violated."));
+            self.trace(report);
+        }
+    }
+
     fn report(&self, report: &Report) -> u8 {
         for line in &report.printed {
             drop(writeln!(io::stdout().lock(), "{line}"));
         }
-        let exit = if let Some(reason) = &report.failure {
+        let exit = if let Some(Violation::Invariant(name)) = &report.violation {
+            self.invariant(name, report);
+            12
+        } else if let Some(reason) = &report.failure {
             let (code, exit, message) = match &report.violation {
                 Some(Violation::Assumption) => {
                     self.message(2104, 1, reason);
                     return 10;
                 }
-                Some(Violation::Invariant(name)) if report.trace.len() == 1 => {
-                    self.message(
-                        2107,
-                        1,
-                        &format!(
-                            "Invariant {name} is violated by the initial state:\n{}",
-                            report.trace[0]
-                        ),
-                    );
-                    return 12;
-                }
-                Some(Violation::Invariant(_)) => (2110, 12, reason.clone()),
                 Some(Violation::Deadlock) => (2114, 11, "Deadlock reached.".to_owned()),
                 Some(Violation::Temporal(name)) => {
                     (2116, 13, format!("Temporal property {name} was violated."))
@@ -93,9 +97,6 @@ impl Output {
             };
             self.message(code, 1, &message);
             self.trace(report);
-            for name in &report.failed_postconditions {
-                self.message(2404, 1, &format!("Postcondition {name} is false."));
-            }
             exit
         } else {
             self.message(
@@ -105,6 +106,16 @@ impl Output {
             );
             0
         };
+        for name in &report.failed_postconditions {
+            self.message(2404, 1, &format!("Postcondition {name} is false."));
+        }
+        if !matches!(report.violation, Some(Violation::Invariant(_))) || report.trace.len() != 1 {
+            self.statistics(report);
+        }
+        exit
+    }
+
+    fn statistics(&self, report: &Report) {
         self.message(
             2199,
             0,
@@ -121,7 +132,6 @@ impl Output {
                 report.depth
             ),
         );
-        exit
     }
 }
 
@@ -137,11 +147,17 @@ fn source(path: &Path, status: u8) -> Result<String, (u8, String)> {
     fs::read_to_string(path).map_err(|error| (status, format!("{}: {error}", path.display())))
 }
 
-fn execute(arguments: &[String]) -> Result<Report, (u8, String)> {
+fn execute(arguments: &[String], output: &Output) -> Result<Report, (u8, String)> {
     let mut arguments = arguments.iter();
     let mut module = None;
     let mut configuration = None;
     let mut deadlock = None;
+    let notify = |report: &Report| {
+        if let Some(Violation::Invariant(name)) = &report.violation {
+            output.invariant(name, report);
+        }
+    };
+    let mut policy = InvariantPolicy::Stop;
     while let Some(argument) = arguments.next() {
         let mut value = || {
             arguments
@@ -150,6 +166,10 @@ fn execute(arguments: &[String]) -> Result<Report, (u8, String)> {
         };
         match argument.as_str() {
             "-config" => configuration = Some(extension(value()?, ".cfg")),
+            "-continue" => policy = InvariantPolicy::Continue(&notify),
+            "-metadir" => {
+                value()?;
+            }
             "-deadlock" => deadlock = Some(false),
             "-workers" => {
                 if value()? != "1" {
@@ -190,6 +210,7 @@ fn execute(arguments: &[String]) -> Result<Report, (u8, String)> {
     check_with_progress(
         &specification,
         &configuration,
+        policy,
         Limits {
             strategy: Strategy::BreadthFirst,
             max_states: usize::MAX,
@@ -199,6 +220,7 @@ fn execute(arguments: &[String]) -> Result<Report, (u8, String)> {
     .map_err(|error| {
         let status = match error {
             EvaluationFailure::Configuration(_) => 151,
+            EvaluationFailure::TemporalTautology => 77,
             EvaluationFailure::Unsupported(_) => 255,
             _ => 75,
         };
@@ -216,14 +238,18 @@ pub(crate) fn run(arguments: &[String]) -> ExitCode {
         .iter()
         .any(|argument| matches!(argument.as_str(), "-help" | "-h" | "--help" | "-version"))
     {
-        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-deadlock] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
+        output.message(2262,0,concat!("Earnest native TLC ",env!("CARGO_PKG_VERSION"),"\nUsage: tlc [-config file] [-workers 1] [-deadlock] [-continue] [-metadir dir] [-tool] [-nowarning] [-noGenerateSpecTE] Module"));
         return ExitCode::SUCCESS;
     }
     output.message(2185, 0, "Starting Earnest native TLC");
-    let status = match execute(arguments) {
+    let status = match execute(arguments, &output) {
         Ok(report) => output.report(&report),
         Err((status, message)) => {
-            output.message(1000, 1, message.strip_prefix("Error: ").unwrap_or(&message));
+            output.message(
+                if status == 77 { 2253 } else { 1000 },
+                1,
+                message.strip_prefix("Error: ").unwrap_or(&message),
+            );
             status
         }
     };

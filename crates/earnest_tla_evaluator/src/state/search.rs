@@ -2,7 +2,7 @@ mod statistics;
 mod symmetry;
 mod temporal;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::time::{Duration, Instant};
 
 use earnest_tla_syntax::{Config, Specification};
@@ -87,7 +87,27 @@ pub struct Report {
     pub printed: Vec<String>,
 }
 
+/// What to do when an invariant fails during exploration.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub enum InvariantPolicy<'handler> {
+    /// Stop and return the first counterexample.
+    Stop,
+    /// Send each counterexample to the caller and continue exploration.
+    Continue(&'handler dyn Fn(&Report)),
+}
+
+impl std::fmt::Debug for InvariantPolicy<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stop => formatter.write_str("Stop"),
+            Self::Continue(_) => formatter.write_str("Continue"),
+        }
+    }
+}
+
 struct Search<'configuration> {
+    invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
     evaluator: SpecificationEvaluator,
     limits: Limits,
@@ -122,7 +142,8 @@ pub fn check(
     configuration: &Config,
     limits: Limits,
 ) -> Result<Report, EvaluationFailure> {
-    let mut report = check_with_progress(specification, configuration, limits)?;
+    let mut report =
+        check_with_progress(specification, configuration, InvariantPolicy::Stop, limits)?;
     if let Some(error) = report.evaluation_error.take() {
         return Err(error);
     }
@@ -137,6 +158,7 @@ pub fn check(
 pub fn check_with_progress(
     specification: &Specification,
     configuration: &Config,
+    invariant_policy: InvariantPolicy<'_>,
     limits: Limits,
 ) -> Result<Report, EvaluationFailure> {
     if !matches!(limits.strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
@@ -166,6 +188,7 @@ pub fn check_with_progress(
         ));
     }
     let mut search = Search {
+        invariant_policy,
         configuration,
         evaluator: SpecificationEvaluator::new(specification, configuration)?,
         limits,
@@ -423,7 +446,7 @@ impl Search<'_> {
             self.report.generated += 1;
             self.witness(parent, &state)?;
             let admitted = self.admitted(parent, &state)?;
-            let fingerprint = if admitted {
+            let slot = if admitted {
                 let representative;
                 let canonical = if self.permutations.is_empty() {
                     &state
@@ -448,31 +471,31 @@ impl Search<'_> {
                 } else {
                     key
                 };
-                if let Some(&index) = self.seen.get(&key)
-                    && !matches!(self.limits.strategy, Strategy::Simulate { .. })
-                {
-                    self.connect(parent, index);
-                    continue;
+                let full = self.seen.len() >= self.limits.max_states;
+                let entry = self.seen.entry(key);
+                match &entry {
+                    Entry::Occupied(existing)
+                        if !matches!(self.limits.strategy, Strategy::Simulate { .. }) =>
+                    {
+                        let index = *existing.get();
+                        self.connect(parent, index);
+                        continue;
+                    }
+                    Entry::Vacant(_) if full => {
+                        self.report.failure = Some("Incomplete: state limit reached".to_owned());
+                        break;
+                    }
+                    _ => Some(entry),
                 }
-                if self.seen.len() >= self.limits.max_states && !self.seen.contains_key(&key) {
-                    self.report.failure = Some("Incomplete: state limit reached".to_owned());
-                    break;
-                }
-                Some(key)
             } else {
                 None
             };
-            for name in &self.configuration.invariants {
-                if !predicate(name, &self.evaluator.evaluate_in_state(name, &state)?)? {
-                    self.report.violation = Some(Violation::Invariant(name.clone()));
-                    self.report.failure = Some(format!("Invariant {name} is violated."));
-                    self.path(parent, Some(&state))?;
-                    break;
-                }
+            let index = self.states.len();
+            if let Some(entry) = slot {
+                entry.insert_entry(index);
             }
-            if let Some(key) = fingerprint {
-                let index = self.states.len();
-                self.seen.insert(key, index);
+            self.check_invariants(parent, &state)?;
+            if admitted {
                 if self.report.failure.is_none()
                     && matches!(self.limits.strategy, Strategy::BreadthFirst)
                 {
@@ -487,6 +510,31 @@ impl Search<'_> {
             }
             if self.report.failure.is_some() {
                 break;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_invariants(
+        &mut self,
+        parent: Option<usize>,
+        state: &State,
+    ) -> Result<(), EvaluationFailure> {
+        for name in &self.configuration.invariants {
+            if predicate(name, &self.evaluator.evaluate_in_state(name, state)?)? {
+                continue;
+            }
+            self.report.violation = Some(Violation::Invariant(name.clone()));
+            self.report.failure = Some(format!("Invariant {name} is violated."));
+            self.path(parent, Some(state))?;
+            match self.invariant_policy {
+                InvariantPolicy::Stop => break,
+                InvariantPolicy::Continue(handler) => {
+                    handler(&self.report);
+                    self.report.trace.clear();
+                    self.report.violation = None;
+                    self.report.failure = None;
+                }
             }
         }
         Ok(())

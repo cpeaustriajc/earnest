@@ -148,11 +148,26 @@ python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
 
 The runner copies the top-level modules and configurations to a temporary directory.
 It fixes Java TLC’s fingerprint polynomial at index 71 for repeatable trace selection.
-It runs 37 selected cases with one worker and a 15-second timeout per process.
-Use `--case DieHard` to repeat one case or `--timeout 60` to allow more time.
+It runs 52 selected cases with one worker and a 15-second timeout per process.
+Use `--case DieHard` or `--case Continue/continue` to repeat one case or `--timeout 60` to allow more time.
 Differences and timeouts produce a nonzero exit. Each difference lists Java first.
 
 The comparison covers exit status, selected diagnostics, generated and distinct states,
 queue size, depth, single-line safety trace assignments and the argument evaluation
 marker in Github1515DoubleEval. Temporal checks compare verdicts without requiring
 the same cycle. A match does not establish full output or language compatibility.
+
+
+### Time the native checker against TLC
+
+```sh
+cargo build --release --locked -p earnest-cli --bin tlc
+python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar \
+  --binary target/release/tlc --models tasks/tla/models \
+  --module Count --module Fair --module Ring --runs 5 --timeout 60
+```
+
+Each trial launches fresh processes in alternating order. The medians include process startup,
+parsing and checking. Every trial must match. Count exercises an invariant failure beyond a
+constraint, Fair a weak fairness counterexample and Ring a cycle of one million states.
+For other modules supply a directory with the modules and their sibling configurations.
