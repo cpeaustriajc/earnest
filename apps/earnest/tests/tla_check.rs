@@ -256,3 +256,44 @@ Next == x' = IF x = 0 THEN 1 ELSE 1 \div 0
         .stdout(contains("State 1:\nx = 0\nState 2:\nx = 1"))
         .stdout(contains("2 states generated, 2 distinct states found"));
 }
+
+#[test]
+fn check_distinguishes_postcondition_errors_and_secondary_failures() {
+    let directory = tempfile::tempdir().expect("test folder");
+    let module = directory.path().join("Postconditions.tla");
+    fs::write(
+        &module,
+        r"---- MODULE Postconditions ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = 1
+Zero == x = 0
+Wrong == FALSE
+Broken == (1 \div 0) = 0
+====",
+    )
+    .expect("write module");
+    let check = |options: &str| {
+        fs::write(
+            module.with_extension("cfg"),
+            format!("INIT Init NEXT Next {options}"),
+        )
+        .expect("write configuration");
+        Command::new(env!("CARGO_BIN_EXE_earnest"))
+            .arg("check")
+            .arg(&module)
+            .assert()
+    };
+    check("POSTCONDITION Broken")
+        .code(2)
+        .stdout(contains("Evaluating postcondition Broken failed."));
+    check("POSTCONDITION Wrong")
+        .code(1)
+        .stdout(contains("Postcondition Wrong is false.").count(1));
+    check("INVARIANT Zero POSTCONDITION Wrong Broken")
+        .code(1)
+        .stdout(contains("Invariant Zero is violated."))
+        .stdout(contains("Postcondition Wrong is false."))
+        .stdout(contains("Evaluating postcondition Broken failed."));
+}

@@ -95,20 +95,15 @@ impl Search<'_> {
             if let Some((path, start)) = counterexample {
                 self.report.violation = Some(super::Violation::Temporal(name.clone()));
                 self.report.failure = Some(format!("Property {name} is violated."));
-                self.report.loop_start = Some(start);
+                self.report.loop_start = start;
                 let trace = path
                     .iter()
                     .map(|&index| &self.states[index])
                     .collect::<Vec<_>>();
                 if !self.configuration.postconditions.is_empty() {
-                    super::statistics::counterexample(
-                        engine,
-                        &trace,
-                        Some(start),
-                        self.configuration,
-                    )?;
+                    super::statistics::counterexample(engine, &trace, start, self.configuration)?;
                 }
-                self.report.trace = super::render(engine, self.configuration, &trace, Some(start))?;
+                self.report.trace = super::render(engine, self.configuration, &trace, start)?;
                 return Ok(());
             }
         }

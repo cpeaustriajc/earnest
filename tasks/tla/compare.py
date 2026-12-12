@@ -11,7 +11,7 @@ import tempfile
 
 CASES = """
 DiffTrace DiffTraceAlias DiffTraceTypeChange DepthFirstErrorTrace
-Github1389 Github1389Violated Github1389ViolatedB
+Github1389 Github1389Violated Github1389ViolatedB Github1389Counting Github1389ViolatedC
 DieHard DieHardTLA DieHardTLAPA PossibleTest PossibleCountsTest
 PossibleFailActionTest PossibleFailStateTest PossibleFailMixedTest PossibleFailNoTransTest
 PostConditionsTest PostConditionsFailTest
@@ -115,6 +115,12 @@ def regression_cases(directory):
             yield name, [*flags, "-config", config.name, "Predicates"], 151
     for source in (root / "models").glob("Count.*"):
         shutil.copyfile(source, directory / source.name)
+    (directory / "Boundary.cfg").write_text("SPECIFICATION Spec CONSTRAINT Limit\n")
+    for name, extra, status in [("Boundary", [], 11), ("BoundaryNoDeadlock", ["-deadlock"], 0)]:
+        yield name, [
+            *flags, *extra, "-simulate", "num=1", "-seed", "1", "-depth", "3",
+            "-config", "Boundary.cfg", "Count"
+        ], status
     for depth, status in [(2, 0), (3, 12)]:
         yield f"CountSimulation{depth}", [
             *flags, "-simulate", "num=1", "-seed", "1", "-depth", str(depth), "Count"

@@ -468,3 +468,27 @@ Impossible == Reach(3, 2)
     let violation = run(module, "SPECIFICATION Spec PROPERTY Impossible", LIMITS);
     assert!(violation.loop_start.is_some());
 }
+
+#[test]
+fn classification_stops_at_recursive_calls_without_skipping_nested_arguments() {
+    let module = r"---- MODULE Branches ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+RECURSIVE P(_)
+P(n) == IF n = 0 THEN x = 0 ELSE P(n - 1) /\ P(n - 1)
+Identity(value) == value
+Holds == <>P(0)
+Fails == Identity(Identity(<>(x = 1)))
+====";
+    assert_eq!(
+        run(module, "INIT Init NEXT Next PROPERTY Holds", LIMITS).failure,
+        None
+    );
+    assert!(
+        run(module, "INIT Init NEXT Next PROPERTY Fails", LIMITS)
+            .loop_start
+            .is_some()
+    );
+}

@@ -109,19 +109,44 @@ impl Graph {
         order
     }
 
+    fn prefix(&self, index: usize) -> Vec<usize> {
+        let mut path = Vec::new();
+        let mut current = Some(index);
+        while let Some(vertex) = current {
+            path.push(self.state(vertex));
+            current = self.vertices[vertex].parent;
+        }
+        path.reverse();
+        path
+    }
+
     pub(super) fn counterexample(
         &self,
         formulas: &[Formula<'_>],
         fairness: &[Fairness],
-    ) -> Option<(Vec<usize>, usize)> {
+    ) -> Option<(Vec<usize>, Option<usize>)> {
         if self.expired() {
             return None;
+        }
+        if fairness.is_empty()
+            && !formulas
+                .iter()
+                .any(|formula| matches!(formula, Formula::Always(_)))
+        {
+            let last = self
+                .vertices
+                .iter()
+                .find(|vertex| vertex.required.is_empty())?
+                .parent?;
+            return Some((self.prefix(last), None));
         }
         let mut excluded = vec![false; self.len()];
         loop {
             let mut removed = false;
-            if let Some(trace) = self.find_cycle(formulas, fairness, &mut excluded, &mut removed) {
-                return Some(trace);
+            if let Some((path, start)) =
+                self.find_cycle(formulas, fairness, &mut excluded, &mut removed)
+            {
+                return Some((path, Some(start)));
             }
             if !removed || self.expired() {
                 return None;
@@ -179,7 +204,7 @@ impl Graph {
                     |index: usize| self.vertices[index].events.contains(&condition.taken);
                 let enabled =
                     |index: usize| self.vertices[index].events.contains(&condition.enabled);
-                if let Some(&taken) = members.iter().find(|&&index| occurred(index)) {
+                if let Some(&taken) = members.iter().filter(|&&index| occurred(index)).min() {
                     witnesses.push(taken);
                 } else if condition.kind == FairnessKind::Weak {
                     let Some(&disabled) = members.iter().find(|&&index| !enabled(index)) else {
@@ -196,25 +221,27 @@ impl Graph {
                     continue 'component;
                 }
             }
-            let mut path = Vec::new();
-            let mut current = Some(root);
-            while let Some(index) = current {
-                path.push(self.state(index));
-                current = self.vertices[index].parent;
-            }
-            path.reverse();
-            let start = path.len() - 1;
-            let mut source = root;
-            for target in witnesses.into_iter().chain(std::iter::once(root)) {
+            let anchor = witnesses.iter().copied().min().unwrap_or(root);
+            let mut path = self.prefix(anchor);
+            let mut start = path.len() - 1;
+            let mut source = anchor;
+            for target in witnesses {
                 if self.expired() {
                     return None;
                 }
-                if source != target || path.len() == start + 1 {
+                if source != target {
                     path.extend(self.route(source, target, &component));
+                    source = target;
                 }
-                source = target;
+            }
+            if source != anchor || path.len() == start + 1 {
+                path.extend(self.route(source, anchor, &component));
             }
             path.pop();
+            while start > 0 && path.last() == path.get(start - 1) {
+                path.pop();
+                start -= 1;
+            }
             return Some((path, start));
         }
         None

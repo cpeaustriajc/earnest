@@ -89,9 +89,11 @@ impl Output {
                     return 10;
                 }
                 Some(Violation::Deadlock) => (2114, 11, "Deadlock reached.".to_owned()),
-                Some(Violation::Temporal(name)) => {
-                    (2116, 13, format!("Temporal property {name} was violated."))
-                }
+                Some(Violation::Temporal(name)) => (
+                    2116,
+                    if report.loop_start.is_some() { 13 } else { 12 },
+                    format!("Temporal property {name} was violated."),
+                ),
                 Some(Violation::PostconditionError) => (2405, 10, reason.clone()),
                 Some(Violation::Postcondition(_)) => (2404, 10, reason.clone()),
                 Some(Violation::Unwitnessed(_)) => (2780, 10, reason.clone()),

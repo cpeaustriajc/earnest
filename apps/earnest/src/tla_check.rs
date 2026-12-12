@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use earnest_tla_evaluator::{InvariantPolicy, Limits, Strategy, check_with_progress};
+use earnest_tla_evaluator::{InvariantPolicy, Limits, Strategy, Violation, check_with_progress};
 use earnest_tla_syntax::{parse_config, read};
 
 use crate::arguments::Check;
@@ -65,6 +65,9 @@ pub(crate) fn run(arguments: &Check) -> Result<Exit, String> {
         "Passed"
     };
     to_stdout(result.failure.as_deref().unwrap_or(success));
+    for name in &result.failed_postconditions {
+        to_stdout(&format!("Postcondition {name} is false."));
+    }
     for message in &result.postcondition_errors {
         to_stdout(message);
     }
@@ -78,11 +81,15 @@ pub(crate) fn run(arguments: &Check) -> Result<Exit, String> {
         "{} states generated, {} distinct states found",
         result.generated, result.distinct
     ));
-    Ok(if result.evaluation_error.is_some() {
-        Exit::Misused
-    } else if result.failure.is_some() || result.exit_requested {
-        Exit::Failed
-    } else {
-        Exit::Passed
-    })
+    Ok(
+        if result.evaluation_error.is_some()
+            || matches!(result.violation, Some(Violation::PostconditionError))
+        {
+            Exit::Misused
+        } else if result.failure.is_some() || result.exit_requested {
+            Exit::Failed
+        } else {
+            Exit::Passed
+        },
+    )
 }

@@ -1570,361 +1570,408 @@ fn contains_temporal_split<'program>(
     environment: &Environment<'program>,
     depth: usize,
 ) -> bool {
-    if depth >= EXPANSION_LIMIT {
-        return false;
-    }
-    match &node.kind {
-        NodeKind::Always(_)
-        | NodeKind::Square { .. }
-        | NodeKind::Fairness { .. }
-        | NodeKind::Eventually(_)
-        | NodeKind::LeadsTo(..) => true,
-        NodeKind::If {
-            then: left,
-            otherwise: right,
-            ..
+    TemporalClassification { active: Vec::new() }.contains_temporal_split(
+        program,
+        node,
+        environment,
+        depth,
+    )
+}
+
+struct TemporalClassification<'program> {
+    active: Vec<(usize, &'program [Argument])>,
+}
+
+impl<'program> TemporalClassification<'program> {
+    fn contains_temporal_split(
+        &mut self,
+        program: &'program Program,
+        node: &'program Node,
+        environment: &Environment<'program>,
+        depth: usize,
+    ) -> bool {
+        if depth >= EXPANSION_LIMIT {
+            return false;
         }
-        | NodeKind::And(left, right)
-        | NodeKind::Or(left, right)
-        | NodeKind::Implies(left, right) => {
-            contains_temporal_split(program, left, environment, depth)
-                || contains_temporal_split(program, right, environment, depth)
-        }
-        NodeKind::Quantified { body, .. } => {
-            contains_temporal_split(program, body, environment, depth + 1)
-        }
-        NodeKind::Call {
-            callee: Callee::BuiltIn(BuiltIn::Not | BuiltIn::Equivalent),
-            arguments,
-        } => arguments.iter().any(|argument| match argument {
-            Argument::Value(value) => {
-                contains_temporal_split(program, value, environment, depth + 1)
+        match &node.kind {
+            NodeKind::Always(_)
+            | NodeKind::Square { .. }
+            | NodeKind::Fairness { .. }
+            | NodeKind::Eventually(_)
+            | NodeKind::LeadsTo(..) => true,
+            NodeKind::If {
+                then: left,
+                otherwise: right,
+                ..
             }
-            Argument::Operator(_) => false,
-        }),
-        NodeKind::ConjunctionList(items) | NodeKind::DisjunctionList(items) => items
-            .iter()
-            .any(|item| contains_temporal_split(program, item, environment, depth)),
-        NodeKind::Let { definitions, body } => {
-            let inner = Evaluator::let_environment(definitions, environment);
-            contains_temporal_split(program, body, &inner, depth + 1)
-        }
-        NodeKind::Local(local_depth) => {
-            let Ok(found) = frame(environment, *local_depth) else {
-                return false;
-            };
-            binding_contains_temporal(program, &found.binding, &[], environment, depth)
-        }
-        NodeKind::Constant(index) => {
-            program.constants[*index]
-                .override_definition
-                .is_some_and(|target| {
-                    definition_contains_temporal(
-                        program,
-                        NodeDefinition {
-                            index: target,
-                            arguments: &[],
-                            caller: environment,
-                            substitutions: None,
-                        },
-                        depth + 1,
-                    )
-                })
-        }
-        NodeKind::Parameter(identity) => {
-            parameter_contains_temporal(program, *identity, &[], environment, environment, depth)
-        }
-        NodeKind::Instance { steps, target } => {
-            instance_contains_temporal(program, steps, target, environment, depth)
-        }
-        NodeKind::Call { callee, arguments } => call_contains_temporal(
-            program,
-            NodeCall {
-                callee,
+            | NodeKind::And(left, right)
+            | NodeKind::Or(left, right)
+            | NodeKind::Implies(left, right) => {
+                self.contains_temporal_split(program, left, environment, depth)
+                    || self.contains_temporal_split(program, right, environment, depth)
+            }
+            NodeKind::Quantified { body, .. } => {
+                self.contains_temporal_split(program, body, environment, depth + 1)
+            }
+            NodeKind::Call {
+                callee: Callee::BuiltIn(BuiltIn::Not | BuiltIn::Equivalent),
                 arguments,
-                caller: environment,
-                target: environment,
-            },
-            depth,
-        ),
-        _ => false,
-    }
-}
-
-fn instance_contains_temporal<'program>(
-    program: &'program Program,
-    steps: &'program [crate::program::InstanceStep],
-    target: &'program InstanceTarget,
-    environment: &Environment<'program>,
-    depth: usize,
-) -> bool {
-    let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, environment) else {
-        return false;
-    };
-    match target {
-        InstanceTarget::Call { callee, arguments } => call_contains_temporal(
-            program,
-            NodeCall {
-                callee,
-                arguments,
-                caller: environment,
-                target: &step_environment,
-            },
-            depth,
-        ),
-        InstanceTarget::DefinedFunction(index) => definition_contains_temporal(
-            program,
-            NodeDefinition {
-                index: *index,
-                arguments: &[],
-                caller: environment,
-                substitutions: step_environment.substitutions,
-            },
-            depth + 1,
-        ),
-    }
-}
-
-fn call_contains_temporal<'program>(
-    program: &'program Program,
-    call: NodeCall<'program, '_>,
-    depth: usize,
-) -> bool {
-    match call.callee {
-        Callee::Definition(index) => definition_contains_temporal(
-            program,
-            NodeDefinition {
-                index: *index,
-                arguments: call.arguments,
-                caller: call.caller,
-                substitutions: call.target.substitutions.as_ref().map(Rc::clone),
-            },
-            depth + 1,
-        ),
-        Callee::Constant(index) => {
-            program.constants[*index]
-                .override_definition
-                .is_some_and(|target| {
-                    definition_contains_temporal(
-                        program,
-                        NodeDefinition {
-                            index: target,
-                            arguments: call.arguments,
-                            caller: call.caller,
-                            substitutions: None,
-                        },
-                        depth + 1,
-                    )
-                })
-        }
-        Callee::Parameter(identity) => parameter_contains_temporal(
-            program,
-            *identity,
-            call.arguments,
-            call.caller,
-            call.target,
-            depth,
-        ),
-        Callee::Local(local_depth) => {
-            let Ok(found) = frame(call.target, *local_depth) else {
-                return false;
-            };
-            binding_contains_temporal(program, &found.binding, call.arguments, call.caller, depth)
-        }
-        Callee::BuiltIn(_) => false,
-    }
-}
-
-fn parameter_contains_temporal<'program>(
-    program: &'program Program,
-    identity: usize,
-    arguments: &'program [Argument],
-    caller: &Environment<'program>,
-    target: &Environment<'program>,
-    depth: usize,
-) -> bool {
-    if depth >= EXPANSION_LIMIT {
-        return false;
-    }
-    if let Some(binding) = target.substitution(identity).cloned() {
-        return binding_contains_temporal(program, &binding, arguments, caller, depth + 1);
-    }
-    let parameter = &program.parameters[identity];
-    match parameter.root_fallback {
-        Some(RootFallback::Constant(index)) => program.constants[index]
-            .override_definition
-            .is_some_and(|override_index| {
-                definition_contains_temporal(
-                    program,
-                    NodeDefinition {
-                        index: override_index,
-                        arguments,
-                        caller,
-                        substitutions: None,
-                    },
-                    depth + 1,
-                )
+            } => arguments.iter().any(|argument| match argument {
+                Argument::Value(value) => {
+                    self.contains_temporal_split(program, value, environment, depth + 1)
+                }
+                Argument::Operator(_) => false,
             }),
-        Some(RootFallback::Variable(_)) | None => false,
+            NodeKind::ConjunctionList(items) | NodeKind::DisjunctionList(items) => items
+                .iter()
+                .any(|item| self.contains_temporal_split(program, item, environment, depth)),
+            NodeKind::Let { definitions, body } => {
+                let inner = Evaluator::let_environment(definitions, environment);
+                self.contains_temporal_split(program, body, &inner, depth + 1)
+            }
+            NodeKind::Local(local_depth) => {
+                let Ok(found) = frame(environment, *local_depth) else {
+                    return false;
+                };
+                self.binding_contains_temporal(program, &found.binding, &[], environment, depth)
+            }
+            NodeKind::Constant(index) => {
+                program.constants[*index]
+                    .override_definition
+                    .is_some_and(|target| {
+                        self.definition_contains_temporal(
+                            program,
+                            NodeDefinition {
+                                index: target,
+                                arguments: &[],
+                                caller: environment,
+                                substitutions: None,
+                            },
+                            depth + 1,
+                        )
+                    })
+            }
+            NodeKind::Parameter(identity) => self.parameter_contains_temporal(
+                program,
+                *identity,
+                &[],
+                environment,
+                environment,
+                depth,
+            ),
+            NodeKind::Instance { steps, target } => {
+                self.instance_contains_temporal(program, steps, target, environment, depth)
+            }
+            NodeKind::Call { callee, arguments } => self.call_contains_temporal(
+                program,
+                NodeCall {
+                    callee,
+                    arguments,
+                    caller: environment,
+                    target: environment,
+                },
+                depth,
+            ),
+            _ => false,
+        }
     }
-}
 
-fn binding_contains_temporal<'program>(
-    program: &'program Program,
-    binding: &Binding<'program>,
-    arguments: &'program [Argument],
-    caller: &Environment<'program>,
-    depth: usize,
-) -> bool {
-    if depth >= EXPANSION_LIMIT {
-        return false;
+    fn instance_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        steps: &'program [crate::program::InstanceStep],
+        target: &'program InstanceTarget,
+        environment: &Environment<'program>,
+        depth: usize,
+    ) -> bool {
+        let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, environment)
+        else {
+            return false;
+        };
+        match target {
+            InstanceTarget::Call { callee, arguments } => self.call_contains_temporal(
+                program,
+                NodeCall {
+                    callee,
+                    arguments,
+                    caller: environment,
+                    target: &step_environment,
+                },
+                depth,
+            ),
+            InstanceTarget::DefinedFunction(index) => self.definition_contains_temporal(
+                program,
+                NodeDefinition {
+                    index: *index,
+                    arguments: &[],
+                    caller: environment,
+                    substitutions: step_environment.substitutions,
+                },
+                depth + 1,
+            ),
+        }
     }
-    match binding {
-        Binding::Lazy(lazy) if arguments.is_empty() => {
-            contains_temporal_split(program, lazy.node, &lazy.environment, depth + 1)
+
+    fn call_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        call: NodeCall<'program, '_>,
+        depth: usize,
+    ) -> bool {
+        match call.callee {
+            Callee::Definition(index) => self.definition_contains_temporal(
+                program,
+                NodeDefinition {
+                    index: *index,
+                    arguments: call.arguments,
+                    caller: call.caller,
+                    substitutions: call.target.substitutions.as_ref().map(Rc::clone),
+                },
+                depth + 1,
+            ),
+            Callee::Constant(index) => {
+                program.constants[*index]
+                    .override_definition
+                    .is_some_and(|target| {
+                        self.definition_contains_temporal(
+                            program,
+                            NodeDefinition {
+                                index: target,
+                                arguments: call.arguments,
+                                caller: call.caller,
+                                substitutions: None,
+                            },
+                            depth + 1,
+                        )
+                    })
+            }
+            Callee::Parameter(identity) => self.parameter_contains_temporal(
+                program,
+                *identity,
+                call.arguments,
+                call.caller,
+                call.target,
+                depth,
+            ),
+            Callee::Local(local_depth) => {
+                let Ok(found) = frame(call.target, *local_depth) else {
+                    return false;
+                };
+                self.binding_contains_temporal(
+                    program,
+                    &found.binding,
+                    call.arguments,
+                    call.caller,
+                    depth,
+                )
+            }
+            Callee::BuiltIn(_) => false,
         }
-        Binding::Operator(closure) => {
-            let Ok(bound) = Evaluator::bind_arguments(arguments, caller, &closure.environment)
-            else {
-                return false;
-            };
-            contains_temporal_split(program, closure.body, &bound, depth + 1)
+    }
+
+    fn parameter_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        identity: usize,
+        arguments: &'program [Argument],
+        caller: &Environment<'program>,
+        target: &Environment<'program>,
+        depth: usize,
+    ) -> bool {
+        if depth >= EXPANSION_LIMIT {
+            return false;
         }
-        Binding::Definition {
-            index,
-            substitutions,
-        } => definition_contains_temporal(
-            program,
-            NodeDefinition {
-                index: *index,
-                arguments,
-                caller,
-                substitutions: substitutions.as_ref().map(Rc::clone),
-            },
-            depth + 1,
-        ),
-        Binding::Constant(index) => {
-            program.constants[*index]
+        if let Some(binding) = target.substitution(identity).cloned() {
+            return self.binding_contains_temporal(program, &binding, arguments, caller, depth + 1);
+        }
+        let parameter = &program.parameters[identity];
+        match parameter.root_fallback {
+            Some(RootFallback::Constant(index)) => program.constants[index]
                 .override_definition
-                .is_some_and(|target| {
-                    definition_contains_temporal(
+                .is_some_and(|override_index| {
+                    self.definition_contains_temporal(
                         program,
                         NodeDefinition {
-                            index: target,
+                            index: override_index,
                             arguments,
                             caller,
                             substitutions: None,
                         },
                         depth + 1,
                     )
-                })
+                }),
+            Some(RootFallback::Variable(_)) | None => false,
         }
-        Binding::Parameter {
-            identity,
-            substitutions,
-        } => {
-            let target_environment =
-                Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
-            parameter_contains_temporal(
-                program,
-                *identity,
-                arguments,
-                caller,
-                &target_environment,
-                depth + 1,
-            )
-        }
-        Binding::SubstitutedOperator(closure) => {
-            let Ok(step_environment) =
-                Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)
-            else {
-                return false;
-            };
-            operator_reference_contains_temporal(
-                program,
-                closure.inner,
-                arguments,
-                caller,
-                &step_environment,
-                depth + 1,
-            )
-        }
-        _ => false,
     }
-}
 
-fn operator_reference_contains_temporal<'program>(
-    program: &'program Program,
-    reference: &'program OperatorReference,
-    arguments: &'program [Argument],
-    caller: &Environment<'program>,
-    target: &Environment<'program>,
-    depth: usize,
-) -> bool {
-    if depth >= EXPANSION_LIMIT {
-        return false;
-    }
-    match reference {
-        OperatorReference::Callee(target_callee) => call_contains_temporal(
-            program,
-            NodeCall {
-                callee: target_callee,
-                arguments,
-                caller,
-                target,
-            },
-            depth,
-        ),
-        OperatorReference::Lambda(body) => {
-            let Ok(bound) = Evaluator::bind_arguments(arguments, caller, target) else {
-                return false;
-            };
-            contains_temporal_split(program, body, &bound, depth + 1)
+    fn binding_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        binding: &Binding<'program>,
+        arguments: &'program [Argument],
+        caller: &Environment<'program>,
+        depth: usize,
+    ) -> bool {
+        if depth >= EXPANSION_LIMIT {
+            return false;
         }
-        OperatorReference::Substituted { steps, inner, .. } => {
-            let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, target)
-            else {
-                return false;
-            };
-            operator_reference_contains_temporal(
+        match binding {
+            Binding::Lazy(lazy) if arguments.is_empty() => {
+                self.contains_temporal_split(program, lazy.node, &lazy.environment, depth + 1)
+            }
+            Binding::Operator(closure) => {
+                let Ok(bound) = Evaluator::bind_arguments(arguments, caller, &closure.environment)
+                else {
+                    return false;
+                };
+                self.contains_temporal_split(program, closure.body, &bound, depth + 1)
+            }
+            Binding::Definition {
+                index,
+                substitutions,
+            } => self.definition_contains_temporal(
                 program,
-                inner,
-                arguments,
-                caller,
-                &step_environment,
+                NodeDefinition {
+                    index: *index,
+                    arguments,
+                    caller,
+                    substitutions: substitutions.as_ref().map(Rc::clone),
+                },
                 depth + 1,
-            )
+            ),
+            Binding::Constant(index) => {
+                program.constants[*index]
+                    .override_definition
+                    .is_some_and(|target| {
+                        self.definition_contains_temporal(
+                            program,
+                            NodeDefinition {
+                                index: target,
+                                arguments,
+                                caller,
+                                substitutions: None,
+                            },
+                            depth + 1,
+                        )
+                    })
+            }
+            Binding::Parameter {
+                identity,
+                substitutions,
+            } => {
+                let target_environment =
+                    Environment::with_substitutions(substitutions.as_ref().map(Rc::clone));
+                self.parameter_contains_temporal(
+                    program,
+                    *identity,
+                    arguments,
+                    caller,
+                    &target_environment,
+                    depth + 1,
+                )
+            }
+            Binding::SubstitutedOperator(closure) => {
+                let Ok(step_environment) =
+                    Evaluator::enter_instance_steps(program, closure.steps, &closure.environment)
+                else {
+                    return false;
+                };
+                self.operator_reference_contains_temporal(
+                    program,
+                    closure.inner,
+                    arguments,
+                    caller,
+                    &step_environment,
+                    depth + 1,
+                )
+            }
+            _ => false,
         }
     }
-}
 
-fn definition_contains_temporal<'program>(
-    program: &'program Program,
-    call: NodeDefinition<'program, '_>,
-    depth: usize,
-) -> bool {
-    let (resolved, status) = program.resolve_definition_index(call.index);
-    let body_substitutions = match status {
-        OverrideStatus::Original => call.substitutions,
-        OverrideStatus::Overridden => None,
-    };
-    let definition = &program.definitions[resolved];
-    if definition.parameters.len() != call.arguments.len() {
-        return false;
-    }
-    match &definition.body {
-        DefinitionBody::Expression(body) => {
-            let target_environment = Environment::with_substitutions(body_substitutions);
-            let Ok(bound) = (if call.arguments.is_empty() {
-                Ok(target_environment)
-            } else {
-                Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)
-            }) else {
-                return false;
-            };
-            contains_temporal_split(program, body, &bound, depth)
+    fn operator_reference_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        reference: &'program OperatorReference,
+        arguments: &'program [Argument],
+        caller: &Environment<'program>,
+        target: &Environment<'program>,
+        depth: usize,
+    ) -> bool {
+        if depth >= EXPANSION_LIMIT {
+            return false;
         }
-        _ => false,
+        match reference {
+            OperatorReference::Callee(target_callee) => self.call_contains_temporal(
+                program,
+                NodeCall {
+                    callee: target_callee,
+                    arguments,
+                    caller,
+                    target,
+                },
+                depth,
+            ),
+            OperatorReference::Lambda(body) => {
+                let Ok(bound) = Evaluator::bind_arguments(arguments, caller, target) else {
+                    return false;
+                };
+                self.contains_temporal_split(program, body, &bound, depth + 1)
+            }
+            OperatorReference::Substituted { steps, inner, .. } => {
+                let Ok(step_environment) = Evaluator::enter_instance_steps(program, steps, target)
+                else {
+                    return false;
+                };
+                self.operator_reference_contains_temporal(
+                    program,
+                    inner,
+                    arguments,
+                    caller,
+                    &step_environment,
+                    depth + 1,
+                )
+            }
+        }
+    }
+
+    fn definition_contains_temporal(
+        &mut self,
+        program: &'program Program,
+        call: NodeDefinition<'program, '_>,
+        depth: usize,
+    ) -> bool {
+        let (resolved, status) = program.resolve_definition_index(call.index);
+        let body_substitutions = match status {
+            OverrideStatus::Original => call.substitutions,
+            OverrideStatus::Overridden => None,
+        };
+        let definition = &program.definitions[resolved];
+        if definition.parameters.len() != call.arguments.len() {
+            return false;
+        }
+        match &definition.body {
+            DefinitionBody::Expression(body) => {
+                let target_environment = Environment::with_substitutions(body_substitutions);
+                let Ok(bound) = (if call.arguments.is_empty() {
+                    Ok(target_environment)
+                } else {
+                    Evaluator::bind_arguments(call.arguments, call.caller, &target_environment)
+                }) else {
+                    return false;
+                };
+                if self.active.iter().any(|(index, arguments)| {
+                    *index == resolved && std::ptr::eq(*arguments, call.arguments)
+                }) {
+                    return false;
+                }
+                self.active.push((resolved, call.arguments));
+                let temporal = self.contains_temporal_split(program, body, &bound, depth);
+                self.active.pop();
+                temporal
+            }
+            _ => false,
+        }
     }
 }
 
