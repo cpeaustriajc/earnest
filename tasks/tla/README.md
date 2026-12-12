@@ -360,6 +360,19 @@ sets of up to 2,147,483,647 elements. ProductDraws checks the same sequence
 for small record and function spaces and the long-integer stride for larger
 products. EmptyFunctionDraws checks the next draw after sampling the unique
 function on an empty domain, including when the requested sample size is zero.
+SetDraws interleaves set operations with integer draws. PowerDraws checks
+the shared sequence for a power set and `RandomSetOfSubsets`, including
+probabilities zero and one. Repeated choices in `RandomSetOfSubsets` can
+coincide, so its result can have fewer members than the number of draws.
+
+For `RandomSubset(2, SUBSET (1..100))`, Java reports an overflow while
+counting the power set. The base has 100 distinct integers, so there are
+2^100 possible subsets. For bases of 31 or more elements Earnest samples
+membership separately for each element and redraws duplicates to return
+the requested number of distinct subsets. The Rust test
+`power_set_sampling_preserves_the_requested_cardinality_past_machine_size`
+checks 33 draws from this domain. The separate `RandomSetOfSubsets` operator
+requires a signed 32-bit base cardinality to compute its probability.
 
 The native sampler decodes an index one field at a time. It can draw from
 a finite product even when the product size exceeds a machine word.

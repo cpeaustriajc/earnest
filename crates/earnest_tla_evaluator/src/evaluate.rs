@@ -569,8 +569,14 @@ impl RuntimeState {
         self.named_registers.insert(name.to_owned(), value);
     }
 
+    fn advance_random(&mut self, count: u64) {
+        self.random_state = self
+            .random_state
+            .wrapping_add(count.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    }
+
     fn next_random_u64(&mut self) -> u64 {
-        self.random_state = self.random_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        self.advance_random(1);
         let mut mixed = self.random_state;
         mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -586,7 +592,11 @@ impl RuntimeState {
     }
 
     fn random_unit_float(&mut self) -> f64 {
-        let bits = self.next_random_u64() >> 11;
+        let bits = if let Some(generator) = &mut self.elements {
+            generator.fraction()
+        } else {
+            self.next_random_u64() >> 11
+        };
         let upper = u32::try_from(bits >> 21).unwrap_or(0);
         let lower = u32::try_from(bits & 0x1F_FFFF).unwrap_or(0);
         (f64::from(upper) * 2_097_152.0 + f64::from(lower)) / 9_007_199_254_740_992.0
@@ -748,8 +758,17 @@ impl Surroundings for Evaluator<'_, '_> {
         self.runtime.random_index(bound)
     }
 
-    fn random_unit_float(&mut self) -> f64 {
-        self.runtime.random_unit_float()
+    fn skip_draws(&mut self, count: u64) {
+        if let Some(generator) = &mut self.runtime.elements {
+            generator.skip_fractions(count);
+        } else {
+            self.runtime.advance_random(count);
+        }
+    }
+
+    fn random_unit_float(&mut self) -> Result<f64, EvaluationError> {
+        self.check_deadline()?;
+        Ok(self.runtime.random_unit_float())
     }
 }
 

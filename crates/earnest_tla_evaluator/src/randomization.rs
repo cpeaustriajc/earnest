@@ -30,7 +30,7 @@ impl ElementRandom {
         self.state = (self.seed ^ word ^ Self::MULTIPLIER) & Self::MASK;
     }
 
-    fn skip_fractions(&mut self, mut count: u64) {
+    pub(super) fn skip_fractions(&mut self, mut count: u64) {
         let mut multiplier = Self::MULTIPLIER.wrapping_mul(Self::MULTIPLIER);
         let mut increment = 11 * (Self::MULTIPLIER + 1);
         while count != 0 {
@@ -61,7 +61,7 @@ impl ElementRandom {
         self.state >> (48 - bits)
     }
 
-    fn fraction(&mut self) -> u64 {
+    pub(super) fn fraction(&mut self) -> u64 {
         (self.next(26) << 27) + self.next(27)
     }
 
@@ -142,6 +142,9 @@ fn indexed(set: &Value) -> bool {
 pub(crate) fn random_element(set: &Value, surroundings: &mut dyn Surroundings) -> Evaluated {
     if let Value::Lazy(lazy) = set {
         match lazy.as_ref() {
+            LazySet::PowerSet(base) if base.size()? >= 31 => {
+                return draw_subset(&product::Factor::new(base)?, 0.5, surroundings);
+            }
             LazySet::Product(sets) => {
                 let values = draw_fields(sets, surroundings)?;
                 return Ok(Value::Tuple(values.into()));
@@ -158,7 +161,7 @@ pub(crate) fn random_element(set: &Value, surroundings: &mut dyn Surroundings) -
                 }
                 let keys = product::Factor::new(domain)?;
                 let mut values = Vec::new();
-                for _ in 0..keys.key_count()? {
+                for _ in 0..keys.length()? {
                     surroundings.reserve_draw(&mut values)?;
                     values.push(random_element(range, surroundings)?);
                 }
@@ -221,76 +224,48 @@ pub(crate) fn random_subset(
     let Ok(requested) = usize::try_from(*count) else {
         return Err(EvaluationError::assertion(count.to_string()));
     };
-    if let Some(generator) = surroundings.element_random()
-        && matches!(set_value, Value::Interval(_) | Value::Set(_))
-    {
-        let domain = sampling_domain(set_value)?;
-        if let Ok(size) = i32::try_from(domain.len())
-            && size > 0
-        {
-            let mut indices = SubsetIndices::new(generator, size.unsigned_abs().into());
-            let mut selected = Vec::new();
-            for _ in 0..requested.min(domain.len()) {
-                surroundings.reserve_draw(&mut selected)?;
-                selected.push(domain.at(indices.draw()));
-            }
-            return Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?));
-        }
-    }
     if requested == 0 && surroundings.element_random().is_none() {
         return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
     }
     if let Value::Lazy(lazy) = set_value
-        && matches!(
-            lazy.as_ref(),
-            LazySet::Product(_) | LazySet::Records { .. } | LazySet::Functions { .. }
-        )
+        && let LazySet::PowerSet(base) = lazy.as_ref()
+        && base.size()? >= 31
     {
-        return product::sample(requested, set_value, surroundings);
+        let elements = product::Factor::new(base)?;
+        let mut samples = Vec::new();
+        loop {
+            while samples.len() < requested {
+                surroundings.reserve_draw(&mut samples)?;
+                samples.push(draw_subset(&elements, 0.5, surroundings)?);
+            }
+            let unique = Rc::new(SetValue::new(samples)).normalized()?;
+            if unique.elements().len() == requested {
+                return Ok(Value::Set(unique));
+            }
+            samples = unique.elements().to_vec();
+        }
     }
-    if requested == 0 {
-        return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
-    }
-    if indexed(set_value) {
-        let domain = Domain::new(set_value)?;
-        return sample_indices(requested, domain.len(), surroundings, |index| {
-            domain.at(index)
-        });
-    }
-    let Some(listed) = set_value.enumerated()? else {
-        return Err(EvaluationError::evaluation(format!(
-            "The second argument of RandomSubset should be a finite set, but instead it is:\n{}",
-            shown(set_value)?
-        )));
-    };
-    let mut pool = listed.elements().to_vec();
-    let target = requested.min(pool.len());
-    for i in 0..target {
-        let offset = surroundings.random_index(pool.len() - i);
-        pool.swap(i, i + offset);
-    }
-    pool.truncate(target);
-    Ok(Value::Set(Rc::new(SetValue::new(pool)).normalized()?))
+    product::sample(requested, set_value, surroundings)
 }
 
-enum ProductIndices {
+enum SampleIndices {
     Small(SubsetIndices),
     Large(i128),
     Unseeded(HashMap<usize, usize>),
 }
 
-impl ProductIndices {
+impl SampleIndices {
     fn new(size: usize, surroundings: &mut dyn Surroundings) -> Self {
         match surroundings.element_random() {
             Some(generator) if i32::try_from(size).is_ok() => {
                 let indices =
                     SubsetIndices::new(generator, u64::try_from(size).expect("32-bit size"));
-                ProductIndices::Small(indices)
+                SampleIndices::Small(indices)
             }
-            Some(generator) => ProductIndices::Large(i128::from(
+            Some(generator) => SampleIndices::Large(i128::from(
                 generator.next_long().cast_signed().wrapping_abs(),
             )),
-            None => ProductIndices::Unseeded(HashMap::new()),
+            None => SampleIndices::Unseeded(HashMap::new()),
         }
     }
 
@@ -324,22 +299,6 @@ fn draw_index(
     }
 }
 
-fn sample_indices(
-    requested: usize,
-    size: usize,
-    surroundings: &mut dyn Surroundings,
-    element: impl Fn(usize) -> Value,
-) -> Evaluated {
-    let mut swaps = HashMap::new();
-    let mut selected = Vec::new();
-    for index in 0..requested.min(size) {
-        surroundings.reserve_draw(&mut selected)?;
-        let chosen = draw_index(&mut swaps, index, size, surroundings);
-        selected.push(element(chosen));
-    }
-    Ok(Value::Set(Rc::new(SetValue::new(selected)).normalized()?))
-}
-
 pub(crate) fn random_set_of_subsets(
     subset_count_value: &Value,
     expected_size_value: &Value,
@@ -348,14 +307,19 @@ pub(crate) fn random_set_of_subsets(
 ) -> Evaluated {
     let subset_count = nonnegative_integer(subset_count_value, "first")?;
     let expected_size = nonnegative_integer(expected_size_value, "second")?;
-    let Some(listed) = set_value.enumerated()? else {
+    if !set_value.is_enumerable() || !set_value.is_finite()? {
         return Err(EvaluationError::evaluation(format!(
             "The third argument of RandomSetOfSubsets should be finite set, but instead it is:\n{}",
             shown(set_value)?
         )));
-    };
-    let elements = listed.elements();
-    let cardinality = elements.len();
+    }
+    let cardinality = set_value.size()?;
+    let size = i32::try_from(cardinality).map_err(|_| {
+        EvaluationError::unsupported(
+            "RandomSetOfSubsets requires a domain size that fits a signed 32-bit integer"
+                .to_owned(),
+        )
+    })?;
     let requested_subsets = usize::try_from(subset_count).unwrap_or(usize::MAX);
     if cardinality < 31 && requested_subsets > (1usize << cardinality) {
         return Err(EvaluationError::evaluation(format!(
@@ -368,23 +332,42 @@ pub(crate) fn random_set_of_subsets(
             "The second argument of RandomSetOfSubsets should be a nonnegative integer in range 0..Cardinality(S), but instead it is:\n{expected_size}"
         )));
     }
-    let threshold = if cardinality == 0 {
-        0.0
-    } else {
-        f64::from(u32::try_from(expected_size).unwrap_or(u32::MAX))
-            / f64::from(u32::try_from(cardinality).unwrap_or(u32::MAX))
-    };
-    let mut subsets = Vec::with_capacity(requested_subsets.min(1024));
+    if subset_count == 0 {
+        return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
+    }
+    if expected_size == 0 || expected_size == size {
+        surroundings
+            .skip_draws(u64::from(subset_count.unsigned_abs()) * u64::from(size.unsigned_abs()));
+        let only = if expected_size == 0 {
+            Value::Set(Rc::new(SetValue::new(Vec::new())))
+        } else {
+            set_value.clone()
+        };
+        return Ok(Value::Set(Rc::new(SetValue::new(vec![only]))));
+    }
+    let elements = product::Factor::new(set_value)?;
+    let threshold = f64::from(expected_size) / f64::from(size);
+    let mut subsets = Vec::new();
     for _ in 0..requested_subsets {
-        let mut chosen = Vec::new();
-        for element in elements {
-            if surroundings.random_unit_float() < threshold {
-                chosen.push(element.clone());
-            }
-        }
-        subsets.push(Value::Set(Rc::new(SetValue::new(chosen)).normalized()?));
+        surroundings.reserve_draw(&mut subsets)?;
+        subsets.push(draw_subset(&elements, threshold, surroundings)?);
     }
     Ok(Value::Set(Rc::new(SetValue::new(subsets)).normalized()?))
+}
+
+fn draw_subset(
+    elements: &product::Factor<'_>,
+    probability: f64,
+    surroundings: &mut dyn Surroundings,
+) -> Evaluated {
+    let mut chosen = Vec::new();
+    for index in 0..elements.length()? {
+        if surroundings.random_unit_float()? < probability {
+            surroundings.reserve_draw(&mut chosen)?;
+            chosen.push(elements.at(index, surroundings)?);
+        }
+    }
+    Ok(Value::Set(Rc::new(SetValue::new(chosen)).normalized()?))
 }
 
 fn nonnegative_integer(value: &Value, position: &str) -> Result<i32, EvaluationError> {

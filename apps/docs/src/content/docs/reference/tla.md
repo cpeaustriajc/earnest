@@ -24,7 +24,9 @@ A state predicate listed under `PROPERTY` applies only to initial states. To che
 
 To check a named theorem with `PROPERTY`, use a formula of the form `Spec => P` and configure `SPECIFICATION Spec`. Earnest checks `P` on behaviors of that specification. A theorem cannot serve as the initial predicate or next-state action. Some combinations of nested instances and theorem properties remain unsupported.
 
-For initial, action and liveness properties, Earnest retains concrete states even when a reduction maps them to the same value. The state limit applies to those concrete states. Liveness checks also keep the transitions between them. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `_PERIODIC` remain unsupported.
+For initial, action and liveness properties, Earnest retains concrete states even when a reduction maps them to the same value. The state limit applies to those concrete states. Liveness checks also keep the transitions between them. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas and untranslated PlusCal remain unsupported.
+
+Use `_PERIODIC` in the configuration to check a predicate that takes no arguments. A false result stops the search with exit code 10. The first check is due after three seconds in breadth-first search and one minute in simulation. Later checks are due one minute apart. A long evaluation can delay a check, and a short search may finish before the first one. Iterative deepening skips periodic checks.
 
 By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time during expression evaluation and state generation. On Linux with a finite process address-space limit, Earnest also checks virtual memory use during exploration. It can stop early to leave room for error reporting. A large allocation can still fail between checks. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
 
@@ -48,7 +50,7 @@ Use `-simulate num=3 -depth 100 -seed 1` to sample up to three traces. Set `num=
 
 Use `-simulate num=1 -depth -1` to sample until a stop request, a violation, a deadlock or TLC’s maximum depth of 2,147,483,647 transitions. After the initial state, a violation in this mode prints the error state alone. The checker can discard earlier path states unless the model reads history. Distinct states still use memory.
 
-You can also pass `-seed` during model checking. For example, `tlc -seed 1 -fp 71 Counter` fixes the starting seed and the fingerprint polynomial. During breadth-first search, the predecessor fingerprint affects the sequence of `RandomElement` draws. A model that samples successors checks only the sampled choices.
+You can also pass `-seed` during model checking. For example, `tlc -seed 1 -fp 71 Counter` fixes the starting seed and the fingerprint polynomial. During breadth-first search, the predecessor fingerprint affects the sequence of draws. `RandomElement`, `RandomSubset` and `RandomSetOfSubsets` share that sequence. A model that samples successors checks only the sampled choices.
 
 Omit `-config` to read `Counter.cfg` beside the module. Use `-deadlock` to disable deadlock checks. This command runs one worker with no state or time limit. Use `earnest check` for bounded searches.
 

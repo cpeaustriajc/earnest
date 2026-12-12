@@ -1,4 +1,4 @@
-use super::{ProductIndices, sampling_domain};
+use super::{SampleIndices, sampling_domain};
 use crate::built_in::Surroundings;
 use crate::error::EvaluationError;
 use crate::evaluate::Evaluated;
@@ -31,7 +31,7 @@ impl<'a> Factor<'a> {
                         return Ok(Self::Fields(None, Vec::new()));
                     }
                     let keys = Self::new(domain)?;
-                    let count = keys.key_count()?;
+                    let count = keys.length()?;
                     return Ok(Self::Functions(
                         Box::new(keys),
                         count,
@@ -56,9 +56,9 @@ impl<'a> Factor<'a> {
         }
     }
 
-    pub(super) fn key_count(&self) -> Result<usize, EvaluationError> {
+    pub(super) fn length(&self) -> Result<usize, EvaluationError> {
         self.size().ok_or_else(|| {
-            EvaluationError::unsupported("Function domain exceeds platform capacity".to_owned())
+            EvaluationError::unsupported("Sampling domain exceeds platform capacity".to_owned())
         })
     }
 
@@ -73,16 +73,20 @@ impl<'a> Factor<'a> {
             let mut arguments = Vec::new();
             for index in 0..values.len() {
                 surroundings.reserve_draw(&mut arguments)?;
-                let mut cursor = Cursor {
-                    index: i128::try_from(index).expect("index fits i128"),
-                    shifts: None,
-                    place: 0,
-                };
-                arguments.push(self.read(&mut cursor, surroundings)?);
+                arguments.push(self.at(index, surroundings)?);
             }
             FunctionValue::over_listed(arguments, values)
         };
         Ok(Value::Function(Rc::new(function)))
+    }
+
+    pub(super) fn at(&self, index: usize, surroundings: &mut dyn Surroundings) -> Evaluated {
+        let mut cursor = Cursor {
+            index: i128::try_from(index).expect("index fits i128"),
+            shifts: None,
+            place: 0,
+        };
+        self.read(&mut cursor, surroundings)
     }
 
     fn read(&self, cursor: &mut Cursor<'_>, surroundings: &mut dyn Surroundings) -> Evaluated {
@@ -138,15 +142,21 @@ pub(super) fn sample(
     set: &Value,
     surroundings: &mut dyn Surroundings,
 ) -> Evaluated {
-    if set.is_empty_set()? {
+    if matches!(set, Value::Lazy(lazy) if matches!(lazy.as_ref(),
+        LazySet::Product(_) | LazySet::Records { .. } | LazySet::Functions { .. }))
+        && set.is_empty_set()?
+    {
         return Ok(Value::Set(Rc::new(SetValue::new(Vec::new()))));
     }
     let product = Factor::new(set)?;
     let cardinality = product.size();
     let size = cardinality.unwrap_or(usize::MAX);
     let mut selected = Vec::new();
-    let mut indices = ProductIndices::new(size, surroundings);
-    let shift = cardinality.is_none() && matches!(indices, ProductIndices::Unseeded(_));
+    if size == 0 {
+        return Ok(Value::Set(Rc::new(SetValue::new(selected))));
+    }
+    let mut indices = SampleIndices::new(size, surroundings);
+    let shift = cardinality.is_none() && matches!(indices, SampleIndices::Unseeded(_));
     let mut offsets = Vec::new();
     for position in 0..requested.min(size) {
         surroundings.reserve_draw(&mut selected)?;

@@ -375,7 +375,8 @@ pub(crate) trait Surroundings {
     fn element_random(&mut self) -> Option<&mut crate::randomization::ElementRandom>;
     fn element_index(&mut self, bound: usize) -> usize;
     fn random_index(&mut self, bound: usize) -> usize;
-    fn random_unit_float(&mut self) -> f64;
+    fn skip_draws(&mut self, count: u64);
+    fn random_unit_float(&mut self) -> Result<f64, EvaluationError>;
 }
 
 /// Applies a built-in operator to its evaluated arguments, as TLC does.

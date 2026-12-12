@@ -3551,3 +3551,47 @@ fn invariant_diagnostics_do_not_expand_the_frontier() {
         }
     }
 }
+
+#[test]
+fn power_set_sampling_preserves_the_requested_cardinality_past_machine_size() {
+    let source = r"---- MODULE PowerSample ----
+EXTENDS TLC, Randomization, Naturals, FiniteSets
+VARIABLE x
+Init == x=0
+Next == UNCHANGED x
+Pool == SUBSET (1..100)
+Check(S) == Cardinality(S)=33 /\ S \subseteq Pool
+Inv == /\ Check(RandomSubset(33,Pool))
+       /\ RandomElement(Pool) \in Pool
+       /\ RandomSetOfSubsets(3,0,1..100)={{}}
+       /\ RandomSetOfSubsets(3,100,1..100)={1..100}
+       /\ RandomSetOfSubsets(1,0,{})={{}}
+       /\ RandomSetOfSubsets(1000000,20,1..20)={1..20}
+       /\ RandomSetOfSubsets(0,0,1..3)={}
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn sparse_subset_draws_check_deadlines_even_when_no_element_is_chosen() {
+    let source = r"---- MODULE SparseSample ----
+EXTENDS Randomization, Naturals
+VARIABLE x
+Init == x=0
+Next == UNCHANGED x
+Inv == RandomSetOfSubsets(3,1,1..2147483647) # {}
+====";
+    let report = run(
+        source,
+        "INIT Init NEXT Next INVARIANT Inv",
+        Limits {
+            time_limit: Some(Duration::from_millis(10)),
+            ..LIMITS
+        },
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Incomplete: time limit reached")
+    );
+}

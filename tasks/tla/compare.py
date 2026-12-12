@@ -275,7 +275,7 @@ def regression_cases(directory):
         yield name, [
             *flags, "-simulate", "num=2", "-depth", str(depth), "-seed", "1", name
         ], 0
-    for name in ("ProductDraws", "EmptyFunctionDraws"):
+    for name in ("ProductDraws", "EmptyFunctionDraws", "PowerDraws", "SetDraws"):
         (directory / f"{name}.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
         yield name, [*flags, "-seed", "1", name], 0
     (directory / "OffsetTrace.cfg").write_text("INIT Init NEXT Next INVARIANT Inv\n")
