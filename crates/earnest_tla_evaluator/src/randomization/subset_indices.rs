@@ -53,7 +53,14 @@ impl SubsetIndices {
         };
         let index = generator.bounded(size);
         let primes = increments();
-        let increment = primes[generator.index(primes.len())];
+        let start = generator.index(primes.len());
+        let increment = primes
+            .iter()
+            .cycle()
+            .skip(start)
+            .copied()
+            .find(|prime| !modulus.is_multiple_of(*prime))
+            .expect("a 32-bit modulus cannot contain every prime factor");
         Self {
             size,
             index,

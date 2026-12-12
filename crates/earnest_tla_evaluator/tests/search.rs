@@ -1596,3 +1596,21 @@ VARIABLE x",
     assert!(report.failure.is_none(), "{report:?}");
     assert_eq!(report.distinct, 1);
 }
+
+#[test]
+fn seeded_subsets_preserve_cardinality_when_the_first_increment_divides_the_modulus() {
+    let source = include_str!("../../../tasks/tla/divergences/SubsetPeriod.tla");
+    let specification = read(source, &|_| None).expect("valid module");
+    let configuration = parse_config("").expect("empty configuration");
+    let report = earnest_tla_evaluator::check_with_options(
+        &specification,
+        &configuration,
+        earnest_tla_evaluator::InvariantPolicy::Stop,
+        LIMITS,
+        earnest_tla_evaluator::SuccessorPolicy::Evaluate,
+        earnest_tla_values::FingerprintPolynomial::at(71).unwrap(),
+        Some(0),
+    )
+    .expect("finite subset");
+    assert!(report.failure.is_none(), "{report:?}");
+}

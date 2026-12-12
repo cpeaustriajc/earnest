@@ -296,6 +296,14 @@ with its body makes both engines produce the same counterexample.
 
 ### Decide a filter without listing its domain
 
+[SubsetPeriod](divergences/SubsetPeriod.tla) checks `RandomSubset(10, 1..11633913)`
+with `-seed 0`. Randomization.tla defines the result by choosing a subset
+of cardinality 10. The domain has 9 × 1,292,657 elements. Java picks
+1,292,657 as its increment with this seed. Its multiplier is congruent to
+1 modulo that prime, so every index has the same residue and at most nine
+indices are reachable. The reference exits 10. Earnest skips prime increments
+that divide the modulus to preserve a full cycle.
+
 [EmptyFilter](divergences/EmptyFilter.tla) uses `{n \in Nat : FALSE}`.
 Membership requires both `n \in Nat` and `FALSE`, so no element qualifies.
 The set has cardinality zero, its union with a singleton has cardinality one,
