@@ -1540,3 +1540,25 @@ Live == <>(x = 2)
         assert_eq!(report.distinct, 1 + target);
     }
 }
+
+#[test]
+fn successor_invariant_evaluation_errors_retain_the_failing_state() {
+    let module = include_str!("../../../tasks/tla/regressions/InvariantError.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/InvariantError.cfg");
+    for config in [configuration, "INIT Init NEXT Next PROPERTY AlwaysInv"] {
+        let specification = read(&module.replace("====", "AlwaysInv == []Inv\n===="), &|_| {
+            None
+        })
+        .expect("valid module");
+        let report = earnest_tla_evaluator::check_with_progress(
+            &specification,
+            &parse_config(config).expect("valid configuration"),
+            earnest_tla_evaluator::InvariantPolicy::Stop,
+            LIMITS,
+        )
+        .expect("search result");
+        assert!(report.evaluation_error.is_some());
+        assert_eq!(report.trace, ["x = 0", "x = 1"]);
+        assert_eq!(report.depth, 2);
+    }
+}

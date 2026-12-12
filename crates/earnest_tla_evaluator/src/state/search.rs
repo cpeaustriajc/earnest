@@ -84,6 +84,8 @@ pub enum Violation {
     Deadlock,
     /// A state violates the named invariant.
     Invariant(String),
+    /// A successor could not be checked against an invariant.
+    InvariantError,
     /// An initial state violates a configured state property.
     InitialProperty(String),
     /// A transition violates a configured action property.
@@ -827,24 +829,26 @@ impl Search<'_> {
         state: &State,
     ) -> Result<(), EvaluationFailure> {
         for name in &self.configuration.invariants {
-            if !predicate(name, &self.evaluator.evaluate_in_state(name, state)?)?
-                && self.invariant_failed(parent, state, name)?
-            {
+            let result = self
+                .evaluator
+                .evaluate_in_state(name, state)
+                .and_then(|value| predicate(name, &value));
+            if self.invariant_result(parent, state, name, result)? {
                 return Ok(());
             }
         }
         for position in 0..self.properties.invariants.len() {
             let property = &self.properties.invariants[position];
             let name = &property.name;
-            if !predicate(
-                name,
-                &property.evaluate(
+            let result = property
+                .evaluate(
                     &mut self.evaluator,
                     super::States::full_current(state.values()),
-                )?,
-            )? {
+                )
+                .and_then(|value| predicate(name, &value));
+            if !matches!(result, Ok(true)) {
                 let failed = name.clone();
-                if self.invariant_failed(parent, state, &failed)? {
+                if self.invariant_result(parent, state, &failed, result)? {
                     return Ok(());
                 }
             }
@@ -903,12 +907,29 @@ impl Search<'_> {
         Ok(())
     }
 
-    fn invariant_failed(
+    fn invariant_result(
         &mut self,
         parent: Option<usize>,
         state: &State,
         name: &str,
+        result: Result<bool, EvaluationFailure>,
     ) -> Result<bool, EvaluationFailure> {
+        match result {
+            Ok(true) => return Ok(false),
+            Ok(false) => {}
+            Err(error @ EvaluationFailure::Tlc(_)) if parent.is_some() => {
+                self.report.violation = Some(Violation::InvariantError);
+                let message = error.to_string();
+                self.report.failure = Some(format!(
+                    "Evaluating invariant {name} failed.\n{}",
+                    message.trim_start_matches("Error: ")
+                ));
+                self.report.evaluation_error = Some(error);
+                self.path(parent, Some(state))?;
+                return Ok(true);
+            }
+            Err(error) => return Err(error),
+        }
         self.report.violation = Some(Violation::Invariant(name.to_owned()));
         self.report.failure = Some(format!("Invariant {name} is violated."));
         self.safety_failed(parent, state)
