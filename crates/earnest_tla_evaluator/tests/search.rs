@@ -714,13 +714,30 @@ Bad == TLCCache(position, Assert(FALSE, "bad key")) = position
 
 #[test]
 fn interval_sampling_keeps_only_selected_elements() {
-    let source = r#"---- MODULE Sample ----
+    let source = r"---- MODULE Sample ----
 EXTENDS Naturals, Randomization, FiniteSets
 VARIABLE sample
 Init == sample = RandomSubset(8, 1..2147483647)
 Next == UNCHANGED sample
 Inv == Cardinality(sample) = 8 /\ sample \subseteq 1..2147483647
-===="#;
+====";
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.distinct, 1);
+    assert_eq!(report.failure, None);
+}
+
+#[test]
+fn large_quantifiers_stop_at_the_first_witness() {
+    let source = r"---- MODULE ShortCircuit ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Inv == /\ \E a, b, c \in 1..2147483647 : a + b + c = 3
+       /\ ENABLED (x' \in 1..2147483647)
+       /\ (CHOOSE n \in 1..2147483647 : n = 1) = 1
+       /\ ~ (\E a \in 1..2147483647, b \in {} : TRUE)
+====";
     let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
     assert_eq!(report.distinct, 1);
     assert_eq!(report.failure, None);

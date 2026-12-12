@@ -9,6 +9,50 @@ fn shown(value: &Value) -> Result<String, EvaluationError> {
     Ok(value.describe()?)
 }
 
+#[derive(Clone)]
+pub(crate) enum Domain {
+    Interval(earnest_tla_values::Interval),
+    Listed(Rc<[Value]>),
+}
+
+impl Domain {
+    pub(crate) fn new(set: &Value) -> Result<Self, EvaluationError> {
+        match set {
+            Value::Interval(interval) => {
+                if interval.low == i32::MIN && interval.high == i32::MAX && usize::BITS < 33 {
+                    return Err(EvaluationError::unsupported(
+                        "Interval length exceeds platform capacity".to_owned(),
+                    ));
+                }
+                Ok(Self::Interval(*interval))
+            }
+            _ => Ok(Self::Listed(set.enumerate()?.into())),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Interval(interval) => interval.size(),
+            Self::Listed(values) => values.len(),
+        }
+    }
+
+    pub(crate) fn at(&self, index: usize) -> Value {
+        match self {
+            Self::Interval(interval) => Value::Integer(
+                interval
+                    .low
+                    .wrapping_add_unsigned(u32::try_from(index).unwrap_or(u32::MAX)),
+            ),
+            Self::Listed(values) => values[index].clone(),
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Value> {
+        (0..self.len()).map(|index| self.at(index))
+    }
+}
+
 /// The elements of a set in the order TLC goes through them.
 pub(crate) fn elements(set: &Value) -> Result<Vec<Value>, EvaluationError> {
     Ok(set.enumerate()?)

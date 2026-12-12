@@ -3264,10 +3264,9 @@ fn run_initial_quantified<'program>(
     state: &mut InitialState<'_, '_>,
 ) -> Result<(), EvaluationError> {
     let slots = evaluator.slots(bounds, environment, States::partial_current(state.partial))?;
-    let choices = Evaluator::choices(&slots);
     match junction {
         Junction::Disjunction => {
-            for choice in choices {
+            for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 run_initial(evaluator, body, bound, rest.clone(), state)?;
             }
@@ -3275,8 +3274,8 @@ fn run_initial_quantified<'program>(
         }
         Junction::Conjunction => {
             let mut list = rest;
-            for choice in choices.iter().rev() {
-                let bound = Evaluator::bind_choice(&slots, choice, environment)?;
+            for choice in Evaluator::reversed_choices(&slots) {
+                let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 push_item(
                     &mut list,
                     ActionItem::Predicate {
@@ -3722,8 +3721,7 @@ fn run_initial_built_in<'program>(
                         node,
                     ));
                 }
-                let elements = sets::elements(&set)?;
-                for element in elements {
+                for element in sets::Domain::new(&set)?.iter() {
                     state.partial[index] = Some(element);
                     let result = step_initial(evaluator, rest.clone(), state);
                     state.partial[index] = None;
@@ -4740,10 +4738,9 @@ fn run_action_quantified<'program>(
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next);
     let slots = evaluator.slots(bounds, environment, states)?;
-    let choices = Evaluator::choices(&slots);
     match junction {
         Junction::Disjunction => {
-            for choice in choices {
+            for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 if run_action(evaluator, body, bound, rest.clone(), state)?
                     == ActionControl::FoundWitness
@@ -4755,8 +4752,8 @@ fn run_action_quantified<'program>(
         }
         Junction::Conjunction => {
             let mut list = rest;
-            for choice in choices.iter().rev() {
-                let bound = Evaluator::bind_choice(&slots, choice, environment)?;
+            for choice in Evaluator::reversed_choices(&slots) {
+                let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 push_item(
                     &mut list,
                     ActionItem::Predicate {
@@ -5221,8 +5218,7 @@ fn run_action_built_in<'program>(
                         node,
                     ));
                 }
-                let elements = sets::elements(&set)?;
-                for element in elements {
+                for element in sets::Domain::new(&set)?.iter() {
                     state.next[index] = Some(element);
                     let control = step_action(evaluator, rest.clone(), state);
                     state.next[index] = None;

@@ -144,7 +144,7 @@ pub(crate) fn frame<'environment, 'program>(
 
 /// The values one name of `x, y \in S` takes, or `<<x, y>> \in S` split into parts.
 pub(crate) struct Slot {
-    pub(crate) elements: Vec<Value>,
+    elements: sets::Domain,
     pub(crate) parts: Option<usize>,
 }
 
@@ -2214,7 +2214,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         let mut slots = Vec::new();
         for bound in bounds {
             let set = self.evaluate(&bound.set, environment, states)?;
-            let elements = sets::elements(&set)?;
+            let elements = sets::Domain::new(&set)?;
             if bound.tuple {
                 slots.push(Slot {
                     elements,
@@ -2260,20 +2260,42 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     }
 
     /// Every choice of one element from each slot, the last slot changing fastest.
-    pub(crate) fn choices(slots: &[Slot]) -> Vec<Vec<Value>> {
-        let mut choices = vec![Vec::new()];
-        for slot in slots {
-            let mut grown = Vec::with_capacity(choices.len() * slot.elements.len());
-            for choice in &choices {
-                for element in &slot.elements {
-                    let mut longer = choice.clone();
-                    longer.push(element.clone());
-                    grown.push(longer);
+    pub(crate) fn choices(slots: &[Slot]) -> impl Iterator<Item = Vec<Value>> {
+        Self::positions(slots).map(move |positions| {
+            slots
+                .iter()
+                .zip(positions)
+                .map(|(slot, index)| slot.elements.at(index))
+                .collect()
+        })
+    }
+
+    pub(crate) fn reversed_choices(slots: &[Slot]) -> impl Iterator<Item = Vec<Value>> {
+        Self::positions(slots).map(move |positions| {
+            slots
+                .iter()
+                .zip(positions)
+                .map(|(slot, index)| slot.elements.at(slot.elements.len() - 1 - index))
+                .collect()
+        })
+    }
+
+    fn positions(slots: &[Slot]) -> impl Iterator<Item = Vec<usize>> {
+        let first = slots
+            .iter()
+            .all(|slot| slot.elements.len() > 0)
+            .then(|| vec![0; slots.len()]);
+        std::iter::successors(first, move |previous| {
+            let mut positions = previous.clone();
+            for (position, slot) in positions.iter_mut().zip(slots).rev() {
+                *position += 1;
+                if *position < slot.elements.len() {
+                    return Some(positions);
                 }
+                *position = 0;
             }
-            choices = grown;
-        }
-        choices
+            None
+        })
     }
 
     fn quantified(
@@ -2308,23 +2330,28 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let set = self.evaluate(&bound.set, environment, states)?;
-        let Some(listed) = set.enumerated()? else {
-            return Err(self.located(
-                "Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.",
-                node,
-            ));
+        let elements = if matches!(set, Value::Interval(_)) {
+            sets::Domain::new(&set)?
+        } else {
+            let Some(listed) = set.enumerated()? else {
+                return Err(self.located(
+                        "Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.",
+                        node,
+                    ));
+            };
+            sets::Domain::Listed(listed.elements().into())
         };
         let slot = Slot {
-            elements: listed.elements().to_vec(),
+            elements,
             parts: bound.tuple.then_some(bound.names.len()),
         };
         let slots = [slot];
-        for element in &slots[0].elements {
+        for element in slots[0].elements.iter() {
             let bound_environment =
-                Self::bind_choice(&slots, std::slice::from_ref(element), environment)?;
+                Self::bind_choice(&slots, std::slice::from_ref(&element), environment)?;
             match self.boolean(body, &bound_environment, states)? {
                 Err(_) => return Err(self.expected_boolean(body)),
-                Ok(true) => return Ok(element.clone()),
+                Ok(true) => return Ok(element),
                 Ok(false) => {}
             }
         }
@@ -2349,13 +2376,13 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             )));
         }
         let slots = [Slot {
-            elements: sets::elements(&set)?,
+            elements: sets::Domain::new(&set)?,
             parts: bound.tuple.then_some(bound.names.len()),
         }];
         let mut kept = Vec::new();
-        for element in &slots[0].elements {
+        for element in slots[0].elements.iter() {
             let bound_environment =
-                Self::bind_choice(&slots, std::slice::from_ref(element), environment)?;
+                Self::bind_choice(&slots, std::slice::from_ref(&element), environment)?;
             match self.boolean(body, &bound_environment, states)? {
                 Err(value) => {
                     return Err(self.located(
@@ -2366,7 +2393,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                         body,
                     ));
                 }
-                Ok(true) => kept.push(element.clone()),
+                Ok(true) => kept.push(element),
                 Ok(false) => {}
             }
         }
@@ -2531,7 +2558,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 )));
             }
             slots.push(Slot {
-                elements: Vec::new(),
+                elements: sets::Domain::Listed(Rc::from([])),
                 parts: *tuple,
             });
         }

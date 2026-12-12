@@ -18,11 +18,17 @@ pub(crate) fn random_subset(
             shown(count_value)?
         )));
     };
+    if !set_value.is_enumerable() || !set_value.is_finite()? {
+        return Err(EvaluationError::evaluation(format!(
+            "The second argument of RandomSubset should be a finite set, but instead it is:\n{}",
+            shown(set_value)?
+        )));
+    }
     let Ok(requested) = usize::try_from(*count) else {
         return Err(EvaluationError::assertion(count.to_string()));
     };
     if let Value::Interval(interval) = set_value {
-        let size = interval.size();
+        let size = crate::sets::Domain::new(set_value)?.len();
         let mut swaps = HashMap::new();
         let mut selected = Vec::new();
         for index in 0..requested.min(size) {
