@@ -1424,3 +1424,21 @@ fn recursive_forward_references_propagate_state_levels_to_tlc_eval() {
     let report = run(module, configuration, LIMITS);
     assert_eq!(report.trace, ["x = FALSE", "x = TRUE"]);
 }
+
+#[test]
+fn indexed_override_expansion_is_bounded() {
+    let module = r"---- MODULE Cycle ----
+VARIABLE x
+Init == x = 0
+F[i \in {0}] == x' = i
+G[i \in {0}] == x' = i /\ F[i]
+Next == F[0]
+====";
+    let configuration = parse_config("CONSTANT F <- G INIT Init NEXT Next").unwrap();
+    let specification = read(module, &|_| None).unwrap();
+    let failure = check(&specification, &configuration, LIMITS).unwrap_err();
+    assert!(
+        failure.to_string().contains("configuration override"),
+        "{failure}"
+    );
+}

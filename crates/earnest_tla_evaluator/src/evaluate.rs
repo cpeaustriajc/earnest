@@ -146,6 +146,30 @@ pub(crate) struct Closure<'program> {
     pub(crate) environment: Environment<'program>,
 }
 
+pub(crate) struct Relation<'program> {
+    body: &'program Node,
+    bound: Environment<'program>,
+    replacement: Option<usize>,
+}
+
+impl<'program> Relation<'program> {
+    pub(crate) fn expand<'cache, Output>(
+        self,
+        evaluator: &mut Evaluator<'program, 'cache>,
+        run: impl FnOnce(
+            &mut Evaluator<'program, 'cache>,
+            &'program Node,
+            Environment<'program>,
+        ) -> Result<Output, EvaluationError>,
+    ) -> Result<Output, EvaluationError> {
+        if let Some(target) = self.replacement {
+            evaluator.expand_override(target, |engine| run(engine, self.body, self.bound))
+        } else {
+            run(evaluator, self.body, self.bound)
+        }
+    }
+}
+
 impl<'program> Binding<'program> {
     fn direct_expression(&self) -> Option<(&'program Node, &Environment<'program>)> {
         match self {
@@ -3015,10 +3039,12 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         states: States<'_>,
     ) -> Evaluated {
         let (resolved, resolution) = self.program.resolve_definition_index(index);
-        let body_substitutions = match resolution {
-            OverrideStatus::Original => substitutions,
-            OverrideStatus::Overridden => None,
-        };
+        if resolution == OverrideStatus::Overridden {
+            return self.expand_override(resolved, |engine| {
+                engine.apply_defined_function(resolved, None, values, argument, node, states)
+            });
+        }
+        let body_substitutions = substitutions;
         let definition = &self.program.definitions[resolved];
         if let DefinitionBody::Function { kind, bounds, body } = &definition.body {
             let function_environment = Environment::with_substitutions(body_substitutions);
@@ -3053,7 +3079,8 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         arguments: &'program [Node],
         environment: &Environment<'program>,
         states: States<'_>,
-    ) -> Result<Option<(&'program Node, Environment<'program>)>, EvaluationError> {
+    ) -> Result<Option<Relation<'program>>, EvaluationError> {
+        let mut replacement = None;
         let (bounds, body, scope) = match &function.kind {
             NodeKind::Function { bounds, body } => (bounds, body.as_ref(), environment.clone()),
             NodeKind::DefinedFunction(index)
@@ -3072,7 +3099,10 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     return Ok(None);
                 };
                 let scope = match (&function.kind, resolution) {
-                    (_, OverrideStatus::Overridden) => Environment::empty(),
+                    (_, OverrideStatus::Overridden) => {
+                        replacement = Some(resolved);
+                        Environment::empty()
+                    }
                     (NodeKind::Instance { steps, .. }, _) => {
                         Self::enter_instance_steps(self.program, steps, environment)?
                     }
@@ -3092,7 +3122,11 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             Value::Tuple(values.into())
         };
         let bound = self.bind_function_argument(bounds, body, &scope, &argument, states)?;
-        Ok(Some((body, bound)))
+        Ok(Some(Relation {
+            body,
+            bound,
+            replacement,
+        }))
     }
 
     fn apply_direct(

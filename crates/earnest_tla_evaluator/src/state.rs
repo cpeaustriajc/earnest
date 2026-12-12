@@ -3180,10 +3180,12 @@ fn run_initial_leaf<'program>(
             arguments,
         } => {
             let states = States::partial_current(state.partial);
-            if let Some((body, scope)) =
+            if let Some(relation) =
                 evaluator.relation_application(function, arguments, environment, states)?
             {
-                run_initial(evaluator, body, scope, rest, state)
+                relation.expand(evaluator, |engine, body, scope| {
+                    run_initial(engine, body, scope, rest, state)
+                })
             } else {
                 evaluate_initial_boolean(evaluator, node, environment, rest, state)
             }
@@ -4763,10 +4765,12 @@ fn run_action_leaf<'program>(
             arguments,
         } => {
             let states = States::transition(state.current, state.next, state.scope);
-            if let Some((body, scope)) =
+            if let Some(relation) =
                 evaluator.relation_application(function, arguments, environment, states)?
             {
-                run_action(evaluator, body, scope, rest, state)
+                relation.expand(evaluator, |engine, body, scope| {
+                    run_action(engine, body, scope, rest, state)
+                })
             } else {
                 evaluate_action_boolean(evaluator, node, environment, rest, state)
             }
