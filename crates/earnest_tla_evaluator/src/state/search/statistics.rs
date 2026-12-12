@@ -46,8 +46,10 @@ impl Search<'_> {
     ) -> Result<(), EvaluationFailure> {
         for possibility in &mut self.possibilities {
             let name = &possibility.name;
-            let value = if possibility.level == 2 {
-                let Some(index) = parent else { continue };
+            if (possibility.level == 2) != parent.is_some() {
+                continue;
+            }
+            let value = if let Some(index) = parent {
                 self.evaluator.evaluate_at_level(
                     name,
                     &self.states[index],

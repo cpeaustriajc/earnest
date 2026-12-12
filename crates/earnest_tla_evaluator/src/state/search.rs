@@ -730,7 +730,6 @@ impl Search<'_> {
                 true
             } else {
                 self.report.generated += 1;
-                self.witness(parent, &state)?;
                 self.admitted(parent, &state)?
             };
             let index = self.states.len();
@@ -848,6 +847,7 @@ impl Search<'_> {
                 return Ok(false);
             }
         }
+        self.witness(None, state)?;
         if let Some(index) = parent {
             for name in &self.configuration.action_constraints {
                 if !predicate(
@@ -862,6 +862,7 @@ impl Search<'_> {
                     return Ok(false);
                 }
             }
+            self.witness(Some(index), state)?;
         }
         Ok(true)
     }
