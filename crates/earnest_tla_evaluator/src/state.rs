@@ -4592,6 +4592,10 @@ fn run_action<'program>(
             } | NodeKind::Let { .. }
                 | NodeKind::Instance { .. }
                 | NodeKind::Local(_)
+                | NodeKind::Quantified {
+                    junction: Junction::Disjunction,
+                    ..
+                }
         )
     {
         state.choice = None;
@@ -4975,6 +4979,21 @@ fn run_action_quantified<'program>(
     let slots = evaluator.slots(bounds, environment, states)?;
     match junction {
         Junction::Disjunction => {
+            if let Some(selection) = state.choice.take()
+                && bounds
+                    .iter()
+                    .all(|bound| evaluator.program().is_constant(&bound.set))
+            {
+                for choice in Evaluator::sampled_choices(&slots, selection)? {
+                    evaluator.check_deadline()?;
+                    let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
+                    run_action(evaluator, body, bound, rest.clone(), state)?;
+                    if state.output.has_successor() {
+                        break;
+                    }
+                }
+                return Ok(ActionControl::Continue);
+            }
             for choice in Evaluator::choices(&slots) {
                 let bound = Evaluator::bind_choice(&slots, &choice, environment)?;
                 if run_action(evaluator, body, bound, rest.clone(), state)?

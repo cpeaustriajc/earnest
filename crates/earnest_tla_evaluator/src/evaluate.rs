@@ -2732,6 +2732,29 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         })
     }
 
+    pub(crate) fn sampled_choices(
+        slots: &[Slot],
+        choice: crate::randomization::ActionChoice,
+    ) -> Result<impl Iterator<Item = Vec<Value>>, EvaluationError> {
+        let count = slots
+            .iter()
+            .try_fold(1_usize, |size, slot| size.checked_mul(slot.elements.len()))
+            .ok_or_else(|| {
+                EvaluationError::unsupported(
+                    "Simulation action count exceeds platform index capacity".to_owned(),
+                )
+            })?;
+        Ok(choice.order(count).map(move |mut position| {
+            let mut values = Vec::with_capacity(slots.len());
+            for slot in slots {
+                let len = slot.elements.len();
+                values.push(slot.elements.at(position % len));
+                position /= len;
+            }
+            values
+        }))
+    }
+
     pub(crate) fn reversed_choices(slots: &[Slot]) -> impl Iterator<Item = Vec<Value>> {
         Self::positions(slots).map(move |positions| {
             slots
