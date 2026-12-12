@@ -8,8 +8,72 @@ use crate::error::EvaluationError;
 use crate::evaluate::{Evaluated, shown};
 use crate::sets::Domain;
 
+fn indexed(set: &Value) -> bool {
+    matches!(set, Value::Interval(_))
+        || matches!(set, Value::Lazy(lazy) if matches!(lazy.as_ref(),LazySet::PowerSet(_)))
+}
+
+pub(crate) fn random_element(set: &Value, surroundings: &mut dyn Surroundings) -> Evaluated {
+    if let Value::Lazy(lazy) = set {
+        match lazy.as_ref() {
+            LazySet::Product(sets) => {
+                let values = draw_fields(sets, surroundings)?;
+                return Ok(Value::Tuple(values.into()));
+            }
+            LazySet::Records { names, sets } => {
+                let values = draw_fields(sets, surroundings)?;
+                return Ok(Value::Record(Rc::new(
+                    earnest_tla_values::RecordValue::new(names.clone(), values),
+                )));
+            }
+            LazySet::Functions { domain, range } => {
+                let keys = sampling_domain(domain)?;
+                let mut values = Vec::new();
+                for _ in 0..keys.len() {
+                    surroundings.reserve_draw(&mut values)?;
+                    values.push(random_element(range, surroundings)?);
+                }
+                let function = if let Value::Interval(interval) = domain {
+                    FunctionValue::over_interval(*interval, values)
+                } else {
+                    let mut arguments = Vec::new();
+                    for key in keys.iter() {
+                        surroundings.reserve_draw(&mut arguments)?;
+                        arguments.push(key);
+                    }
+                    FunctionValue::over_listed(arguments, values)
+                };
+                return Ok(Value::Function(Rc::new(function)));
+            }
+            _ => {}
+        }
+    }
+    if !set.is_enumerable() {
+        return Err(EvaluationError::evaluation(format!(
+            "Applying RandomElement to the following value,\nwhich is not a finite set:\n{}",
+            shown(set)?
+        )));
+    }
+    let domain = sampling_domain(set)?;
+    if domain.len() == 0 {
+        return Err(EvaluationError::assertion(
+            "Index 0 out of bounds for length 0".to_owned(),
+        ));
+    }
+    Ok(domain.at(surroundings.random_index(domain.len())))
+}
+
+fn draw_fields(
+    sets: &[Value],
+    surroundings: &mut dyn Surroundings,
+) -> Result<Vec<Value>, EvaluationError> {
+    sets.iter()
+        .map(|set| random_element(set, surroundings))
+        .collect()
+}
+
 fn sampling_domain(set: &Value) -> Result<Domain, EvaluationError> {
-    if matches!(set, Value::Interval(_)) {
+    if indexed(set) {
         return Domain::new(set);
     }
     let listed = set.enumerated()?.ok_or_else(|| {
@@ -77,7 +141,7 @@ pub(crate) fn random_subset(
             _ => {}
         }
     }
-    if matches!(set_value, Value::Interval(_)) {
+    if indexed(set_value) {
         let domain = Domain::new(set_value)?;
         return sample_indices(requested, domain.len(), surroundings, |index| {
             domain.at(index)

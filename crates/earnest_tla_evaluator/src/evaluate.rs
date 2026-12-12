@@ -653,6 +653,11 @@ impl Surroundings for Evaluator<'_, '_> {
         self.runtime.named_registers.insert(key.to_owned(), value);
     }
 
+    fn reserve_draw(&mut self, values: &mut Vec<Value>) -> Result<(), EvaluationError> {
+        self.check_deadline()?;
+        self.runtime.memory.grow(values)
+    }
+
     fn random_index(&mut self, bound: usize) -> usize {
         self.runtime.random_index(bound)
     }

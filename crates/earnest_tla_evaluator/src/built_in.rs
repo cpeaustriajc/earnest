@@ -365,6 +365,7 @@ pub(crate) trait Surroundings {
     fn all_named(&mut self) -> Value;
     fn request_exit(&mut self);
     fn register_set_named(&mut self, key: &str, value: Value);
+    fn reserve_draw(&mut self, values: &mut Vec<Value>) -> Result<(), EvaluationError>;
     fn random_index(&mut self, bound: usize) -> usize;
     fn random_unit_float(&mut self) -> f64;
 }
@@ -672,7 +673,7 @@ fn apply_extended_values(
         (BuiltIn::TlcEval, [value]) => evaluate_tlc_value(value),
         (BuiltIn::TlcGet, [key]) => tlc_get(key, surroundings),
         (BuiltIn::TlcSet, [key, value]) => tlc_set(key, value, surroundings),
-        (BuiltIn::RandomElement, [set]) => random_element(set, surroundings),
+        (BuiltIn::RandomElement, [set]) => crate::randomization::random_element(set, surroundings),
         (BuiltIn::JavaTime, []) => Ok(java_time()),
         (BuiltIn::CounterExample, []) => surroundings
             .register_get_named("CounterExample")
@@ -842,26 +843,6 @@ fn tlc_get_or_default(key: &Value, default: &Value, surroundings: &mut dyn Surro
             .unwrap_or_else(|| default.clone()),
         _ => default.clone(),
     }
-}
-
-fn random_element(
-    set: &Value,
-    surroundings: &mut dyn Surroundings,
-) -> Result<Value, EvaluationError> {
-    let Some(listed) = set.enumerated()? else {
-        return Err(EvaluationError::evaluation(format!(
-            "Applying RandomElement to the following value,\nwhich is not a finite set:\n{}",
-            shown(set)?
-        )));
-    };
-    let elements = listed.elements();
-    if elements.is_empty() {
-        return Err(EvaluationError::assertion(
-            "Index 0 out of bounds for length 0".to_owned(),
-        ));
-    }
-    let choice = surroundings.random_index(elements.len());
-    Ok(elements[choice].clone())
 }
 
 fn java_time() -> Value {

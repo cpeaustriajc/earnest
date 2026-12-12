@@ -1581,3 +1581,18 @@ fn global_overrides_distinguish_direct_qualified_names_from_calls_inside_bodies(
         assert_eq!(report.generated, 3);
     }
 }
+
+#[test]
+fn random_element_draws_components_without_listing_the_product() {
+    let module = include_str!("../../../tasks/tla/regressions/WideDraw.tla");
+    let configuration = include_str!("../../../tasks/tla/regressions/WideDraw.cfg");
+    let model = module.replace(
+        "VARIABLE x",
+        r"ASSUME RandomElement([{} -> {}]) = <<>>
+ASSUME RandomElement(SUBSET (1..30)) \subseteq (1..30)
+VARIABLE x",
+    );
+    let report = run(&model, configuration, LIMITS);
+    assert!(report.failure.is_none(), "{report:?}");
+    assert_eq!(report.distinct, 1);
+}
