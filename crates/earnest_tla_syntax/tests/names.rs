@@ -2,6 +2,7 @@
 //! Each refusal and each acceptance below is what SANY of TLC 1.8.0 says of the same text.
 
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use earnest_tla_syntax::{Problem, Specification, read, standard_module};
 
@@ -257,4 +258,23 @@ fn suffices_binds_new_names_after_the_subproof() {
 <1>4. QED OBVIOUS";
     accepted(statement, &[]);
     refused(&statement.replace("!(y)", "!(unknown)"), &[]);
+}
+
+#[test]
+fn selected_operands_have_their_own_levels_and_share_their_definition() {
+    let mut body =
+        String::from("VARIABLE x\nPair(a) == <<a,x'>>\nFirst == Pair(1)!1\nSecond == Pair(1)!2\n");
+    for value in 0..100 {
+        writeln!(body, "ASSUME Pair({value})!1 = {value}").unwrap();
+    }
+    let specification = accepted(&body, &[]);
+    assert_eq!(specification.operator_level("First"), Some(0));
+    assert_eq!(specification.operator_level("Second"), Some(2));
+    let count = specification
+        .root
+        .units
+        .iter()
+        .filter(|unit| matches!(unit, earnest_tla_syntax::Unit::Definition(_)))
+        .count();
+    assert_eq!(count, 5);
 }

@@ -195,6 +195,11 @@ impl Exports {
 /// through others, or a name that SANY refuses.
 pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specification, Problem> {
     let mut modules = crate::parse(text)?;
+    if text.contains('!') {
+        for module in &mut modules {
+            crate::selectors::expand(module);
+        }
+    }
     let root = modules.remove(0);
     let mut resolver = Resolver {
         load,
@@ -488,6 +493,11 @@ impl Resolver<'_> {
             },
         };
         let mut modules = crate::parse(&text).map_err(|problem| problem.in_module(&name.text))?;
+        if text.contains('!') {
+            for module in &mut modules {
+                crate::selectors::expand(module);
+            }
+        }
         let module = modules.remove(0);
         if module.name.text != name.text {
             return Err(Problem::at(

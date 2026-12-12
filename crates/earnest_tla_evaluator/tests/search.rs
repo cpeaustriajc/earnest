@@ -1651,3 +1651,19 @@ fn seeded_successor_remains_in_the_trace_when_the_reference_cannot_replay_it() {
         ["/\\ x = 0\n/\\ y = 0", "/\\ x = 1\n/\\ y = 0"]
     );
 }
+
+#[test]
+fn invalid_selector_chains_do_not_become_true_assumptions() {
+    let configuration = parse_config("").expect("empty configuration");
+    for operand in ["P!1!:", "P!:!1", "Q!K", "T!>>"] {
+        let source = format!(
+            "---- MODULE Invalid ----\nP == TRUE /\\ FALSE\nQ == LET K == TRUE IN FALSE\nT == <<FALSE,FALSE,TRUE>>\nASSUME {operand}\n===="
+        );
+        if let Ok(specification) = read(&source, &|_| None) {
+            assert!(
+                check(&specification, &configuration, LIMITS).is_err(),
+                "{operand}"
+            );
+        }
+    }
+}
