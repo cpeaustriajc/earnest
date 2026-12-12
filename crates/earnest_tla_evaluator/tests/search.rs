@@ -3759,3 +3759,171 @@ fn missing_spans_do_not_discard_a_constraint_error_or_its_candidate() {
         assert_eq!(report.generated, 1);
     }
 }
+
+#[test]
+fn composition_keeps_deferred_updates_on_their_own_transition() {
+    for (next, expected) in [
+        (r"(x'=1 /\ Later) \cdot (x'=2)", "<<0, 1>>"),
+        (r"(x'=1) \cdot (x'=2 /\ Later)", "<<1, 2>>"),
+        (r"(x'=1) \cdot (x'=2 /\ Later) \cdot (x'=3)", "<<1, 2>>"),
+        (r"x'=2 /\ ((x'=1) \cdot (x'=2 /\ Later))", "<<1, 2>>"),
+        (r"x'=2 /\ ((x'=1 /\ Later) \cdot (x'=2))", "<<0, 1>>"),
+        (r"(x'=1 /\ (TLCDefer(PrintT(x)))') \cdot (x'=2)", "1"),
+        (r"(x'=1) \cdot (x'=2 /\ (TLCDefer(PrintT(x)))')", "2"),
+        (r"Later /\ ((x'=1) \cdot (x'=2))", "<<0, 2>>"),
+    ] {
+        let module = format!(
+            r"---- MODULE Compose ----
+EXTENDS TLC, TLCExt
+VARIABLE x
+Init == x=0
+Later == TLCDefer(PrintT(<<x,x'>>))
+Next == {next}
+===="
+        );
+        let report = run(
+            &module,
+            "INIT Init NEXT Next",
+            Limits {
+                strategy: Strategy::SimulateTraces {
+                    traces: 1,
+                    depth: 1,
+                    seed: 1,
+                },
+                ..LIMITS
+            },
+        );
+        assert_eq!(report.printed, [expected], "{next}");
+    }
+}
+
+#[test]
+fn composition_matches_every_pair_of_boolean_relations() {
+    use earnest_tla_evaluator::SpecificationEvaluator;
+    use earnest_tla_values::Value;
+    let sets = ["{}", "{FALSE}", "{TRUE}", "BOOLEAN"];
+    let relation = |mask: usize| {
+        format!(
+            r"x' \in IF x THEN {} ELSE {}",
+            sets[mask >> 2],
+            sets[mask & 3]
+        )
+    };
+    let edge = |mask: usize, from: usize, to: usize| mask & (1 << (2 * from + to)) != 0;
+    let configuration = parse_config("INIT Init NEXT Next").unwrap();
+    for left in 0..16 {
+        for right in 0..16 {
+            let source = format!(
+                r"---- MODULE Relation ----
+VARIABLE x
+Init == x \in BOOLEAN
+Left == {}
+Right == {}
+Next == Left \cdot Right
+Possible == ENABLED Next
+====",
+                relation(left),
+                relation(right)
+            );
+            let specification = read(&source, &|_| None).unwrap();
+            let mut evaluator =
+                SpecificationEvaluator::new(&specification, &configuration).unwrap();
+            let states = evaluator.initial_states().unwrap();
+            assert_eq!(states.len(), 2);
+            for (from, current) in states.iter().enumerate() {
+                assert!(matches!(current.values(), [Value::Boolean(bit)] if *bit == (from == 1)));
+                let successors = evaluator.next_states(current).unwrap();
+                let mut enabled = false;
+                for (to, target) in states.iter().enumerate() {
+                    let count = (0..2)
+                        .filter(|&middle| edge(left, from, middle) && edge(right, middle, to))
+                        .count();
+                    enabled |= count > 0;
+                    assert_eq!(
+                        successors
+                            .iter()
+                            .filter(|state| state.values()[0].equals(&target.values()[0]).unwrap())
+                            .count(),
+                        count,
+                        "{source} {from} to {to}"
+                    );
+                    assert_eq!(
+                        evaluator
+                            .evaluate_in_transition("Next", current, target)
+                            .unwrap()
+                            .equals(&Value::Boolean(true))
+                            .unwrap(),
+                        count > 0,
+                        "{source} {from} to {to}"
+                    );
+                }
+                assert_eq!(
+                    evaluator
+                        .evaluate_in_state("Possible", current)
+                        .unwrap()
+                        .equals(&Value::Boolean(true))
+                        .unwrap(),
+                    enabled,
+                    "{source} {from}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn composition_preserves_the_outer_traversal_and_endpoint() {
+    let source = r"---- MODULE Compose ----
+EXTENDS Naturals
+VARIABLE x
+Init == x=0
+Next == (\A i \in 1..500 : ((x'=0) \cdot TRUE)) /\ x'=1
+====";
+    let report = run(source, "INIT Init NEXT Next", LIMITS);
+    assert_eq!((report.generated, report.distinct), (3, 2));
+    assert!(report.failure.is_none());
+}
+
+#[test]
+fn composition_uses_the_instance_variable_in_the_middle_state() {
+    let inner = r"---- MODULE Inner ----
+VARIABLE x
+Next == (x'=1) \cdot (UNCHANGED x)
+====";
+    let outer = r"---- MODULE Outer ----
+VARIABLE z
+M == INSTANCE Inner WITH x <- z
+Init == z=0
+Next == M!Next
+Safe == z=0
+====";
+    let specification = read(outer, &|name| (name == "Inner").then(|| inner.to_owned())).unwrap();
+    let configuration = parse_config("INIT Init NEXT Next INVARIANT Safe").unwrap();
+    let report = check(&specification, &configuration, LIMITS).unwrap();
+    assert_eq!(report.trace, ["z = 0", "z = 1"]);
+}
+
+#[test]
+fn composition_quantifies_separate_middle_values_before_substitution() {
+    let report = run(
+        include_str!("../../../tasks/tla/divergences/Middle.tla"),
+        include_str!("../../../tasks/tla/divergences/Middle.cfg"),
+        LIMITS,
+    );
+    assert!(report.failure.is_none());
+    assert_eq!((report.generated, report.distinct), (2, 1));
+
+    let outer = include_str!("../../../tasks/tla/divergences/Joined.tla");
+    let inner = include_str!("../../../tasks/tla/divergences/Split.tla");
+    let configuration =
+        parse_config(include_str!("../../../tasks/tla/divergences/Joined.cfg")).unwrap();
+    let load = |name: &str| (name == "Split").then(|| inner.to_owned());
+    let specification = read(outer, &load).unwrap();
+    let report = check(&specification, &configuration, LIMITS).unwrap();
+    assert_eq!(report.trace, ["z = 0", "z = 1"]);
+    let distributed = outer.replace("M!Step", r"M!Left \cdot M!Right");
+    let specification = read(&distributed, &load).unwrap();
+    let report = check(&specification, &configuration, LIMITS).unwrap();
+    assert_eq!(report.failure.as_deref(), Some("Deadlock reached"));
+    assert_eq!(report.generated, 1);
+}

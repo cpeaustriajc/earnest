@@ -1152,6 +1152,38 @@ check and compare exception wrappers and complete initial candidates.
 This exposes differences in EmptySubsetEq and InitialInvariantError that
 earlier comparisons missed. Negative diagnostics are CLI observations only.
 
+## Action composition
+
+At `3fa945e4` the stricter harness matched 86/87 selected comparisons.
+EmptySubsetEq differs in the exception wrapper. The local result was
+167/177. Six Java runs exited 255 including Restrict, two successor
+constraints differed in the wrapper, InitialInvariantError differed in
+the candidate display and ProjectedSimulation generated eleven states
+in Java and six in Earnest. All 259 focused tests, 23 CLI tests, three
+runner tests and focused Clippy passed.
+
+The next change evaluates `A \cdot B` with fresh intermediate assignments.
+The independent binary relation test checks all 1,024 endpoint pairs across
+256 relation pairs, witness multiplicities and 512 enabledness results.
+Review probes cover substituted UNCHANGED, 500 universal bindings and
+deferred simulation effects with either assignment order. The release
+binary prints the pair (1, 2) for a deferred second action when the target
+was fixed in advance and 1 for a primed callback in the first action.
+The 264 focused tests, 23 CLI tests, three runner tests and Clippy passed.
+
+All nine upstream cdot configurations remain incomplete with default Java.
+With the experimental Java option and deadlock checks disabled, both
+engines reached four distinct states in ActionCompositionA and B and
+found the invariant violation in B. Java counted ten generated states,
+Earnest six. The corresponding counts were five and three in
+CdotWithContextA through C and nine and five in ChainedCdots.
+Both reported one distinct state in ActionCompositionDistributiveB.
+For variant A the hidden variables can differ. Earnest produces a partial
+successor missing the root x and y and exits 75. Java found no successor.
+In CdotWithContextD Earnest reports the initial property violation that
+Java misses. See [the minimal examples](README.md#check-action-composition)
+for independent reasoning about both disagreements.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated

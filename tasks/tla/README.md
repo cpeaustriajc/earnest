@@ -496,6 +496,44 @@ boxed actions. The transition from 0 to 1 neither stutters nor satisfies
 `x' = 0`. Both disjuncts therefore fail. Java rejects this nesting of action
 formulas with exit 255. The native finite counterexample must show both states.
 
+### Check action composition
+
+`A \cdot B` relates two states if there is an intermediate state that
+satisfies the first transition from the source and the second to the target.
+The native tests check all 256 pairs of binary relations on two values.
+They compare the number of witnesses, the truth of each composed transition
+and whether each source has any successor. Additional tests cover nested
+composition, deferred effects during simulation and universal actions.
+
+Run the following from `tasks/tla/divergences`, with the release binary on
+your path and `JAR` set to the absolute path of the pinned TLC jar.
+
+```sh
+for model in Middle Joined; do
+    tlc -workers 1 -fp 71 "$model"
+    java -Dtlc2.tool.impl.Tool.cdot=true -cp "$JAR" tlc2.TLC -workers 1 -fp 71 -noGenerateSpecTE "$model"
+done
+```
+
+In [Middle](divergences/Middle.tla) the outer `UNCHANGED x` constrains
+only the endpoints. From 0, the witness 1 permits a return to 0.
+`ENABLED Next` is true. Java's experimental implementation carries the
+partial endpoint assignment into the intermediate state and reports a false
+invariant violation.
+
+In [Joined](divergences/Joined.tla), [Split](divergences/Split.tla)
+has two variables that both map to `z`. Their intermediate values are
+bound inside the composition before substitution, as in section 17.8 of
+*Specifying Systems*. The pair (0, 1) satisfies the inequality in the second
+action, which assigns 1 to both final variables. Earnest finds the violation
+at `z=1` and experimental Java reports a deadlock. Moving composition outside
+the instance to `M!Left \cdot M!Right` requires a single intermediate value
+to equal both 0 and 1. This variant really does deadlock.
+
+Default Java runs refuse action composition. Keep those runs incomplete in
+the upstream sweep. The experimental Java flag changes the reference and
+its generated counts include intermediate states.
+
 ### Check subset cardinality
 
 [SubsetPeriod](divergences/SubsetPeriod.tla) checks `RandomSubset(10, 1..11633913)`

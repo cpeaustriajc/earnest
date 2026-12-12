@@ -1,3 +1,4 @@
+pub(crate) mod composition;
 pub(crate) mod search;
 mod simulation;
 mod universal;
@@ -508,6 +509,7 @@ impl SpecificationEvaluator {
                     .enter_action(incoming.as_deref())
                     .map_err(|error| failure_from_evaluation_error(&error))?;
                 let mut action_state = ActionState {
+                    visit: None,
                     current,
                     next,
                     scope: &[],
@@ -714,6 +716,7 @@ impl SpecificationEvaluator {
             &mut self.runtime,
         );
         let mut action_state = ActionState {
+            visit: None,
             current,
             next,
             scope: &[],
@@ -2371,7 +2374,8 @@ struct InitialState<'state, 'output> {
     output: &'output mut dyn Candidates,
 }
 
-struct ActionState<'state, 'output> {
+struct ActionState<'program, 'state, 'output> {
+    visit: Option<&'output mut composition::Visitor<'program, 'output>>,
     current: StateFrame<'state>,
     next: &'state mut [Option<Value>],
     scope: &'state [Rc<()>],
@@ -4062,6 +4066,29 @@ pub(crate) fn is_enabled<'program>(
     enabled_with_change(evaluator, action, environment, current, None)
 }
 
+struct Witness {
+    frames: Vec<Rc<()>>,
+    values: Vec<Option<Value>>,
+}
+
+fn witness_slots(program: &Program, environment: &Environment<'_>) -> Witness {
+    let mut frames = Vec::new();
+    let mut cursor = environment.substitutions.as_deref();
+    while let Some(current) = cursor {
+        frames.push(Rc::clone(&current.token));
+        cursor = current.parent.as_deref();
+    }
+    let slots = if frames.is_empty() {
+        0
+    } else {
+        program.parameters.len()
+    };
+    Witness {
+        frames,
+        values: vec![None; program.variables.len() + slots],
+    }
+}
+
 fn enabled_with_change<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     action: &'program Node,
@@ -4079,24 +4106,13 @@ fn enabled_with_change<'program>(
             },
         );
     }
-    let program = evaluator.program();
-    let mut frames = Vec::new();
-    let mut cursor = environment.substitutions.as_deref();
-    while let Some(current) = cursor {
-        frames.push(Rc::clone(&current.token));
-        cursor = current.parent.as_deref();
-    }
-    let slots = if frames.is_empty() {
-        0
-    } else {
-        program.parameters.len()
-    };
-    let mut next = vec![None; program.variables.len() + slots];
+    let mut witness = witness_slots(evaluator.program(), environment);
     let mut unused_output = Vec::new();
     let mut state = ActionState {
+        visit: None,
         current,
-        next: &mut next,
-        scope: &frames,
+        next: &mut witness.values,
+        scope: &witness.frames,
         mode: ActionMode::Enabled,
         capture: false,
         choice: None,
@@ -4112,7 +4128,7 @@ fn enabled_with_change<'program>(
 fn step_action<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     items: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let previous = evaluator.deferred_action();
     let result = scoped_step_action(evaluator, items, state);
@@ -4123,10 +4139,13 @@ fn step_action<'program>(
 fn scoped_step_action<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     items: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     evaluator.check_deadline()?;
     let Some(entry) = items else {
+        if let Some(visit) = &mut state.visit {
+            return visit(evaluator, state.next);
+        }
         if state.mode == ActionMode::Enabled {
             return Ok(ActionControl::FoundWitness);
         }
@@ -4232,7 +4251,7 @@ fn process_unchanged_variable<'program>(
     index: usize,
     node: &'program Node,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let expected = state.current.lookup(index).cloned().ok_or_else(|| {
         evaluator.located(
@@ -4251,7 +4270,7 @@ fn assign_unchanged<'program>(
     index: usize,
     expected: Value,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     if let Some(existing) = &state.next[index] {
         if !existing.equals(&expected)? {
@@ -4270,7 +4289,7 @@ fn process_unchanged_tuple<'program>(
     items: &'program [Node],
     environment: &Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     let Some((first, tail)) = items.split_first() else {
@@ -4294,7 +4313,7 @@ fn process_unchanged<'program>(
     node: &'program Node,
     environment: &Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     if depth >= EXPANSION_LIMIT {
@@ -4396,7 +4415,7 @@ fn process_unchanged_instance<'program>(
     target: &'program InstanceTarget,
     context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     let step_environment =
@@ -4458,7 +4477,7 @@ fn process_unchanged_call<'program>(
     callee: &'program Callee,
     context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     match callee {
@@ -4513,16 +4532,44 @@ fn process_unchanged_parameter<'program>(
     identity: usize,
     context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     if depth >= EXPANSION_LIMIT {
         return evaluate_unchanged_expression(evaluator, context.node, context.caller, rest, state);
     }
-    if let Some(index) = context
-        .target
-        .enabled_slot(evaluator.program(), identity, state.scope)
+    let program = evaluator.program();
+    let mut slot = context.target.enabled_slot(program, identity, state.scope);
+    if slot.is_none()
+        && let StateFrame::Successor(_, scope) = state.current
+        && context
+            .target
+            .enabled_slot(program, identity, scope)
+            .is_some()
     {
+        slot = resolve_primed_parameter(
+            program,
+            identity,
+            ResolveCall {
+                callee: &Callee::Parameter(identity),
+                arguments: context.arguments,
+                caller: context.caller,
+                target: context.target,
+            },
+            PrimeContext::Primed(state.scope),
+            depth,
+        );
+        if slot.is_none() {
+            return evaluate_unchanged_expression(
+                evaluator,
+                context.node,
+                context.caller,
+                rest,
+                state,
+            );
+        }
+    }
+    if let Some(index) = slot {
         let expected = evaluator.parameter(
             identity,
             context.target,
@@ -4569,7 +4616,7 @@ fn process_unchanged_binding<'program>(
     binding: &Binding<'program>,
     context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     match binding {
@@ -4671,7 +4718,7 @@ fn process_unchanged_operator_reference<'program>(
     reference: &'program OperatorReference,
     context: UnchangedContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     if depth >= EXPANSION_LIMIT {
@@ -4710,7 +4757,7 @@ fn process_unchanged_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     call: UnchangedCall<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
@@ -4744,7 +4791,7 @@ fn evaluate_unchanged_expression<'program>(
     node: &'program Node,
     environment: &Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
     let before = evaluator.evaluate(node, environment, states.unprimed())?;
@@ -4806,7 +4853,7 @@ fn run_action<'program>(
     node: &'program Node,
     environment: Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let previous = evaluator.deferred_action();
     let mut result = scoped_run_action(evaluator, node, environment, rest, state);
@@ -4822,7 +4869,7 @@ fn scoped_run_action<'program>(
     node: &'program Node,
     environment: Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     if state.choice.is_some()
         && matches!(
@@ -4881,7 +4928,7 @@ fn run_action_alternatives<'program>(
     node: &'program Node,
     environment: Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match &node.kind {
         NodeKind::Or(left, right) => {
@@ -4954,9 +5001,12 @@ fn run_action_inner<'program>(
     node: &'program Node,
     environment: Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match &node.kind {
+        NodeKind::ActionComposition(first, second) => {
+            composition::generate(evaluator, first, second, &environment, &rest, state)
+        }
         NodeKind::And(left, right) => {
             let mut extended = rest;
             push_item(
@@ -5047,7 +5097,7 @@ fn run_action_instance<'program>(
     target: &'program InstanceTarget,
     context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let step_environment =
         Evaluator::enter_instance_steps(evaluator.program(), steps, context.caller)?;
@@ -5098,7 +5148,7 @@ fn run_action_leaf<'program>(
     node: &'program Node,
     environment: &Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match &node.kind {
         NodeKind::Call { callee, arguments } => run_action_call(
@@ -5205,7 +5255,7 @@ fn run_action_conditional<'program>(
     node: &'program Node,
     environment: Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
     match &node.kind {
@@ -5260,7 +5310,7 @@ fn evaluate_action_boolean<'program>(
     node: &'program Node,
     environment: &Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
     if evaluate_predicate(evaluator, node, environment, states, RelationKind::Next)?
@@ -5279,7 +5329,7 @@ fn run_action_quantified<'program>(
     body: &'program Node,
     environment: &Environment<'program>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let states = States::transition(state.current, state.next, state.scope);
     let slots = evaluator.slots(bounds, environment, states)?;
@@ -5318,7 +5368,7 @@ fn run_action_call<'program>(
     callee: &'program Callee,
     context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match callee {
         Callee::BuiltIn(built_in) => run_action_built_in(
@@ -5386,7 +5436,7 @@ fn run_action_parameter<'program>(
     identity: usize,
     context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     if depth >= EXPANSION_LIMIT {
@@ -5426,7 +5476,7 @@ fn run_action_binding<'program>(
     binding: &Binding<'program>,
     context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     match binding {
@@ -5522,7 +5572,7 @@ fn run_action_other_binding<'program>(
     binding: &Binding<'program>,
     context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     match binding {
@@ -5577,7 +5627,7 @@ fn run_action_operator_reference<'program>(
     reference: &'program OperatorReference,
     context: ActionContext<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     depth: usize,
 ) -> Result<ActionControl, EvaluationError> {
     if depth >= EXPANSION_LIMIT {
@@ -5747,7 +5797,7 @@ fn run_action_definition<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     call: ActionDefinitionCall<'program, '_>,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let (resolved, status) = evaluator.program().resolve_definition_index(call.index);
     if status == OverrideStatus::Overridden {
@@ -5820,7 +5870,7 @@ fn run_action_local<'program>(
     environment: &Environment<'program>,
     node: &'program Node,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     let found = Rc::clone(frame(environment, depth)?);
     run_action_binding(
@@ -5842,7 +5892,7 @@ fn run_action_built_in_root<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     built_in: BuiltIn,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match built_in {
         BuiltIn::True => step_action(evaluator, rest, state),
@@ -5860,7 +5910,7 @@ fn run_action_built_in<'program>(
     environment: &Environment<'program>,
     node: &'program Node,
     rest: ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
     match (built_in, arguments) {
         (BuiltIn::True, []) => step_action(evaluator, rest, state),

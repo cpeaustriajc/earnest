@@ -20,6 +20,8 @@ Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earn
 
 The result counts generated states before filtering and distinct states after constraints and reductions. When two fingerprints match, Earnest compares the values before merging states. This can reveal violations missed by a fingerprint-only search. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
 
+Use `A \cdot B` to compose two actions into a single step. Earnest generates intermediate assignments with `A` and uses them as inputs to `B`. Only the final successors enter the search. For example, if `x = 0`, the action `(x' = 1) \cdot (x' = 2)` reaches 2 in one step. An invariant that excludes 1 still holds on that path. Assign intermediate variables before reading them in the second action. Earnest cannot infer arbitrary missing values from later predicates.
+
 A state predicate listed under `PROPERTY` applies only to initial states. To check it in every state, list it under `INVARIANT` or use `[]` in the property. Earnest checks action properties of the form `[][A]_vars` on generated transitions, including transitions to known states and successors outside the constraints. A conjunction can combine these checks with liveness properties.
 
 To check a named theorem with `PROPERTY`, use a formula of the form `Spec => P` and configure `SPECIFICATION Spec`. Earnest checks `P` on behaviors of that specification. A theorem cannot serve as the initial predicate or next-state action. Some combinations of nested instances and theorem properties remain unsupported.

@@ -187,7 +187,7 @@ pub(super) fn sample<'program>(
     node: &'program Node,
     environment: &Environment<'program>,
     rest: &ActionList<'program>,
-    state: &mut ActionState<'_, '_>,
+    state: &mut ActionState<'program, '_, '_>,
     choice: ActionChoice,
 ) -> Result<ActionControl, EvaluationError> {
     let mut actions = Actions::default();

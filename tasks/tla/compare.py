@@ -93,7 +93,7 @@ def temporal_trace(output, status, difftrace=False):
 
 def incomplete_reason(process):
     if process.returncode == 255 or re.search(
-        r"(?m)Incomplete:|Unsupported|^Error: (?:TLC cannot handle the temporal formula|"
+        r"(?m)Incomplete:|Unsupported|^(?:Error: |: )(?:TLC cannot handle the temporal formula|"
         r"The current version of TLC does not support)|not supported", process.stdout,
     ):
         return "unsupported or incomplete"

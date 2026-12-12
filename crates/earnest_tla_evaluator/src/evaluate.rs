@@ -1194,11 +1194,8 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 Ok(Value::Boolean(enabled))
             }
             NodeKind::ActionComposition(first, second) => {
-                let _ = (first, second);
-                Err(self.located(
-                    "The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.",
-                    node,
-                ))
+                crate::state::composition::holds(self, first, second, environment, states)
+                    .map(Value::Boolean)
             }
             NodeKind::Always(inner) | NodeKind::Eventually(inner) => {
                 let _ = inner;

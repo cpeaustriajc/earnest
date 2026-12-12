@@ -37,6 +37,7 @@ class ComparisonTests(unittest.TestCase):
     def test_unsupported_features_and_aborts_prevent_matches(self):
         for code, message in [
             (75, "Error: The current version of TLC does not support action composition."),
+            (75, "Error: TLC threw an unexpected exception.\n: The current version of TLC does not support action composition."),
             (75, "Error: TLC cannot handle the temporal formula"),
             (75, "Error: Incomplete: reached the state limit"),
             (75, "java.lang.StackOverflowError"),

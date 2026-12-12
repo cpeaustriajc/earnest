@@ -7,17 +7,19 @@ use earnest_tla_values::{Deferred, ValueError};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Captured {
     Value(Value),
     Argument { body: Node, scope: usize },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct DeferredAction {
     body: Node,
     scopes: Vec<Vec<Captured>>,
     transition: bool,
+    current: Option<Rc<[Option<Value>]>>,
+    next: Option<Rc<[Option<Value>]>>,
 }
 
 impl DeferredAction {
@@ -32,7 +34,17 @@ impl DeferredAction {
             body: body.clone(),
             scopes,
             transition: !states.next.is_none(),
+            current: None,
+            next: None,
         })
+    }
+
+    pub(crate) fn bind_current(&mut self, middle: &[Option<Value>]) {
+        self.current.get_or_insert_with(|| Rc::from(middle));
+    }
+
+    pub(crate) fn bind_next(&mut self, middle: &[Option<Value>]) {
+        self.next.get_or_insert_with(|| Rc::from(middle));
     }
 
     fn capture_scope<'program>(
@@ -97,10 +109,19 @@ impl DeferredAction {
         }
         let scope = scopes.pop().expect("captured TLCDefer environment");
         let states = if self.transition {
-            States::full_transition(current, next)
+            let mut states = States::full_transition(current, next);
+            if let Some(values) = &self.current {
+                states.current = super::StateFrame::Partial(values);
+            }
+            if let Some(values) = &self.next {
+                states.next = super::StateFrame::Partial(values);
+            }
+            states
         } else {
             evaluator.set_level(evaluator.level() + 1);
-            States::full_current(next)
+            self.next
+                .as_deref()
+                .map_or_else(|| States::full_current(next), States::partial_current)
         };
         evaluator.evaluate(&self.body, &scope, states).map(drop)
     }
