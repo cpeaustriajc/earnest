@@ -280,7 +280,7 @@ pub(crate) fn lower(
             action_sources: HashMap::new(),
             range_checks: Vec::new(),
             module_names: Vec::new(),
-            constant_arguments: specification.constant_arguments().clone(),
+            argument_levels: specification.argument_levels().clone(),
             variables,
             definitions: Vec::new(),
             constants: Vec::new(),

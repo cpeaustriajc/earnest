@@ -80,15 +80,15 @@ pub struct Specification {
     /// reached.
     pub modules: Vec<Module>,
     levels: HashMap<String, u8>,
-    constant_arguments: HashSet<Place>,
+    argument_levels: HashMap<Place, u8>,
 }
 
 impl Specification {
-    /// Positions of constant-level value arguments in the root module, excluding parentheses.
+    /// Semantic levels of root value arguments by position, excluding parentheses.
     /// An argument can still depend on formal parameters or locally bound names.
     #[must_use]
-    pub fn constant_arguments(&self) -> &HashSet<Place> {
-        &self.constant_arguments
+    pub fn argument_levels(&self) -> &HashMap<Place, u8> {
+        &self.argument_levels
     }
 
     /// Semantic level of a root operator, from 0 (constant) through 3 (temporal).
@@ -204,7 +204,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
             .collect(),
         finished: HashMap::new(),
         reached: Vec::new(),
-        constant_arguments: HashSet::new(),
+        argument_levels: HashMap::new(),
         in_progress: HashSet::new(),
         nested: Vec::new(),
         context: HashMap::new(),
@@ -222,7 +222,7 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
     Ok(Specification {
         root,
         modules: resolver.reached,
-        constant_arguments: resolver.constant_arguments,
+        argument_levels: resolver.argument_levels,
         levels: exports
             .symbols
             .iter()
@@ -241,7 +241,7 @@ struct Resolver<'load> {
     written_beside: HashMap<String, Module>,
     finished: HashMap<String, Rc<Exports>>,
     reached: Vec<Module>,
-    constant_arguments: HashSet<Place>,
+    argument_levels: HashMap<Place, u8>,
     in_progress: HashSet<String>,
     nested: Vec<HashMap<String, Rc<Exports>>>,
     context: HashMap<String, Symbol>,
@@ -1313,13 +1313,9 @@ impl Resolver<'_> {
         let mut levels = Vec::new();
         for (argument, arity) in segment.arguments.iter().zip(&symbol.parameters) {
             let operand = self.argument(argument, *arity)?;
-            if *arity == 0
-                && operand.level == CONSTANT_LEVEL
-                && self.in_progress.len() == 1
-                && self.nested.len() == 1
-            {
-                self.constant_arguments
-                    .insert(Self::without_parentheses(argument).place);
+            if *arity == 0 && self.in_progress.len() == 1 && self.nested.len() == 1 {
+                self.argument_levels
+                    .insert(Self::without_parentheses(argument).place, operand.level);
             }
             levels.push(operand);
         }

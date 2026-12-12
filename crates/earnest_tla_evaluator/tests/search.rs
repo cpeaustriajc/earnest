@@ -689,3 +689,25 @@ fn unused_constant_parameters_still_require_assignments() {
         );
     }
 }
+
+#[test]
+fn state_cache_keys_are_checked_and_scoped_to_the_current_state() {
+    let source = r#"---- MODULE Cache ----
+EXTENDS TLC, TLCExt
+VARIABLE position
+Init == position = 0
+Next == position' = 1
+Cached == TLCCache(position, 0)
+Inv == Cached = position
+Bad == TLCCache(position, Assert(FALSE, "bad key")) = position
+===="#;
+    let report = run(source, "INIT Init NEXT Next INVARIANT Inv", LIMITS);
+    assert_eq!(report.distinct, 2);
+    assert_eq!(report.failure, None);
+    let specification = read(source, &|_| None).expect("valid module");
+    let configuration =
+        parse_config("INIT Init NEXT Next INVARIANT Bad").expect("valid configuration");
+    let failure =
+        check(&specification, &configuration, LIMITS).expect_err("closure evaluation failed");
+    assert!(failure.to_string().contains("bad key"));
+}

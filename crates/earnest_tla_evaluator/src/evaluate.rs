@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use earnest_tla_values::{
-    FunctionDomain, FunctionValue, InternTable, LazySet, ModelValue, RecordValue, SetValue, Text,
-    Value,
+    Fingerprint, FunctionDomain, FunctionValue, InternTable, LazySet, ModelValue, RecordValue,
+    SetValue, Text, Value,
 };
 
 use crate::built_in::{self, BuiltIn, Surroundings};
@@ -230,11 +230,13 @@ impl<'state> States<'state> {
     }
 }
 
+type ArgumentCache = HashMap<(earnest_tla_syntax::Place, Fingerprint), Vec<(Value, Value)>>;
+
 /// Runtime registers and PRNG state shared across an evaluation session.
 #[derive(Debug)]
 pub(crate) struct RuntimeState {
     integer_registers: HashMap<i32, Value>,
-    cached_arguments: HashMap<earnest_tla_syntax::Place, Vec<(Value, Value)>>,
+    cached_arguments: ArgumentCache,
     named_registers: HashMap<String, Value>,
     pub(crate) exit_requested: bool,
     pub(crate) level: usize,
@@ -300,6 +302,7 @@ pub(crate) struct Evaluator<'program, 'cache> {
     runtime: &'cache mut RuntimeState,
     materialize_guard: MaterializeGuard,
     active_constants: Vec<usize>,
+    state_arguments: ArgumentCache,
     override_depth: usize,
 }
 
@@ -415,6 +418,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             runtime,
             materialize_guard: MaterializeGuard::Idle,
             active_constants: Vec::new(),
+            state_arguments: HashMap::new(),
             override_depth: 0,
         }
     }
@@ -1284,23 +1288,40 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         environment: &Environment<'program>,
         states: States<'_>,
     ) -> Evaluated {
-        let cacheable = node.module == 0
-            && self.program.constant_arguments.contains(&node.place)
-            && environment.substitutions.is_none()
-            && (closure.is_some() || environment.locals.is_none());
-        let key = if cacheable {
-            let key = match closure {
-                Some(argument) => self.evaluate_value_argument(argument, environment, states)?,
-                None => Value::Boolean(false),
+        let level = (node.module == 0 && environment.substitutions.is_none())
+            .then(|| self.program.argument_levels.get(&node.place).copied())
+            .flatten();
+        let key = match (level, closure) {
+            (Some(0), None) if environment.locals.is_none() => Some(Value::Boolean(false)),
+            (Some(0), Some(argument)) => {
+                Some(self.evaluate_value_argument(argument, environment, states)?)
+            }
+            (Some(1), Some(argument)) => {
+                let key = self.evaluate_value_argument(argument, environment, states.unprimed())?;
+                match states.current {
+                    StateFrame::Full(values) => Some(Value::Tuple(
+                        vec![Value::Tuple(values.to_vec().into()), key].into(),
+                    )),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let cache_key = if let Some(key) = key {
+            let bucket = (node.place, Fingerprint::new().extend(&key)?);
+            let cache = if level == Some(1) {
+                &self.state_arguments
+            } else {
+                &self.runtime.cached_arguments
             };
-            if let Some(entries) = self.runtime.cached_arguments.get(&node.place) {
+            if let Some(entries) = cache.get(&bucket) {
                 for (previous, value) in entries {
                     if previous.equals(&key)? {
                         return Ok(value.clone());
                     }
                 }
             }
-            Some(key)
+            Some((bucket, key))
         } else {
             None
         };
@@ -1308,12 +1329,13 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         if closure.is_none() {
             value = built_in::evaluate_tlc_value(&value)?;
         }
-        if let Some(key) = key {
-            self.runtime
-                .cached_arguments
-                .entry(node.place)
-                .or_default()
-                .push((key, value.clone()));
+        if let Some((bucket, key)) = cache_key {
+            let cache = if level == Some(1) {
+                &mut self.state_arguments
+            } else {
+                &mut self.runtime.cached_arguments
+            };
+            cache.entry(bucket).or_default().push((key, value.clone()));
         }
         Ok(value)
     }
