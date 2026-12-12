@@ -420,6 +420,7 @@ impl SpecificationEvaluator {
                     mode: ActionMode::Next(self.successor_policy),
                     incoming: None,
                     capture: !self.program.action_sources.is_empty(),
+                    choice: output.action_choice(),
                     output,
                 };
                 run_action(
@@ -624,6 +625,7 @@ impl SpecificationEvaluator {
             scope: &[],
             mode: ActionMode::Next(self.successor_policy),
             capture: !self.program.action_sources.is_empty(),
+            choice: output.action_choice(),
             incoming: self
                 .program
                 .action_sources
@@ -2255,6 +2257,7 @@ struct ActionState<'state, 'output> {
     scope: &'state [Rc<()>],
     mode: ActionMode,
     capture: bool,
+    choice: Option<crate::randomization::ActionChoice>,
     incoming: Option<Rc<IncomingAction>>,
     output: &'output mut dyn Candidates,
 }
@@ -3926,6 +3929,7 @@ fn enabled_with_change<'program>(
         scope: &frames,
         mode: ActionMode::Enabled,
         capture: false,
+        choice: None,
         incoming: None,
         output: &mut unused_output,
     };
@@ -4538,6 +4542,20 @@ fn evaluate_unchanged_expression<'program>(
     }
 }
 
+fn action_branches<'program>(node: &'program Node, branches: &mut Vec<&'program Node>) {
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        match &current.kind {
+            NodeKind::Or(left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            NodeKind::DisjunctionList(items) => pending.extend(items.iter().rev()),
+            _ => branches.push(current),
+        }
+    }
+}
+
 fn run_action<'program>(
     evaluator: &mut Evaluator<'program, '_>,
     node: &'program Node,
@@ -4545,6 +4563,39 @@ fn run_action<'program>(
     rest: ActionList<'program>,
     state: &mut ActionState<'_, '_>,
 ) -> Result<ActionControl, EvaluationError> {
+    if state.choice.is_some()
+        && matches!(node.kind, NodeKind::Or(..) | NodeKind::DisjunctionList(_))
+        && let Some(choice) = state.choice.take()
+    {
+        let mut branches = Vec::new();
+        action_branches(node, &mut branches);
+        for index in choice.order(branches.len()) {
+            run_action(
+                evaluator,
+                branches[index],
+                environment.clone(),
+                rest.clone(),
+                state,
+            )?;
+            if state.output.has_successor() {
+                break;
+            }
+        }
+        return Ok(ActionControl::Continue);
+    }
+    if state.choice.is_some()
+        && !matches!(
+            node.kind,
+            NodeKind::Call {
+                callee: Callee::Definition(_) | Callee::Local(_),
+                ..
+            } | NodeKind::Let { .. }
+                | NodeKind::Instance { .. }
+                | NodeKind::Local(_)
+        )
+    {
+        state.choice = None;
+    }
     if !state.capture
         || matches!(
             node.kind,
@@ -5241,6 +5292,14 @@ fn run_action_operator_reference<'program>(
 }
 
 trait Candidates {
+    fn action_choice(&mut self) -> Option<crate::randomization::ActionChoice> {
+        None
+    }
+
+    fn has_successor(&self) -> bool {
+        false
+    }
+
     fn emit(
         &mut self,
         evaluator: &mut Evaluator<'_, '_>,

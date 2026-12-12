@@ -437,7 +437,7 @@ impl Search<'_> {
         ) {
             return Ok(());
         }
-        if let Some((depth, traces, _)) = self.limits.strategy.simulation() {
+        if let Some((depth, traces, seed)) = self.limits.strategy.simulation() {
             let initial = self.evaluator.initial_states()?;
             if initial.is_empty() {
                 self.report.failure = Some("No initial states".to_owned());
@@ -446,10 +446,10 @@ impl Search<'_> {
             if !self.evaluator.has_next() {
                 return Err(unsupported("Simulation requires a next-state action"));
             }
-            return self.simulate(initial, depth, traces);
+            return self.simulate(initial, depth, traces, seed);
         }
         let mut generator = self.evaluator.empty_session();
-        self.generate(&mut generator, None, 1)?;
+        self.generate(&mut generator, None, 1, None)?;
         if self.evaluator.runtime.exit_requested {
             self.report.depth = usize::from(!self.states.is_empty());
             return Ok(());
@@ -548,7 +548,7 @@ impl Search<'_> {
             }
         }
         let before = self.report.generated;
-        self.generate(generator, Some(current), level + 1)?;
+        self.generate(generator, Some(current), level + 1, None)?;
         if self.report.generated == before
             && self.report.failure.is_none()
             && self.configuration.check_deadlock.unwrap_or(true)
@@ -630,6 +630,7 @@ impl Search<'_> {
         initial: Vec<State>,
         depth: usize,
         traces: usize,
+        seed: u64,
     ) -> Result<(), EvaluationFailure> {
         self.evaluator.runtime.level = 1;
         self.report.generated = initial.len();
@@ -641,14 +642,13 @@ impl Search<'_> {
             }
         }
         let initial = candidates;
-        if self.report.failure.is_some() {
-            return Ok(());
-        }
         if initial.is_empty() {
             self.report.failure = Some("No initial state inside the constraints".to_owned());
             return Ok(());
         }
         let mut generator = self.evaluator.empty_session();
+        let mut choices = crate::randomization::ElementRandom::worker(seed);
+        self.evaluator.runtime.seed(seed);
         for trace in 0..traces {
             if self.expired() {
                 return Ok(());
@@ -656,7 +656,7 @@ impl Search<'_> {
             self.states.clear();
             self.parents.clear();
             self.evaluator.runtime.level = 1;
-            let choice = self.evaluator.runtime.random_index(initial.len());
+            let choice = choices.index(initial.len());
             self.visit(None, vec![initial[choice].clone()])?;
             for step in 0..depth {
                 if self.report.failure.is_some()
@@ -665,7 +665,8 @@ impl Search<'_> {
                 {
                     break;
                 }
-                let mut admitted = self.generate(&mut generator, Some(step), step + 2)?;
+                let mut admitted =
+                    self.generate(&mut generator, Some(step), step + 2, Some(choices.action()))?;
                 self.evaluator.runtime.level = step + 2;
                 if self.report.failure.is_some() || self.evaluator.runtime.exit_requested {
                     return Ok(());
@@ -677,7 +678,7 @@ impl Search<'_> {
                     }
                     break;
                 }
-                let choice = self.evaluator.runtime.random_index(admitted.len());
+                let choice = choices.index(admitted.len());
                 self.visit(Some(step), vec![admitted.swap_remove(choice)])?;
             }
             if self.report.failure.is_some()

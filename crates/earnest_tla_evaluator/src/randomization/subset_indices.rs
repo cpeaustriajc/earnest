@@ -25,7 +25,7 @@ fn radical(mut value: u64) -> u64 {
     product * value
 }
 
-fn increments() -> &'static [u64] {
+pub(super) fn increments() -> &'static [u64] {
     static PRIMES: OnceLock<Vec<u64>> = OnceLock::new();
     PRIMES.get_or_init(|| {
         (1_277_011_u64..=1_295_953)

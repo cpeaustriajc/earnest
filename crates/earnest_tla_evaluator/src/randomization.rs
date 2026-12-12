@@ -28,13 +28,36 @@ impl ElementRandom {
         self.state = (self.seed ^ word ^ Self::MULTIPLIER) & Self::MASK;
     }
 
+    pub(crate) fn worker(seed: u64) -> Self {
+        let mut source = Self::new(seed);
+        let high = source.next(32) << 32;
+        let low = u32::try_from(source.next(32))
+            .expect("32 bits")
+            .cast_signed();
+        Self::new(high.wrapping_add_signed(i64::from(low)))
+    }
+
     fn next(&mut self, bits: u32) -> u64 {
         self.state = self.state.wrapping_mul(Self::MULTIPLIER).wrapping_add(11) & Self::MASK;
         self.state >> (48 - bits)
     }
 
+    fn fraction(&mut self) -> u64 {
+        (self.next(26) << 27) + self.next(27)
+    }
+
     pub(crate) fn index(&mut self, length: usize) -> usize {
-        let fraction = (self.next(26) << 27) + self.next(27);
+        Self::scale(self.fraction(), length)
+    }
+
+    pub(crate) fn action(&mut self) -> ActionChoice {
+        let fraction = self.fraction();
+        let primes = subset_indices::increments();
+        let stride = usize::try_from(primes[self.index(primes.len())]).expect("prime fits usize");
+        ActionChoice { fraction, stride }
+    }
+
+    fn scale(fraction: u64, length: usize) -> usize {
         let product = u128::from(fraction) * u128::try_from(length).expect("length fits u128");
         let discarded = (128 - product.leading_zeros()).saturating_sub(53);
         let rounded = if discarded == 0 {
@@ -60,6 +83,23 @@ impl ElementRandom {
                 return index;
             }
         }
+    }
+}
+
+pub(crate) struct ActionChoice {
+    fraction: u64,
+    stride: usize,
+}
+
+impl ActionChoice {
+    pub(crate) fn order(self, count: usize) -> impl Iterator<Item = usize> {
+        let start = ElementRandom::scale(self.fraction, count);
+        let stride = if count.is_multiple_of(self.stride) {
+            1
+        } else {
+            self.stride
+        };
+        std::iter::successors(Some(start), move |index| Some((index + stride) % count)).take(count)
     }
 }
 
