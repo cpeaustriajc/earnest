@@ -81,6 +81,8 @@ pub struct Limits {
 pub enum Violation {
     /// An assumption was false.
     Assumption,
+    /// Evaluation failed while generating or checking initial states.
+    InitialEvaluationError,
     /// A scheduled configuration check returned FALSE.
     Periodic,
     /// A reachable state has no successors.
@@ -367,6 +369,10 @@ pub fn check_with_options(
         && (!configuration.possible.is_empty() || !configuration.postconditions.is_empty()))
         || (!search.report.trace.is_empty()
             && search.report.violation.is_some()
+            && !matches!(
+                search.report.violation,
+                Some(Violation::InitialEvaluationError)
+            )
             && !configuration.postconditions.is_empty())
     {
         search.finish()?;
@@ -465,7 +471,20 @@ impl Search<'_> {
             return self.simulate(initial, depth, traces, seed);
         }
         let mut generator = self.evaluator.empty_session();
-        self.generate(&mut generator, None, 1, None)?;
+        if let Err(error) = self.generate(&mut generator, None, 1, None) {
+            if !matches!(
+                error,
+                EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)
+            ) {
+                return Err(error);
+            }
+            self.report.remaining = self.seen.len();
+            self.report.depth = usize::from(self.report.generated > 0);
+            self.report.failure = Some(error.to_string().trim_start_matches("Error: ").to_owned());
+            self.report.evaluation_error = Some(error);
+            self.report.violation = Some(Violation::InitialEvaluationError);
+            return Ok(());
+        }
         if self.evaluator.runtime.exit_requested {
             self.report.depth = usize::from(!self.states.is_empty());
             return Ok(());
@@ -883,8 +902,17 @@ impl Search<'_> {
                     statistics.diameter = statistics.diameter.max(self.evaluator.runtime.level);
                 }
             }
-            if !sampled {
-                self.check_safety(parent, &state)?;
+            if !sampled && let Err(error) = self.check_safety(parent, &state) {
+                if parent.is_none()
+                    && matches!(
+                        error,
+                        EvaluationFailure::Tlc(_) | EvaluationFailure::FailedAssert(_)
+                    )
+                    && let Ok(rendered) = state.print(self.evaluator.variables())
+                {
+                    self.report.trace.push(rendered);
+                }
+                return Err(error);
             }
             if admitted {
                 if self.report.failure.is_none()

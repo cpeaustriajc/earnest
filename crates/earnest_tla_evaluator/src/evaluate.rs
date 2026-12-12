@@ -3077,7 +3077,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                         states,
                     )?;
                     return Err(EvaluationError::evaluation(format!(
-                        "In applying the function\n{function_shown},\nthe argument list is:\n{}\nwhich does not match its formal parameter.",
+                        "In applying the function\n{function_shown},\nthe argument list is:\n{}\nwhich does not match its formal parameter.\n",
                         shown(argument)?
                     )));
                 }
@@ -3095,7 +3095,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 )?;
                 if domain_sets.len() == 1 {
                     return Err(EvaluationError::evaluation(format!(
-                        "In applying the function\n{function_shown},\nthe first argument is:\n{}\nwhich is not in its domain.",
+                        "In applying the function\n{function_shown},\nthe first argument is:\n{}\nwhich is not in its domain.\n",
                         shown(part)?
                     )));
                 }
@@ -3105,7 +3105,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                     .collect();
                 let domain_value = Value::Lazy(Rc::new(LazySet::Product(product_sets)));
                 return Err(EvaluationError::evaluation(format!(
-                    "In applying the function\n{function_shown},\nthe argument number {} is:\n{}\nwhich is not in the function's domain {}.",
+                    "In applying the function\n{function_shown},\nthe argument number {} is:\n{}\nwhich is not in the function's domain {}.\n",
                     position + 1,
                     shown(part)?,
                     shown(&domain_value)?
@@ -3586,8 +3586,6 @@ fn record_field(record: &RecordValue, name: &Text) -> Option<Value> {
         .map(|position| record.values()[position].clone())
 }
 
-/// The value a function gives `argument`: by position in an interval domain, else by binary
-/// search.
 fn select(
     function: &Rc<FunctionValue>,
     argument: &Value,
@@ -3607,15 +3605,32 @@ fn select(
         return Ok(function.values().get(offset).cloned());
     }
     let normalized = function.normalized()?;
-    let domain = built_in::function_domain_values(&normalized);
+    let FunctionDomain::Listed(domain) = normalized.domain() else {
+        return Err(EvaluationError::unsupported(
+            "Unknown function domain".to_owned(),
+        ));
+    };
+    if domain.len() < 32 {
+        for (key, result) in domain.iter().zip(normalized.values()) {
+            if key.equals(argument)? {
+                return Ok(Some(result.clone()));
+            }
+        }
+        return Ok(None);
+    }
     let mut low = 0;
     let mut high = domain.len();
     while low < high {
-        let middle = low + (high - low) / 2;
-        match argument.compare(&domain[middle])? {
-            std::cmp::Ordering::Less => high = middle,
-            std::cmp::Ordering::Greater => low = middle + 1,
-            std::cmp::Ordering::Equal => return Ok(Some(normalized.values()[middle].clone())),
+        let middle = low + (high - low - 1) / 2;
+        let key = &domain[middle];
+        match key.compare(argument)? {
+            std::cmp::Ordering::Less => low = middle + 1,
+            std::cmp::Ordering::Greater => high = middle,
+            std::cmp::Ordering::Equal => {
+                return Ok(key
+                    .equals(argument)?
+                    .then(|| normalized.values()[middle].clone()));
+            }
         }
     }
     Ok(None)

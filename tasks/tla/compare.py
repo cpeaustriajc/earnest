@@ -74,7 +74,7 @@ def outcome(process):
         "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (The first argument of Assert evaluated to FALSE|The operator \w+, which equals line [^\n]+,\ncannot be used as a spec|The configuration file substitutes constant \w+ with non-constant \w+|Property \w+ is violated by the initial state|Action property \w+|Evaluating (?:action property|invariant) [\w!]+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Evaluating assumption line [^\n]+ failed\.|Assumption|The formula|The (?:invariant|property) [\w!]+ is a theorem that TLC cannot check|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "errors": r"^Error: (Attempted to compare the differently-typed model values [^\n]+|Attempted to check equality of integer [^\n]+ with non-integer:\n[^\n]+|The second argument of \\div is 0\.|The first argument of Assert evaluated to FALSE|The operator \w+, which equals line [^\n]+,\ncannot be used as a spec|The configuration file substitutes constant \w+ with non-constant \w+|Property \w+ is violated by the initial state|Action property \w+|Evaluating (?:action property|invariant) [\w!]+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Evaluating assumption line [^\n]+ failed\.|Assumption|The formula|The (?:invariant|property) [\w!]+ is a theorem that TLC cannot check|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant|rlreward|periodic) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
         "recursion": r"^Error: (This was a Java StackOverflowError[^\n]*|Recursive temporal guard[^\n]*|Recursive or deeply nested temporal formula)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
@@ -137,6 +137,14 @@ def regression_cases(directory):
         if config.exists():
             shutil.copyfile(config, directory / config.name)
             yield source.stem, [*flags, source.stem], None
+    for name, options in [
+        ("InitialAssertion", "INIT Bad NEXT Next"),
+        ("InitialInvariantError", "INIT Init NEXT Next INVARIANT Invalid"),
+        ("InitialConstraintError", "INIT Init NEXT Next CONSTRAINT Invalid"),
+    ]:
+        config = directory / f"{name}.cfg"
+        config.write_text(options + "\n")
+        yield name, [*flags, "-config", config.name, "InitialDiagnostics"], 75
     for name, options, status in [
         ("InitialOnly", "INIT Init PROPERTY Zero", 0),
         ("InitialFailure", "INIT Several PROPERTY Zero", 13),

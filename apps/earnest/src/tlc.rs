@@ -123,6 +123,15 @@ impl Output {
                     );
                     return 10;
                 }
+                Some(Violation::InitialEvaluationError) => {
+                    let message = match report.trace.first() {
+                        Some(state) => {
+                            format!("{reason}\nWhile working on the initial state:\n{state}")
+                        }
+                        None => reason.clone(),
+                    };
+                    (1000, 75, message)
+                }
                 Some(Violation::Periodic) => (2104, 10, reason.clone()),
                 Some(Violation::InvariantError) => (2111, 76, reason.clone()),
                 Some(Violation::ActionPropertyError) => (2113, 75, reason.clone()),
@@ -145,7 +154,9 @@ impl Output {
                 _ => (1000, 75, reason.clone()),
             };
             self.message(code, 1, &message);
-            self.trace(report);
+            if !matches!(report.violation, Some(Violation::InitialEvaluationError)) {
+                self.trace(report);
+            }
             exit
         } else {
             if matches!(

@@ -1944,3 +1944,48 @@ fn let_instances_use_the_local_body_but_follow_overrides_in_nested_calls() {
         assert_eq!(report.trace, ["x = FALSE"]);
     }
 }
+
+#[test]
+fn initial_errors_keep_the_counts_at_the_failing_stage() {
+    use earnest_tla_evaluator::{InvariantPolicy, Violation, check_with_progress};
+    let specification = read(
+        include_str!("../../../tasks/tla/regressions/InitialDiagnostics.tla"),
+        &|_| None,
+    )
+    .unwrap();
+    for (options, generated, distinct) in [
+        ("INIT Bad NEXT Next", 0, 0),
+        ("INIT Init NEXT Next INVARIANT Wrong", 1, 1),
+        ("INIT Init NEXT Next INVARIANT Invalid", 2, 2),
+        ("INIT Init NEXT Next CONSTRAINT Invalid", 2, 1),
+    ] {
+        let configuration = parse_config(options).unwrap();
+        let report = check_with_progress(
+            &specification,
+            &configuration,
+            InvariantPolicy::Stop,
+            LIMITS,
+        )
+        .unwrap();
+        assert!(matches!(
+            report.violation,
+            Some(Violation::InitialEvaluationError)
+        ));
+        assert_eq!(
+            (
+                report.generated,
+                report.distinct,
+                report.remaining,
+                report.depth
+            ),
+            (generated, distinct, distinct, usize::from(generated > 0))
+        );
+        if options.contains("INVARIANT") {
+            assert_eq!(report.trace, [format!("x = {generated}")]);
+        }
+        assert_eq!(
+            report.evaluation_error,
+            check(&specification, &configuration, LIMITS).err()
+        );
+    }
+}
