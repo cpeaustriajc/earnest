@@ -375,6 +375,30 @@ TLC’s FP64 values and compares state values whenever fingerprints match.
 With `VIEW` or `SYMMETRY`, the comparison uses the projected or canonical values
 for the reduced count. Liveness exploration still distinguishes concrete states.
 
+### Inspect selectors and stored functions
+
+Selectors can name a numbered operand, a label, a binder or a LET definition.
+SelectScope uses the same imported definition with two substitutions. Each
+selected expression must see the substitution at the call site. A selector
+through an unsupported proof step can still stop with a diagnostic.
+
+DeferredView retains a function over Nat and a subset of Int. The view keeps
+the offset and the counter, which determine the function and set in this
+model. Membership, application, DOMAIN and EXCEPT can use the stored values
+without listing the entire domain. The checker can capture value bindings
+in a closed body. It rejects runtime-dependent computations, new interned
+strings, unresolved substitutions and function arguments that would need
+an operator closure. It cannot fingerprint these values or generally decide
+equality between two independently constructed functions or predicates.
+A temporal search requiring a concrete fingerprint can therefore stop even
+with a finite view.
+
+The evaluator limits deferred call nesting to 16 and retained nesting to
+64. Capture inspection stops after a million entries. When an expanded
+trace value has already reached 16 KiB, the formatter replaces further
+deferred subexpressions with an omission marker. An operation that requires
+the full text reports an error at that limit.
+
 ### Check the upstream configurations
 
 Run on Linux with Java 21 and `prlimit`. The pinned JAR has SHA-256

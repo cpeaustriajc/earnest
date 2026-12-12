@@ -456,6 +456,78 @@ run passed 170 tests including the external fixtures. The repository check
 passed. Five-run Java/native medians in seconds were 0.7479/0.0027 for
 Count, 0.8169/0.0020 for Fair and 1.4998/0.9963 for Ring.
 
+## Stored symbolic values and shared modules at `634c86d6`
+
+The selectors in `cffeaf4f` resolve labels inside named module instances and
+theorem bodies. At `2166de50` both orders of a shared import resolve before
+the target module's exports are fixed. The three separate upstream checks
+suite/test206, test209 and test219 matched. The latter two exercise binder
+and label selection. A negative Rust test selects FALSE in both import orders.
+
+At `ae46f0e8`, a state can retain a function or filter over a non-enumerable
+domain when the configured view has a finite key. Github1487Infinite changed
+from an evaluation error to a complete run with 256 generated and distinct
+states at depth four, matching Java. DeferredView checks captured values,
+function application, domain and filter membership across eight states. Rust
+tests check that an EXCEPT update really changes the next state, that a
+deadline during application stops the search and that an unprojected value
+cannot be silently fingerprinted. At `634c86d6` a repeated update sharing the
+previous function twice reaches the expected violation at step 35 without
+printing an exponentially large tree.
+
+The selected upstream run matched 86/87. EmptySetEqAssume checks the exact
+failure when equality needs to enumerate a filtered domain. The checker
+attempted a generic emptiness test. The fix in `9061ea48` matched the original
+case and the smaller FilterEnumeration model on the `59e640eb` build.
+VariableSpec matched the declaration location and configuration error at
+that revision as well. The original 612-row snapshot remains unchanged.
+
+At `634c86d6`, all 92 local comparisons and 192 two-state comparisons
+matched. All 12,288 independent three-state expectations held, with 8,880
+verified traces. The four collision and seven symmetry checks passed.
+The seeded run matched 4/5, with the known RandomElementXandY reference
+exception. The focused Rust run passed 175 tests including external
+fixtures and `just check` passed. Five-run medians in seconds for Java/native
+were 0.7886/0.0022 for Count, 0.8165/0.0026 for Fair and 1.4272/1.0221 for
+Ring.
+
+## State storage at `a18ea5b0`
+
+The native search stores a fixed-size slice of values and one optional
+nonzero parent index per state. Successor generation reuses its two working
+buffers. The state table still compares all values on fingerprint collisions.
+
+Six single-worker release runs each of Ring at `59e640eb` and `a18ea5b0`
+alternated the order of the two binaries. Both generated 1,000,001 states
+and found 1,000,000 distinct states each time. The median Linux `wait4`
+peak resident sizes were 141,324 and 126,894 KiB, a 10.2% reduction.
+Median times including startup were 0.8358 and 0.8596 seconds, a 2.9%
+slowdown. Before measuring, the retention criteria were at least 10% lower
+peak memory, at most 5% slower and unchanged answers.
+
+The native comparisons matched 87/87 selected cases, 94/94 local cases and
+192/192 two-state cases. The independent runs passed 12,288 three-state
+expectations with 8,880 verified traces, four fingerprint collision checks
+and seven symmetry checks. All 175 focused Rust tests passed.
+
+## Higher-order operators and imported theorems at `1e0bd903`
+
+The release binary matched ten isolated upstream configurations. These
+were Github715b, Github1487Infinite, LetDef2Boxedb through LetDef2Boxedd
+and suite/test51, test206, test209, test216 and test219. They overlap the
+corpus. The 95 test messages in test51 also matched line for line. Passing
+an implication or conjunction as an operator argument preserves its
+short-circuit evaluation. LetDef2Boxedb now reports the action property
+def_arg with the transition from TRUE to FALSE. The imported selectors
+in test216 reach the same seven states in 28 generated states as Java.
+
+The focused run passed 178 tests. One review case checks an invariant
+defined as an alias for a theorem whose body reads `TLCGet("level") = 0`.
+At the initial state the level is one. Evaluating the invariant once at
+configuration time could discard it. The checker now reports the same
+initial violation with and without the alias. Java reports a configuration
+error on the alias and an initial violation on the inline expression.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
