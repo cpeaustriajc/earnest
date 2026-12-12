@@ -114,6 +114,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `6c1e0319`, 6 seconds | 426 | 80 | 52 | 53 | 1 |
 | `a45b0682`, 6 seconds | 430 | 70 | 48 | 63 | 1 |
 | `f50cd067`, 6 seconds | 428 | 67 | 51 | 65 | 1 |
+| `ebf5becc`, 6 seconds | 429 | 68 | 50 | 64 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -788,6 +789,52 @@ Both checks become well defined under Fair. A guarded predicate shares
 its observation with the error check within a product transition. The
 diagnostic still retains the first error per predicate, which can differ
 from the error text on a particular accepting path.
+
+## Qualified operators, reduced traces and state histories
+
+`just check` passed at `0f7900d5` and `ebf5becc`. At the latter revision
+the 208 focused Rust tests passed. The selected run matched 87/87,
+including 14/16 when also comparing exit-13 cycle assignments and loop
+closures. Both trace differences were unchanged. The local run matched
+110/111 including the new QualifiedOperator case. Restrict remains a
+reference refusal. All 192 two-state safety cases, four collision cases,
+seven symmetry checks and 12,288 three-state cases passed, including
+8,880 checked traces. The seeded run matched 4/5.
+
+The six-second sweep retained 426 earlier matches and added pcal/TreeBarrier,
+suite/test27 and symmetry/NoSymmetryLivenessTableauMC. There were 253
+double zero exits among the 429 matches. Java timed out 15 times and
+Earnest 33 times. Both lost matches recovered at 45 seconds with one job.
+Github1445f generated 32,776 states with 16,392 distinct at depth 2.
+EnvironmentController generated 4,317 with 1,042 distinct at depth 19.
+The qualified-operator change exposed a missed semantic error in
+suite/test212. The old arity error rejected a legal expression before
+reaching the illegal substitutions.
+
+At `16f6cf14` a property that holds on every path no longer masks an
+undefined temporal premise. The Coverage test confirms both the missing
+CASE arm under Base and full coverage under Fair. At `ebf5becc`, a reference
+to M!Pick forwards the instance arguments before Pick's own operands.
+[QualifiedOperator](regressions/QualifiedOperator.tla) checks module, LET
+and nested instances and a definition without its own arguments.
+Operator arguments captured by lambdas retain their level restrictions.
+
+At `e4ac30d1`, all 13 DiffTrace cases with `-difftrace` agreed on printed
+assignments and temporal loop targets. The 17 CLI tests passed. Full
+safety endpoints, alias fallback and repeated alias errors are included.
+The reference uses the original predecessor if the current alias returns
+a non-record. This can omit a value that changed relative to the previous
+displayed alias.
+
+At `d5cbf326`, 212 focused tests passed. Trace follows the concrete path
+to the current state. Stored histories keep parent indices and copies of
+assigned values. Record construction walks the path when requested.
+An alias can read the witness prefix even when its path differs from the
+search tree. The temporal product refuses Trace without a concrete path.
+[Prefix](divergences/Prefix.tla) and its derivation in the README describe
+a reference violation that the native checker does not reproduce.
+The docs build passed. Four existing changelog links point at a missing
+Quint heading. The updated TLA+ page had no broken links.
 
 ## Remaining work
 
