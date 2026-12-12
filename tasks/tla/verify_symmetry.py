@@ -40,16 +40,28 @@ def verify(options, path, sizes):
                 if len(report["counts"]) != 1:
                     return False
                 generated, distinct, remaining = map(int, report["counts"][0])
-                if distinct != sizes[label == "reduced"] or remaining or generated < distinct:
+                reduced = label == "reduced"
+                reference_reduction = checker == "java" and reduced
+                expected = sizes[reduced]
+                if reference_reduction and options.invalid_reduction:
+                    expected = 2
+                if distinct != expected or remaining or generated < distinct:
                     return False
-                if checker == "java" and label == "reduced":
-                    if report["exit"] == 13 and any(
-                        error.startswith("Temporal property ") for error in report["errors"]
-                    ):
-                        print(path.name, "Java symmetry divergence", flush=True)
-                        continue
-                if report["exit"] != 0 or not report["success"] or not report["counts"]:
+                if report["exit"] == 13 and any(
+                    error.startswith("Temporal property ") for error in report["errors"]
+                ):
+                    if options.invalid_reduction:
+                        if (re.findall(r"^x = (.+)$", result.stdout, re.MULTILINE) != ["b", "1"]
+                                or not re.search(r"^Back to state 1\b", result.stdout, re.MULTILINE)):
+                            return False
+                    elif not reference_reduction:
+                        return False
+                elif report["exit"] != 0 or not report["success"]:
                     return False
+                elif options.invalid_reduction and not reference_reduction:
+                    return False
+                if reference_reduction and (report["exit"] == 13) != options.invalid_reduction:
+                    print(path.name, "Java symmetry divergence", flush=True)
     return True
 
 
@@ -59,11 +71,16 @@ def main():
     parser.add_argument("--models", required=True, type=Path)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--timeout", type=float, default=45)
+    parser.add_argument("--invalid-reduction", action="store_true",
+                        help="Check the two asymmetric specifications with an invalid symmetry declaration")
     options = parser.parse_args()
     paths = [Path(__file__).resolve().parent / "divergences" / "FairPair"]
     paths.extend(options.models / "symmetry" / name for name in
                  ["April22MC", "April29dMC", "May09dMC", "NQ/MC"])
     sizes = [(2, 1), (2, 1), (4, 2), (12, 6), (631, 363)]
+    if options.invalid_reduction:
+        paths = [paths[0].with_name("Chosen"), options.models / "symmetry" / "UnsymmetricMCB"]
+        sizes = [(4, 3), (4, 3)]
     passed = sum(verify(options, path, counts) for path, counts in zip(paths, sizes, strict=True))
     print(f"{passed}/{len(paths)} met independent expectations")
     return int(passed != len(paths))

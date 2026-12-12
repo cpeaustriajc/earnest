@@ -239,7 +239,8 @@ python3 -I tasks/tla/corpus.py --models "$models" --jar "$jar" \
 The runner inventories every standalone `.cfg` under the supplied directory. It copies
 sibling modules and configurations into a fresh directory per engine. Each row records
 the chosen module, CLI flags, direct imports, Java test constructor hints, status and
-first diagnostic from each engine, and the fields that differ. Imports and constructor
+first diagnostic from each engine, generated/distinct/queued counts, depth and the
+fields that differ. Counts and depth can be blank for incomplete or rejected runs. Imports and constructor
 hints come from source scans. Check the upstream test before relying on inferred
 module names or flags. The run does not reproduce JUnit setup, generated dependencies,
 all flag combinations or configurations embedded in modules.
@@ -278,6 +279,21 @@ The following arguments establish the expected properties independently.
   item can precede it or remain unordered with it. The single weakly fair dequeuer
   keeps removing minimal items while the queue is nonempty, eventually removing
   the `v2` item.
+
+### Check an invalid symmetry declaration
+
+Run the same command with `--invalid-reduction` for
+[Chosen](divergences/Chosen.tla) and the upstream UnsymmetricMCB.
+Each chooses one element from a pair and then selects the other. Those choices
+distinguish the elements, so swapping them fails to preserve the transition
+relation. Starting at the second element, the cycle through 1 and back changes
+the variable on every step and satisfies weak fairness. It never visits 2.
+
+Both engines exhibit that cycle without reduction. With the invalid symmetry
+declaration the pinned Java build returns success. Earnest retains concrete
+liveness edges, reports the cycle and counts three reduced states. The check
+compares both states and the loop target. This is an example of an unsafe model
+configuration. Users still need to justify reductions for each specification.
 
 ### Time the native checker against TLC
 

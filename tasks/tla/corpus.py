@@ -107,11 +107,21 @@ def run(command, directory, timeout):
     return summary, comparison["outcome"](process)
 
 
+def statistics(report):
+    if report is None:
+        return ""
+    counts = ["/".join(triple) for triple in report["counts"]]
+    depths = report["depth"]
+    if not counts and not depths:
+        return ""
+    return ",".join(counts) + " depth " + (",".join(depths) or "unknown")
+
+
 def check(options, entry):
     path, module, flags, dependencies, hints = entry
     row = [path.relative_to(options.models), module, " ".join(flags), dependencies, hints]
     if not module:
-        return [*row, "", "", "unresolved"]
+        return [*row, "", "", "", "", "unresolved"]
     results = []
     for command in (["java", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-cp", options.jar.resolve(),
                      "tlc2.TLC", "-fp", "71"],
@@ -131,7 +141,7 @@ def check(options, entry):
         verdict = "CLI match"
     else:
         verdict = "unclassified"
-    return [*row, reference, native, verdict]
+    return [*row, reference, native, statistics(expected), statistics(actual), verdict]
 
 
 def main():
@@ -159,11 +169,11 @@ def main():
             parser.error("unknown configuration")
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(["configuration", "module", "flags", "imports", "constructor hints",
-                     "java", "native", "comparison"])
+                     "java", "native", "java counts", "native counts", "comparison"])
     if options.inventory:
         for path, module, flags, dependencies, hints in entries:
             writer.writerow([path.relative_to(options.models), module, " ".join(flags), dependencies, hints,
-                             "", "", "not run" if module else "unresolved"])
+                             "", "", "", "", "not run" if module else "unresolved"])
         return
     failed = False
     with ThreadPoolExecutor(options.jobs) as pool:

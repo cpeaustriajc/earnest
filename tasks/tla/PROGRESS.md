@@ -32,10 +32,12 @@ compare different subsets as described in the README.
 | `4e7c3367` | RandomSubsetSetOfFcns explores 1,000 distinct functions sampled from a billion. RandomSubset, RandomSubsetNext and RandomSubsetNextTuples reach the same invariant violation as Java but differ in trace or counts. |
 | `f2ea5643` | Both engines refuse suite/testfoo with 150 before exploration. The runner leaves this diagnostic unclassified. |
 | `22bec046` | suite/test45 evaluates nested recursive applications without recursively forcing every sibling. All twelve upstream assertions hold. |
+| `1f82e7ed` | Sampling domains normalize overlapping union members. Interrupted searches can release long predicate lists iteratively. |
+| `7caf91f4` | MinimalSetOfNextStates generates 57 states by default and 71 under `-nowarning`. Both engines count seven distinct states in each mode. |
 
 ## Corpus scope
 
-[upstream.tsv](upstream.tsv) contains the original bounded inventory. Of 612 standalone
+[upstream.tsv](upstream.tsv) contains the bounded inventory at `5c0721ea`. Of 612 standalone
 configurations, 336 matched the selected CLI fields, 137 differed, 95 were incomplete,
 43 were unclassified and one lacked a resolved sibling module (`pcal/ULBakery.cfg`).
 That run used six seconds per process and three jobs. The inventory records the
@@ -43,6 +45,15 @@ observed result of the CLI invocation. Constructor hints may describe a differen
 upstream test setup. Multiple configurations can exercise one module.
 A CLI match can include agreement on a rejected specification. Do not add these
 counts to the selected suite or to independent checks.
+
+[rechecks.tsv](rechecks.tsv) uses the same configurations, modules and flags.
+The intermediate run used the constant-cache implementation from `8efd6428`
+with two jobs and a 12-second timeout. It retained all 336 baseline matches.
+There were 350 CLI matches (210 with both engines exiting zero), 131 differences,
+82 incomplete comparisons, 48 unclassified outcomes and one unresolved module.
+Java timed out in 16 rows and Earnest in 34. Twelve native processes aborted,
+including the interval, product, nested recursion and filename cases fixed later.
+The longer timeout and competing build jobs affect the totals.
 
 ## Independent checks and reference limits
 
