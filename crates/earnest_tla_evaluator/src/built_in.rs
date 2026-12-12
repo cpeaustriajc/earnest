@@ -365,10 +365,7 @@ pub(crate) fn apply(
     surroundings: &mut dyn Surroundings,
 ) -> Result<Value, EvaluationError> {
     let result = if built_in.takes_integers() {
-        match integers(arguments) {
-            Some(integers) => apply_to_integers(built_in, &integers),
-            None => Err(cast_error(arguments)),
-        }
+        apply_to_integers(built_in, arguments)
     } else {
         apply_to_values(built_in, arguments, surroundings)
     };
@@ -379,25 +376,17 @@ pub(crate) fn wrap_java_method(
     built_in: BuiltIn,
     result: Result<Value, EvaluationError>,
 ) -> Result<Value, EvaluationError> {
-    match (result, built_in.java_method()) {
-        (Err(error), Some(method)) if error.kind == crate::error::ErrorKind::Assertion => {
-            Err(EvaluationError::evaluation(format!(
+    result.map_err(|error| {
+        if error.kind == crate::error::ErrorKind::Assertion
+            && let Some(method) = built_in.java_method()
+        {
+            return EvaluationError::evaluation(format!(
                 "Attempted to apply the operator overridden by the Java method\n{method},\nbut it produced the following error:\n{}",
                 error.message()
-            )))
+            ));
         }
-        (result, _) => result,
-    }
-}
-
-fn integers(arguments: &[Value]) -> Option<Vec<i32>> {
-    arguments
-        .iter()
-        .map(|argument| match argument {
-            Value::Integer(integer) => Some(*integer),
-            _ => None,
-        })
-        .collect()
+        error
+    })
 }
 
 fn cast_error(arguments: &[Value]) -> EvaluationError {
@@ -430,15 +419,21 @@ fn overflow(computation: &str) -> EvaluationError {
     EvaluationError::evaluation(format!("Overflow when computing {computation}"))
 }
 
-fn apply_to_integers(built_in: BuiltIn, integers: &[i32]) -> Result<Value, EvaluationError> {
-    if let [operand] = integers {
+fn apply_to_integers(built_in: BuiltIn, arguments: &[Value]) -> Result<Value, EvaluationError> {
+    if let [Value::Integer(operand)] = arguments {
         let operand = *operand;
         if operand == i32::MIN {
             return Err(overflow("--2147483648"));
         }
         return Ok(Value::Integer(-operand));
     }
-    let [left, right] = integers else {
+    let [Value::Integer(left), Value::Integer(right)] = arguments else {
+        if arguments
+            .iter()
+            .any(|argument| !matches!(argument, Value::Integer(_)))
+        {
+            return Err(cast_error(arguments));
+        }
         return Err(EvaluationError::assertion(
             "wrong number of arguments".to_owned(),
         ));

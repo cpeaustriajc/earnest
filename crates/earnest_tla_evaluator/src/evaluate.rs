@@ -1174,6 +1174,13 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
                 let value = self.evaluate_value_argument(value_argument, environment, states)?;
                 built_in::evaluate_tlc_value(&value)
             }
+            (_, [Argument::Value(left), Argument::Value(right)]) => {
+                let operands = [
+                    self.evaluate(left, environment, states)?,
+                    self.evaluate(right, environment, states)?,
+                ];
+                built_in::apply(built_in, &operands, self)
+            }
             _ => {
                 let values = self.argument_values(arguments, environment, states)?;
                 built_in::apply(built_in, &values, self)
