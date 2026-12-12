@@ -118,6 +118,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | `1776b9bf`, 6 seconds | 431 | 66 | 49 | 65 | 1 |
 | `2f703cfd`, 6 seconds | 431 | 64 | 51 | 65 | 1 |
 | `15288671`, 6 seconds | 437 | 61 | 48 | 65 | 1 |
+| `3fa945e4`, 6 seconds | 443 | 71 | 58 | 39 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -1183,6 +1184,44 @@ successor missing the root x and y and exits 75. Java found no successor.
 In CdotWithContextD Earnest reports the initial property violation that
 Java misses. See [the minimal examples](README.md#check-action-composition)
 for independent reasoning about both disagreements.
+
+## Upstream diagnostic recheck at `3fa945e4`
+
+The [raw sweep](rechecks.tsv) matched 443/612, including 253 with two
+zero exits. Of the previous 437 matches, 433 remained. The ten new
+matches all concern diagnostics. They cover AS, DoInitFunctorEvalException,
+Github687specD, gh1134 MCd and MCf, four unassigned constants in the suite
+and testinvalidinvariant. The three etest membership cases 9 through 11
+differ because Java prints the argument pair again when reporting the
+error. All nine action composition configurations are incomplete.
+
+These three-job runs overlapped builds. Java timed out on 14 rows and
+Earnest on 33. The four lost matches were repeated separately at 45 seconds.
+Github1445f and Github1445k then matched with 32,776 generated, 16,392
+distinct, zero queued and depth two. EmptySubsetEq still differed in the
+exception wrapper. RandomElementXandY still found the same violation with
+different traces. None of the retries replaces a six-second measurement.
+
+Among completed differences, the native-only zero exits remain suite/test57,
+symmetry/April22MC, April29dMC, May09dMC and NQ/MC. The Java-only zero
+exits remain ValueSemanticsAssume and symmetry/UnsymmetricMCB.
+
+## Verification at `8eb68f7b`
+
+The composition change retained 86/87 selected matches and 167/177 local
+matches with the same exceptions as `3fa945e4`. The strict temporal result
+was 14/16 with different cycles for Github1389ViolatedC and Test3, and
+difftrace matched 13/13. Independent checks passed 192/192 safety cases,
+12,288/12,288 three-state cases with 8,880 verified traces, 4/4 collisions
+and both symmetry sets (5/5 and 2/2). Five-run release medians for Java and
+Earnest were 0.7605 and 0.0025 seconds for Count, 0.7729 and 0.0022 for
+Fair and 1.4898 and 0.9897 for the million-state Ring.
+
+The seeded batch matched 35/37 with the two previously observed Java
+aborts in RandomElementXandY. The additional checks matched 10/10 with
+no print differences, 3/3 suite cases and 1/1 infinite-domain case.
+The seven targeted runs matched 4/7 with Github525 and both recursive
+guards incomplete. The documentation build and `just check` passed.
 
 ## Remaining work
 
