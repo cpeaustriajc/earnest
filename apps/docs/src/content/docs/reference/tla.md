@@ -20,9 +20,11 @@ Use `INIT` and `NEXT` or a `SPECIFICATION` such as `Init /\ [][Next]_vars`. Earn
 
 The result counts generated states before filtering and distinct states after constraints and reductions. When two fingerprints match, Earnest compares the values before merging states. This can reveal violations missed by a fingerprint-only search. `CONSTRAINT` and `ACTION_CONSTRAINT` limit exploration. A successor outside the constraints can still break an invariant. Use `VIEW` or `SYMMETRY` only when the reduction preserves the rules you check.
 
+To check a named theorem with `PROPERTY`, use a formula of the form `Spec => P` and configure `SPECIFICATION Spec`. Earnest checks `P` on behaviors of that specification. A theorem cannot serve as the initial predicate or next-state action. Some combinations of nested instances and theorem properties remain unsupported.
+
 For liveness properties, Earnest keeps the full graph and applies the state limit to that graph. The distinct count still uses the configured reduction. Earnest checks combinations of `[]`, `<>` and `~>` under weak and strong fairness. A repeating counterexample names the state to return to. Some temporal formulas, untranslated PlusCal and directives such as `_PERIODIC` remain unsupported.
 
-By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time between states. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
+By default, Earnest keeps up to 5,000,000 distinct states with no time limit. It checks elapsed time during expression evaluation and state generation. On Linux with a finite process address-space limit, Earnest also checks virtual memory use during exploration. It can stop early to leave room for error reporting. A large allocation can still fail between checks. Reaching a limit before the search finishes gives an incomplete result. A completed check exits 0, a violation or incomplete search exits 1, and input or evaluation errors exit 2.
 
 For safety checks, you can also choose one of these modes.
 
@@ -50,7 +52,11 @@ By default, exit 0 means the check passed. With `-continue`, Earnest prints inva
 
 Compatibility is partial. `-tool` frames the main results and traces, with generic action labels. Postconditions can read the numbered states of a counterexample with `TLCExt!ToTrace(CounterExample)`. Action records can include the source span, context and parameter bindings, including on transitions that close a cycle. Implicit stuttering steps can have generic records.
 
-With explicit `INIT` and `NEXT`, a postcondition can inspect `TLCGet("spec")` for simple root definitions. Coverage counters and some action shapes are unavailable. Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.
+Assumptions and postconditions can inspect `TLCGet("spec")` for simple root definitions with explicit `INIT` and `NEXT` or a formula such as `Init /\ [][Next]_vars`. Coverage counters and some action shapes are unavailable.
+
+For breadth-first search, `TLCGet("stats")` includes `worker`, `duration`, `initial`, `generated`, `distinct`, `diameter` and `queue`. Duration is in seconds. Earnest generates a batch of candidates before admitting them to the queue. If a later candidate asks for counts that depend on earlier candidates in the batch, Earnest reports an unsupported operation.
+
+Include every dependency in the key when using `TLCCache(expression, key)`. Reusing a key at the same call site can return the first result. Earnest scopes state-level entries to the current state. Calls inside instances and imported modules can bypass caching.
 
 In-memory exploration accepts `-metadir` without writing a checkpoint. Earnest accepts `-nowarning` and `-noGenerateSpecTE` and writes no trace exploration module.
 

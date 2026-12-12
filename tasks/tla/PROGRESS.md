@@ -43,6 +43,12 @@ compare different subsets as described in the README.
 | `b757e678`, `81a7d76a` | Validate constant predicates, levels and missing actions, including configuration overrides. |
 | `c457fdb6`, `453f2460` | FilteredMembership and InfiniteFunctions cover membership, DOMAIN and nested updates without enumerating infinite domains. suite/test3 completes all 22 assertions. |
 | `1e7552e2`, `8a640cad` | suite/test204 and test205 accept the operator spellings. Mutual recursion in test202 completes all three assertions. |
+| `4835a688`, `fd138560` | Check named theorems against the actual specification. The second change rejects invalid theorem names inside LET, operator arguments and bounded quantifiers. |
+| `00beb6c8` | EarlySpec reads action and initial predicate names before exploration. TLCSet now reports the false assumption at line 6, columns 8–204 when coverage is off. |
+| `3efd3603` | LiveStats checks counters during breadth-first search. The checker rejects reads of pending counts within a batch to avoid false passes. |
+| `9ea7e043` | Sample Linux process address-space usage when the soft limit is finite. Stop exploration as incomplete when usage reaches 15/16 of that limit. |
+| `f1c0b7c3` | DomainNormalization requires direct lookup and EXCEPT to work with mixed keys. Observing DOMAIN normalizes the keys and reports the comparison error. |
+| `edd88e6c` | Power sets support indexed enumeration. A unit test compares every subset of bases of sizes 0 through 9 with the original enumeration order. A deadline interrupts generation over a billion subsets. |
 
 ## Corpus scope
 
@@ -73,6 +79,7 @@ limit and three jobs. The counts columns show generated/distinct/queued and dept
 | Intermediate, 12 seconds | 350 | 131 | 82 | 48 | 1 |
 | Follow-up, 6 seconds | 348 | 129 | 83 | 51 | 1 |
 | `bab29bc9`, 6 seconds | 360 | 133 | 67 | 51 | 1 |
+| `4835a688`, 6 seconds | 388 | 117 | 52 | 54 | 1 |
 
 Of those 348 matches, 209 had two zero exits. The follow-up retained 335 of the
 336 baseline matches. Java timed out on the remaining TreeBarrier case. In an
@@ -107,6 +114,29 @@ and counts separately. On that revision, all 87 selected comparisons and 26
 local comparisons matched. The four collision cases, 192 safety cases, 12,288
 three-state temporal cases with 8,880 checked traces and both independent symmetry
 suites (five and two cases) met their expectations.
+
+The `4835a688` run retained 359 of 360 previous matches and added 29.
+All 14 Github1394 configurations matched. The harness now compares the
+theorem name and directive on configuration rejection. Of 388 matches, 237
+had two zero exits. The six native-only zero exits above remained, and 19
+differences had a zero Java exit and nonzero native exit. Java timed out
+13 times and Earnest 29 times. All three allocation failures recurred.
+NormalizationAssume regressed at line 83. The focused rerun after `f1c0b7c3`
+passes, and the original failure remains in the snapshot.
+
+The selected run at `4835a688` matched 87 upstream and 34 local cases. All
+192 safety cases, four collision checks, 12,288 temporal cases, 8,880 trace
+checks and both symmetry suites met the independent expectations. The
+checker test run at `edd88e6c` passed 130 ordinary Rust tests plus three
+external fixture tests. These results exclude CLI integration tests.
+
+At `edd88e6c`, three isolated native retries used the same 1 GiB limit with
+a 20-second timeout. The checkpoint model stopped at 2,097,280 distinct states.
+EWD840/MC stopped while generating the initial batch. Both returned 75 with
+an explicit incomplete diagnostic. SpanTreeTest5Nodes reached the timeout while
+filtering a power set of size 4,294,967,296. No process aborted in this retry.
+All three comparisons remain incomplete. Linux memory checks sample virtual
+size and cannot guarantee recovery from a single large allocation.
 
 ## Independent checks and reference limits
 
