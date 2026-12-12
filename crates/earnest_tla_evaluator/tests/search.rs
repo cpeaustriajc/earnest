@@ -1625,3 +1625,29 @@ fn a_finite_temporal_action_witness_includes_the_violating_target() {
     assert_eq!(report.trace, ["x = 0", "x = 1"]);
     assert!(report.loop_start.is_none());
 }
+
+#[test]
+fn seeded_successor_remains_in_the_trace_when_the_reference_cannot_replay_it() {
+    let source = include_str!("../../../tasks/tla/divergences/DrawTrace.tla");
+    let specification = read(source, &|_| None).expect("valid module");
+    let configuration =
+        parse_config(include_str!("../../../tasks/tla/divergences/DrawTrace.cfg")).unwrap();
+    let report = earnest_tla_evaluator::check_with_options(
+        &specification,
+        &configuration,
+        earnest_tla_evaluator::InvariantPolicy::Stop,
+        LIMITS,
+        earnest_tla_evaluator::SuccessorPolicy::Evaluate,
+        earnest_tla_values::FingerprintPolynomial::at(71).unwrap(),
+        Some(8_006_642_976_694_192_746),
+    )
+    .expect("seeded search");
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("Invariant Inv is violated.")
+    );
+    assert_eq!(
+        report.trace,
+        ["/\\ x = 0\n/\\ y = 0", "/\\ x = 1\n/\\ y = 0"]
+    );
+}

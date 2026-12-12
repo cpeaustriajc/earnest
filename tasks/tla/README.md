@@ -218,7 +218,15 @@ specification records, cache keys, infinite domains and recursive functions. Run
 fail at the constraint boundary. Depth 2 stops before the failure. With the invariant
 removed, the same simulation reports a deadlock because no successor satisfies the
 constraint. Add `-deadlock` to disable that check. Seeds do not guarantee identical
-choices across engines.
+choices across engines. For single-worker simulation the native checker uses
+a separate random stream for choosing a starting state, trying top-level
+disjuncts and selecting a successor of the first enabled action. Nested action
+groups and quantifiers can still change the choices.
+
+Run the upstream seeded variants separately with
+`python3 -I tasks/tla/compare.py --jar /path/to/tla2tools.jar --models /path/to/test-model --seeded --timeout 45`.
+These use one worker and polynomial 71. The reference trace failure in
+RandomElementXandY is recorded as a failed comparison.
 
 For breadth-first search, `Seeded` compares traces at seeds 1, −5 and 417
 with polynomials 0 and 71. `MixedDraw` checks binary64 rounding at an interval
@@ -294,12 +302,26 @@ evaluating the initial predicate and exits 75. In the
 [IndexedNext](regressions/IndexedNext.tla) control, replacing `Start[0]`
 with its body makes both engines produce the same counterexample.
 
-### Decide a filter without listing its domain
+### Check a seeded trace independently
+
+[DrawTrace](divergences/DrawTrace.tla) reproduces the reference trace failure
+with `-fp 71 -seed 8006642976694192746`. Both engines find a violation of
+`x = y`. Java throws a null pointer exception while reconstructing the trace,
+so that comparison cannot pass. Earnest shows `(0, 0)` followed by `(1, 0)`.
+Independently, hashing two zero integers with polynomial 71 gives
+`0x287817d5ec53fb7e`. With this word XORed into the seed, the high bits
+of the first and third Java random generator updates are 1 and 0. Each
+two-element draw uses the leading bit of a pair of updates. This yields
+precisely the printed successor and both components are in the allowed domain.
+
+### Check a finite action witness
 
 [EdgeTarget](divergences/EdgeTarget.tla) uses a disjunction of two identical
 boxed actions. The transition from 0 to 1 neither stutters nor satisfies
 `x' = 0`. Both disjuncts therefore fail. Java rejects this nesting of action
 formulas with exit 255. The native finite counterexample must show both states.
+
+### Check subset cardinality
 
 [SubsetPeriod](divergences/SubsetPeriod.tla) checks `RandomSubset(10, 1..11633913)`
 with `-seed 0`. Randomization.tla defines the result by choosing a subset
@@ -308,6 +330,8 @@ of cardinality 10. The domain has 9 × 1,292,657 elements. Java picks
 1 modulo that prime, so every index has the same residue and at most nine
 indices are reachable. The reference exits 10. Earnest skips prime increments
 that divide the modulus to preserve a full cycle.
+
+### Decide a filter without listing its domain
 
 [EmptyFilter](divergences/EmptyFilter.tla) uses `{n \in Nat : FALSE}`.
 Membership requires both `n \in Nat` and `FALSE`, so no element qualifies.

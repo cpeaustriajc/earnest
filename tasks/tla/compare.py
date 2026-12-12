@@ -217,6 +217,19 @@ def regression_cases(directory):
     ], 0
 
 
+def seeded_cases():
+    flags = ["-workers", "1", "-noGenerateSpecTE"]
+    for module, seed, extra in (
+        ("RandomElement", 8006803340504660123, []),
+        ("RandomElement", 15041980, []),
+        ("RandomElement", 8006803340504660123, ["-simulate", "num=1"]),
+        ("RandomElementXandY", 8006642976694192746, []),
+        ("RandomSubsetNext", 15041980, []),
+    ):
+        mode = "simulation" if extra else "bfs"
+        yield f"{module}/{mode}/{seed}", [*flags, "-seed", str(seed), *extra, module], 12
+
+
 def collision_expectation(name):
     if name == "Collision":
         return {
@@ -233,6 +246,7 @@ def compare(name, flags, commands, directory, options, status):
     durations = {checker: [] for checker in commands}
     for trial in range(options.runs):
         results = {}
+        aborted = False
         for checker in reversed(commands) if trial % 2 else commands:
             started = time.perf_counter()
             process = subprocess.run(
@@ -240,7 +254,15 @@ def compare(name, flags, commands, directory, options, status):
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             )
             durations[checker].append(time.perf_counter() - started)
+            if process.returncode < 0 or re.search(
+                r"StackOverflowError|OutOfMemoryError|java\.lang\.NullPointerException|thread '[^']+' panicked at",
+                process.stdout,
+            ):
+                print(name, checker, "aborted or failed internally", process.returncode, flush=True)
+                aborted = True
             results[checker] = outcome(process)
+        if aborted:
+            return False
         expected = results["java"]
         actual = results["native"]
         if options.collisions:
@@ -277,6 +299,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", choices=CASES)
     selection.add_argument("--module", action="append")
+    selection.add_argument("--seeded", action="store_true")
     selection.add_argument("--regressions", action="store_true")
     selection.add_argument("--collisions", action="store_true")
     selection.add_argument("--two-state", action="store_true")
@@ -305,6 +328,8 @@ def main():
                 (name, ["-workers", "1", "-noGenerateSpecTE", name] if options.module else arguments(name), None)
                 for name in cases
             ]
+        if options.seeded:
+            checks = list(seeded_cases())
         for name, flags, status in checks:
             try:
                 if compare(name, flags, {"java": reference, "native": native}, directory, options, status):

@@ -101,7 +101,7 @@ def run(command, directory, timeout):
     if process.returncode < 0:
         return signal.Signals(-process.returncode).name + " " + summary, None
     if process.returncode in (101, 255) or re.search(
-        r'Incomplete:|StackOverflowError|OutOfMemoryError|stack overflow|Unsupported|not supported', process.stdout
+        r'Incomplete:|StackOverflowError|OutOfMemoryError|java\.lang\.NullPointerException|stack overflow|Unsupported|not supported', process.stdout
     ):
         return summary, None
     return summary, comparison["outcome"](process)
