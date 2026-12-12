@@ -73,7 +73,7 @@ def outcome(process):
         "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "errors": r"^Error: (The configuration file substitutes constant \w+ with non-constant \w+|Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
         "recursion": r"^Error: (This was a Java StackOverflowError[^\n]*|Recursive temporal guard[^\n]*|Recursive or deeply nested temporal formula)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",

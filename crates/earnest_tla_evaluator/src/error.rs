@@ -14,6 +14,7 @@ pub(crate) struct EvaluationError {
 pub(crate) enum ErrorKind {
     Evaluation,
     MissingState,
+    UnavailableRegister,
     Assertion,
     Unsupported,
 }
@@ -30,6 +31,13 @@ impl EvaluationError {
         Self {
             message,
             kind: ErrorKind::Assertion,
+        }
+    }
+
+    pub(crate) fn unavailable_register(message: String) -> Self {
+        Self {
+            message,
+            kind: ErrorKind::UnavailableRegister,
         }
     }
 

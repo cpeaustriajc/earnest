@@ -297,6 +297,7 @@ pub(crate) struct Evaluator<'program, 'cache> {
     definition_values: &'cache mut HashMap<usize, Value>,
     runtime: &'cache mut RuntimeState,
     materialize_guard: MaterializeGuard,
+    active_constants: Vec<usize>,
 }
 
 impl Surroundings for Evaluator<'_, '_> {
@@ -410,6 +411,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             definition_values,
             runtime,
             materialize_guard: MaterializeGuard::Idle,
+            active_constants: Vec::new(),
         }
     }
 
@@ -896,7 +898,16 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
     pub(crate) fn constant(&mut self, index: usize, states: States<'_>) -> Evaluated {
         let constant = &self.program.constants[index];
         if let Some(target) = constant.override_definition {
-            return self.call_definition(target, &[], &Environment::empty(), None, states);
+            if self.active_constants.contains(&index) {
+                return Err(EvaluationError::evaluation(format!(
+                    "Circular substitution for constant {}.",
+                    constant.name
+                )));
+            }
+            self.active_constants.push(index);
+            let result = self.call_definition(target, &[], &Environment::empty(), None, states);
+            self.active_constants.pop();
+            return result;
         }
         match &constant.assignment {
             Some(ConstantAssignment::Value(value)) => Ok(value.clone()),

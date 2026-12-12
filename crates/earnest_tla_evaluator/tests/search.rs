@@ -45,6 +45,55 @@ fn run(text: &str, configuration: &str, limits: Limits) -> Report {
 }
 
 #[test]
+fn circular_constant_substitutions_fail_without_exhausting_the_stack() {
+    let specification = read(
+        "---- MODULE Circular ----\nCONSTANT Bound\nLoop == Bound\nASSUME Bound = 1\n====",
+        &|_| None,
+    )
+    .expect("valid module");
+    let configuration = parse_config("CONSTANT Bound <- Loop").expect("valid configuration");
+    let failure = check(&specification, &configuration, LIMITS).expect_err("circular substitution");
+    assert!(failure.to_string().contains("Circular substitution"));
+}
+
+#[test]
+fn unused_constant_substitutions_are_checked_before_assumptions() {
+    let specification = read(
+        r#"---- MODULE Setup ----
+EXTENDS TLC
+CONSTANT Limit
+VARIABLE position
+Current == position
+Hidden == IF TRUE THEN 1 ELSE position
+Size == TLCGet("diameter")
+Fixed == 3
+Init == position = 0
+Next == UNCHANGED position
+ASSUME FALSE
+===="#,
+        &|_| None,
+    )
+    .expect("valid module");
+    for target in ["Current", "Hidden", "Size", "Fixed"] {
+        let configuration =
+            parse_config(&format!("CONSTANT Limit <- {target}\nINIT Init NEXT Next"))
+                .expect("valid configuration");
+        let result = check(&specification, &configuration, LIMITS);
+        if target == "Fixed" {
+            assert!(matches!(
+                result.expect("constant substitution").violation,
+                Some(earnest_tla_evaluator::Violation::Assumption)
+            ));
+        } else {
+            assert!(
+                matches!(result, Err(earnest_tla_evaluator::EvaluationFailure::Configuration(message))
+                if message.contains(&format!("substitutes constant Limit with non-constant {target}")))
+            );
+        }
+    }
+}
+
+#[test]
 fn constrained_successor_still_breaks_an_invariant() {
     let report = run(
         COUNT,

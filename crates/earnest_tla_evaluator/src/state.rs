@@ -183,6 +183,7 @@ impl SpecificationEvaluator {
                 return Err(EvaluationFailure::Unsupported(Unsupported { message }));
             }
         };
+        validate_substitutions(specification, &program, &mut table)?;
         let (source, has_next) = resolve_specification_source(&program, configuration)?;
         Ok(Self {
             program,
@@ -639,6 +640,53 @@ impl SpecificationEvaluator {
         }
         Ok(())
     }
+}
+
+fn validate_substitutions(
+    specification: &Specification,
+    program: &Program,
+    table: &mut InternTable,
+) -> Result<(), EvaluationFailure> {
+    let mut printed = Vec::new();
+    let mut definitions = HashMap::new();
+    let mut runtime = RuntimeState::new();
+    let mut evaluator =
+        Evaluator::new(program, table, &mut printed, &mut definitions, &mut runtime);
+    for (index, constant) in program.constants.iter().enumerate() {
+        let Some(target) = constant.override_definition else {
+            continue;
+        };
+        if constant.arity != 0 {
+            continue;
+        }
+        let (resolved, _) = program.resolve_definition_index(target);
+        let definition = &program.definitions[resolved];
+        let message = || {
+            format!(
+                "The configuration file substitutes constant {} with non-constant {}",
+                constant.name, definition.name
+            )
+        };
+        if specification
+            .operator_level(&definition.name)
+            .is_some_and(|level| level > 0)
+        {
+            return Err(EvaluationFailure::Configuration(message()));
+        }
+        if !definition.constant
+            && let Err(error) = evaluator.constant(index, States::empty())
+            && matches!(
+                error.kind,
+                ErrorKind::MissingState | ErrorKind::UnavailableRegister
+            )
+        {
+            return Err(EvaluationFailure::Configuration(format!(
+                "{} - specifically: {error}",
+                message()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn resolve_specification_source(

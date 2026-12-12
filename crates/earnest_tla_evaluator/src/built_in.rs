@@ -379,13 +379,17 @@ pub(crate) fn wrap_java_method(
     result: Result<Value, EvaluationError>,
 ) -> Result<Value, EvaluationError> {
     result.map_err(|error| {
-        if error.kind == crate::error::ErrorKind::Assertion
+        if matches!(error.kind, crate::error::ErrorKind::Assertion | crate::error::ErrorKind::UnavailableRegister)
             && let Some(method) = built_in.java_method()
         {
-            return EvaluationError::evaluation(format!(
+            let mut wrapped = EvaluationError::evaluation(format!(
                 "Attempted to apply the operator overridden by the Java method\n{method},\nbut it produced the following error:\n{}",
                 error.message()
             ));
+            if error.kind == crate::error::ErrorKind::UnavailableRegister {
+                wrapped.kind = crate::error::ErrorKind::UnavailableRegister;
+            }
+            return wrapped;
         }
         error
     })
@@ -731,7 +735,7 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
             if let Some(value) = surroundings.register_get_integer(*index) {
                 return Ok(value);
             }
-            Err(EvaluationError::assertion(format!(
+            Err(EvaluationError::unavailable_register(format!(
                 "TLCGet({index}) was undefined."
             )))
         }
@@ -746,9 +750,9 @@ fn tlc_get(key: &Value, surroundings: &mut dyn Surroundings) -> Result<Value, Ev
             if let Some(value) = surroundings.register_get_named(text.content()) {
                 return Ok(value);
             }
-            Err(EvaluationError::assertion(format!(
+            Err(EvaluationError::unavailable_register(format!(
                 "TLCGet({}) was undefined.",
-                shown(key)?
+                text.content()
             )))
         }
         _ => Err(EvaluationError::assertion(format!(
