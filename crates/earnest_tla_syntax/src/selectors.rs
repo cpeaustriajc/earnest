@@ -4,7 +4,11 @@ use crate::{
 };
 use std::collections::HashMap;
 
-pub(super) fn expand(module: &mut Module) {
+pub(super) trait Library {
+    fn module_source(&mut self, name: &Name) -> Option<&mut Module>;
+}
+
+pub(super) fn expand(module: &mut Module, library: &mut dyn Library) {
     let mut cache = HashMap::new();
     let mut preceding = HashMap::new();
     let mut additions = HashMap::new();
@@ -12,14 +16,15 @@ pub(super) fn expand(module: &mut Module) {
         let (before, after) = module.units.split_at_mut(index);
         let mut context = Context {
             before,
+            library,
             cache: &mut cache,
             preceding: &preceding,
             additions: &mut additions,
         };
         let unit = &mut after[0];
         context.unit(unit);
-        if let Unit::Definition(definition) = unit {
-            preceding.insert(definition.name.text.clone(), index);
+        if let Some(name) = declared_name(unit) {
+            preceding.insert(name.text.clone(), index);
         }
     }
     if !additions.is_empty() {
@@ -32,7 +37,34 @@ pub(super) fn expand(module: &mut Module) {
     }
 }
 
-type SelectorPath = Vec<(String, usize)>;
+fn declared_name(unit: &Unit) -> Option<&Name> {
+    match unit {
+        Unit::Definition(definition) => Some(&definition.name),
+        Unit::Theorem(theorem) => theorem.name.as_ref(),
+        Unit::Assume(assumption) => assumption.name.as_ref(),
+        _ => None,
+    }
+}
+
+fn operator(unit: &Unit) -> Option<(&[Declared], &Expression)> {
+    match unit {
+        Unit::Definition(Definition {
+            body: Defined::Operator { parameters, body },
+            ..
+        }) => Some((parameters, body)),
+        Unit::Theorem(theorem) if let Statement::Formula(body) = &theorem.body => Some((&[], body)),
+        Unit::Assume(assumption) => Some((&[], &assumption.body)),
+        _ => None,
+    }
+}
+
+type SelectorPath = (Owner, Vec<(String, usize)>);
+
+#[derive(Hash, PartialEq, Eq)]
+enum Owner {
+    Local(usize),
+    Imported(String),
+}
 
 fn named(segment: &Segment) -> bool {
     let text = segment.name.text.as_str();
@@ -49,6 +81,7 @@ fn valid_colons(path: &[Segment]) -> bool {
 
 struct Context<'scope> {
     before: &'scope [Unit],
+    library: &'scope mut dyn Library,
     cache: &'scope mut HashMap<SelectorPath, String>,
     preceding: &'scope HashMap<String, usize>,
     additions: &'scope mut HashMap<usize, Vec<Unit>>,
@@ -72,7 +105,7 @@ impl Context<'_> {
                     self.visit(expression);
                 }
             }
-            Unit::Module(inner) => expand(inner),
+            Unit::Module(inner) => expand(inner, self.library),
             _ => {}
         }
     }
@@ -106,7 +139,7 @@ impl Context<'_> {
                 if path.len() > 1
                     && let Some(replacement) = self.selection(path)
                 {
-                    *path = vec![replacement];
+                    *path = replacement;
                 }
             }
             Kind::Parens(body)
@@ -181,63 +214,147 @@ impl Context<'_> {
         }
     }
 
-    fn selection(&mut self, path: &[Segment]) -> Option<Segment> {
-        let (first, rest) = path.split_first()?;
-        let index = *self.preceding.get(&first.name.text)?;
-        let Unit::Definition(Definition {
-            body: Defined::Operator { parameters, body },
-            ..
-        }) = &self.before[index]
-        else {
-            return None;
-        };
-        if path.len() > crate::MOST_NESTING
-            || !valid_colons(path)
-            || (!first.arguments.is_empty() && first.arguments.len() != parameters.len())
-        {
+    fn selection(&mut self, path: &[Segment]) -> Option<Vec<Segment>> {
+        if path.len() > crate::MOST_NESTING || !valid_colons(path) {
             return None;
         }
-        let key = path
-            .iter()
+        let first = path.first()?;
+        if let Some(&index) = self.preceding.get(&first.name.text) {
+            let source = &self.before[index];
+            if let Some(module) = instance_module(source) {
+                if path.len() < 3 {
+                    return None;
+                }
+                return self.imported(module, path, 1);
+            }
+            let extra = self.additions.entry(index).or_default();
+            let (result, helper) =
+                specialize(source, path, Owner::Local(index), extra.len(), self.cache)?;
+            extra.extend(helper);
+            return Some(vec![result]);
+        }
+        for unit in self.before {
+            if let Unit::Instance(instance) = unit
+                && let Some(found) = self.imported(&instance.module, path, 0)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn imported(
+        &mut self,
+        source: &Name,
+        path: &[Segment],
+        mut start: usize,
+    ) -> Option<Vec<Segment>> {
+        let mut target = source.clone();
+        while start + 1 < path.len() {
+            let module = self.library.module_source(&target)?;
+            let index = module.units.iter().position(|unit| {
+                declared_name(unit).is_some_and(|name| name.text == path[start].name.text)
+            })?;
+            let unit = &module.units[index];
+            if matches!(unit,Unit::Definition(definition) if definition.local) {
+                return None;
+            }
+            if let Some(dependency) = instance_module(unit) {
+                target = dependency.clone();
+                start += 1;
+                continue;
+            }
+            let (result, helper) = specialize(
+                unit,
+                &path[start..],
+                Owner::Imported(module.name.text.clone()),
+                module.units.len(),
+                self.cache,
+            )?;
+            if let Some(helper) = helper {
+                module.units.insert(index + 1, helper);
+            }
+            let mut selected = path[..start].to_vec();
+            selected.push(result);
+            return Some(selected);
+        }
+        None
+    }
+}
+
+fn instance_module(unit: &Unit) -> Option<&Name> {
+    match unit {
+        Unit::Definition(Definition {
+            body: Defined::Instance { instance, .. },
+            ..
+        }) => Some(&instance.module),
+        _ => None,
+    }
+}
+
+fn specialize(
+    source: &Unit,
+    path: &[Segment],
+    owner: Owner,
+    number: usize,
+    cache: &mut HashMap<SelectorPath, String>,
+) -> Option<(Segment, Option<Unit>)> {
+    let (first, rest) = path.split_first()?;
+    let (parameters, body) = operator(source)?;
+    if !first.arguments.is_empty() && first.arguments.len() != parameters.len() {
+        return None;
+    }
+    let key = (
+        owner,
+        path.iter()
             .map(|segment| (segment.name.text.clone(), segment.arguments.len()))
-            .collect::<SelectorPath>();
-        if let Some(text) = self.cache.get(&key) {
-            return Some(Segment {
+            .collect(),
+    );
+    if let Some(found) = cache.get(&key) {
+        return Some((
+            Segment {
                 name: Name {
-                    text: text.clone(),
+                    text: found.clone(),
                     place: first.name.place,
                 },
                 arguments: path
                     .iter()
                     .flat_map(|segment| segment.arguments.iter().cloned())
                     .collect(),
-            });
-        }
-        let mut selected = Selection {
-            path: rest,
-            parameters: parameters.clone(),
-            arguments: first.arguments.clone(),
-        };
-        let body = selected.descend(body, rest)?;
-        let extra = self.additions.entry(index).or_default();
-        let name = Name {
-            text: format!("$Subexpression_{index}_{}", extra.len()),
-            place: first.name.place,
-        };
-        self.cache.insert(key, name.text.clone());
-        extra.push(Unit::Definition(Definition {
-            local: true,
-            name: name.clone(),
-            body: Defined::Operator {
-                parameters: selected.parameters,
-                body,
             },
-        }));
-        Some(Segment {
+            None,
+        ));
+    }
+    let mut selected = Selection {
+        path: rest,
+        parameters: parameters.to_vec(),
+        arguments: first.arguments.clone(),
+    };
+    let body = selected.descend(body, rest)?;
+    let (text, local) = match &key.0 {
+        Owner::Local(index) => (format!("$Subexpression_{index}_{number}"), true),
+        Owner::Imported(module) => (format!("$Selected_{module}_{number}"), false),
+    };
+    let name = Name {
+        text,
+        place: first.name.place,
+    };
+    cache.insert(key, name.text.clone());
+    let helper = Unit::Definition(Definition {
+        local,
+        name: name.clone(),
+        body: Defined::Operator {
+            parameters: selected.parameters,
+            body,
+        },
+    });
+    Some((
+        Segment {
             name,
             arguments: selected.arguments,
-        })
-    }
+        },
+        Some(helper),
+    ))
 }
 
 struct Selection<'path> {
@@ -253,6 +370,58 @@ fn position(segment: &Segment, count: usize) -> Option<usize> {
         text => text.parse().ok()?,
     };
     number.checked_sub(1).filter(|index| *index < count)
+}
+
+struct Label<'source> {
+    body: &'source Expression,
+    scopes: Vec<&'source [Unit]>,
+}
+
+fn label<'source>(source: &'source Expression, text: &str) -> Option<Label<'source>> {
+    match &source.kind {
+        Kind::Label(name, parameters, body) if name.text == text && parameters.is_empty() => {
+            Some(Label {
+                body,
+                scopes: Vec::new(),
+            })
+        }
+        Kind::Parens(body)
+        | Kind::Prefix(_, body)
+        | Kind::Postfix(_, body)
+        | Kind::Field(body, _) => label(body, text),
+        Kind::Infix(_, left, right)
+        | Kind::Functions(left, right)
+        | Kind::Square(left, right)
+        | Kind::Angle(left, right)
+        | Kind::Fair(_, left, right) => label(left, text).or_else(|| label(right, text)),
+        Kind::If(condition, yes, no) => [condition, yes, no]
+            .iter()
+            .find_map(|item| label(item, text)),
+        Kind::Product(items)
+        | Kind::Bullets(_, items)
+        | Kind::SetOf(items)
+        | Kind::Tuple(items) => items.iter().find_map(|item| label(item, text)),
+        Kind::Apply(base, args) => {
+            label(base, text).or_else(|| args.iter().find_map(|item| label(item, text)))
+        }
+        Kind::Name(segments) => segments
+            .iter()
+            .flat_map(|segment| &segment.arguments)
+            .find_map(|item| label(item, text)),
+        Kind::Let(units, body) => {
+            let mut found = label(body, text)?;
+            found.scopes.push(units);
+            Some(found)
+        }
+        Kind::Case(arms, other) => arms
+            .iter()
+            .find_map(|(guard, value)| label(guard, text).or_else(|| label(value, text)))
+            .or_else(|| other.as_ref().and_then(|body| label(body, text))),
+        Kind::Record(fields) | Kind::Records(fields) => {
+            fields.iter().find_map(|(_, value)| label(value, text))
+        }
+        _ => None,
+    }
 }
 
 fn binder(source: &Expression) -> Option<(&[Bound], &Expression)> {
@@ -287,6 +456,19 @@ impl Selection<'_> {
         if text == ":" && selector.arguments.is_empty() {
             return self.descend(source, rest);
         }
+        if named(selector)
+            && selector.arguments.is_empty()
+            && let Some(selected) = label(source, text)
+        {
+            let mut body = self.descend(selected.body, rest)?;
+            for scope in selected.scopes {
+                body = Expression {
+                    place: body.place,
+                    kind: Kind::Let(scope.to_vec(), Box::new(body)),
+                };
+            }
+            return Some(body);
+        }
         if let Kind::Let(units, body) = &source.kind {
             let position = self.path.len() - path.len();
             if named(selector) && (position == 0 || named(&self.path[position - 1])) {
@@ -294,10 +476,7 @@ impl Selection<'_> {
             }
             return self.local(units, body, selector, rest);
         }
-        if let Kind::Label(name, parameters, body) = &source.kind {
-            if name.text == text && parameters.is_empty() && selector.arguments.is_empty() {
-                return self.descend(body, rest);
-            }
+        if let Kind::Label(_, _, body) = &source.kind {
             return self.descend(body, path);
         }
         if let Some((bounds, body)) = binder(source) {

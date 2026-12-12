@@ -195,12 +195,7 @@ impl Exports {
 /// through others, or a name that SANY refuses.
 pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specification, Problem> {
     let mut modules = crate::parse(text)?;
-    if text.contains('!') {
-        for module in &mut modules {
-            crate::selectors::expand(module);
-        }
-    }
-    let root = modules.remove(0);
+    let mut root = modules.remove(0);
     let mut resolver = Resolver {
         load,
         written_beside: modules
@@ -222,6 +217,9 @@ pub fn read(text: &str, load: &dyn Fn(&str) -> Option<String>) -> Result<Specifi
     };
     resolver.in_progress.insert(root.name.text.clone());
     resolver.context = resolver.built_in_context();
+    if text.contains('!') {
+        crate::selectors::expand(&mut root, &mut resolver);
+    }
     let exports = resolver
         .module(&root)
         .map_err(|problem| problem.in_module(&root.name.text))?;
@@ -459,7 +457,7 @@ impl Resolver<'_> {
                 name.place,
             ));
         }
-        let module = match self.written_beside.remove(&name.text) {
+        let mut module = match self.written_beside.remove(&name.text) {
             Some(module) => module,
             None => self.load_module(name)?,
         };
@@ -468,6 +466,7 @@ impl Resolver<'_> {
         let saved_nested = std::mem::take(&mut self.nested);
         self.context = self.built_in_context();
         self.in_progress.insert(name.text.clone());
+        crate::selectors::expand(&mut module, self);
         let resolved = self.module(&module);
         self.in_progress.remove(&name.text);
         self.context = saved_context;
@@ -493,11 +492,6 @@ impl Resolver<'_> {
             },
         };
         let mut modules = crate::parse(&text).map_err(|problem| problem.in_module(&name.text))?;
-        if text.contains('!') {
-            for module in &mut modules {
-                crate::selectors::expand(module);
-            }
-        }
         let module = modules.remove(0);
         if module.name.text != name.text {
             return Err(Problem::at(
@@ -1616,5 +1610,24 @@ impl Resolver<'_> {
         }
         self.expression(fact)?;
         Ok(())
+    }
+}
+
+impl crate::selectors::Library for Resolver<'_> {
+    fn module_source(&mut self, name: &Name) -> Option<&mut Module> {
+        if self.finished.contains_key(&name.text)
+            || self.in_progress.contains(&name.text)
+            || self
+                .nested
+                .iter()
+                .any(|scope| scope.contains_key(&name.text))
+        {
+            return None;
+        }
+        if !self.written_beside.contains_key(&name.text) {
+            let module = self.load_module(name).ok()?;
+            self.written_beside.insert(name.text.clone(), module);
+        }
+        self.written_beside.get_mut(&name.text)
     }
 }
