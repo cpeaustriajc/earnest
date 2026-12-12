@@ -386,15 +386,51 @@ impl<'program> Formulas<'program> {
         .conjunction(items))
     }
 
-    fn constant_guard(
+    fn conditional(
+        &mut self,
         evaluator: &mut Evaluator<'program, '_>,
-        condition: &'program Node,
+        node: &'program Node,
         environment: &Environment<'program>,
-    ) -> Result<bool, EvaluationFailure> {
-        evaluator
-            .boolean(condition, environment, States::empty())
-            .map_err(|error| failure_from_evaluation_error(&error))?
-            .map_err(|_| failure_from_evaluation_error(&evaluator.expected_boolean(condition)))
+        polarity: Polarity,
+        depth: usize,
+    ) -> Result<usize, EvaluationFailure> {
+        let NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } = &node.kind
+        else {
+            unreachable!("expected a conditional")
+        };
+        match evaluator.boolean(condition, environment, States::empty()) {
+            Ok(Ok(selected)) => {
+                let branch = if selected { then } else { otherwise };
+                self.compile(evaluator, branch, environment, polarity, depth + 1)
+            }
+            Ok(Err(_)) => Err(failure_from_evaluation_error(
+                &evaluator.expected_boolean(condition),
+            )),
+            Err(error) if error.kind == crate::error::ErrorKind::MissingState => {
+                if self.program.definitions.iter().enumerate().any(|(index, definition)| {
+                    matches!(&definition.body, DefinitionBody::Expression(body) if std::ptr::eq(body, node) && crate::program::references_definition(body, index))
+                }) {
+                    return Err(unsupported("Recursive temporal guard depends on a state variable"));
+                }
+                let mut alternatives = Vec::new();
+                for (positive, branch) in [(true, then), (false, otherwise)] {
+                    let guard = self.add(Formula::Atom(
+                        Test::Predicate(condition),
+                        environment.clone(),
+                        positive,
+                    ));
+                    let consequence =
+                        self.compile(evaluator, branch, environment, polarity, depth + 1)?;
+                    alternatives.push(self.add(Formula::All(vec![guard, consequence])));
+                }
+                Ok(self.add(Formula::Any(alternatives)))
+            }
+            Err(error) => Err(failure_from_evaluation_error(&error)),
+        }
     }
 
     fn compile(
@@ -416,15 +452,8 @@ impl<'program> Formulas<'program> {
                 positive,
             )));
         }
-        if let NodeKind::If {
-            condition,
-            then,
-            otherwise,
-        } = &node.kind
-        {
-            let selected = Self::constant_guard(evaluator, condition, environment)?;
-            let branch = if selected { then } else { otherwise };
-            return self.compile(evaluator, branch, environment, polarity, depth + 1);
+        if matches!(node.kind, NodeKind::If { .. }) {
+            return self.conditional(evaluator, node, environment, polarity, depth);
         }
         let mut child =
             |operand, polarity| self.compile(evaluator, operand, environment, polarity, depth + 1);

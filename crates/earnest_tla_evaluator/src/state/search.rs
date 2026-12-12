@@ -118,6 +118,7 @@ struct Search<'configuration> {
     invariant_policy: InvariantPolicy<'configuration>,
     configuration: &'configuration Config,
     evaluator: SpecificationEvaluator,
+    boxed_predicates: Vec<(String, usize)>,
     limits: Limits,
     started: Instant,
     report: Report,
@@ -169,6 +170,17 @@ pub fn check_with_progress(
     invariant_policy: InvariantPolicy<'_>,
     limits: Limits,
 ) -> Result<Report, EvaluationFailure> {
+    let evaluator = SpecificationEvaluator::new(specification, configuration)?;
+    if let Some(view) = &configuration.view
+        && specification.operator_level(view) == Some(0)
+    {
+        return Err(EvaluationFailure::Configuration(format!(
+            "The view function {view} cannot be a constant."
+        )));
+    }
+    let mut normalized = configuration.clone();
+    let boxed_predicates = extract_invariants(&evaluator.program, specification, &mut normalized);
+    let configuration = &normalized;
     if !matches!(limits.strategy, Strategy::BreadthFirst) && !configuration.properties.is_empty() {
         return Err(unsupported(
             "Temporal properties require breadth-first exploration",
@@ -198,7 +210,8 @@ pub fn check_with_progress(
     let mut search = Search {
         invariant_policy,
         configuration,
-        evaluator: SpecificationEvaluator::new(specification, configuration)?,
+        evaluator,
+        boxed_predicates,
         limits,
         started: Instant::now(),
         report: Report::default(),
@@ -236,6 +249,48 @@ pub fn check_with_progress(
         search.finish()?;
     }
     Ok(search.report)
+}
+
+fn extract_invariants(
+    program: &super::Program,
+    specification: &Specification,
+    configuration: &mut Config,
+) -> Vec<(String, usize)> {
+    let mut predicates = Vec::new();
+    configuration.properties.retain(|name| {
+        let Some(index) = super::resolve_configuration_definition(program, name) else {
+            return true;
+        };
+        let definition = &program.definitions[index];
+        let super::DefinitionBody::Expression(body) = &definition.body else {
+            return true;
+        };
+        let super::NodeKind::Always(inner) = &body.kind else {
+            return true;
+        };
+        if !definition.parameters.is_empty()
+            || super::contains_temporal_split(program, inner, &super::Environment::empty(), 0)
+        {
+            return true;
+        }
+        if let super::NodeKind::Call {
+            callee: super::Callee::Definition(target),
+            arguments,
+        } = &inner.kind
+            && arguments.is_empty()
+            && specification.operator_level(&program.definitions[*target].name) == Some(1)
+            && super::resolve_configuration_definition(program, &program.definitions[*target].name)
+                == Some(*target)
+        {
+            configuration
+                .invariants
+                .push(program.definitions[*target].name.clone());
+        } else {
+            predicates.push((name.clone(), index));
+        }
+        false
+    });
+    predicates
 }
 
 impl Search<'_> {
@@ -577,23 +632,46 @@ impl Search<'_> {
         state: &State,
     ) -> Result<(), EvaluationFailure> {
         for name in &self.configuration.invariants {
-            if predicate(name, &self.evaluator.evaluate_in_state(name, state)?)? {
-                continue;
+            if !predicate(name, &self.evaluator.evaluate_in_state(name, state)?)?
+                && self.invariant_failed(parent, state, name)?
+            {
+                return Ok(());
             }
-            self.report.violation = Some(Violation::Invariant(name.clone()));
-            self.report.failure = Some(format!("Invariant {name} is violated."));
-            self.path(parent, Some(state))?;
-            match self.invariant_policy {
-                InvariantPolicy::Stop => break,
-                InvariantPolicy::Continue(handler) => {
-                    handler(&self.report);
-                    self.report.trace.clear();
-                    self.report.violation = None;
-                    self.report.failure = None;
+        }
+        for position in 0..self.boxed_predicates.len() {
+            let (name, index) = &self.boxed_predicates[position];
+            if !predicate(
+                name,
+                &self.evaluator.evaluate_boxed_predicate(*index, state)?,
+            )? {
+                let failed = name.clone();
+                if self.invariant_failed(parent, state, &failed)? {
+                    break;
                 }
             }
         }
         Ok(())
+    }
+
+    fn invariant_failed(
+        &mut self,
+        parent: Option<usize>,
+        state: &State,
+        name: &str,
+    ) -> Result<bool, EvaluationFailure> {
+        self.report.violation = Some(Violation::Invariant(name.to_owned()));
+        self.report.failure = Some(format!("Invariant {name} is violated."));
+        self.path(parent, Some(state))?;
+        match self.invariant_policy {
+            InvariantPolicy::Stop => return Ok(true),
+            InvariantPolicy::Continue(handler) => {
+                handler(&self.report);
+                self.report.trace.clear();
+                self.report.violation = None;
+                self.report.failure = None;
+            }
+        }
+        Ok(false)
     }
 
     fn connect(&mut self, parent: Option<usize>, index: usize) {

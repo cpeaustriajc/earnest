@@ -13,6 +13,7 @@ pub(crate) struct EvaluationError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ErrorKind {
     Evaluation,
+    MissingState,
     Assertion,
     Unsupported,
 }

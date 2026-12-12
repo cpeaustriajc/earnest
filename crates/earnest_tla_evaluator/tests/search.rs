@@ -17,7 +17,7 @@ Next == x' = x + 1
 Limit == x < 3
 Stop == x' < 3
 Inv == x <= 2
-Same == TRUE
+Same == x = x
 Spec == Init /\ [][Next]_x
 ====";
 
@@ -305,8 +305,8 @@ fn checks_local_temporal_definitions_and_equivalence() {
 fn a_view_can_collapse_states_without_losing_the_temporal_counterexample() {
     let module = FAIR.replace(
         "====",
-        r"One == TRUE
-Safe == [](x /= 2)
+        r"One == x = x
+Safe == <>[](x /= 2)
 Display == [position |-> x]
 ====",
     );
@@ -491,4 +491,59 @@ Fails == Identity(Identity(<>(x = 1)))
             .loop_start
             .is_some()
     );
+}
+
+#[test]
+fn boxed_state_properties_are_checked_before_constraints() {
+    let module = COUNT.replace("====", "Safe == []Inv\nInline == [](x < 2)\n====");
+    for (property, invariant, generated) in [("Safe", "Inv", 4), ("Inline", "Inline", 3)] {
+        let report = run(
+            &module,
+            &format!("SPECIFICATION Spec CONSTRAINT Limit PROPERTY {property}"),
+            LIMITS,
+        );
+        assert_eq!(
+            report.failure,
+            Some(format!("Invariant {invariant} is violated."))
+        );
+        assert_eq!(report.generated, generated);
+        assert_eq!(report.loop_start, None);
+    }
+}
+
+#[test]
+fn conditional_temporal_properties_use_the_state_where_the_guard_is_reached() {
+    let module = FAIR.replace(
+        "====",
+        r"Correct == [](IF x = 0 THEN <>(x = 0) ELSE <>(x /= 0))
+Wrong == [](IF x = 0 THEN <>(x = 0) ELSE <>(x = 0))
+====",
+    );
+    assert_eq!(
+        run(&module, "SPECIFICATION Base PROPERTY Correct", LIMITS).failure,
+        None
+    );
+    let report = run(&module, "SPECIFICATION Base PROPERTY Wrong", LIMITS);
+    assert!(report.loop_start.is_some());
+}
+
+#[test]
+fn recursive_temporal_expansion_reports_unsupported_inputs() {
+    let module = r"---- MODULE RecursiveGuard ----
+VARIABLE x
+Init == x = FALSE
+Next == UNCHANGED x
+RECURSIVE Reach(_)
+Reach(flag) == IF flag THEN <>x ELSE Reach(flag)
+Loop == Reach(FALSE)
+Dependent == Reach(x)
+====";
+    let specification = read(module, &|_| None).expect("valid module");
+    for property in ["Loop", "Dependent"] {
+        let config = parse_config(&format!("INIT Init NEXT Next PROPERTY {property}"))
+            .expect("valid configuration");
+        let failure =
+            check(&specification, &config, LIMITS).expect_err("unsupported recursive property");
+        assert!(failure.unsupported().is_some(), "{failure}");
+    }
 }

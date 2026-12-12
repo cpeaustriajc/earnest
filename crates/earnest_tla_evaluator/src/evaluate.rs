@@ -443,6 +443,18 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
         EvaluationError::evaluation(format!("{message}\n{}", self.location(node)))
     }
 
+    fn missing_state(&self, index: usize, node: &Node) -> EvaluationError {
+        let mut error = self.located(
+            &format!(
+                "In evaluation, the identifier {} is either undefined or not an operator.",
+                self.program.variables[index]
+            ),
+            node,
+        );
+        error.kind = ErrorKind::MissingState;
+        error
+    }
+
     pub(crate) fn expected_boolean(&self, node: &Node) -> EvaluationError {
         EvaluationError::evaluation(format!(
             "TLC expected a boolean value, but did not find one. {}",
@@ -533,13 +545,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             NodeKind::Parameter(identity) => self.parameter(*identity, environment, node, states),
             NodeKind::Variable(index) => match states.current.lookup(*index) {
                 Some(value) => Ok(value.clone()),
-                None => Err(self.located(
-                    &format!(
-                        "In evaluation, the identifier {} is either undefined or not an operator.",
-                        self.program.variables[*index]
-                    ),
-                    node,
-                )),
+                None => Err(self.missing_state(*index, node)),
             },
             NodeKind::Call { callee, arguments } => {
                 self.call(callee, arguments, environment, environment, node, states)
@@ -851,13 +857,7 @@ impl<'program, 'cache> Evaluator<'program, 'cache> {
             Some(RootFallback::Constant(index)) => self.constant(index, states),
             Some(RootFallback::Variable(index)) => match states.current.lookup(index) {
                 Some(value) => Ok(value.clone()),
-                None => Err(self.located(
-                    &format!(
-                        "In evaluation, the identifier {} is either undefined or not an operator.",
-                        self.program.variables[index]
-                    ),
-                    node,
-                )),
+                None => Err(self.missing_state(index, node)),
             },
             None => Err(EvaluationError::evaluation(format!(
                 "The constant parameter {} is not assigned a value by the configuration file.",

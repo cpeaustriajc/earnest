@@ -53,7 +53,8 @@ def outcome(process):
         "seed": r"^Simulation using seed (-?\d+) and aril (\d+)",
         "counts": r"^(\d+) states generated, (\d+) distinct states found, (\d+) states left on queue",
         "depth": r"^The depth of the complete state graph search is (\d+)",
-        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "errors": r"^Error: (Invariant \w+|Temporal property \w+|Postcondition \w+|The _POSSIBLE predicate \w+|Deadlock reached|Assumption|The formula|The view function \w+ cannot be a constant|The (?:action constraint|constraint|invariant) \w+ specified in the configuration file|TLC requires .* not to take any argument, but one was given: \w+|Temporal formula is a tautology|TLC cannot handle the temporal formula|Evaluating postcondition \w+)",
+        "recursion": r"^Error: (This was a Java StackOverflowError[^\n]*|Recursive temporal guard[^\n]*|Recursive or deeply nested temporal formula)",
         "missing_variables": r"^does not seem to contain the state variable (\w+)",
         "success": r"^Model checking completed. No error has been found",
         "prints": r'^"ARG-EVALUATED"',
@@ -107,6 +108,18 @@ def regression_cases(directory):
         if config.exists():
             shutil.copyfile(config, directory / config.name)
             yield source.stem, [*flags, source.stem], None
+    for property_name, status in [("Prop", 0), ("Wrong", 13)]:
+        config = directory / f"Guard{property_name}.cfg"
+        config.write_text(f"INIT Init NEXT Next PROPERTY {property_name}\n")
+        yield config.stem, [*flags, "-config", config.name, "Guard"], status
+    for name, options, status in [
+        ("Inline", "PROPERTY Inline", 12),
+        ("StateView", "VIEW Same PROPERTY Inline", 0),
+        ("ConstantView", "VIEW One", 151),
+    ]:
+        config = directory / f"{name}.cfg"
+        config.write_text(f"INIT Init NEXT Next CONSTRAINT Limit {options}\n")
+        yield name, [*flags, "-config", config.name, "Boxed"], status
     for kind in ("ACTION_CONSTRAINT", "CONSTRAINT", "INVARIANT"):
         for predicate in ("Typo", "Arg"):
             name = f"{kind}_{predicate}"

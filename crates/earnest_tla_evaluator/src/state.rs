@@ -411,6 +411,32 @@ impl SpecificationEvaluator {
         std::mem::take(&mut self.printed)
     }
 
+    fn evaluate_boxed_predicate(
+        &mut self,
+        index: usize,
+        state: &State,
+    ) -> Result<Value, EvaluationFailure> {
+        let DefinitionBody::Expression(body) = &self.program.definitions[index].body else {
+            unreachable!("boxed properties have an expression body")
+        };
+        let NodeKind::Always(inner) = &body.kind else {
+            unreachable!("boxed properties start with always")
+        };
+        Evaluator::new(
+            &self.program,
+            &mut self.table,
+            &mut self.printed,
+            &mut self.definition_values,
+            &mut self.runtime,
+        )
+        .evaluate(
+            inner,
+            &Environment::empty(),
+            States::full_current(state.values()),
+        )
+        .map_err(|error| failure_from_evaluation_error(&error))
+    }
+
     fn evaluate_operator(
         &mut self,
         operator_name: &str,
