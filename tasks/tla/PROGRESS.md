@@ -130,6 +130,43 @@ counterexample traces. The other 3,408 inputs had no violation. These are
 native checks against a graph calculation, separate from the Java comparisons.
 The two invalid-reduction checks passed alongside the five recurrence checks.
 
+## Final focused checks
+
+The release build at `cacb3bde` matched 87/87 selected upstream cases and
+25/25 regressions. A separate single-job follow-up at 45 seconds per process
+matched all ten cases listed below. These overlap the inventory.
+
+- ConstantContextTLCCache, Github1389ViolatedC, MinimalSetOfNextStates
+- ModuleSemanticsAssume, RandomSubsetSetOfFcns, TLCGetLevel
+- TLCGetNamedUndefined, ViewMap, pcal/TreeBarrier and suite/test45
+
+The 192 safety checks and four collision checks passed on the build with the
+first cycle repair. The subsequent change only affects temporal loop selection.
+The final focused Rust runs passed 117 ordinary checker tests and the three
+external fixture tests. All ten CLI integration tests passed. The two-state
+liveness calculation runs inside the Rust tests.
+
+## Native TLA+ benchmarks
+
+The README timing command launched each engine five times per model in
+alternating order with a 60-second timeout. Every trial matched. These are
+wall-clock medians in seconds including startup. The baseline binary was
+remeasured on the same machine after the updated binary.
+
+| Model | Java paired with baseline | Earnest `5c0721ea` | Java paired with update | Earnest `cacb3bde` |
+|---|---:|---:|---:|---:|
+| Count | 0.7646 | 0.0028 | 0.9121 | 0.0021 |
+| Fair | 0.8443 | 0.0021 | 0.8097 | 0.0025 |
+| Ring | 1.3568 | 0.7128 | 1.4105 | 0.7150 |
+
+The updated Ring run completed 1.97 times as fast as its Java reference.
+The native medians differ by 0.0022 seconds across revisions, too little
+evidence to infer a throughput improvement. The demonstrated resource gains
+are on large sparse domains. A separate Linux `wait4` measurement of Ring
+at `7caf91f4` recorded peak resident sizes of 140,916 KiB for Earnest and
+403,708 KiB for Java. Both generated 1,000,001 states and visited 1,000,000.
+No exported-model or general Earnest verifier benchmarks are included.
+
 ## Remaining work
 
 - Reconstruct upstream test setup and flag variants, including simulation, generated
