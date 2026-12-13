@@ -5,6 +5,12 @@ description: What changed in the nightly builds of earnest, newest first.
 
 Earnest ships as a nightly build of `main`. This page lists what changed, newest first.
 
+## December 2026: 0.5.0
+
+Earnest can check a TLA+ module and its TLC configuration locally with `earnest check`. Use `earnest tlc -workers 1 Module` to run the native checker with TLC-style arguments.
+
+The native TLC preview evaluates initial states, next-state actions, standard modules, module instances and configuration overrides. It supports one worker. Models that rely on other TLC behavior still need verification with upstream TLC.
+
 ## December 2026: 0.4.1
 
 - **A check with no start state fails:** a check whose search has actions and no start state, as a Quint `init` whose condition is never true, passed with `0 states`, since every rule holds in no state. It is now `fail` with a `no start` finding (`"kind": "no-start"` in the JSON). A Quint check of runs only is judged as before. See [Findings](/reference/output/).
