@@ -42,12 +42,12 @@
     "@earnestjs/model": "workspace:0.5.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@xstate/graph": "^3.0.4",
-    "oxfmt": "^0.81.0",
-    "tsrs": "^7.1.0-beta.tsrs9",
+    "oxfmt": "^0.82.0",
+    "tsrs": "^7.1.0-rc.3",
     "vitest": "^5.1.2",
-    "xstate": "^5.33.4"
+    "xstate": "^5.33.5"
   },
   "peerDependencies": {
     "@xstate/graph": "^3.0.4",
