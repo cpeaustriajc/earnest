@@ -33,18 +33,18 @@ earnest_value = { path = "crates/earnest_value", version = "=0.5.0" }
 clap = { version = "4.6.7", features = ["derive"] }
 hashbrown = { version = "0.17.1", default-features = false, features = ["inline-more"] }
 num-bigint = "0.5.1"
-oxc_allocator = "0.161.0"
-oxc_ast = "0.161.0"
-oxc_parser = "0.161.0"
-oxc_span = "0.161.0"
-oxc_syntax = "0.161.0"
+oxc_allocator = "0.163.0"
+oxc_ast = "0.163.0"
+oxc_parser = "0.163.0"
+oxc_span = "0.163.0"
+oxc_syntax = "0.163.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
 rustc-hash = "2.1.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 syn = { version = "3.0.10", features = ["full", "extra-traits"] }
-vstd = "=0.0.0-2026-12-06-0432"
+vstd = "=0.0.0-2026-12-13-1030"
 
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
