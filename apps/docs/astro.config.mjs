@@ -11,11 +11,21 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: "Earnest",
+			logo: {
+				light: "./src/assets/earnest-logo-light.svg",
+				dark: "./src/assets/earnest-logo-dark.svg",
+				replacesTitle: true,
+			},
+			favicon: "/favicon.svg",
 			description: DESCRIPTION,
 			social: [{ icon: "github", label: "GitHub", href: REPOSITORY }],
 			editLink: { baseUrl: `${REPOSITORY}/edit/main/apps/docs/` },
 			lastUpdated: true,
 			head: [
+				{ tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "48x48" } },
+				{ tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" } },
+				{ tag: "link", attrs: { rel: "manifest", href: "/site.webmanifest" } },
+				{ tag: "meta", attrs: { name: "theme-color", content: "#0D1117" } },
 				{ tag: "meta", attrs: { property: "og:type", content: "website" } },
 				{ tag: "meta", attrs: { property: "og:site_name", content: "Earnest" } },
 				{ tag: "meta", attrs: { name: "twitter:card", content: "summary" } },
