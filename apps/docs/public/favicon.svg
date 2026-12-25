@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Earnest</title>
+  <style>
+    .outer { fill: #0A0A0A; }
+    .core { fill: #DC2626; }
+    @media (prefers-color-scheme: dark) {
+      .outer { fill: #F0F6FC; }
+      .core { fill: #F87171; }
+    }
+  </style>
+  <path class="outer" d="M 24 24 H 232 V 104 H 186 L 128 46 L 46 128 L 128 210 L 186 152 H 232 V 232 H 24 Z"/>
+  <path class="core" d="M 101 101 H 155 V 155 H 101 Z"/>
+</svg>

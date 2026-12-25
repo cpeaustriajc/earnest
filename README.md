@@ -1,4 +1,10 @@
-# earnest
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/docs/src/assets/earnest-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="apps/docs/src/assets/earnest-logo-light.svg">
+    <img alt="earnest" src="apps/docs/src/assets/earnest-logo-light.svg" height="52">
+  </picture>
+</h1>
 
 A model checker for models written in your app's own language.
 
