@@ -2,6 +2,11 @@
 
 Changes to Earnest on `main`, newest first. Nightly builds update this file automatically. For curated user-facing highlights, see the [docs changelog](https://earnest.cpeaustriajc.dev/changelog/).
 
+## v0.5.0-nightly - 2026-12-26
+
+### Documentation
+- Add Earnest logo and favicons to docs and README ([#207](https://github.com/cpeaustriajc/earnest/issues/207))
+
 ## v0.4.1-nightly - 2026-12-10
 
 ### Changed
